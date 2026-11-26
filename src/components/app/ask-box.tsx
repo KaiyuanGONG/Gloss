@@ -1,0 +1,235 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, Image, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
+import { useActions } from "@/hooks/meeting-context";
+import { useAppearance } from "@/lib/appearance";
+import { tr, useTr } from "@/lib/i18n";
+import { currentScreen, useGlossStore, type AnswerMode } from "@/lib/store";
+import { cn } from "@/lib/utils";
+
+// Every mounted question box (main window and floating window), so the "/"
+// shortcut and "ask about this screen" can focus the right one.
+const boxes = new Set<{ floating: boolean; focus: () => void }>();
+export function focusAskBox() {
+  const list = [...boxes];
+  const target =
+    (document.hasFocus() ? list.find((b) => !b.floating) : list.find((b) => b.floating)) ??
+    list[0];
+  target?.focus();
+}
+
+type Quick = {
+  id: string;
+  label: () => string;
+  question: () => string;
+  mode: AnswerMode;
+  attach?: boolean;
+};
+// One tap during a meeting beats typing a prompt.
+export const QUICK: Quick[] = [
+  {
+    id: "reply",
+    label: () => tr("我该怎么说？", "What should I say?"),
+    question: () => tr("根据刚才的讨论，我现在该怎么回应？", "Based on what was just said, how should I reply now?"),
+    mode: "reply",
+  },
+  {
+    id: "missed",
+    label: () => tr("我错过了什么？", "What did I miss?"),
+    question: () => tr("最近几分钟讲了什么？我可能错过了哪些要点？", "What was covered in the last few minutes and what key points did I miss?"),
+    mode: "explain",
+  },
+  {
+    id: "screen",
+    label: () => tr("这页讲什么？", "What's on screen?"),
+    question: () => tr("当前画面的重点是什么？", "What are the key points of the current screen?"),
+    mode: "explain",
+    attach: true,
+  },
+  {
+    id: "terms",
+    label: () => tr("解释术语", "Explain terms"),
+    question: () => tr("解释刚才提到的专业术语、缩写和数字。", "Explain the jargon, acronyms, and numbers just mentioned."),
+    mode: "explain",
+  },
+  {
+    id: "followup",
+    label: () => tr("可以追问什么？", "What could I ask?"),
+    question: () =>
+      tr(
+        "给我 3 个可以追问对方的问题，用会议语言写出来，并附上中文意思。",
+        "Give me 3 follow-up questions I could ask, in the meeting language, each with a translation.",
+      ),
+    mode: "explain",
+  },
+  {
+    id: "recap",
+    label: () => tr("到目前为止", "Recap so far"),
+    question: () =>
+      tr(
+        "总结到目前为止的会议：讨论了什么、做了哪些决定、还有哪些待办和未决问题？",
+        "Summarize the meeting so far: topics, decisions, action items, and open questions.",
+      ),
+    mode: "explain",
+  },
+];
+
+export function AskBox({ floating = false }: { floating?: boolean }) {
+  const { ask } = useActions();
+  const { tr: t } = useTr();
+  const [text, setText] = useState("");
+  const [mode, setMode] = useState<AnswerMode>("reply");
+  const [deep, setDeep] = useState(false);
+  const [attach, setAttach] = useState(true);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const screens = useGlossStore((s) => s.screens);
+  const pinnedId = useGlossStore((s) => s.pinnedScreenId);
+  const deepModel = useGlossStore((s) => s.config?.deepModel);
+  const pinned = pinnedId ? screens.find((s) => s.id === pinnedId) : undefined;
+  const target = pinned ?? currentScreen(screens.filter((s) => s.status === "ready"));
+
+  useEffect(() => {
+    const entry = {
+      floating,
+      focus: () => {
+        if (floating) return inputRef.current?.focus();
+        // The answers may be behind the screens tab; bring them forward first,
+        // then focus once the pane is interactive again.
+        useAppearance.getState().set({ inspectorTab: "answers" });
+        requestAnimationFrame(() => inputRef.current?.focus());
+      },
+    };
+    boxes.add(entry);
+    return () => void boxes.delete(entry);
+  }, [floating]);
+  // Grow with the text, up to about five lines.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [text]);
+
+  function send(question = text, overrides: Partial<Quick> = {}) {
+    if (!question.trim()) return;
+    ask({
+      question,
+      mode: overrides.mode ?? mode,
+      deep,
+      attach: !!target && (overrides.attach ?? attach),
+      asker: "typed",
+      screenId: target?.id,
+    });
+    if (question === text) setText("");
+  }
+
+  return (
+    <div className={cn("shrink-0 border-t border-line", floating ? "p-2" : "px-3 pt-2.5 pb-3 md:px-4")}>
+      {!floating && (
+        <div className="fade-x -mx-3 mb-2 flex gap-1.5 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] md:-mx-4 md:px-4">
+          {QUICK.map((q) => (
+            <button
+              key={q.id}
+              type="button"
+              onClick={() => send(q.question(), q)}
+              className="h-7 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-xs text-fg/80 shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]"
+            >
+              {q.label()}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="rounded-[18px] bg-surface p-1.5 shadow-[0_0_0_1px_var(--line-strong),0_1px_2px_var(--shadow-soft)] transition-shadow duration-200 focus-within:shadow-focus">
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          aria-label={t("向 Gloss 提问", "Ask Gloss")}
+          placeholder={
+            mode === "reply"
+              ? t("想怎么回答？例如：他们问的预算能不能谈？", "What do you want to say? e.g. Is their budget negotiable?")
+              : t("哪里没跟上？例如：这张表的结论是什么？", "What did you miss? e.g. What does this table conclude?")
+          }
+          className="block max-h-33 w-full resize-none bg-transparent px-2.5 py-1.5 text-[13.5px] leading-6 text-fg outline-none placeholder:text-faint"
+        />
+        <div className="flex items-center gap-1 pt-0.5">
+          <Segmented
+            size="sm"
+            label={t("回答方式", "Answer mode")}
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "reply", label: floating ? t("回答", "Reply") : t("帮我回答", "Reply"), title: t("要点 + 一段可以直接说出口的回复", "Key points and a reply you can say") },
+              { value: "explain", label: floating ? t("理解", "Follow") : t("帮我理解", "Explain"), title: t("用你的语言解释发生了什么", "Explains what is going on, in your language") },
+            ]}
+          />
+          <button
+            type="button"
+            aria-pressed={deep}
+            title={t(
+              `深度：用 ${deepModel ?? "深度模型"} 先想再答，更慢但更周全`,
+              `Deep: ${deepModel ?? "the deep model"} thinks first; slower, more thorough`,
+            )}
+            onClick={() => setDeep(!deep)}
+            className={cn(
+              "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-200",
+              deep ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
+            )}
+          >
+            {floating ? t("深", "Deep") : t("深度", "Deep")}
+          </button>
+          {target && (
+            <span
+              className={cn(
+                "inline-flex h-6 min-w-0 items-center rounded-full text-[11px] font-medium transition-colors duration-200",
+                attach ? "bg-screen/12 text-screen" : "text-muted hover:bg-surface-2",
+              )}
+            >
+              <button
+                type="button"
+                aria-pressed={attach}
+                title={attach ? t("会把这页截图一起发给模型", "The screenshot is sent with the question") : t("只用画面的文字摘要，不发截图", "Only the screen summary is used, no screenshot")}
+                onClick={() => setAttach(!attach)}
+                className="inline-flex h-6 min-w-0 items-center gap-1 px-2"
+              >
+                <Image className="size-3 shrink-0" />
+                <span className="truncate">{t(`画面 ${target.n}`, `Screen ${target.n}`)}</span>
+              </button>
+              {pinned && (
+                <button
+                  type="button"
+                  aria-label={t("改回最新画面", "Back to the latest screen")}
+                  title={t("改回最新画面", "Back to the latest screen")}
+                  onClick={() => useGlossStore.setState({ pinnedScreenId: null })}
+                  className="-ml-1 inline-flex h-6 items-center pr-1.5"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </span>
+          )}
+          <Button
+            size="icon-xs"
+            variant="brand"
+            className="ml-auto size-7 rounded-full"
+            aria-label={t("发送", "Send")}
+            title={t("发送（Enter）", "Send (Enter)")}
+            disabled={!text.trim()}
+            onClick={() => send()}
+          >
+            <ArrowUp strokeWidth={2.5} />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

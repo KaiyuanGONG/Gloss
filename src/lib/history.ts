@@ -1,0 +1,131 @@
+import { toast } from "sonner";
+import { api, streamRequest, type SourceHit, type Timing } from "./ai";
+import { tr } from "./i18n";
+import { useGlossStore } from "./store";
+
+export type MeetingSummary = {
+  id: string;
+  title: string;
+  startedAt: number;
+  endedAt: number;
+  scene?: string;
+  lines: number;
+  screens: number;
+  hasMinutes: boolean;
+  participants: string[];
+  summary: string;
+};
+export type SearchHit = {
+  meetingId: string;
+  meetingTitle: string;
+  startedAt: number;
+  kind: string;
+  at: number;
+  time: string;
+  who: string;
+  text: string;
+  translation?: string;
+};
+export type HistorySource = SourceHit & { meetingId?: string; at?: number };
+
+/**
+ * Keeps the meeting in the history (text only), waiting for minutes that are
+ * still being written. Returns whether it was saved (or had nothing to save).
+ */
+export async function saveMeetingToHistory() {
+  const read = () => useGlossStore.getState();
+  if (read().minutes?.status === "pending") {
+    toast.message(tr("会后整理还在生成，等它完成再保存…", "Waiting for minutes to finish before saving…"));
+    for (let i = 0; i < 120 && read().minutes?.status === "pending"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  const s = read();
+  if (!s.utterances.length && !s.screens.some((c) => c.status === "ready")) return true;
+  try {
+    await api("/api/meetings", {
+      method: "POST",
+      body: JSON.stringify({
+        id: s.meetingId,
+        session: {
+          utterances: s.utterances,
+          screens: s.screens,
+          checkpoints: s.checkpoints,
+          minutes: s.minutes,
+          speakers: s.speakers,
+          answers: s.answers,
+          title: s.title,
+          brief: s.brief,
+          scene: s.config?.scene,
+        },
+      }),
+    });
+    toast.success(tr("这场会议已存入「历史会议」，可以随时搜索和提问。", "Saved to Meeting History for search and Q&A."));
+    return true;
+  } catch (error) {
+    toast.error(
+      tr(
+        `保存到历史失败：${error instanceof Error ? error.message : "请重试"}`,
+        `Failed to save meeting: ${error instanceof Error ? error.message : "Please retry"}`,
+      ),
+    );
+    return false;
+  }
+}
+
+/** Streams an answer (or a brief) with its sources. */
+export async function streamWithSources(
+  url: string,
+  body: unknown,
+  onUpdate: (patch: { raw?: string; sources?: HistorySource[] } & Timing) => void,
+  signal: AbortSignal,
+) {
+  let raw = "";
+  await streamRequest(
+    url,
+    body,
+    (p) => {
+      if (p.type === "sources") onUpdate({ sources: p.sources as HistorySource[] });
+      if (p.type === "delta") {
+        raw += p.delta || "";
+        onUpdate({ raw, firstTokenMs: p.firstTokenMs, model: p.model });
+      }
+      if (p.type === "done") onUpdate({ raw, totalMs: p.totalMs, usage: p.usage, model: p.model });
+    },
+    signal,
+  );
+  return raw;
+}
+
+export const searchHistory = (q: string) =>
+  api<SearchHit[]>(`/api/meetings/search?q=${encodeURIComponent(q)}`);
+
+let briefRequest: AbortController | null = null;
+/**
+ * Writes the pre-meeting brief into the meeting; it keeps going when the
+ * dialog closes.
+ */
+export async function generateBrief(topic: string, participants: string) {
+  briefRequest?.abort();
+  const controller = new AbortController();
+  briefRequest = controller;
+  useGlossStore.setState({
+    brief: { topic, participants, at: Date.now(), text: "", status: "pending" },
+  });
+  const update = (patch: object) =>
+    useGlossStore.setState((s) => (s.brief ? { brief: { ...s.brief, ...patch } } : {}));
+  try {
+    await streamWithSources(
+      "/api/brief",
+      { topic, participants },
+      ({ raw, ...rest }) => update({ ...rest, ...(raw !== undefined ? { text: raw } : {}) }),
+      controller.signal,
+    );
+    update({ status: "ready" });
+    toast.success(tr("会前简报已生成，本场的问答会参考它。", "Pre-meeting brief ready. Answers in this meeting will use it."));
+  } catch (error) {
+    if (!controller.signal.aborted)
+      update({ status: "error", error: error instanceof Error ? error.message : tr("生成失败", "Generation failed") });
+  } finally {
+    if (briefRequest === controller) briefRequest = null;
+  }
+}

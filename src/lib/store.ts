@@ -1,0 +1,534 @@
+import { create } from "zustand";
+import { toast } from "sonner";
+import { langHeader, tr } from "./i18n";
+import { uid } from "./utils";
+import { isQuestion } from "./detect-question";
+import { api, type AiConfig, type Timing, type SourceHit } from "./ai";
+import type { GlossaryEntry } from "./glossary.mjs";
+import type { Checkpoint as CheckpointBase } from "./checkpoints.mjs";
+import type { MinutesData } from "./minutes.mjs";
+import type { HardWord } from "./hard-words.mjs";
+import { detectLang } from "./detect-lang.mjs";
+
+export type { GlossaryEntry };
+/** A running note: what was said between `from` and `to`, summarized. */
+export type Checkpoint = CheckpointBase & Timing;
+/** Minutes after the meeting; `coveredTo` is the last sentence they include. */
+export type Minutes = Timing & {
+  status: "pending" | "ready" | "error";
+  at: number;
+  coveredTo: number;
+  data?: MinutesData;
+  error?: string;
+};
+type GlossaryState = { entries: GlossaryEntry[]; version: number };
+
+/** "tab" is computer audio (a shared screen or tab); "both" adds the microphone. */
+export type CaptureSource = "mic" | "tab" | "both" | "demo";
+/** Set only when microphone and computer audio are captured together. */
+export type Origin = { channel: "mic" | "system"; speaker: "me" | "them" };
+/** Part of the shared screen to watch, as fractions of its width and height. */
+export type Crop = { x: number; y: number; w: number; h: number };
+export type KnowledgeDoc = {
+  id: string;
+  name: string;
+  text: string;
+  addedAt: number;
+  builtin?: boolean;
+  indexWarning?: string;
+};
+export type Utterance = Timing &
+  Partial<Origin> & {
+    id: string;
+    /** Recognized speech, in the meeting language (named before Gloss was multilingual). */
+    en: string;
+    /** Translation into the user's language. */
+    zh?: string;
+    /** Meeting language when recognized ("auto" when detected per segment). */
+    lang?: string;
+    /** Language of the translation. */
+    tl?: string;
+    status: "final" | "translating" | "error";
+    error?: string;
+    at: number;
+    isQuestion: boolean;
+    answered?: boolean;
+    /** Said to the user: their name, or "what do you think?". */
+    addressed?: boolean;
+    /**
+     * In a language the user understands: glosses for its hard words instead
+     * of a translation, until the user asks for the translation.
+     */
+    glossed?: boolean;
+    notes?: HardWord[];
+    /** Which voice on the other side (A, B, …), told apart by voiceprint. */
+    spk?: string;
+  };
+/** Prepared before the meeting from earlier meetings and the documents. */
+export type Brief = Timing & {
+  topic: string;
+  participants?: string;
+  text: string;
+  at: number;
+  status: "pending" | "ready" | "error";
+  error?: string;
+  sources?: SourceHit[];
+};
+/** Voices told apart in this meeting, with the names the user gave them. */
+export type Speakers = Record<
+  string,
+  { name?: string; centroid?: number[]; count?: number }
+>;
+/** "addressed": someone turned to the user; a quick recap and a reply. */
+export type AnswerMode = "reply" | "explain" | "addressed";
+/** The latest "you were addressed" alert, for the flash and the floating window. */
+export type Alert = { at: number; answerId: string; name?: string };
+export type AnswerCard = Timing & {
+  id: string;
+  utteranceId?: string;
+  question: string;
+  raw: string;
+  sources: SourceHit[];
+  at: number;
+  status: "pending" | "ready" | "error" | "cancelled";
+  error?: string;
+  retrievalMode?: string;
+  /** "reply" drafts what to say; "explain" helps the user follow. Missing on old cards. */
+  mode?: AnswerMode;
+  deep?: boolean;
+  /** Typed into the question box rather than heard in the meeting. */
+  typed?: boolean;
+  /** Screen the question was about, and whether its screenshot was sent. */
+  screenId?: string;
+  screenN?: number;
+  imageAttached?: boolean;
+  notice?: string;
+  /** Addressed answers: the user's name that was said, if any. */
+  name?: string;
+};
+export type ScreenCard = Timing & {
+  id: string;
+  /** 1-based number shown as "Screen 3". */
+  n: number;
+  /** When it was captured. */
+  at: number;
+  /** When its description finished; memory is ordered by this. */
+  readyAt?: number;
+  status: "pending" | "ready" | "error" | "skipped";
+  raw: string;
+  title: string;
+  summary: string;
+  points: string[];
+  error?: string;
+  /** Going back to an earlier screen reuses its description. */
+  repeatOf?: string;
+  source: "screen" | "demo" | "paste";
+  /** How it was read: OCR text only, the screenshot, or on this computer only. */
+  route?: "text" | "image" | "local";
+  routeReason?: string;
+  /** Text read by local OCR, one row per line. */
+  ocr?: string;
+};
+export type MobileTab = "transcript" | "screen" | "qa";
+export type ScreenState = "off" | "starting" | "on";
+
+type Session = {
+  utterances: Utterance[];
+  answers: AnswerCard[];
+  screens: ScreenCard[];
+  checkpoints: Checkpoint[];
+  minutes: Minutes | null;
+  speakers: Speakers;
+  /** This meeting, as it will be kept in the history. */
+  meetingId: string;
+  title?: string;
+  brief: Brief | null;
+  source: CaptureSource;
+  qaMode: boolean;
+  /** Recognize the screen whenever listening starts. */
+  screenOn: boolean;
+  crop: Crop | null;
+};
+type State = Session & {
+  loaded: boolean;
+  listening: boolean;
+  starting: boolean;
+  startedAt: number | null;
+  interim: string;
+  interimZh: string;
+  docs: KnowledgeDoc[];
+  glossary: GlossaryEntry[];
+  glossaryOpen: boolean;
+  minutesOpen: boolean;
+  historyOpen: boolean;
+  aiAvailable: boolean | null;
+  config: AiConfig | null;
+  error: string | null;
+  mobileTab: MobileTab;
+  knowledgeOpen: boolean;
+  settingsOpen: boolean;
+  /** Settings section to show when the settings open. */
+  settingsSection: string | null;
+  memoryOpen: boolean;
+  cropOpen: boolean;
+  screenState: ScreenState;
+  /** The shared screen, for the live preview. */
+  screenStream: MediaStream | null;
+  /** Local previews of screenshots until the server has them. */
+  thumbs: Record<string, string>;
+  /** The screen the question box is about; the latest one when unset. */
+  pinnedScreenId: string | null;
+  /** Screen card to scroll to (from a transcript marker). */
+  focusScreenId: string | null;
+  /** Sentence to scroll to (from an action item or a citation). */
+  focusUtteranceId: string | null;
+  alert: Alert | null;
+  setSource: (source: CaptureSource) => void;
+  setListening: (listening: boolean) => void;
+  setQaMode: (qaMode: boolean) => void;
+  setInterim: (interim: string) => void;
+  setInterimZh: (interimZh: string) => void;
+  setError: (error: string | null) => void;
+  setMobileTab: (mobileTab: MobileTab) => void;
+  setKnowledgeOpen: (knowledgeOpen: boolean) => void;
+  addFinal: (en: string, origin?: Origin, spk?: string) => Utterance;
+  updateUtterance: (id: string, patch: Partial<Utterance>) => void;
+  startAnswer: (card: Omit<AnswerCard, "id" | "raw" | "sources" | "at" | "status">) => string;
+  updateAnswer: (id: string, patch: Partial<AnswerCard>) => void;
+  addScreen: (card: ScreenCard) => void;
+  updateScreen: (id: string, patch: Partial<ScreenCard>) => void;
+  addCheckpoint: (note: Checkpoint) => void;
+  updateCheckpoint: (id: string, patch: Partial<Checkpoint>) => void;
+  /** Gives a voice a name (empty clears it). */
+  nameSpeaker: (id: string, name: string) => void;
+  /** Every line of `from` becomes `into`'s (one person heard as two voices). */
+  mergeSpeaker: (from: string, into: string) => void;
+  clearSession: () => void;
+  reloadDocs: () => Promise<void>;
+  setGlossary: (state: GlossaryState) => void;
+};
+export const useGlossStore = create<State>()((set, get) => ({
+  loaded: false,
+  source: "mic",
+  listening: false,
+  starting: false,
+  startedAt: null,
+  qaMode: false,
+  screenOn: false,
+  crop: null,
+  utterances: [],
+  answers: [],
+  screens: [],
+  checkpoints: [],
+  minutes: null,
+  speakers: {},
+  meetingId: uid("mtg"),
+  brief: null,
+  interim: "",
+  interimZh: "",
+  docs: [],
+  glossary: [],
+  glossaryOpen: false,
+  minutesOpen: false,
+  historyOpen: false,
+  aiAvailable: null,
+  config: null,
+  error: null,
+  mobileTab: "transcript",
+  knowledgeOpen: false,
+  settingsOpen: false,
+  settingsSection: null,
+  memoryOpen: false,
+  cropOpen: false,
+  screenState: "off",
+  screenStream: null,
+  thumbs: {},
+  pinnedScreenId: null,
+  focusScreenId: null,
+  focusUtteranceId: null,
+  alert: null,
+  setSource: (source) => set({ source }),
+  setListening: (listening) =>
+    set((s) => ({
+      listening,
+      starting: false,
+      startedAt: listening ? (s.startedAt ?? Date.now()) : null,
+    })),
+  setQaMode: (qaMode) => set({ qaMode }),
+  setInterim: (interim) => set({ interim, interimZh: "" }),
+  setInterimZh: (interimZh) => set({ interimZh }),
+  setError: (error) => set({ error }),
+  setMobileTab: (mobileTab) => set({ mobileTab }),
+  setKnowledgeOpen: (knowledgeOpen) => set({ knowledgeOpen }),
+  addFinal: (en, origin, spk) => {
+    const config = get().config;
+    const meeting = config?.meetingLang ?? "en";
+    // "auto" meetings: each sentence's own language, when it can be told.
+    const lang = meeting === "auto" ? (detectLang(en) ?? "auto") : meeting;
+    const row: Utterance = {
+      id: uid("utt"),
+      en,
+      lang,
+      tl: config?.targetLang ?? "zh",
+      status: "final",
+      at: Date.now(),
+      // Detection can be wrong; "auto" checks the patterns of every language.
+      isQuestion: isQuestion(en, meeting),
+      ...origin,
+      ...(spk ? { spk } : {}),
+    };
+    set((s) => ({
+      utterances: [...s.utterances, row].slice(-3000),
+      // The live caption is the microphone's; computer audio has none.
+      ...(origin?.channel === "system" ? {} : { interim: "", interimZh: "" }),
+    }));
+    return row;
+  },
+  updateUtterance: (id, patch) =>
+    set((s) => ({
+      utterances: s.utterances.map((u) =>
+        u.id === id ? { ...u, ...patch } : u,
+      ),
+    })),
+  startAnswer: (card) => {
+    const id = uid("ans");
+    set((s) => ({
+      answers: [
+        {
+          ...card,
+          id,
+          raw: "",
+          sources: [],
+          at: Date.now(),
+          status: "pending" as const,
+        },
+        ...s.answers,
+      ].slice(0, 100),
+    }));
+    return id;
+  },
+  updateAnswer: (id, patch) =>
+    set((s) => ({
+      answers: s.answers.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+    })),
+  addScreen: (card) =>
+    set((s) => ({ screens: [...s.screens, card].slice(-400) })),
+  updateScreen: (id, patch) =>
+    set((s) => ({
+      screens: s.screens.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    })),
+  addCheckpoint: (note) =>
+    set((s) => ({ checkpoints: [...s.checkpoints, note].slice(-300) })),
+  updateCheckpoint: (id, patch) =>
+    set((s) => ({
+      checkpoints: s.checkpoints.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    })),
+  nameSpeaker: (id, name) =>
+    set((s) => ({
+      speakers: {
+        ...s.speakers,
+        [id]: { ...s.speakers[id], name: name.trim().slice(0, 40) || undefined },
+      },
+    })),
+  mergeSpeaker: (from, into) =>
+    set((s) => {
+      const { [from]: gone, ...rest } = s.speakers;
+      const target = rest[into] ?? {};
+      return {
+        utterances: s.utterances.map((u) => (u.spk === from ? { ...u, spk: into } : u)),
+        speakers: { ...rest, [into]: { ...target, name: target.name ?? gone?.name } },
+      };
+    }),
+  clearSession: () => {
+    Object.values(get().thumbs).forEach((url) => URL.revokeObjectURL(url));
+    set({
+      utterances: [],
+      answers: [],
+      screens: [],
+      checkpoints: [],
+      minutes: null,
+      speakers: {},
+      // A new meeting starts (the brief was for the one that ended).
+      meetingId: uid("mtg"),
+      title: undefined,
+      brief: null,
+      thumbs: {},
+      pinnedScreenId: null,
+      focusScreenId: null,
+      alert: null,
+      interim: "",
+      interimZh: "",
+      error: null,
+    });
+  },
+  reloadDocs: async () => {
+    set({ docs: await api<KnowledgeDoc[]>("/api/documents") });
+  },
+  setGlossary: (state) => set({ glossary: state.entries }),
+}));
+
+/** The latest described screen (not a skipped one). */
+export function currentScreen(screens: ScreenCard[]) {
+  for (let i = screens.length - 1; i >= 0; i--)
+    if (screens[i].status !== "skipped" && screens[i].status !== "error")
+      return screens[i];
+  return undefined;
+}
+/** A repeated screen shows the description of the one it repeats. */
+export function describedScreen(screens: ScreenCard[], card: ScreenCard) {
+  return card.repeatOf
+    ? (screens.find((s) => s.id === card.repeatOf) ?? card)
+    : card;
+}
+
+export async function hydrateGlossStore() {
+  const [config, docs, session, glossary] = await Promise.all([
+    api<AiConfig>("/api/config"),
+    api<KnowledgeDoc[]>("/api/documents"),
+    api<Session | null>("/api/session"),
+    api<GlossaryState>("/api/glossary"),
+  ]);
+  useGlossStore.setState({
+    config,
+    aiAvailable: config.available,
+    docs,
+    glossary: glossary.entries,
+    loaded: true,
+    ...(session
+      ? {
+          source: session.source || "mic",
+          qaMode: !!session.qaMode,
+          screenOn: !!session.screenOn,
+          crop: session.crop ?? null,
+          utterances: session.utterances.map((u) =>
+            u.status === "translating"
+              ? {
+                  ...u,
+                  status: "error" as const,
+                  error: tr("上次翻译被中断，可重试。", "Translation interrupted; click retry."),
+                }
+              : u,
+          ),
+          answers: session.answers.map((a) =>
+            a.status === "pending" ? { ...a, status: "cancelled" as const } : a,
+          ),
+          screens: (session.screens ?? []).map((c) =>
+            c.status === "pending"
+              ? { ...c, status: "error" as const, error: tr("上次识别被中断。", "Screen recognition interrupted.") }
+              : c,
+          ),
+          // An interrupted note is dropped; the next one covers its stretch.
+          checkpoints: (session.checkpoints ?? []).filter(
+            (c) => c.status !== "pending",
+          ),
+          minutes:
+            session.minutes?.status === "pending"
+              ? {
+                  ...session.minutes,
+                  status: "error" as const,
+                  error: tr("上次整理被中断，可重新生成。", "Minutes interrupted; regenerate anytime."),
+                }
+              : (session.minutes ?? null),
+          speakers: session.speakers ?? {},
+          meetingId: session.meetingId || uid("mtg"),
+          title: session.title,
+          brief:
+            session.brief?.status === "pending"
+              ? { ...session.brief, status: "error" as const, error: tr("上次生成被中断，可重新生成。", "Brief interrupted; generate it again anytime.") }
+              : (session.brief ?? null),
+        }
+      : {}),
+  });
+}
+
+const sessionOf = (s: State): Session => ({
+  utterances: s.utterances,
+  answers: s.answers,
+  screens: s.screens,
+  checkpoints: s.checkpoints,
+  minutes: s.minutes,
+  speakers: s.speakers,
+  meetingId: s.meetingId,
+  title: s.title,
+  brief: s.brief,
+  source: s.source,
+  qaMode: s.qaMode,
+  screenOn: s.screenOn,
+  crop: s.crop,
+});
+
+export function watchGlossStore() {
+  let timer: ReturnType<typeof setTimeout> | undefined,
+    saving = false,
+    dirty = false,
+    disposed = false;
+  let warned = false;
+  async function save() {
+    if (saving || disposed) return;
+    saving = true;
+    while (dirty && !disposed) {
+      dirty = false;
+      try {
+        await api("/api/session", {
+          method: "PUT",
+          body: JSON.stringify(sessionOf(useGlossStore.getState())),
+        });
+        warned = false;
+      } catch {
+        if (!warned) {
+          toast.error(tr("会议记录未能保存，请检查本地服务是否运行。", "Failed to save session. Check that the local server is running."));
+          warned = true;
+        }
+      }
+    }
+    saving = false;
+  }
+  const unsub = useGlossStore.subscribe((s, prev) => {
+    if (
+      !s.loaded ||
+      (s.utterances === prev.utterances &&
+        s.answers === prev.answers &&
+        s.screens === prev.screens &&
+        s.checkpoints === prev.checkpoints &&
+        s.minutes === prev.minutes &&
+        s.speakers === prev.speakers &&
+        s.brief === prev.brief &&
+        s.title === prev.title &&
+        s.meetingId === prev.meetingId &&
+        s.source === prev.source &&
+        s.qaMode === prev.qaMode &&
+        s.screenOn === prev.screenOn &&
+        s.crop === prev.crop)
+    )
+      return;
+    dirty = true;
+    if (!timer)
+      timer = setTimeout(() => {
+        timer = undefined;
+        void save();
+      }, 600);
+  });
+  const flush = () => {
+    const state = useGlossStore.getState();
+    if (state.loaded && dirty)
+      void fetch("/api/session", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...langHeader() },
+        body: JSON.stringify(sessionOf(state)),
+        keepalive: true,
+      }).catch(() => {});
+  };
+  window.addEventListener("pagehide", flush);
+  return () => {
+    flush();
+    disposed = true;
+    clearTimeout(timer);
+    unsub();
+    window.removeEventListener("pagehide", flush);
+  };
+}
+
+/** Opens the settings at one section ("keys", "privacy", …). */
+export function openSettings(section?: string) {
+  useGlossStore.setState({ settingsOpen: true, settingsSection: section ?? null });
+}

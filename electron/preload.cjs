@@ -1,0 +1,36 @@
+// The small bridge between the Gloss page and the desktop app.
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("glossNative", {
+  // Every window is hidden from screen sharing (setContentProtection).
+  captureProtected: true,
+  onShortcut(handler) {
+    const listener = (_, name) => handler(name);
+    ipcRenderer.on("shortcut", listener);
+    return () => ipcRenderer.removeListener("shortcut", listener);
+  },
+  // Someone addressed the user: flash the taskbar.
+  attention() {
+    ipcRenderer.send("attention");
+  },
+  // The floating window lets clicks through to the meeting app below it.
+  setClickThrough(on) {
+    ipcRenderer.send("floating-click-through", !!on);
+  },
+  setFloatingOpacity(value) {
+    ipcRenderer.send("floating-opacity", Number(value));
+  },
+  // The app shows its own screen/window picker; the choice goes back here.
+  onPickSource(handler) {
+    const listener = async (_, { id, sources, audio }) => {
+      let choice = null;
+      try {
+        choice = await handler(sources, audio);
+      } finally {
+        ipcRenderer.send("source-picked", { id, choice });
+      }
+    };
+    ipcRenderer.on("pick-source", listener);
+    return () => ipcRenderer.removeListener("pick-source", listener);
+  },
+});

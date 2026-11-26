@@ -1,0 +1,245 @@
+import { randomUUID } from "node:crypto";
+import { readJson, saveJson, apiKey, customKey, settings } from "./config.mjs";
+import { isLocalUrl } from "./local.mjs";
+import { compatEmbed } from "./openai-compat.mjs";
+
+export const MAX_DOC_CHARS = 400_000;
+const stop = new Set(
+  "the and are was were for with from this that what which how when why does have has can could would will should about please tell me you your our they their into a an is of to in on it we be".split(
+    " ",
+  ),
+);
+const concepts = [
+  ["price", "pricing", "cost", "fee", "费用", "价格", "报价", "收费"],
+  ["uptime", "sla", "availability", "可用性", "可用率", "在线率"],
+  ["refund", "credit", "赔偿", "补偿", "退款", "抵扣"],
+  ["deploy", "deployment", "installation", "部署", "安装"],
+  ["experience", "background", "经历", "经验", "背景"],
+  ["timeline", "schedule", "delivery", "周期", "交付", "时间"],
+  ["security", "encryption", "安全", "加密"],
+];
+export function tokenize(text) {
+  const words = (
+    text.toLowerCase().match(/[a-z0-9]+|[\u4e00-\u9fff]+/g) || []
+  ).flatMap((w) => {
+    if (/^[\u4e00-\u9fff]/.test(w))
+      return w.length === 1
+        ? [w]
+        : Array.from({ length: w.length - 1 }, (_, i) => w.slice(i, i + 2));
+    return [w.replace(/(?:ing|ed|s)$/, "")];
+  });
+  return words.filter((w) => w.length > 1 && !stop.has(w));
+}
+export function chunkText(text, size = 1000, overlap = 150) {
+  const out = [];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + size, text.length);
+    if (end < text.length) {
+      const boundary = Math.max(
+        text.lastIndexOf("\n", end),
+        text.lastIndexOf(". ", end),
+        text.lastIndexOf("。", end),
+      );
+      if (boundary > start + size * 0.55) end = boundary + 1;
+    }
+    const excerpt = text.slice(start, end).trim();
+    if (excerpt) out.push({ excerpt, offset: start });
+    if (end === text.length) break;
+    start = Math.max(start + 1, end - overlap);
+  }
+  return out;
+}
+export function documents() {
+  return readJson("documents.json", []);
+}
+export function publicDocs() {
+  return documents().map(({ vectors, ...doc }) => doc);
+}
+
+function embedConfig() {
+  const raw = settings({ raw: true });
+  if (raw.privacy) {
+    if (raw.localEmbedModel && isLocalUrl(raw.localBaseUrl)) {
+      const model = raw.localEmbedModel.replace(/^local\//, "");
+      return { tag: `local:${raw.localBaseUrl}:${model}`, baseUrl: raw.localBaseUrl, key: "", model };
+    }
+    return null;
+  }
+  if (apiKey()) {
+    const baseUrl =
+      process.env.OPENROUTER_BASE_URL?.trim() ||
+      raw.openrouterBaseUrl ||
+      "https://openrouter.ai/api/v1";
+    return { tag: `or:${baseUrl}`, baseUrl, key: apiKey(), model: "openai/text-embedding-3-small" };
+  }
+  if (customKey() && raw.customBaseUrl && raw.customEmbedModel) {
+    const model = raw.customEmbedModel.replace(/^custom\//, "");
+    return { tag: `custom:${raw.customBaseUrl}:${model}`, baseUrl: raw.customBaseUrl, key: customKey(), model };
+  }
+  return null;
+}
+
+async function embed(inputs, signal) {
+  const cfg = embedConfig();
+  if (!cfg) return null;
+  return {
+    tag: cfg.tag,
+    vectors: await compatEmbed({ ...cfg, inputs, signal }),
+  };
+}
+
+export async function addDocument(name, text, builtin = false) {
+  if (text.length > MAX_DOC_CHARS)
+    throw new Error(
+      `文档超过 ${MAX_DOC_CHARS.toLocaleString()} 字，请拆成多个文件。`,
+    );
+  if (text.trim().length < 8)
+    throw new Error("没有提取到足够的文字。扫描版 PDF 请先进行 OCR。");
+  if (documents().length >= 32)
+    throw new Error("已达到 32 份资料，请先删除不再使用的文档。");
+  const chunks = chunkText(text);
+  let vectors, indexWarning;
+  // Pay the document embedding cost once, at import, not on every question.
+  if (embedConfig()) {
+    try {
+      vectors = [];
+      for (let i = 0; i < chunks.length; i += 64) {
+        const res = await embed(chunks.slice(i, i + 64).map((c) => c.excerpt));
+        if (!res) {
+          vectors = undefined;
+          break;
+        }
+        vectors.push(...res.vectors);
+      }
+    } catch {
+      vectors = undefined;
+      indexWarning = "语义索引暂不可用，已保存全文并启用关键词检索。";
+    }
+  }
+  const doc = {
+    id: randomUUID(),
+    name,
+    text,
+    builtin,
+    addedAt: Date.now(),
+    vectors,
+    indexWarning,
+  };
+  // Re-read after embedding to preserve concurrent imports/deletions.
+  const current = documents();
+  if (current.length >= 32) throw new Error("已达到 32 份资料。");
+  saveJson("documents.json", [...current, doc]);
+  const { vectors: _, ...visible } = doc;
+  return visible;
+}
+export function deleteDocument(id) {
+  saveJson(
+    "documents.json",
+    documents().filter((d) => d.id !== id),
+  );
+}
+
+export function lexicalHits(docs, query) {
+  const lower = query.toLowerCase();
+  const expanded =
+    query +
+    " " +
+    concepts
+      .filter((group) => group.some((w) => lower.includes(w)))
+      .flat()
+      .join(" ");
+  const tokens = [...new Set(tokenize(expanded))];
+  const chunks = docs.flatMap((d) =>
+    chunkText(d.text).map((c, i) => ({
+      ...c,
+      title: d.name,
+      docId: d.id,
+      vector: d.vectors?.[i],
+    })),
+  );
+  const sets = chunks.map((c) => new Set(tokenize(`${c.title} ${c.excerpt}`)));
+  const documentFrequency = new Map(
+    tokens.map((word) => [
+      word,
+      sets.reduce((n, set) => n + Number(set.has(word)), 0),
+    ]),
+  );
+  return chunks
+    .map((c, i) => ({
+      ...c,
+      score: tokens.reduce((sum, word) => {
+        if (!sets[i].has(word)) return sum;
+        const df = documentFrequency.get(word);
+        return sum + Math.log(1 + chunks.length / (1 + df));
+      }, 0),
+    }))
+    .sort((a, b) => b.score - a.score);
+}
+function similarity(a, b) {
+  if (!a || !b || a.length !== b.length) return 0;
+  let dot = 0,
+    aa = 0,
+    bb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    aa += a[i] ** 2;
+    bb += b[i] ** 2;
+  }
+  return dot / Math.sqrt(aa * bb || 1);
+}
+const queryCache = new Map();
+export async function retrieve(docs, question, transcript = "", signal) {
+  if (!docs.length) return { hits: [], mode: "empty" };
+  if (docs.reduce((n, d) => n + d.text.length, 0) <= 14_000) {
+    return {
+      hits: docs.map((d) => ({
+        title: d.name,
+        excerpt: d.text,
+        docId: d.id,
+        offset: 0,
+      })),
+      mode: "full",
+    };
+  }
+  const hits = lexicalHits(docs, question + " " + transcript.slice(-300));
+  let mode = "keyword";
+  const cfg = embedConfig();
+  if (hits.some((h) => h.vector) && cfg) {
+    try {
+      const cacheKey = `${cfg.tag}:${question}`;
+      let vector = queryCache.get(cacheKey);
+      if (!vector) {
+        const res = await embed([question], signal);
+        vector = res?.vectors?.[0];
+        if (vector) {
+          if (queryCache.size >= 100) queryCache.clear();
+          queryCache.set(cacheKey, vector);
+        }
+      }
+      if (vector) {
+        const maxLex = Math.max(...hits.map((h) => h.score), 1);
+        for (const hit of hits)
+          hit.score =
+            (hit.vector ? similarity(hit.vector, vector) : 0) +
+            (0.15 * hit.score) / maxLex;
+        hits.sort((a, b) => b.score - a.score);
+        mode = "semantic";
+      }
+    } catch {
+      if (signal?.aborted) throw signal.reason;
+    }
+  }
+  const chosen = [];
+  for (const hit of hits) {
+    if (
+      chosen.some(
+        (h) => h.docId === hit.docId && Math.abs(h.offset - hit.offset) < 500,
+      )
+    )
+      continue;
+    const { vector, ...visible } = hit;
+    chosen.push(visible);
+    if (chosen.length >= 8) break;
+  }
+  return { hits: chosen, mode };
+}

@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+// Privacy mode against a fake local model server (OpenAI-compatible, like
+// Ollama): every model call goes there, nothing reaches a cloud service.
+const dir = mkdtempSync(path.join(tmpdir(), "gloss-privacy-test-"));
+process.env.GLOSS_DATA_DIR = dir;
+process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
+
+const localCalls = [];
+const fakeLocal = createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    if (req.url === "/v1/models") {
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ data: [{ id: "qwen3:8b" }, { id: "gemma3:12b" }] }));
+    }
+    const json = JSON.parse(body || "{}");
+    localCalls.push({ url: req.url, model: json.model, messages: json.messages });
+    res.setHeader("Content-Type", "text/event-stream");
+    const reply = json.messages?.[0]?.content?.includes("translator") ? "我们可以下周开始。" : "- 要点\n---REPLY---\nWe can start next week.";
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ finish_reason: "stop" }] })}\n\n`);
+    res.end("data: [DONE]\n\n");
+  });
+});
+await new Promise((resolve) => fakeLocal.listen(0, "127.0.0.1", resolve));
+const localUrl = `http://127.0.0.1:${fakeLocal.address().port}/v1`;
+
+const { createApp } = await import("../server/app.mjs");
+const app = createApp();
+const server = await new Promise((resolve) => {
+  const s = app.listen(0, "127.0.0.1", () => resolve(s));
+});
+const base = `http://127.0.0.1:${server.address().port}`;
+const nativeFetch = globalThis.fetch;
+const cloud = [];
+test.beforeEach((t) => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const u = String(url);
+    if (u.startsWith(base) || u.startsWith(localUrl)) return nativeFetch(url, options);
+    cloud.push(u);
+    throw new Error(`cloud call in privacy mode: ${u}`);
+  });
+});
+test.after(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  fakeLocal.closeAllConnections();
+  await new Promise((resolve) => fakeLocal.close(resolve));
+  if (path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep)) rmSync(dir, { recursive: true });
+});
+
+const put = (body) =>
+  nativeFetch(`${base}/api/config`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+const stream = async (url, body) => {
+  const res = await nativeFetch(base + url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return (await res.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+};
+
+test("the local server's models are listed", async () => {
+  await put({ localBaseUrl: localUrl });
+  const status = await (await nativeFetch(`${base}/api/local`)).json();
+  assert.equal(status.reachable, true);
+  assert.deepEqual(status.models.map((m) => m.id), ["local/qwen3:8b", "local/gemma3:12b"]);
+  assert.equal(status.models[1].vision, true, "gemma3 reads images");
+});
+
+test("privacy mode sends translations and answers to the local model only", async () => {
+  const config = await put({ privacy: true, localModel: "local/qwen3:8b" });
+  assert.equal(config.privacy, true);
+  assert.equal(config.translateModel, "google/gemini-2.5-flash-lite", "the user's cloud choices are kept for later");
+  const translated = await stream("/api/translate", { text: "We can start next week.", source: "en", target: "zh" });
+  assert.equal(translated.filter((p) => p.type === "delta").map((p) => p.delta).join(""), "我们可以下周开始。");
+  const answer = await stream("/api/ask", { question: "When can we start?", mode: "reply", memory: [] });
+  assert.ok(answer.some((p) => p.type === "done"), JSON.stringify(answer.at(-1)));
+  assert.deepEqual([...new Set(localCalls.map((c) => c.model))], ["qwen3:8b"]);
+  assert.deepEqual(cloud, [], "no cloud calls");
+});
+
+test("privacy mode refuses cloud speech recognition and cloud model tests", async () => {
+  const res = await nativeFetch(`${base}/api/transcribe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audioBase64: "UklGRg==" }),
+  });
+  assert.match((await res.json()).error, /本地隐私模式/);
+  const test = await stream("/api/model-test", { model: "google/gemini-2.5-flash-lite", kind: "qa" });
+  assert.match(test.at(-1).error, /不会调用云端模型/);
+  assert.deepEqual(cloud, []);
+});
+
+test("a local address is required", async () => {
+  const res = await nativeFetch(`${base}/api/config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ localBaseUrl: "not a url" }),
+  });
+  assert.match((await res.json()).error, /地址格式不正确/);
+  const { isLocalUrl } = await import("../server/local.mjs");
+  assert.equal(isLocalUrl("http://127.0.0.1:11434/v1"), true);
+  assert.equal(isLocalUrl("http://192.168.1.20:1234/v1"), true);
+  assert.equal(isLocalUrl("https://api.example.com/v1"), false);
+  await put({ privacy: false });
+});

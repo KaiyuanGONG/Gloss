@@ -1,0 +1,138 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { focusAskBox, QUICK } from "@/components/app/ask-box";
+import { resolvedTheme, useAppearance } from "@/lib/appearance";
+import {
+  openFloating,
+  setClickThrough,
+  toggleFloating,
+  useFloating,
+} from "@/lib/floating";
+import { tr, type UiLang } from "@/lib/i18n";
+import { isElectron, native } from "@/lib/platform";
+import { useGlossStore } from "@/lib/store";
+import type { Meeting } from "./use-meeting";
+
+export function shortcutsList(lang: UiLang): [string, string][] {
+  const en = lang === "en";
+  return [
+    ["L", en ? "Start / stop listening" : "开始 / 停止聆听"],
+    ["/", en ? "Focus question box" : "到提问框"],
+    ["Enter", en ? "Send question (Shift+Enter for newline)" : "在提问框里发送（Shift+Enter 换行）"],
+    ["Ctrl+Enter", en ? "Quick assist: What should I say?" : "一键求助：我现在该怎么说？"],
+    ["S", en ? "Capture current screen now" : "立即识别当前屏幕"],
+    ["P", en ? "Toggle floating window" : "打开 / 关闭悬浮窗"],
+    ["T", en ? "Toggle light / dark theme" : "切换浅色 / 深色"],
+    ["Esc", en ? "Stop active answer generation" : "停止正在生成的回答"],
+    ["Ctrl+V", en ? "Paste screenshot to analyze" : "粘贴截图并识别"],
+    ["?", en ? "Show keyboard shortcuts" : "显示快捷键"],
+  ];
+}
+/** Desktop app only: work while another app (the meeting) has focus. */
+export function globalShortcutsList(lang: UiLang): [string, string][] {
+  if (!isElectron) return [];
+  const en = lang === "en";
+  return [
+    ["Ctrl+Alt+Shift+G", en ? "Show / hide floating window" : "显示 / 隐藏悬浮窗"],
+    ["Ctrl+Alt+Shift+H", en ? "Quick assist: What should I say?" : "一键求助：我现在该怎么说？"],
+    ["Ctrl+Alt+Shift+S", en ? "Capture screen now" : "立即识别屏幕"],
+    ["Ctrl+Alt+Shift+L", en ? "Start / stop listening" : "开始 / 停止聆听"],
+    ["Ctrl+Alt+Shift+T", en ? "Toggle floating click-through" : "悬浮窗鼠标穿透 开 / 关"],
+  ];
+}
+
+const typing = (target: EventTarget | null) =>
+  target instanceof Element &&
+  !!target.closest("input, textarea, select, [contenteditable='true']");
+
+/** Keyboard shortcuts in the main window and the floating window. */
+export function useShortcuts(
+  meeting: Meeting,
+  onStart: () => void,
+  showHelp: () => void,
+) {
+  const floating = useFloating((s) => s.win);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !typing(e.target)) {
+        e.preventDefault();
+        meeting.ask({ question: QUICK[0].question(), mode: "reply", asker: "typed" });
+        return;
+      }
+      if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      // Dialogs handle their own keys.
+      if ((e.target as Element | null)?.closest?.("[role='dialog']")) return;
+      const key = e.key.toLowerCase();
+      if (key === "/") {
+        e.preventDefault();
+        focusAskBox();
+      } else if (key === "l") onStart();
+      else if (key === "s") {
+        if (useGlossStore.getState().screenState === "on") void meeting.captureScreen();
+      } else if (key === "p")
+        void toggleFloating().catch((err) =>
+          toast.error(err instanceof Error ? err.message : tr("无法打开悬浮窗", "Could not open floating window")),
+        );
+      else if (key === "t")
+        useAppearance
+          .getState()
+          .set({ theme: resolvedTheme() === "dark" ? "light" : "dark" });
+      else if (e.key === "Escape") meeting.stopAllAnswers();
+      else if (e.key === "?") showHelp();
+    };
+    // Screenshots pasted anywhere become screens; text pastes are untouched.
+    const onPaste = (e: ClipboardEvent) => {
+      const images = [...(e.clipboardData?.files ?? [])].filter((f) =>
+        f.type.startsWith("image/"),
+      );
+      if (!images.length) return;
+      e.preventDefault();
+      for (const file of images) void meeting.addScreenImage(file);
+      toast.message(tr("已添加截图，正在识别", "Screenshot added; analyzing…"));
+    };
+    const targets: Window[] = [window, ...(floating ? [floating] : [])];
+    for (const t of targets) {
+      t.addEventListener("keydown", onKey);
+      t.addEventListener("paste", onPaste);
+    }
+    return () => {
+      for (const t of targets) {
+        t.removeEventListener("keydown", onKey);
+        t.removeEventListener("paste", onPaste);
+      }
+    };
+  }, [meeting, onStart, showHelp, floating]);
+}
+
+/** Global shortcuts from the desktop app (see electron/main.mjs). */
+export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
+  useEffect(
+    () =>
+      native?.onShortcut?.((name) => {
+        const fail = (err: unknown) =>
+          toast.error(err instanceof Error ? err.message : tr("操作失败", "Action failed"));
+        if (name === "floating") void toggleFloating().catch(fail);
+        else if (name === "assist") {
+          // Show the answer where the user is looking.
+          void openFloating().catch(fail);
+          meeting.ask({ question: QUICK[0].question(), mode: "reply", asker: "typed" });
+        } else if (name === "capture") void meeting.captureScreen();
+        else if (name === "listen") onStart();
+        else if (name === "clickthrough")
+          setClickThrough(!useFloating.getState().clickThrough);
+      }),
+    [meeting, onStart],
+  );
+}
+
+export function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}

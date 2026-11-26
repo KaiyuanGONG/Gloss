@@ -1,0 +1,33 @@
+import express from "express";
+import path from "node:path";
+import { readFile } from "node:fs/promises";
+import { createApp } from "./app.mjs";
+import { root } from "./config.mjs";
+import { modelCatalog } from "./llm.mjs";
+
+const app = createApp();
+if (process.argv.includes("--dev")) {
+  const { createServer } = await import("vite");
+  const vite = await createServer({
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+  app.use(vite.middlewares);
+  app.get("/{*path}", async (req, res) => {
+    const html = await readFile(path.join(root, "index.html"), "utf8");
+    res.type("html").send(await vite.transformIndexHtml(req.originalUrl, html));
+  });
+} else {
+  app.use(express.static(path.join(root, "dist")));
+  app.get("/{*path}", (_, res) =>
+    res.sendFile(path.join(root, "dist/index.html")),
+  );
+}
+const port = Number(process.env.PORT || 3210);
+app.listen(port, "127.0.0.1", () =>
+  console.log(`Gloss is ready: http://127.0.0.1:${port}`),
+);
+// Model capabilities decide request parameters; until loaded, defaults apply.
+modelCatalog().catch((error) =>
+  console.error(`Model catalog unavailable: ${error.message}`),
+);

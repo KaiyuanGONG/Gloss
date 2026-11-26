@@ -1,0 +1,229 @@
+# Gloss user guide
+
+[简体中文](guide.zh-CN.md) · [Back to README](../README.md)
+
+For installation and starting Gloss, see the [README](../README.md#quick-start). This guide goes through the interface, the settings, where data is kept and how to develop Gloss.
+
+## Using Gloss
+
+### The window
+The window has two parts. On the left is the **stage**: before a meeting it shows the **New meeting** page (input, languages, scene, and the documents, glossary and brief this meeting will use); once you start, it shows the live transcript. On the right is the **inspector**, with a switch at the top between **Answers** and **Screens**. On windows wider than 1560 pixels, screens get their own column (you can turn this off in **Settings → Appearance**). On narrow windows and phones, the three panes become tabs: Transcript, Answers, Screens. Drag the dividers to resize the columns.
+
+The toolbar, from left to right: the status (listening or not started, with a mark in on-device mode); **Session** (the arrow next to the title: input, languages, scene, screen watching and auto-answer); the screen toggle; the floating window; the **Library** menu (Documents, Glossary, History & brief, meeting memory); **Minutes**; the **More** menu (Export Markdown, End and save to history, light or dark theme, Shortcuts); **Settings**; and **Start** / **Stop** on the far right.
+
+### Input
+- **Microphone:** by default the browser's live speech recognition, with interim captions. Chrome and Edge send this audio to Google's or Microsoft's speech service. To use your configured provider instead, choose **Cloud** under **Settings → Languages → Microphone recognition**. Allow microphone access the first time.
+- **Computer audio** (what plays through your speakers or headphones): in the web app, when you share, choose **Entire screen** with system audio for the Zoom or Teams desktop apps; for a meeting in the browser, sharing just that tab is enough. On Windows, sharing a single window usually carries no sound (the desktop app does not have this limitation). If no sound arrives, Gloss tells you what to change for the kind of share you picked.
+- **Microphone + computer audio:** both are transcribed. Computer audio is labeled **Other** and the microphone **Me**, and only the other side's questions are answered automatically. Without headphones, the same sentence picked up twice is merged; headphones work best.
+- **Demo** (choose **Demo** as the input): a scripted English sales meeting with five client slides. Turn on **Watch the screen** and press **Start** to see transcription, translation, screen reading and automatic answers end to end. These are real model calls (about one US cent per run). When the document library is empty, a sample Northline brief is added.
+
+### Languages
+Choose the **Meeting language** and the language to **Translate into** on the New meeting page or in **Session**: English, French, Chinese, German, Spanish, Italian, Portuguese, Dutch, Russian, Japanese or Korean. The language you translate into is also the language of points and explanations; replies written by **Help me reply** are in the meeting language.
+
+- **Auto-detect** suits meetings that mix languages. It switches to cloud recognition, detects the language of each segment, and does not translate sentences that are already in your language.
+- Chinese, Japanese and Korean meetings automatically use a cloud model that recognizes them (Qwen3 ASR), because the default Parakeet model covers European languages only.
+- Questions in French and Chinese are recognized too, including ones without a question mark ("est-ce que…", "……吗"). Chinese captions are split by character and do not rely on spaces.
+
+### Languages you follow
+Under **Settings → Languages**, tick the languages you understand (English, for example). Sentences in these languages are not translated as a whole; only rare words, idioms and jargon get a small note above them, at one of two levels (**Fewer: rare words** / **More: advanced words too**). Other languages are translated sentence by sentence as usual. Every sentence also has a **Translate** button. With **Auto-detect**, the language of each sentence is judged separately.
+
+### Watching the screen
+Turn on **Watch the screen** in the toolbar and start, or click **Share a screen and start watching** in the inspector's **Screens**. If the input is computer audio, one share provides both sound and picture, so you pick only once.
+
+**Reading text on this computer first** (**Settings → Screen → How screens are read**):
+- **Smart** (default): the text recognition built into Windows reads the screen on this computer (with a Chinese interface, both the Chinese and the English engines), and only the text goes to the screen model. This is faster and cheaper, and the screenshot stays on your computer. A screenshot is sent only for charts, pictures, photos or screens with little text. Each card is marked **Text only**, **Screenshot sent** or **On device**, and can expand **Text read on this computer**.
+- **Always screenshot:** every screen is sent to the screen model as a screenshot.
+- **On device only:** nothing is sent. The title and points come straight from the recognized text, and questions do not include a screenshot.
+- The recognized text (numbers, tables) also goes into the meeting memory, so answers can quote it. Missing recognition languages can be added in Windows Settings → Time & language → Language.
+- macOS and Linux have no local text recognition: **Smart** sends screenshots instead, and **On device only** is not available.
+
+- The screen is compared about every 0.75 seconds and read **once new content has stayed still for about a second**. The mouse, a blinking cursor, camera thumbnails and video areas are ignored; scrolling is read once it stops. Going back to an earlier page costs nothing and is recorded as "Back to screen 3".
+- Each screen gets a title, a summary and points, shown under **Screens** and added to the meeting memory. The transcript gets a "Screen 3 · title" marker that jumps to that screen.
+- Under **Screens** you can read the screen now (the camera button or S), **choose the area to read** (just the slides), stop watching, view a screen larger, and **Ask about this**.
+- You can also **paste a screenshot with Ctrl+V** or drop an image onto **Screens**.
+- Screens that show only the desktop, a blank page or Gloss itself are skipped.
+- Adjust **Change sensitivity** under **Settings → Screen**. The cost and time of each screen are shown on its card (about US$0.0005 per screen with the default model).
+
+**How best to share:** if you only need the picture, share the meeting app's window or the meeting's browser tab; Gloss itself is not captured. If you also need computer audio, the web app has to share the **entire screen**; then use the floating window, or choose the area to read so that only the slides are read. The desktop app has none of these constraints.
+
+### Meeting memory and running notes
+What was said (by you, by the other side and by each of their speakers) and the summary of every screen build up in order, and go to the model together with your documents when it answers. **Library → meeting memory** shows the full text the model reads and an estimate of its tokens. New content is only appended at the end, so models such as Claude and Gemini can reuse their prompt cache.
+
+**Running notes:** every 2 minutes (adjustable from 1 to 5) and when the slide changes, the notes model writes the latest discussion as two or three points in the transcript (✓ marks a decision, → a to-do). The floating window shows the latest one at the top, and the notes button at the top of the transcript writes one right away. For answers, older parts of the meeting are replaced by their notes, so a quick answer in a long meeting reads only the last 24,000 characters or so of transcript plus all the notes: faster and cheaper.
+
+### Alerts when you are addressed
+Under **Settings → Alerts**, enter what colleagues call you (English name, French pronunciation, Chinese name, any of them). When someone says your name or asks for your view ("what do you think", "qu'en pensez-vous", "你怎么看"), the floating window flashes and switches to answers, the title bar flashes, and in the desktop app the taskbar button flashes and the floating window opens without taking focus. The answer card gives a **two-line recap of the last 45 seconds** and **a reply you can say right away**. Names may contain spaces and accents and tolerate one misrecognized letter; "what do you think, Marc?" asked of someone else does not alert you. With the microphone only, only your name triggers an alert. The alert sound is off by default.
+
+### Glossary
+When you add a document, the notes model picks up to 40 technical terms, product names and acronyms from it (a fixed translation and a one-line definition each), with one request per document, usually under one US cent. From then on:
+- translations follow the glossary and keep your name as written;
+- misrecognized terms are found by how they sound, underlined with a wavy line in the transcript, with "probably Kubernetes" on hover:
+  - Latin-script terms by their consonants and one-letter spelling slips ("cuber netties" → Kubernetes);
+  - Chinese terms by their pinyin ("红蒙" → 鸿蒙). Two-character terms need the same syllables and at least one right character; in longer terms, zh/z, ch/c, sh/s, n/l and -ng/-n also count as the same sound. The pinyin table covers the 8,105 characters of the Table of General Standard Chinese Characters;
+- terms in the transcript get a dotted underline; hover to see the translation and definition.
+
+**Library → Glossary** lets you search, add and edit terms (yours take precedence). Deleting a document deletes the terms taken from it. With Groq's Whisper models, the terms are also passed to speech recognition as a hint.
+
+### Answers
+- **Auto-answer:** with the **Auto-answer** switch at the top of **Answers** on (it is also in **Session**), the other side's questions are answered automatically: first points in your language, then a reply **you can say out loud** in the meeting language. Copy it, or play it with the speaker icon to hear the pronunciation (use headphones). With auto-answer off, questions in the transcript get a **Draft a reply** button.
+- **The question box** (press / to focus, Enter to send):
+  - **Help me reply:** points and a reply, for "they asked me this; what do I say?"
+  - **Help me follow:** an explanation in your language of what is being discussed, the key points of the screen, terms and numbers.
+  - **Deep:** uses the deep-thinking model (Claude Sonnet 5.5 at medium effort by default): slower, more thorough.
+  - **Screen 3:** sends that screenshot with the question (otherwise only the screen's text summary is used). **Ask about this** under **Screens** switches to an earlier screen. Every sentence in the transcript also has **Ask about this**.
+  - Quick questions: What should I say? / What did I miss? / What's on screen? / Explain terms / What could I ask? / Recap so far.
+- Below each answer: time to first token, total time, cost (estimated for direct Anthropic calls), cache hits and the model. Document excerpts that were used can be expanded. Without documents, no [1]-style citations appear.
+- Points and replies render LaTeX; dollar signs in prices are shown as plain text.
+
+### Speakers and meeting scenes
+- **Speakers:** different voices in the computer audio are labeled A, B, C (in different colors) by their voiceprint, computed on your computer. Click a label to name the speaker, merge two labels that are the same person, or correct one sentence. Introductions ("I'm Marc", "je m'appelle Hélène", "我是王经理") name speakers automatically. Names are used in answers, notes and minutes. Very short sentences ("Yes.") are not assigned. Results depend on how different the voices are: similar voices may be split or merged; adjust **Settings → Meeting → Separation**.
+- **Scenes** (**Scene** in **Session**): General, Interview, Client Call, Team Sync, Presentation. The scene sets the tone and length of replies (an interview answers in the first person, STAR-structured, using only experience found in your documents; a client call never promises prices or dates the documents do not support), whether questions are answered automatically, and what the follow-up email is. **Settings → Meeting** has a **Background** field for the meeting (your role, who the others are, your limits).
+
+### Minutes and meeting history
+- **Minutes:** after you stop listening (a meeting of at least 2 minutes and 8 sentences), the deep model reads the whole meeting and writes a summary, decisions, **action items (owner and due date; "next Friday" becomes a date)**, open questions and a **bilingual follow-up email** (in the meeting language with a version in your language). Copy it or open it in your mail app; the time on an action item jumps to where it was said. **Minutes** in the toolbar writes them at any time.
+- **Ending a meeting:** **More → End and save to history** saves the meeting to the **history** (transcript, screen text, notes, minutes, speaker names; no screenshots) and starts a new one. You can also delete it instead.
+- **History** (**Library → History & brief**): search everything said, every screen, decision and action item across meetings (Chinese works too). A result opens that meeting at that sentence. **Ask** has the model read the passages found and answer with sources.
+- **Brief:** describe the next meeting's topic and participants, and Gloss writes a one-page brief from past meetings, open action items and your documents (where things stand, to-dos, key numbers, likely questions with suggested answers, useful phrases). The brief is saved with the new meeting, shown at the top of **Answers** and on the New meeting page, and used by every answer that follows.
+
+### Headphone interpretation
+The headphones button at the top of the transcript reads each of the other side's sentences aloud with a system voice once it is translated, skipping older sentences when it falls behind. Choose the voice, the speed and whether to read only the other side under **Settings → Languages**. Use headphones; the reading picked up again through computer audio is ignored.
+
+### Floating window
+The floating window button in the toolbar, or **P**, opens a small window that stays on top: live captions, the latest note, the current screen, the latest answer and a question box, for when the meeting app is full screen. The web app uses the Picture-in-Picture window of Chrome or Edge, which does show up when you share the entire screen; the desktop app's floating window does not, and it also has adjustable opacity and **click-through** (clicks reach the meeting window below; Ctrl+Alt+Shift+T turns it off).
+
+### Privacy mode
+With privacy mode on under **Settings → Privacy**, **nothing goes to the cloud**. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`; only local or LAN addresses are accepted). Screens use only local text recognition or a local vision model, and documents use keyword search unless a local embedding model is set. The server refuses every cloud model call. The toolbar shows **On-device**, and so does the top of **Settings → Models**.
+
+To set it up, install [Ollama](https://ollama.com) and run, for example, `ollama pull qwen3:8b` (`gemma3:12b` can also read charts). Then under **Settings → Privacy**, click **Check**, pick the model, and **Download and load** a speech model. Quality and speed depend on your computer and the model; without a local model, Gloss only transcribes and reads screen text.
+
+- **Local embedding model** (optional): for example `nomic-embed-text` or `bge-m3` (pull it in Ollama first), for semantic search over your documents in privacy mode.
+- **Hugging Face mirror** (optional): when downloading Whisper models is slow, for example in mainland China, enter a mirror, or click **Use hf-mirror.com**.
+
+### Appearance and controls
+- Light, dark or system theme (the **More** menu, **Settings → Appearance**, or T), with a transition when switching.
+- Interface language: Chinese, English or system (**Settings → Appearance**).
+- Five caption sizes (A− / A+ at the top of the transcript), and **Caption display**: Both, Translation or Original.
+- Shortcuts (when the focus is not in a text box): L start/stop, / ask, Ctrl+Enter quick help ("What should I say?"), S read the screen now, P floating window, T theme, Esc stop generating, ? show all.
+- When the system asks for reduced motion, animations are turned off.
+
+### Export
+**More → Export Markdown** exports the minutes, notes, screen summaries, the bilingual transcript (with speaker names) and the answers.
+
+Gloss runs on your computer. Outside privacy mode, recognition, translation, answers and semantic search need the internet (OpenRouter, Anthropic or the endpoint you configure).
+
+## Desktop app
+
+Same interface as the web app, plus:
+
+- **Every Gloss window is hidden from screen sharing** (Windows 10 version 2004 and later): others do not see it, and Gloss does not read its own interface when it watches the screen.
+- Gloss's own picker for choosing a screen or window. When computer audio is needed, it **captures all sound the computer plays**, even when you pick a single window.
+- A frameless, always-on-top floating window. Transcription and screen reading are not throttled when the window is in the background.
+- **Global shortcuts** (they work inside the meeting app and avoid the keys Teams and Zoom use):
+  - Ctrl+Alt+Shift+G: show / hide the floating window
+  - Ctrl+Alt+Shift+H: quick help, with the answer in the floating window
+  - Ctrl+Alt+Shift+S: read the screen now
+  - Ctrl+Alt+Shift+L: start / stop
+  - Ctrl+Alt+Shift+T: floating window click-through on / off
+- When you are addressed, the taskbar button flashes, and the floating window opens without taking focus if it was closed. The floating window has adjustable opacity and click-through.
+- The microphone always uses cloud recognition (the desktop app has no browser speech service; in privacy mode it uses local Whisper).
+- If the web app's server is already running, the desktop app connects to it and shares its `data/`. Otherwise it starts its own server in the background and keeps data in `%APPDATA%\Gloss\data`; enter API keys under **Settings → Keys & services**.
+
+To package it yourself, run `npm run app:dist`; the installer and the portable version are written to `release/`. They are not code-signed, so on first run Windows may show "Windows protected your PC": click "More info → Run anyway". During development, `npm run app` opens it directly.
+
+## Documents and data
+
+Supported: PDF, DOCX, TXT, MD, CSV, JSON and LOG files, or text pasted in any language. Each document can be up to 20 MB or 400,000 characters, with up to 32 documents in total. Documents are never silently cut short.
+
+**Scanned PDFs:** each page is judged on its own, and a page with fewer than 20 characters of text counts as scanned. On Windows, these pages are rendered and read on your computer with the text recognition built into Windows (up to 40 pages per document, put back in page order, nothing sent to the cloud). The recognition language follows the text of the other pages; when every page is scanned, Gloss reads the first page to choose between the meeting language, your language and English. If recognition fails, the pages with text are saved as usual and Gloss tells you which pages could not be read. On other systems, scanned pages need OCR first.
+
+Short documents go into the answer context as they are. Long documents get a multilingual semantic index when they are added, and questions use semantic and keyword search together. When the index service is unavailable, Gloss says so, keeps the full text and falls back to keyword search; searching across languages then works less well. Once you upload documents of your own, the built-in sample is no longer used for answers.
+
+Data on your computer:
+
+- `data/documents.json`: document text and semantic vectors.
+- `data/glossary.json`: the glossary.
+- `data/session.json`: the current meeting: up to 3,000 transcript lines, 400 screens and 100 answers, plus notes, minutes, speaker names and the brief.
+- `data/meetings/`: meeting history (one file per meeting, text only).
+- `data/screens/`: screenshots of screens that were read (the latest 400, deleted when the meeting ends).
+- `data/settings.json`: models, languages, alerts, scenes and privacy settings.
+- `data/secrets.json`: API keys entered in the app (the interface only ever shows the last 4 characters).
+- `data/server.log`, `data/server-error.log`: logs.
+
+Appearance (theme, interface language, caption size, column widths) and the interpretation voice are kept in the browser. Everything is restored after a refresh or restart; a sudden power cut may lose the last few unsaved moments. Back up the whole `data` folder to keep everything.
+
+## Models
+
+| Use | Default model |
+|---|---|
+| Translation | `google/gemini-2.5-flash-lite` |
+| Answers (automatic and normal questions) | `google/gemini-3.5-flash-lite`, fastest effort |
+| Deep thinking (**Deep** in the question box) | `anthropic/claude-sonnet-5.5`, medium effort |
+| Screen reading (screenshots or recognized text) | `google/gemini-3.1-flash-lite` |
+| Notes (glossary, running notes) | `google/gemini-3.5-flash-lite` |
+| Minutes, briefs | The deep-thinking model at low effort |
+| Word glosses | The translation model |
+| Computer audio / cloud microphone | `nvidia/parakeet-tdt-0.6b-v3` (`qwen/qwen3-asr-0.6b` for Chinese, Japanese, Korean or auto-detect) |
+| Semantic index for long documents | `openai/text-embedding-3-small` (512 dimensions) |
+| Privacy mode | The local models you choose (`local/…`), and Whisper in the browser for speech |
+
+In **Settings → Models**, open any model to search every OpenRouter model (and the models of your custom endpoint and local server, in their own groups; a group that cannot be reached says why). Sort by price or release date, and see the price, image input, forced reasoning and context length; or type a model ID directly. Each model can be tried once (screen reading uses a sample slide). Answers and deep thinking each have their own effort (fastest, low, medium, high). Request parameters follow the capabilities OpenRouter reports for each model, and when a provider is rate-limited or busy, the request is retried once before any output.
+
+**Custom endpoint (optional):** under **Settings → Keys & services** you can enter a relay address for OpenRouter, or connect any OpenAI-compatible service (DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and others): the endpoint, its key and optionally an embedding model (used for the semantic index when there is no OpenRouter key). Its models appear in the model picker as `custom/…`.
+
+**Direct Anthropic (optional):** with an Anthropic API key under **Settings → Keys & services**, the model list shows Claude models marked as direct (for example `claude-sonnet-5-5`). They are called through the official Anthropic SDK, with adaptive thinking, effort and prompt caching, so you can compare their speed and price with the same models through OpenRouter.
+
+Translation keeps short and unfinished sentences as they were recognized. When a translation runs far longer than the original or is cut off, it is discarded and retried once with another model.
+
+## Comparing models (speed, accuracy, price)
+
+To find out which model reads your screens and which answers your questions best, test with your own meeting screenshots:
+
+1. Put screenshots (PNG or JPG) in `bench/screens/` and write questions with expected answers in `bench/questions.json`. `npm run bench:fixtures` creates five sample slides and questions to start from. `bench/` is not committed to git.
+2. `npm run bench:screen` shows the test plan and the number of requests first (free).
+3. `npm run bench:screen -- --yes` runs it. Options:
+   - `--recognizers google/gemini-3.1-flash-lite,anthropic/claude-haiku-5.5`
+   - `--answerers google/gemini-3.5-flash-lite@none,anthropic/claude-sonnet-5.5@medium,claude-sonnet-5-5@low` (the effort follows `@`; IDs without `/` are direct Anthropic models)
+   - `--image both|on|off`: whether answers get the screenshot
+   - `--rounds 2`: repeat each item to smooth out network noise
+4. Reports (Markdown and full JSON) are saved in `output/screen-bench/`, with time to first token, total time, cost and accuracy (the share of answers containing the expected facts) for each recognizer and each recognizer → answerer pair.
+
+The format of `questions.json`:
+
+```json
+[
+  {
+    "image": "budget.png",
+    "question": "What is the budget cap for the first year?",
+    "mode": "explain",
+    "expect": ["190", ["31 March", "3月31日"]],
+    "context": ["We have set aside up to 190 thousand."],
+    "reference": "Optional: the document text this question should use"
+  }
+]
+```
+
+A nested array in `expect` means "any one of these counts".
+
+## Development
+
+```bash
+npm ci
+npm run dev        # development server at http://127.0.0.1:3210
+npm run build
+npm start          # serve the built app
+npm run typecheck
+npm test
+npm run app        # desktop app (development)
+npm run app:dist   # package the desktop app
+npm run screenshots  # redo the README screenshots and the social preview
+```
+
+The development and production servers use the same port, so stop one before starting the other. `PORT` can be set in `.env`; the start scripts (`Start-Gloss.cmd` on Windows, `scripts/start.sh` on macOS and Linux) read the same port.
+
+`npm test` runs on any system. The real scanned-PDF test (the last one in `tests/ocr-pdf.test.mjs`) runs only on Windows with an English recognition language installed, and is skipped elsewhere.
+
+The front end is React, Vite and Tailwind; the back end is a local Express server; the desktop app wraps the same code in Electron. The browser only calls the local `/api` (except for downloading Whisper models in privacy mode; the browser's own speech recognition is handled by the browser vendor). Screen text recognition runs on the server through the OCR built into Windows (`server/ocr.ps1`, one long-running Windows PowerShell process). It also renders and reads scanned PDF pages (`Windows.Data.Pdf`), three pages at a time, so a screen waiting to be read waits for one batch at most. Local speech recognition runs Transformers.js in a Web Worker; the ONNX runtime is bundled with the app, not loaded from a CDN.
+
+**Segmenting speech** (`src/lib/audio-segmenter.mjs`): computer audio and the cloud microphone are analyzed in 20 ms windows. The threshold rises with the background noise, so a fan or air conditioning is not taken for speech, and sounds shorter than about 180 ms (keys, clicks) are dropped. Once a segment is 3.5 seconds long, a pause of about 140 ms ends it and sends it for recognition. At 6 seconds of continuous speech, it is cut at the quietest moment of the last second; only if that moment is still voiced does the next segment repeat the last 0.18 seconds, and words repeated across the seam are removed from the text.
+
+References: [OpenRouter streaming](https://openrouter.ai/docs/faq), [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection), [speech to text](https://openrouter.ai/docs/guides/overview/multimodal/stt), [reasoning tokens](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), [Document Picture-in-Picture](https://developer.chrome.com/docs/web-platform/document-picture-in-picture), [Electron setContentProtection](https://www.electronjs.org/docs/latest/api/browser-window).

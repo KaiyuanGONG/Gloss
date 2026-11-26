@@ -1,0 +1,280 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Contrast,
+  ListChecks,
+  Maximize2,
+  Mic,
+  MonitorPlay,
+  MousePointerClick,
+  Square,
+  X,
+} from "lucide-react";
+import { AnswerCard } from "./answer-card";
+import { AskBox, QUICK } from "./ask-box";
+import { voiceColor, voiceLabel } from "./speaker-chip";
+import { TermText } from "./term-text";
+import { StatusPill } from "./top-bar";
+import { Segmented } from "@/components/ui/segmented";
+import { useActions } from "@/hooks/meeting-context";
+import {
+  clickThroughSupported,
+  closeFloating,
+  cycleOpacity,
+  setClickThrough,
+  useFloating,
+} from "@/lib/floating";
+import { useTr } from "@/lib/i18n";
+import { isElectron } from "@/lib/platform";
+import { currentScreen, useGlossStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
+import { GlossMark } from "./gloss-mark";
+
+/** Renders the compact view into the floating window while it is open. */
+export function FloatingWindow({ onStart }: { onStart: () => void }) {
+  const win = useFloating((s) => s.win);
+  const root = win?.document.getElementById("gloss-floating");
+  if (!win || !root) return null;
+  return createPortal(<FloatingView onStart={onStart} />, root);
+}
+
+function Captions() {
+  const { tr: t } = useTr();
+  const utterances = useGlossStore((s) => s.utterances);
+  const speakers = useGlossStore((s) => s.speakers);
+  const interim = useGlossStore((s) => s.interim);
+  const interimZh = useGlossStore((s) => s.interimZh);
+  const end = useRef<HTMLDivElement>(null);
+  const recent = utterances.slice(-8);
+  // Braces matter: newer Chromium returns a promise from scrollIntoView, and
+  // an effect may only return a cleanup function.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [recent.length, interim, interimZh, utterances]);
+  if (!recent.length && !interim)
+    return (
+      <p className="px-4 py-8 text-center text-xs leading-6 text-faint">
+        {t("开始后，原文和译文会出现在这里。", "Once you start, the original and its translation appear here.")}
+      </p>
+    );
+  return (
+    <ol className="flex flex-col gap-1 px-2 py-2">
+      {recent.map((u) => (
+        <li key={u.id} className={cn("rounded-xl px-2.5 py-1.5", u.isQuestion && "bg-warn/[0.07]", u.addressed && "bg-brand/[0.08]")}>
+          <p className="caption-source text-[13px] text-muted">
+            {(u.speaker || u.spk) && (
+              <span
+                className="mr-1.5 text-[11px] font-semibold"
+                style={{ color: u.speaker === "me" ? "var(--muted)" : voiceColor(u.spk) }}
+              >
+                {voiceLabel(u, speakers)}
+              </span>
+            )}
+            <TermText text={u.en} notes={u.notes} />
+          </p>
+          {u.zh && <p className="caption-target text-fg">{u.zh}</p>}
+        </li>
+      ))}
+      {interim && (
+        <li className="px-2.5 py-1.5">
+          <p className="caption-source caret text-muted">{interim}</p>
+          {interimZh && <p className="caption-target text-fg/70">{interimZh}</p>}
+        </li>
+      )}
+      <div ref={end} />
+    </ol>
+  );
+}
+
+function FloatingView({ onStart }: { onStart: () => void }) {
+  const { ask } = useActions();
+  const { tr: t } = useTr();
+  const listening = useGlossStore((s) => s.listening),
+    starting = useGlossStore((s) => s.starting);
+  const screens = useGlossStore((s) => s.screens);
+  const latest = useGlossStore((s) => s.answers[0]);
+  const screen = currentScreen(screens.filter((s) => s.status === "ready"));
+  const note = useGlossStore((s) =>
+    [...s.checkpoints].reverse().find((c) => c.status === "ready"),
+  );
+  const [tab, setTab] = useState<"captions" | "answer">("captions");
+  const [screenOpen, setScreenOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  // A new answer brings its tab forward.
+  const latestId = latest?.id;
+  useEffect(() => {
+    if (latestId) setTab("answer");
+  }, [latestId]);
+  // Someone addressed the user: the whole window glows for a moment.
+  const alert = useGlossStore((s) => s.alert);
+  const [flash, setFlash] = useState(false);
+  useEffect(() => {
+    if (!alert || Date.now() - alert.at > 5000) return;
+    setTab("answer");
+    setFlash(true);
+    const timer = setTimeout(() => setFlash(false), 2700);
+    return () => clearTimeout(timer);
+  }, [alert]);
+  const busy = listening || starting;
+  const clickThrough = useFloating((s) => s.clickThrough);
+  const opacity = useFloating((s) => s.opacity);
+  return (
+    <div className={cn("flex h-dvh flex-col bg-bg text-fg", flash && "attention-flash")}>
+      <header
+        className={cn(
+          "material flex h-11 shrink-0 items-center gap-2 border-b border-line px-2.5",
+          isElectron && "drag-region",
+        )}
+      >
+        <span className="flex items-center gap-1.5 select-none">
+          <GlossMark className="size-5" />
+          <span className="font-display text-[14px] font-semibold tracking-[-0.02em]">Gloss</span>
+        </span>
+        <StatusPill compact />
+        <div className="no-drag ml-auto flex items-center gap-0.5">
+          {clickThroughSupported && (
+            <>
+              <button
+                type="button"
+                onClick={cycleOpacity}
+                aria-label={t(`透明度 ${Math.round(opacity * 100)}%`, `Opacity ${Math.round(opacity * 100)}%`)}
+                title={t(`透明度 ${Math.round(opacity * 100)}%（点击切换）`, `Opacity ${Math.round(opacity * 100)}% (click to cycle)`)}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                <Contrast className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setClickThrough(true)}
+                aria-label={t("鼠标穿透", "Click-through")}
+                title={t(
+                  "鼠标穿透：点击会落到下面的会议窗口。按 Ctrl+Alt+Shift+T 恢复",
+                  "Click-through: clicks pass to the window below. Press Ctrl+Alt+Shift+T to restore",
+                )}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                <MousePointerClick className="size-4" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onStart}
+            aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
+            title={busy ? t("停止", "Stop") : t("开始", "Start")}
+            className={cn(
+              "inline-flex size-7 items-center justify-center rounded-md transition-colors",
+              busy ? "bg-rec/12 text-rec" : "text-muted hover:bg-surface-2 hover:text-fg",
+            )}
+          >
+            {busy ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
+          </button>
+          <button
+            type="button"
+            aria-label={t("回到主窗口", "Focus main window")}
+            title={t("回到主窗口", "Focus main window")}
+            onClick={() => window.focus()}
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+          >
+            <Maximize2 className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={t("关闭悬浮窗", "Close floating window")}
+            title={t("关闭悬浮窗", "Close floating window")}
+            onClick={closeFloating}
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      </header>
+      {clickThrough && (
+        <p className="shrink-0 bg-brand/10 px-3 py-1 text-center text-[11px] text-brand">
+          {t("鼠标穿透中 · 按 Ctrl+Alt+Shift+T 恢复点击", "Clicks pass through · Ctrl+Alt+Shift+T to restore")}
+        </p>
+      )}
+      {screen && (
+        <button
+          type="button"
+          onClick={() => setScreenOpen(!screenOpen)}
+          aria-expanded={screenOpen}
+          className="shrink-0 border-b border-line px-3 py-1.5 text-left transition-colors hover:bg-surface-2/60"
+        >
+          <p className="flex items-center gap-1.5 truncate text-xs text-screen">
+            <MonitorPlay className="size-3.5 shrink-0" />
+            {t(`画面 ${screen.n}`, `Screen ${screen.n}`)} · <span className="truncate font-medium text-fg">{screen.title}</span>
+          </p>
+          {screenOpen && (
+            <div className="mt-1 text-xs leading-5 text-muted">
+              <p>{screen.summary}</p>
+              <ul className="mt-1 list-disc pl-4">
+                {screen.points.slice(0, 5).map((p, i) => (
+                  <li key={i}>{p}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </button>
+      )}
+      {note && (
+        <button
+          type="button"
+          onClick={() => setNoteOpen(!noteOpen)}
+          aria-expanded={noteOpen}
+          className="shrink-0 border-b border-line px-3 py-1.5 text-left transition-colors hover:bg-surface-2/60"
+        >
+          <p className="flex items-center gap-1.5 truncate text-xs text-muted">
+            <ListChecks className="size-3.5 shrink-0" />
+            {t("刚才在说", "Just now")} · <span className="truncate font-medium text-fg">{note.title}</span>
+          </p>
+          {noteOpen && (
+            <ul className="mt-1 list-disc pl-4 text-xs leading-5 text-muted">
+              {note.points.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </button>
+      )}
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-line px-2 py-1.5">
+        <Segmented
+          size="sm"
+          label={t("悬浮窗视图", "Floating view")}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "captions", label: t("字幕", "Captions") },
+            { value: "answer", label: t("回答", "Answer") },
+          ]}
+        />
+        <div className="fade-x ml-auto flex gap-1 overflow-x-auto [scrollbar-width:none]">
+          {QUICK.slice(0, 3).map((q) => (
+            <button
+              key={q.id}
+              type="button"
+              onClick={() => ask({ question: q.question(), mode: q.mode, attach: q.attach, asker: "typed" })}
+              className="h-6 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-2.5 text-[11px] text-fg/80 shadow-[0_0_0_1px_var(--line)] transition-colors hover:text-fg"
+            >
+              {q.label()}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {tab === "captions" ? (
+          <Captions />
+        ) : latest ? (
+          <div className="p-2">
+            <AnswerCard card={latest} compact />
+          </div>
+        ) : (
+          <p className="px-4 py-8 text-center text-xs leading-6 text-faint">
+            {t("还没有回答。在下面提问，或在主窗口打开「自动回答」。", "No answers yet. Ask below, or turn on Auto-answer in the main window.")}
+          </p>
+        )}
+      </div>
+      <AskBox floating />
+    </div>
+  );
+}

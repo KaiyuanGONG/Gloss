@@ -1,0 +1,581 @@
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  AudioLines,
+  Headphones,
+  Languages,
+  ListChecks,
+  MessageSquareQuote,
+  MonitorPlay,
+  Plus,
+  RotateCcw,
+  ArrowUp,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
+import { IconButton } from "./icon-button";
+import { SpeakerChip } from "./speaker-chip";
+import { TermText } from "./term-text";
+import { useThumb } from "./screen-panel";
+import { useActions } from "@/hooks/meeting-context";
+import { useFresh } from "@/hooks/use-fresh";
+import { CAPTION_SCALES, useAppearance, type DisplayMode } from "@/lib/appearance";
+import { speechSupported, useInterpreter } from "@/lib/interpreter";
+import { formatCost } from "@/lib/ai";
+import { useTr } from "@/lib/i18n";
+import { langLabel } from "@/lib/languages.mjs";
+import {
+  describedScreen,
+  useGlossStore,
+  type Checkpoint,
+  type ScreenCard,
+  type Utterance,
+} from "@/lib/store";
+import { cn, formatClock } from "@/lib/utils";
+import {
+  isRunawayTranslation,
+  invalidTranslationMessage,
+} from "@/lib/translation-guard.mjs";
+
+/** Moves to a screen card (transcript markers, answer chips). */
+export function focusScreen(id: string) {
+  useGlossStore.setState({ focusScreenId: id, mobileTab: "screen" });
+  useAppearance.getState().set({ inspectorTab: "screens" });
+}
+
+function CaptionSize() {
+  const { tr: t } = useTr();
+  const scale = useAppearance((s) => s.captionScale);
+  const at = CAPTION_SCALES.indexOf(scale);
+  const step = (d: number) =>
+    useAppearance.getState().set({
+      captionScale:
+        CAPTION_SCALES[
+          Math.min(CAPTION_SCALES.length - 1, Math.max(0, (at < 0 ? 1 : at) + d))
+        ],
+    });
+  return (
+    <div className="flex items-center rounded-[9px] bg-surface-2 p-[2px]">
+      <IconButton
+        label={t("字幕小一号", "Smaller captions")}
+        size="icon-xs"
+        className="h-6 w-7 rounded-[7px]"
+        disabled={at === 0}
+        onClick={() => step(-1)}
+      >
+        <span className="text-[10px] font-semibold">A</span>
+      </IconButton>
+      <IconButton
+        label={t("字幕大一号", "Larger captions")}
+        size="icon-xs"
+        className="h-6 w-7 rounded-[7px]"
+        disabled={at === CAPTION_SCALES.length - 1}
+        onClick={() => step(1)}
+      >
+        <span className="text-[13px] font-semibold">A</span>
+      </IconButton>
+    </div>
+  );
+}
+
+type Row =
+  | { kind: "speech"; at: number; u: Utterance; follows: boolean }
+  | { kind: "screen"; at: number; s: ScreenCard; shown: ScreenCard }
+  | { kind: "note"; at: number; c: Checkpoint };
+
+const voiceKey = (u: Utterance) => u.spk ?? u.speaker ?? "";
+
+export function TranscriptPanel() {
+  const { summarizeNow } = useActions();
+  const { lang, tr: t } = useTr();
+  const utterances = useGlossStore((s) => s.utterances);
+  const screens = useGlossStore((s) => s.screens);
+  const checkpoints = useGlossStore((s) => s.checkpoints);
+  const interim = useGlossStore((s) => s.interim);
+  const interimZh = useGlossStore((s) => s.interimZh);
+  const listening = useGlossStore((s) => s.listening);
+  const config = useGlossStore((s) => s.config);
+  const display = useAppearance((s) => s.display);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [behind, setBehind] = useState(false);
+  const fresh = useFresh();
+
+  // Speech, described screens and running notes on one timeline; a note sits
+  // right after the last sentence it covers. Lines from the same voice in a
+  // row share one name.
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = utterances.map((u) => ({ kind: "speech", at: u.at, u, follows: false }));
+    for (const s of screens)
+      if (s.status === "ready")
+        out.push({ kind: "screen", at: s.at, s, shown: describedScreen(screens, s) });
+    for (const c of checkpoints)
+      if (c.status === "ready" || c.status === "pending")
+        out.push({ kind: "note", at: c.to + 0.5, c });
+    out.sort((a, b) => a.at - b.at);
+    for (let i = 1; i < out.length; i++) {
+      const row = out[i],
+        prev = out[i - 1];
+      if (row.kind === "speech" && prev.kind === "speech")
+        row.follows =
+          voiceKey(row.u) === voiceKey(prev.u) &&
+          row.u.at - prev.u.at < 90_000 &&
+          !row.u.isQuestion &&
+          !row.u.addressed;
+    }
+    return out;
+  }, [utterances, screens, checkpoints]);
+  const lastNote = checkpoints.at(-1);
+  const unsummarized = utterances.filter((u) => u.at > (lastNote?.to ?? -Infinity)).length;
+
+  // Stays at the newest line while the list grows (rows open their space
+  // over a few frames), unless the user has scrolled up to read.
+  useLayoutEffect(() => {
+    const list = listRef.current,
+      scroller = scrollerRef.current;
+    if (!list || !scroller) return;
+    const follow = () => {
+      if (stick.current) scroller.scrollTop = scroller.scrollHeight;
+    };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!stick.current) setBehind(true);
+  }, [rows.length]);
+
+  // Jump to a sentence (from an action item or a citation); it glows briefly.
+  const focusId = useGlossStore((s) => s.focusUtteranceId);
+  useEffect(() => {
+    if (!focusId) return;
+    stick.current = false;
+    const el = scrollerRef.current?.querySelector(`[data-utterance="${focusId}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const timer = setTimeout(() => useGlossStore.setState({ focusUtteranceId: null }), 2400);
+    return () => clearTimeout(timer);
+  }, [focusId]);
+
+  function handleScroll() {
+    const el = scrollerRef.current;
+    if (!el) return;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (stick.current) setBehind(false);
+  }
+  function jumpToLatest() {
+    stick.current = true;
+    setBehind(false);
+    scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight, behavior: "smooth" });
+  }
+
+  const source = config?.meetingLang ?? "en",
+    target = config?.targetLang ?? "zh";
+  const empty = rows.length === 0 && !interim;
+
+  return (
+    <section className="flex h-full min-h-0 flex-col bg-surface" aria-label={t("实时转写", "Live transcript")}>
+      <header className="flex h-11 shrink-0 items-center gap-2 px-4 md:px-6">
+        <h2 className="text-[13px] font-semibold">{t("转写", "Transcript")}</h2>
+        <span className="truncate text-xs text-faint">
+          {langLabel(source, lang)}
+          {source !== target && ` → ${langLabel(target, lang)}`}
+        </span>
+        <div className="ml-auto flex items-center gap-1">
+          <InterpretButton />
+          <IconButton
+            label={
+              lastNote?.status === "pending"
+                ? t("正在小结…", "Summarizing…")
+                : unsummarized
+                  ? t(`把最近 ${unsummarized} 句写成小结`, `Summarize the last ${unsummarized} lines`)
+                  : t("没有新内容可小结", "Nothing new to summarize")
+            }
+            disabled={!unsummarized || lastNote?.status === "pending"}
+            onClick={() => void summarizeNow()}
+          >
+            <ListChecks />
+          </IconButton>
+          <Segmented
+            size="sm"
+            className="mx-1 hidden sm:inline-flex"
+            label={t("字幕显示", "Caption display")}
+            value={display}
+            onChange={(v) => useAppearance.getState().set({ display: v })}
+            options={[
+              { value: "both", label: t("双语", "Both") },
+              { value: "target", label: t("译文", "Translation") },
+              { value: "source", label: t("原文", "Original") },
+            ]}
+          />
+          <CaptionSize />
+        </div>
+      </header>
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollerRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto [scrollbar-gutter:stable]"
+        >
+          <div ref={listRef} className="mx-auto w-full max-w-[820px] px-4 pt-1 pb-8 md:px-8">
+            {empty ? (
+              <EmptyTranscript listening={listening} />
+            ) : (
+              <ol className="flex flex-col">
+                {rows.map((row) =>
+                  row.kind === "speech" ? (
+                    <UtteranceRow key={row.u.id} u={row.u} follows={row.follows} display={display} fresh={fresh(row.at)} />
+                  ) : row.kind === "screen" ? (
+                    <ScreenMarker key={row.s.id} s={row.s} shown={row.shown} fresh={fresh(row.s.readyAt ?? row.at)} />
+                  ) : (
+                    <NoteRow key={row.c.id} c={row.c} fresh={fresh(row.c.to)} />
+                  ),
+                )}
+                {interim ? (
+                  <li className="arrive -mx-3 mt-3 rounded-xl px-3 py-2" aria-live="polite">
+                    <p className="flex h-6 items-center gap-1.5 text-[12px] font-medium text-rec">
+                      <span className="live-dot size-[7px] rounded-full bg-rec" />
+                      {t("正在听", "Listening")}
+                    </p>
+                    <p className="caption-source caret text-muted">{interim}</p>
+                    {interimZh ? <p className="caption-target mt-0.5 text-fg/70">{interimZh}</p> : null}
+                  </li>
+                ) : null}
+              </ol>
+            )}
+          </div>
+        </div>
+        {behind && (
+          <Button
+            size="xs"
+            variant="outline"
+            className="enter-pop absolute bottom-4 left-1/2 h-8 -translate-x-1/2 rounded-full bg-elevated px-3 shadow-elev-2"
+            onClick={jumpToLatest}
+          >
+            <ArrowDown />
+            {t("回到最新", "Jump to latest")}
+          </Button>
+        )}
+      </div>
+      <Composer source={source} />
+    </section>
+  );
+}
+
+/** Headphone interpretation: each translation of the other side, read aloud. */
+function InterpretButton() {
+  const { tr: t } = useTr();
+  const on = useInterpreter((s) => s.on);
+  const speaking = useInterpreter((s) => s.speaking);
+  if (!speechSupported) return null;
+  return (
+    <IconButton
+      label={
+        on
+          ? t("关闭同传朗读", "Turn off spoken translation")
+          : t("同传朗读：在耳机里读出对方的译文", "Spoken translation: read the other side's translations into your headphones")
+      }
+      aria-pressed={on}
+      className={cn(on && "bg-live/10 text-live hover:bg-live/15 hover:text-live")}
+      onClick={() => {
+        useInterpreter.getState().set({ on: !on });
+        if (!on)
+          toast.message(
+            t(
+              "同传朗读已打开：对方每句话的译文会被读出来。请戴耳机，免得被会议收进去。",
+              "Spoken translation is on. Wear headphones so the meeting doesn't pick it up.",
+            ),
+          );
+      }}
+    >
+      {on && speaking ? <AudioLines className="animate-pulse" /> : <Headphones />}
+    </IconButton>
+  );
+}
+
+function Composer({ source }: { source: string }) {
+  const { submitTyped } = useActions();
+  const { lang, tr: t } = useTr();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const id = useId();
+  if (!open)
+    return (
+      <div className="shrink-0 border-t border-line px-3 py-1 md:px-5">
+        <Button size="xs" variant="quiet" onClick={() => setOpen(true)}>
+          <Plus />
+          {t("补录一句", "Add a line")}
+        </Button>
+      </div>
+    );
+  return (
+    <form
+      className="swap-in flex shrink-0 gap-2 border-t border-line px-3 py-2.5 md:px-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const text = draft.trim();
+        if (!text) return;
+        submitTyped(text);
+        setDraft("");
+      }}
+    >
+      <label className="sr-only" htmlFor={id}>
+        {t("补录一句会议原文", "Type a line said in the meeting")}
+      </label>
+      <input
+        id={id}
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        onBlur={() => !draft && setOpen(false)}
+        placeholder={t(
+          `输入一句${langLabel(source, lang)}原文，会翻译，是问题的话也会作答`,
+          `Type a line in ${langLabel(source, lang)}; it is translated, and answered if it is a question`,
+        )}
+        className="h-9 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-[13px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
+      />
+      <Button
+        type="submit"
+        size="icon-sm"
+        variant="brand"
+        className="size-9 rounded-full"
+        aria-label={t("添加", "Add")}
+        disabled={!draft.trim()}
+      >
+        <ArrowUp />
+      </Button>
+    </form>
+  );
+}
+
+function EmptyTranscript({ listening }: { listening: boolean }) {
+  const { tr: t } = useTr();
+  const starting = useGlossStore((s) => s.starting);
+  if (starting && !listening)
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center text-[13px] text-muted">
+        <span className="shimmer-text">{t("正在连接麦克风和识别服务", "Connecting the microphone and recognition")}</span>
+      </div>
+    );
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-2 px-6 text-center">
+      <p className="flex items-center gap-2 text-[15px] font-medium text-fg">
+        {listening && <span className="live-dot size-2 rounded-full bg-rec" />}
+        {listening ? t("正在听", "Listening") : t("还没有内容", "Nothing yet")}
+      </p>
+      <p className="max-w-sm text-[13px] leading-relaxed text-muted">
+        {listening
+          ? t(
+              "有人说话后，几秒内这里会出现原文和译文。问句会被标出来，可以一键生成回复。",
+              "Within seconds of someone speaking, the original and its translation appear here. Questions are marked so you can draft a reply in one click.",
+            )
+          : t("点右上角「开始」。", "Click Start in the toolbar.")}
+      </p>
+    </div>
+  );
+}
+
+/** A running note between the sentences: the gist of the last few minutes. */
+const NoteRow = memo(function NoteRow({ c, fresh }: { c: Checkpoint; fresh: boolean }) {
+  const { tr: t } = useTr();
+  const pending = c.status === "pending";
+  return (
+    <li className={cn("my-3 rounded-xl bg-bg px-4 py-3", fresh && "arrive")}>
+      <p className="flex items-center gap-1.5 text-[11.5px] text-muted">
+        <ListChecks className="size-3.5" />
+        <span className="font-medium">{t(`小结 ${c.n}`, `Notes ${c.n}`)}</span>
+        <span className="font-mono text-faint tabular-nums">
+          {formatClock(c.from).slice(0, 5)}–{formatClock(c.to).slice(0, 5)}
+        </span>
+        {c.usage?.cost ? (
+          <span className="ml-auto font-mono text-[10px] text-faint">{formatCost(c.usage.cost)}</span>
+        ) : null}
+      </p>
+      {c.title ? (
+        <p className="mt-1 text-[14px] font-semibold tracking-[-0.01em]">{c.title}</p>
+      ) : (
+        pending && <p className="shimmer-text mt-1 text-[13px]">{t("正在小结最近的讨论", "Summarizing the recent discussion")}</p>
+      )}
+      {c.points.length > 0 && (
+        <ul className="mt-1.5 grid gap-1 text-[13px] leading-6 text-fg/85">
+          {c.points.map((p, i) => (
+            <li key={i} className="flex gap-2">
+              <span className="mt-[9px] size-1 shrink-0 rounded-full bg-faint" />
+              <span className={cn(/^✓/.test(p) && "text-live", /^→/.test(p) && "text-warn")}>{p}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+});
+
+const ScreenMarker = memo(function ScreenMarker({
+  s,
+  shown,
+  fresh,
+}: {
+  s: ScreenCard;
+  shown: ScreenCard;
+  fresh: boolean;
+}) {
+  const { tr: t } = useTr();
+  const thumb = useThumb(shown);
+  return (
+    <li className={cn("flex items-center gap-3 py-2.5", fresh && "arrive")}>
+      <span className="h-px flex-1 bg-line" />
+      <button
+        type="button"
+        onClick={() => focusScreen(s.id)}
+        className="group inline-flex max-w-[80%] items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs text-screen transition-colors hover:bg-screen/8"
+      >
+        {thumb ? (
+          <img src={thumb} alt="" className="h-5 w-9 shrink-0 rounded-[4px] object-cover shadow-[0_0_0_1px_var(--line)]" />
+        ) : (
+          <MonitorPlay className="ml-1 size-3.5 shrink-0" />
+        )}
+        <span className="truncate">
+          <span className="font-medium">{t(`画面 ${s.n}`, `Screen ${s.n}`)}</span>
+          {s.repeatOf ? t(`（回到画面 ${shown.n}）`, ` (back to ${shown.n})`) : ""}
+          <span className="text-muted group-hover:text-fg"> · {shown.title}</span>
+        </span>
+      </button>
+      <span className="h-px flex-1 bg-line" />
+    </li>
+  );
+});
+
+const UtteranceRow = memo(function UtteranceRow({
+  u,
+  follows,
+  display,
+  fresh,
+}: {
+  u: Utterance;
+  follows: boolean;
+  display: DisplayMode;
+  fresh: boolean;
+}) {
+  const { answerNow, retryTranslation, translateAnyway } = useActions();
+  const { tr: t } = useTr();
+  const qaMode = useGlossStore((s) => s.qaMode);
+  const focused = useGlossStore((s) => s.focusUtteranceId === u.id);
+  const target = u.tl ?? "zh";
+  const invalid =
+    !!u.zh &&
+    (isRunawayTranslation(u.en, u.zh, target) ||
+      (u.status === "error" && !!u.error?.includes("模型输出超过长度限制")));
+  const translation = u.zh && !invalid ? u.zh : "";
+  // A glossed sentence (a language the user follows) has no translation line.
+  const hasTarget = !!translation || (u.status === "translating" && !u.glossed);
+  const showSource = display !== "target" || !hasTarget;
+  const showTarget = display !== "source" && hasTarget;
+  const action = (
+    <span className="ml-auto flex items-center gap-0.5">
+      {u.glossed && !translation && u.status !== "translating" && (
+        <button
+          type="button"
+          onClick={() => translateAnyway(u.id)}
+          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
+        >
+          <Languages className="size-3.5" />
+          {t("翻译这句", "Translate")}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => answerNow(u.id)}
+        className={cn(
+          "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] transition-[opacity,background-color,color] focus-visible:opacity-100",
+          u.isQuestion && !u.answered
+            ? "font-medium text-brand hover:bg-brand/10"
+            : "text-muted opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
+        )}
+      >
+        <MessageSquareQuote className="size-3.5" />
+        {qaMode || u.isQuestion ? t("生成回复", "Draft a reply") : t("就这句提问", "Ask about this")}
+      </button>
+    </span>
+  );
+  return (
+    <li
+      data-utterance={u.id}
+      className={cn(
+        "group relative -mx-3 rounded-xl px-3 transition-colors duration-200",
+        fresh && "arrive",
+        follows ? "py-1" : "mt-2 pt-2 pb-1.5",
+        u.isQuestion && "bg-warn/[0.05]",
+        u.addressed && "bg-brand/[0.06]",
+        !u.isQuestion && !u.addressed && "hover:bg-surface-2/50",
+        focused && "focus-wash",
+      )}
+    >
+      {follows ? (
+        <div className="absolute top-1 right-3 flex">{action}</div>
+      ) : (
+        <div className="flex min-h-6 items-center gap-2 text-[11px]">
+          <SpeakerChip u={u} />
+          <time className="font-mono text-faint tabular-nums" dateTime={new Date(u.at).toISOString()}>
+            {formatClock(u.at)}
+          </time>
+          {u.addressed && (
+            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[11px] font-medium text-brand">
+              {t("叫到你", "To you")}
+            </span>
+          )}
+          {u.isQuestion && (
+            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[11px] font-medium text-warn">
+              {t("问题", "Question")}
+            </span>
+          )}
+          {u.answered && <span className="text-faint">{t("已回答", "Answered")}</span>}
+          {action}
+        </div>
+      )}
+      {showSource && (
+        <p
+          lang={u.lang && u.lang !== "auto" ? u.lang : undefined}
+          className={cn(
+            showTarget ? "caption-source text-muted" : "caption-solo text-fg",
+            !!u.notes?.length && "leading-[2.05]",
+            follows && "pr-28",
+          )}
+        >
+          <TermText text={u.en} notes={u.notes} />
+        </p>
+      )}
+      {showTarget &&
+        (translation ? (
+          <p lang={target} className={cn("caption-target mt-0.5 text-fg", u.status === "translating" && "caret")}>
+            {translation}
+          </p>
+        ) : (
+          <p className="shimmer-text mt-0.5 text-[13px]">{t("正在翻译", "Translating")}</p>
+        ))}
+      {(u.status === "error" || invalid) && (
+        <div className="mt-1 flex items-center gap-2">
+          <p className="text-xs text-danger">
+            {invalid ? t(invalidTranslationMessage, "The translation ran away and was discarded. Try again.") : u.error}
+          </p>
+          <Button size="xs" variant="ghost" onClick={() => retryTranslation(u.id)}>
+            <RotateCcw />
+            {t("重新翻译", "Retry")}
+          </Button>
+        </div>
+      )}
+      {u.firstTokenMs !== undefined && (
+        <p
+          title={u.model}
+          className="h-0 overflow-hidden font-mono text-[10px] text-faint opacity-0 transition-[height,opacity] duration-200 group-hover:h-4 group-hover:opacity-100"
+        >
+          {u.cached ? t("已缓存", "Cached") : `${t("首字", "First token")} ${(u.firstTokenMs / 1000).toFixed(2)}s`}
+          {u.totalMs !== undefined && !u.cached ? ` · ${t("完整", "Total")} ${(u.totalMs / 1000).toFixed(2)}s` : ""}
+          {u.usage?.cost ? ` · ${formatCost(u.usage.cost)}` : ""}
+        </p>
+      )}
+    </li>
+  );
+});

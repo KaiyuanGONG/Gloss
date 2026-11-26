@@ -1,0 +1,194 @@
+// Claude through the Anthropic API directly (official SDK). Used when a model
+// ID has no provider prefix, e.g. "claude-sonnet-5-5"; everything else goes
+// through OpenRouter. Needs an Anthropic API key (settings or .env).
+import Anthropic from "@anthropic-ai/sdk";
+import { anthropicKey } from "./config.mjs";
+
+let client = null,
+  clientKey = "";
+function sdk() {
+  const key = anthropicKey();
+  if (!key)
+    throw new Error("尚未配置 Anthropic API Key，请在设置 → 密钥与服务中填写。");
+  if (!client || clientKey !== key) {
+    client = new Anthropic({ apiKey: key, maxRetries: 1 });
+    clientKey = key;
+  }
+  return client;
+}
+
+/** Anthropic API model IDs have no provider prefix. */
+export const isDirectModel = (id) => /^claude-[a-z0-9-]+$/.test(id);
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const HEADROOM = { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 };
+/** @type {Map<string, { vision: boolean, adaptive: boolean, efforts: string[], maxTokens: number }>} */
+const caps = new Map();
+function readCaps(model) {
+  const c = model.capabilities;
+  return {
+    vision: c?.image_input?.supported ?? true,
+    adaptive: !!c?.thinking?.types?.adaptive?.supported,
+    efforts: c?.effort?.supported
+      ? EFFORTS.filter((e) => c.effort[e]?.supported)
+      : [],
+    maxTokens: model.max_tokens ?? 32_000,
+  };
+}
+async function capsFor(model) {
+  if (!caps.has(model))
+    try {
+      caps.set(model, readCaps(await sdk().models.retrieve(model)));
+    } catch (error) {
+      throw friendly(error);
+    }
+  return caps.get(model);
+}
+export const directVision = (model) => caps.get(model)?.vision;
+
+/** Claude models available to this key, for the model picker. */
+export async function anthropicModels() {
+  if (!anthropicKey()) return [];
+  const out = [];
+  try {
+    for await (const model of sdk().models.list()) {
+      if (model.lifecycle === "retired") continue;
+      const c = readCaps(model);
+      caps.set(model.id, c);
+      out.push({
+        id: model.id,
+        name: `${model.display_name} · Anthropic 直连`,
+        created: Math.round(Date.parse(model.created_at) / 1000) || undefined,
+        context: model.max_input_tokens ?? undefined,
+        vision: c.vision,
+        reasoning: c.adaptive ? "optional" : "none",
+        provider: "anthropic",
+      });
+    }
+  } catch (error) {
+    throw friendly(error);
+  }
+  return out;
+}
+
+const nearest = (effort, supported) => {
+  if (supported.includes(effort)) return effort;
+  const at = EFFORTS.indexOf(effort);
+  return (
+    EFFORTS.slice(0, at).reverse().find((e) => supported.includes(e)) ??
+    EFFORTS.slice(at + 1).find((e) => supported.includes(e))
+  );
+};
+
+const toBlock = (p) =>
+  p.type === "image"
+    ? {
+        type: "image",
+        source: { type: "base64", media_type: p.mime, data: p.data },
+      }
+    : {
+        type: "text",
+        text: p.text,
+        ...(p.cache ? { cache_control: { type: "ephemeral" } } : {}),
+      };
+
+/** Same contract as chatStream in openrouter.mjs. */
+export async function anthropicStream({
+  model,
+  system,
+  user,
+  parts,
+  maxTokens = 512,
+  effort = "none",
+  timeoutMs,
+  signal,
+  onDelta,
+}) {
+  const started = performance.now();
+  const c = await capsFor(model);
+  // Effort "none" asks for the lowest effort: on models whose thinking cannot
+  // be switched off it stays short, elsewhere it is not requested at all.
+  const level = c.efforts.length
+    ? nearest(effort === "none" ? "low" : effort, c.efforts)
+    : undefined;
+  const params = {
+    model,
+    max_tokens: Math.min(
+      c.maxTokens,
+      maxTokens + (c.adaptive ? (HEADROOM[level] ?? 1024) : 0),
+    ),
+    system,
+    messages: [
+      {
+        role: "user",
+        content: (parts ?? [{ type: "text", text: user }]).map(toBlock),
+      },
+    ],
+    ...(level ? { output_config: { effort: level } } : {}),
+    ...(c.adaptive && effort !== "none"
+      ? { thinking: { type: "adaptive" } }
+      : {}),
+  };
+  try {
+    const stream = sdk().messages.stream(params, {
+      signal,
+      timeout: timeoutMs ?? (effort === "none" ? 30_000 : 120_000),
+    });
+    let text = "",
+      firstTokenMs = null;
+    for await (const event of stream) {
+      if (
+        event.type === "content_block_delta" &&
+        event.delta.type === "text_delta"
+      ) {
+        firstTokenMs ??= Math.round(performance.now() - started);
+        text += event.delta.text;
+        await onDelta?.(event.delta.text, { firstTokenMs, model });
+      }
+    }
+    const message = await stream.finalMessage();
+    if (message.stop_reason === "refusal")
+      throw new Error("模型拒绝生成此内容。");
+    if (message.stop_reason === "max_tokens") {
+      const error = new Error("模型输出超过长度限制，已显示的内容可能不完整。");
+      error.code = "OUTPUT_LIMIT";
+      throw error;
+    }
+    if (!text.trim()) throw new Error("模型返回了空内容，请更换模型。");
+    return {
+      text,
+      firstTokenMs,
+      totalMs: Math.round(performance.now() - started),
+      model: message.model,
+      usage: message.usage,
+    };
+  } catch (error) {
+    throw friendly(error);
+  }
+}
+
+function friendly(error) {
+  if (error instanceof Anthropic.APIUserAbortError) return error;
+  const wrapped = describe(error);
+  if (error instanceof Anthropic.APIError) wrapped.status = error.status;
+  return wrapped;
+}
+function describe(error) {
+  if (error instanceof Anthropic.AuthenticationError)
+    return new Error("Anthropic API Key 无效，请在设置 → 密钥与服务中更新。");
+  if (error instanceof Anthropic.PermissionDeniedError)
+    return new Error("这个 Anthropic Key 没有权限使用该模型。");
+  if (error instanceof Anthropic.NotFoundError)
+    return new Error("Anthropic 没有这个模型 ID，请在模型设置中重新选择。");
+  if (error instanceof Anthropic.RateLimitError)
+    return new Error("Anthropic 暂时限流，请稍后重试或换一个模型。");
+  if (error instanceof Anthropic.BadRequestError)
+    return new Error(`Anthropic 拒绝了请求：${error.message.slice(0, 200)}`);
+  if (error instanceof Anthropic.APIConnectionError)
+    return new Error("无法连接 Anthropic，请检查网络或代理。");
+  if (error instanceof Anthropic.APIError)
+    return new Error(
+      `Anthropic 返回 ${error.status ?? "错误"}：${error.message.slice(0, 200)}`,
+    );
+  return error;
+}

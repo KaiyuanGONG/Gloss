@@ -1,0 +1,285 @@
+{
+  "settings": {
+    "meetingLang": "fr",
+    "targetLang": "en"
+  },
+  "session": {
+    "utterances": [
+      {
+        "id": "utt_1",
+        "en": "Merci d'avoir pris le temps. Je vais partager quelques slides pour vous montrer où nous en sommes.",
+        "zh": "Thanks for making the time. I'll share a few slides to show you where we are.",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795697897435,
+        "isQuestion": false,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_2",
+        "en": "Notre service client est réparti entre Londres, Austin et Singapour, environ cent quarante agents, et notre outil actuel commence à saturer.",
+        "zh": "Our customer service is split between London, Austin and Singapore, about a hundred and forty agents, and our current tool is starting to max out.",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795697951435,
+        "isQuestion": false,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_3",
+        "en": "Bien sûr, je peux vous montrer comment Northline gère le routage multi-région.",
+        "zh": "Of course, I can show you how Northline handles multi-region routing.",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795698029435,
+        "isQuestion": false,
+        "speaker": "me",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_4",
+        "en": "Voici nos exigences. Quel est votre SLA standard pour l'offre Enterprise, et que se passe-t-il concrètement si vous ne le tenez pas ?",
+        "zh": "These are our requirements. What is your standard SLA for the Enterprise plan, and what actually happens if you miss it?",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795698101435,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900,
+        "answered": true
+      },
+      {
+        "id": "utt_5",
+        "en": "Côté budget, nous avons prévu jusqu'à cent quatre-vingt-dix mille par an.",
+        "zh": "On budget, we have set aside up to one hundred and ninety thousand a year.",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795698185435,
+        "isQuestion": false,
+        "speaker": "them",
+        "spk": "B",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_6",
+        "en": "Pouvez-vous nous présenter la tarification Enterprise pour environ deux cents postes ?",
+        "zh": "Can you walk us through Enterprise pricing for about two hundred seats?",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795698221435,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "B",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_7",
+        "en": "Alex, qu'en pensez-vous : est-ce qu'on pourrait commencer par un pilote à Singapour ?",
+        "zh": "Alex, what do you think: could we start with a pilot in Singapore?",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795698317435,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900,
+        "addressed": true
+      },
+      {
+        "id": "utt_new",
+        "en": "Et pour la mise en route, ça prend combien de temps en général ?",
+        "zh": "And for onboarding, how long does it usually take?",
+        "lang": "fr",
+        "tl": "en",
+        "status": "final",
+        "at": 1795701483394,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "B"
+      }
+    ],
+    "answers": [
+      {
+        "id": "ans_new",
+        "question": "Et pour la mise en route, ça prend combien de temps en général ?",
+        "raw": "- Standard onboarding takes **4–6 weeks**\n---REPLY---\nNotre mise en route standard prend quatre à six semaines.",
+        "sources": [],
+        "at": 1795701483394,
+        "status": "ready",
+        "mode": "reply"
+      },
+      {
+        "id": "ans_3",
+        "question": "Alex, qu'en pensez-vous : est-ce qu'on pourrait commencer par un pilote à Singapour ?",
+        "raw": "- They want a small pilot in **Singapore** first, then London and Austin.\n- Singapore has 30 seats: a good size for a 4–6 week pilot.\n---REPLY---\nÇa me paraît logique. Singapour est la plus petite équipe : un pilote de quatre à six semaines nous donnerait des données fiables sur le routage et le SLA avant de déployer à Londres et à Austin.",
+        "sources": [],
+        "at": 1795698323435,
+        "status": "ready",
+        "mode": "addressed",
+        "firstTokenMs": 610,
+        "totalMs": 2100,
+        "model": "google/gemini-3.5-flash-lite",
+        "usage": {
+          "input": 3200,
+          "output": 160,
+          "cached": 2900,
+          "cost": 0.0004
+        }
+      },
+      {
+        "id": "ans_2",
+        "utteranceId": "utt_4",
+        "question": "Quel est votre SLA standard pour l'offre Enterprise, et que se passe-t-il concrètement si vous ne le tenez pas ?",
+        "raw": "- Enterprise SLA: **99.95%** monthly uptime [1]\n- If missed: service credits of **10%–25%** of the monthly fee [1]\n- Two missed months in a row: the client can terminate without penalty [1]\n---REPLY---\nNotre offre Enterprise garantit 99,95 % de disponibilité mensuelle. Si nous ne la tenons pas, vous recevez un avoir de 10 à 25 % de l'abonnement mensuel, et deux mois manqués de suite vous permettent de résilier sans pénalité.",
+        "sources": [
+          {
+            "title": "Northline Enterprise overview · SLA",
+            "excerpt": "Enterprise: 99.95% monthly uptime. Service credits 10%–25%…"
+          }
+        ],
+        "retrievalMode": "semantic",
+        "at": 1795698107435,
+        "status": "ready",
+        "mode": "reply",
+        "screenId": "scr_demo_0003",
+        "screenN": 3,
+        "imageAttached": false,
+        "firstTokenMs": 540,
+        "totalMs": 1900,
+        "model": "google/gemini-3.5-flash-lite",
+        "usage": {
+          "input": 4100,
+          "output": 210,
+          "cached": 3500,
+          "cost": 0.0005
+        }
+      }
+    ],
+    "screens": [
+      {
+        "id": "scr_demo_0001",
+        "n": 1,
+        "at": 1795697903435,
+        "readyAt": 1795697906435,
+        "status": "ready",
+        "raw": "",
+        "title": "Acme Logistics · Customer Ops RFP",
+        "summary": "Client Acme Logistics's customer-operations RFP: the scope and timeline of the evaluation.",
+        "points": [
+          "Scope: replacing the customer-ops platform",
+          "Decision: end of this quarter"
+        ],
+        "source": "demo",
+        "route": "text",
+        "routeReason": "enough text",
+        "totalMs": 1400
+      },
+      {
+        "id": "scr_demo_0002",
+        "n": 2,
+        "at": 1795697957435,
+        "readyAt": 1795697963435,
+        "status": "ready",
+        "raw": "",
+        "title": "Where we are today",
+        "summary": "Today's three service centres: agents, ticket volume and the pain points of the current tool.",
+        "points": [
+          "London 60, Austin 50, Singapore 30 agents",
+          "About 85,000 tickets a month",
+          "Slow at peak times"
+        ],
+        "source": "demo",
+        "route": "text",
+        "totalMs": 1300
+      },
+      {
+        "id": "scr_demo_0003",
+        "n": 3,
+        "at": 1795698095435,
+        "readyAt": 1795698101435,
+        "status": "ready",
+        "raw": "",
+        "title": "Must-haves",
+        "summary": "Requirements: 99.9% uptime, SSO, data residency in the EU and Singapore, Salesforce integration.",
+        "points": [
+          "99.9% uptime SLA",
+          "SSO and SCIM",
+          "Data residency: EU + Singapore",
+          "Two-way Salesforce sync"
+        ],
+        "source": "demo",
+        "route": "image",
+        "routeReason": "tables and icons",
+        "totalMs": 2100
+      },
+      {
+        "id": "scr_demo_0004",
+        "n": 4,
+        "at": 1795698179435,
+        "readyAt": 1795698185435,
+        "status": "ready",
+        "raw": "",
+        "title": "Budget & seats",
+        "summary": "Budget up to $190k a year for about 200 seats, rolled out in two phases in year one.",
+        "points": [
+          "Budget: ≤ $190k / year",
+          "Seats: about 200",
+          "Two-phase rollout"
+        ],
+        "source": "demo",
+        "route": "image",
+        "totalMs": 2300
+      }
+    ],
+    "checkpoints": [
+      {
+        "id": "cp_1",
+        "n": 1,
+        "from": 1795697897435,
+        "to": 1795698029436,
+        "status": "ready",
+        "title": "Acme today",
+        "points": [
+          "About 140 agents across three sites; the current tool struggles at peak",
+          "→ We present multi-region routing"
+        ],
+        "totalMs": 1800
+      }
+    ],
+    "minutes": null,
+    "speakers": {
+      "A": {
+        "name": "Marc"
+      },
+      "B": {
+        "name": "Sophie"
+      }
+    },
+    "meetingId": "mtg_seed",
+    "title": "Acme · Customer Ops",
+    "brief": null,
+    "source": "both",
+    "qaMode": true,
+    "screenOn": true,
+    "crop": null
+  }
+}

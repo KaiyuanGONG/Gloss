@@ -1,0 +1,86 @@
+# Third-Party Notices
+
+Gloss is released under the [MIT License](LICENSE). It is built on the open-source packages listed below, each under its own license. The license of every package is the one stated in its own `package.json`, which takes precedence over this summary. Full license texts are in each package's folder under `node_modules/` after `npm ci`.
+
+"Shipped" means the package is part of what Gloss distributes: the built web app in `dist/`, or the desktop app made by `npm run app:dist`. "Build and test" means it is only used to build, type-check or test Gloss and is not distributed.
+
+## Direct dependencies
+
+### Apache License 2.0
+
+| Package | Used for | Shipped | Project |
+|---|---|---|---|
+| `@anthropic-ai/sdk` | Direct Anthropic API calls | Yes | https://github.com/anthropics/anthropic-sdk-typescript |
+| `pdfjs-dist` | Text extraction from uploaded PDFs | Yes | https://github.com/mozilla/pdf.js |
+| `@huggingface/transformers` | Whisper speech recognition in the browser (privacy mode) | Yes | https://github.com/huggingface/transformers.js |
+| `class-variance-authority` | Component style variants | Yes | https://github.com/joe-bell/cva |
+| `typescript` | Type checking | Build and test | https://github.com/microsoft/TypeScript |
+| `playwright` | Rendering the sample slides for the screen benchmark (`npm run bench:fixtures`) and taking the README screenshots (`npm run screenshots`) | Build and test | https://github.com/microsoft/playwright |
+
+### BSD 2-Clause License
+
+| Package | Used for | Shipped | Project |
+|---|---|---|---|
+| `mammoth` | Text extraction from uploaded DOCX files | Yes | https://github.com/mwilliamson/mammoth.js |
+
+### ISC License
+
+| Package | Used for | Shipped | Project |
+|---|---|---|---|
+| `lucide-react` | Icons | Yes | https://github.com/lucide-icons/lucide |
+
+### MIT License
+
+| Package | Used for | Shipped | Project |
+|---|---|---|---|
+| `express` | Local HTTP server | Yes | https://github.com/expressjs/express |
+| `multer` | File uploads | Yes | https://github.com/expressjs/multer |
+| `react`, `react-dom` | User interface | Yes | https://github.com/react/react |
+| `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-slot`, `@radix-ui/react-switch`, `@radix-ui/react-tabs`, `@radix-ui/react-tooltip` | Accessible dialog, menu, switch, tab and tooltip primitives | Yes | https://github.com/radix-ui/primitives |
+| `zustand` | App state | Yes | https://github.com/pmndrs/zustand |
+| `sonner` | Notifications | Yes | https://github.com/emilkowalski/sonner |
+| `react-markdown` | Rendering answers | Yes | https://github.com/remarkjs/react-markdown |
+| `remark-math`, `rehype-katex` | Math in answers | Yes | https://github.com/remarkjs/remark-math |
+| `katex` (including its fonts) | Math typesetting | Yes | https://github.com/KaTeX/KaTeX |
+| `clsx` | Class names | Yes | https://github.com/lukeed/clsx |
+| `tailwind-merge` | Class names | Yes | https://github.com/dcastil/tailwind-merge |
+| `tailwindcss`, `@tailwindcss/vite` | Styles (the generated CSS is shipped) | Yes | https://github.com/tailwindlabs/tailwindcss |
+| `tw-animate-css` | Animation utilities | Yes | https://github.com/Wombosvideo/tw-animate-css |
+| `electron` | Desktop app runtime | Yes (desktop app) | https://github.com/electron/electron |
+| `vite`, `@vitejs/plugin-react` | Development server and build | Build and test | https://github.com/vitejs/vite |
+| `electron-builder` | Desktop installers | Build and test | https://github.com/electron-userland/electron-builder |
+| `@types/node`, `@types/react`, `@types/react-dom` | Type definitions | Build and test | https://github.com/DefinitelyTyped/DefinitelyTyped |
+
+## Notable indirect dependencies
+
+| Package | License | Pulled in by | Notes |
+|---|---|---|---|
+| `onnxruntime-web` | MIT | `@huggingface/transformers` | Its WebAssembly runtime is bundled into `dist/assets/` for speech recognition in the browser. https://github.com/microsoft/onnxruntime |
+| `jszip` | MIT OR GPL-3.0-or-later | `mammoth` | Dual-licensed; Gloss uses it under the MIT License. |
+| `pako` | MIT AND Zlib | `jszip` | |
+| `@napi-rs/canvas` | MIT | `pdfjs-dist` (optional) | |
+| `sharp` and `@img/sharp-*` | Apache-2.0; the prebuilt libvips binaries are LGPL-3.0-or-later | `@huggingface/transformers` | Installed for development only. It is not part of the browser bundle or the desktop app. |
+
+All other indirect dependencies that Gloss ships are under permissive licenses (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD or Unlicense). Run `npm ls --omit=dev --all` to list them.
+
+## Data
+
+| Data | License | Notes |
+|---|---|---|
+| Pinyin of the 8,105 characters of the Table of General Standard Chinese Characters (`src/lib/pinyin-data.mjs`) | MIT, Copyright (c) 2016 mozillazg; derived from the Unicode Unihan database (Unicode License v3) | From [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data) (`kTGHZ2013.txt`), regenerated with `scripts/make-pinyin-table.mjs`. Used to match Chinese glossary terms by sound. |
+
+## Electron and Chromium
+
+The desktop app includes Electron, which contains Chromium, Node.js, FFmpeg and other components under their own licenses. electron-builder places Electron's license (`LICENSE.electron.txt`) and the Chromium credits (`LICENSES.chromium.html`) next to the app when it is packaged.
+
+## Downloaded at run time, not distributed
+
+- **Whisper speech models** (privacy mode) are downloaded from Hugging Face (`onnx-community/whisper-*`) or the mirror you set, and cached in the browser. Each model is subject to the license on its model card.
+- **Models you choose** through OpenRouter, Anthropic, a custom OpenAI-compatible endpoint or a local model server (such as Ollama or LM Studio) are governed by those providers' terms and the models' licenses.
+- **Text recognition on Windows** uses the OCR engine built into Windows (`Windows.Media.Ocr`, `Windows.Data.Pdf`) through Windows PowerShell. Gloss does not include or redistribute it.
+
+## Acknowledgements
+
+Gloss stands on the work of the open-source projects above and of the communities that maintain them; thank you. The visual and layout direction draws on Apple's Human Interface Guidelines and the layout of macOS System Settings, and on published ideas about interface motion and about writing plain, specific interface copy.
+
+Gloss is an independent codebase written in JavaScript and TypeScript. It does not copy code from GPL- or AGPL-licensed projects. Where a dependency offers a choice of licenses that includes the GPL, Gloss uses the permissive option.

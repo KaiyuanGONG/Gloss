@@ -1,0 +1,163 @@
+// English for the messages the server shows to people. The server writes them
+// in Chinese; a request from the English interface (header X-Gloss-Lang: en)
+// gets them translated on the way out. A message without a translation is
+// left as it is, and messages from model providers are usually English already.
+
+/** Messages without variable parts. */
+const EXACT = new Map([
+  // Keys and providers
+  ["尚未配置 OpenRouter API Key。", "No OpenRouter API key yet. Add one in Settings → Keys & services."],
+  ["尚未配置 Anthropic API Key，请在设置 → 密钥与服务中填写。", "No Anthropic API key yet. Add one in Settings → Keys & services."],
+  ["尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。", "The custom endpoint or its API key is missing. Add them in Settings → Keys & services."],
+  ["OpenRouter API Key 无效，请在设置 → 密钥与服务中更新。", "The OpenRouter API key is not valid. Update it in Settings → Keys & services."],
+  ["Anthropic API Key 无效，请在设置 → 密钥与服务中更新。", "The Anthropic API key is not valid. Update it in Settings → Keys & services."],
+  ["OpenRouter 余额不足，请充值或更换 API Key。", "Your OpenRouter credit has run out. Top up or use another API key."],
+  ["这个 Anthropic Key 没有权限使用该模型。", "This Anthropic key is not allowed to use this model."],
+  ["Anthropic 没有这个模型 ID，请在模型设置中重新选择。", "Anthropic has no model with this ID. Choose another one in the model settings."],
+  ["Anthropic 暂时限流，请稍后重试或换一个模型。", "Anthropic is rate-limiting requests. Try again shortly or choose another model."],
+  ["无法连接 Anthropic，请检查网络或代理。", "Cannot reach Anthropic. Check your network or proxy."],
+  ["无法连接 OpenRouter，请检查网络或代理后重试。", "Cannot reach OpenRouter. Check your network or proxy and try again."],
+  ["API Key 格式不正确。", "This API key does not look right."],
+  // Model output
+  ["模型响应超时，请重试或在模型设置中切换。", "The model took too long to respond. Try again or choose another model in Settings."],
+  ["模型拒绝生成此内容。", "The model declined to produce this."],
+  ["模型输出超过长度限制，已显示的内容可能不完整。", "The model's answer hit its length limit; what is shown may be incomplete."],
+  ["模型返回了空内容，请更换模型。", "The model returned nothing. Choose another model."],
+  ["模型暂时限流，请换一个模型或稍后重试。", "The model is rate-limited. Choose another model or try again shortly."],
+  ["模型没有返回数据流。", "The model did not stream a response."],
+  ["模型数据流中断。", "The model's response was interrupted."],
+  ["连接提前断开，内容可能不完整，请重试。", "The connection closed early; the answer may be incomplete. Try again."],
+  ["模型没有返回有效的 JSON。", "The model did not return valid JSON."],
+  ["模型返回的 JSON 无法解析，请重试或换一个模型。", "The model's JSON could not be read. Try again or choose another model."],
+  ["语音转写失败。", "Speech recognition failed."],
+  ["请求失败", "Request failed"],
+  ["错误", "error"],
+  // Custom endpoint and local models
+  ["自定义接口没有返回数据流。", "The custom endpoint did not stream a response."],
+  ["自定义接口数据流中断。", "The custom endpoint's response was interrupted."],
+  ["请求参数不被支持", "unsupported request parameters"],
+  ["语义索引不可用", "Semantic search is unavailable"],
+  ["本机模型地址必须是本机或局域网地址。", "The local model server must be on this computer or your local network."],
+  ["本机模型返回了空内容。", "The local model returned nothing."],
+  ["本机模型出错。", "The local model failed."],
+  ["本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。", "Privacy mode never calls cloud models. Choose a local model in Settings → Privacy."],
+  ["连接不上", "Not reachable"],
+  // Settings
+  ["请输入有效的模型 ID。", "Enter a valid model ID."],
+  ["请输入有效的向量模型 ID。", "Enter a valid embedding model ID."],
+  ["请选择本机模型。", "Choose a local model."],
+  ["本机模型地址格式不正确，例如 http://127.0.0.1:11434/v1", "The local model address is not valid; for example http://127.0.0.1:11434/v1"],
+  // Requests
+  ["接口不存在。", "No such endpoint."],
+  ["只接受本机 Gloss 页面的请求。", "Only Gloss pages on this computer may use this server."],
+  ["请输入问题。", "Enter a question."],
+  ["请输入需要翻译的文字。", "Enter the text to translate."],
+  ["单条转写超过 8000 字，请分段发送。", "One transcript line is over 8,000 characters. Send it in parts."],
+  ["没有需要标注的句子。", "There is no sentence to annotate."],
+  ["不知道这句话的语言。", "The language of this sentence is unknown."],
+  ["会议内容太少，还不能整理。", "There is not enough meeting content for minutes yet."],
+  ["这段时间没有可以小结的内容。", "Nothing new to sum up since the last note."],
+  ["会议记录格式不正确。", "The meeting record is not in the expected format."],
+  ["请写下这场会议的主题。", "Describe what the meeting is about."],
+  ["无效的音频数据。", "The audio data is not valid."],
+  ["本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。", "In privacy mode speech is recognized in the browser and never uploaded. Reload the page and try again."],
+  // Screens
+  ["无效的画面编号。", "Invalid screen number."],
+  ["画面不存在。", "This screen no longer exists."],
+  ["无效的画面图片。", "The screenshot is not valid."],
+  ["画面图片过大。", "The screenshot is too large."],
+  ["画面图片必须是 JPEG。", "Screenshots must be JPEG."],
+  ["本机文字识别", "On-device text recognition"],
+  ["设置为总是发截图", "set to always send screenshots"],
+  ["非 Windows 系统，自动发送截图", "no text recognition outside Windows, so the screenshot is sent"],
+  ["本地隐私模式：只用识别出的文字", "privacy mode: recognized text only"],
+  ["本机文字识别仅支持 Windows 10/11，请将屏幕模式切换为「智能」或「总是发截图」。", "On-device text recognition needs Windows 10 or 11. Switch screen reading to Smart or Always screenshot."],
+  ["本地隐私模式需要本机文字识别（Windows OCR）。", "Privacy mode needs on-device text recognition (Windows OCR)."],
+  ["屏幕设置为「只在本机」，这次不发送截图，只用识别出的文字。", "Screens are set to On device only, so no screenshot was sent; only the recognized text was used."],
+  ["所选模型不能看图，这次只使用画面摘要。", "The selected model cannot read images, so only the screen summary was used."],
+  // Text recognition (Windows OCR)
+  ["本机文字识别使用 Windows 自带的 OCR，其他系统暂不支持。", "On-device text recognition uses the OCR built into Windows and is not available on other systems."],
+  ["本机文字识别启动超时。", "On-device text recognition took too long to start."],
+  ["本机文字识别超时。", "On-device text recognition timed out."],
+  ["Windows 里没有安装文字识别语言（设置 → 时间和语言 → 语言）。", "No text recognition language is installed in Windows (Settings → Time & language → Language)."],
+  // Documents, glossary, meetings
+  ["请选择文件。", "Choose a file."],
+  ["支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。", "Supported files: PDF, DOCX, TXT, Markdown, CSV and JSON."],
+  ["没有提取到足够的文字。扫描版 PDF 请先进行 OCR。", "Not enough text was found. Run OCR on scanned PDFs first."],
+  ["这是扫描版 PDF，没有可提取的文字。请先 OCR 或粘贴文字。", "This is a scanned PDF with no text to extract. Run OCR on it first or paste the text."],
+  ["已达到 32 份资料。", "The library already has 32 documents."],
+  ["已达到 32 份资料，请先删除不再使用的文档。", "The library already has 32 documents. Delete some you no longer need first."],
+  ["语义索引暂不可用，已保存全文并启用关键词检索。", "Semantic search is unavailable right now; the full text was saved and keyword search is used."],
+  ["没有可以提取术语的资料。", "There are no documents to take terms from."],
+  ["请填写术语（至少 2 个字）。", "Enter a term (at least 2 characters)."],
+  ["这个术语已不存在。", "This term no longer exists."],
+  ["这场会议不存在。", "This meeting no longer exists."],
+  ["无效的会议编号。", "Invalid meeting ID."],
+  ["这场会议没有内容，不用保存。", "This meeting is empty, so there is nothing to save."],
+]);
+
+/** Messages with variable parts; `en` gets the captured parts, already translated. */
+const PATTERNS = [
+  [/^Anthropic 拒绝了请求：([\s\S]*)$/, (m) => `Anthropic rejected the request: ${m}`],
+  [/^Anthropic 返回 (\S+)：([\s\S]*)$/, (s, m) => `Anthropic returned ${s}: ${m}`],
+  [/^模型服务返回 (\d+)：([\s\S]*)$/, (s, m) => `The model service returned ${s}: ${m}`],
+  [/^自定义接口返回 (\d+)：([\s\S]*)$/, (s, m) => `The custom endpoint returned ${s}: ${m}`],
+  [/^自定义接口返回 (\d+)$/, (s) => `The custom endpoint returned ${s}.`],
+  [/^自定义语音识别返回 (\d+)：([\s\S]*)$/, (s, m) => `Custom speech recognition returned ${s}: ${m}`],
+  [/^本机模型服务返回 (\d+)：([\s\S]*)$/, (s, m) => `The local model server returned ${s}: ${m}`],
+  [/^本机模型服务返回 (\d+)$/, (s) => `The local model server returned ${s}.`],
+  [/^连不上本机模型服务（(.*)）。请先启动 Ollama 或 LM Studio。$/, (url) => `Cannot reach the local model server (${url}). Start Ollama or LM Studio first.`],
+  [/^文字识别失败：([\s\S]*)$/, (m) => `Text recognition failed: ${m}`],
+  [/^无法启动本机文字识别：([\s\S]*)$/, (m) => `Could not start on-device text recognition: ${m}`],
+  [/^本机文字识别已退出（(.*?)）(?:：([\s\S]*))?$/, (code, m) => `On-device text recognition stopped (${code})${m ? `: ${m}` : "."}`],
+  [/^这是扫描版 PDF，本机文字识别也没有读出文字(?:（([\s\S]*)）)?。请粘贴文字。$/, (m) =>
+    `This is a scanned PDF, and on-device text recognition found no text in it${m ? ` (${m})` : ""}. Paste the text instead.`],
+  [/^(OpenRouter 接口地址|自定义接口地址|Hugging Face 镜像地址)格式不正确，请以 http:\/\/ 或 https:\/\/ 开头。$/, (label) =>
+    `The ${{ "OpenRouter 接口地址": "OpenRouter address", "自定义接口地址": "custom endpoint address", "Hugging Face 镜像地址": "Hugging Face mirror address" }[label]} must start with http:// or https://.`],
+  [/^(\S+) 无法读取：([\s\S]*)$/, (name, m) => `${name} could not be read: ${m}`],
+  [/^术语表里已经有「(.*)」。$/, (term) => `The glossary already has “${term}”.`],
+  [/^术语表最多 (\d+) 条，请先删除一些。$/, (n) => `The glossary holds at most ${n} terms. Delete some first.`],
+  [/^文档超过 ([\d,]+) 字，请拆成多个文件。$/, (n) => `The document is over ${n} characters. Split it into several files.`],
+];
+
+const CJK = /[㐀-鿿]/;
+
+/**
+ * A server message in English, or the message unchanged when it has no
+ * translation.
+ * @param {string} message
+ */
+export function toEnglish(message) {
+  if (typeof message !== "string" || !CJK.test(message)) return message;
+  const exact = EXACT.get(message);
+  if (exact) return exact;
+  for (const [pattern, en] of PATTERNS) {
+    const match = pattern.exec(message);
+    if (match) return en(...match.slice(1).map((part) => (part === undefined ? part : toEnglish(part))));
+  }
+  return message;
+}
+
+// Fields of a response or stream event that carry a message for people.
+const FIELDS = ["error", "warning", "notice", "indexWarning", "ocrError", "reason", "model", "customError", "localError", "cloudError"];
+
+/**
+ * The same response with its messages in English.
+ * @template T
+ * @param {T} body
+ * @returns {T}
+ */
+export function englishBody(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  let copy = null;
+  for (const key of FIELDS) {
+    const value = body[key];
+    if (typeof value !== "string" || !CJK.test(value)) continue;
+    copy ??= { ...body };
+    copy[key] = toEnglish(value);
+  }
+  return copy ?? body;
+}
+
+/** Whether a request comes from the English interface. */
+export const wantsEnglish = (req) => req.get("x-gloss-lang") === "en";

@@ -1,0 +1,19 @@
+node_modules/
+dist/
+dist-app/
+release/
+.env
+.env.*
+!.env.example
+data/
+output/
+bench/
+.playwright-cli/
+*.zip
+
+# Local tool state, never committed
+.codegraph/
+.projectmem/
+
+# Internal acceptance notes, kept locally
+测速与验收.md

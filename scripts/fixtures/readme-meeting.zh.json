@@ -1,0 +1,285 @@
+{
+  "settings": {
+    "meetingLang": "en",
+    "targetLang": "zh"
+  },
+  "session": {
+    "utterances": [
+      {
+        "id": "utt_1",
+        "en": "Thanks for making the time. I'll share a few slides so you can see where we are today.",
+        "zh": "感谢抽空。我来共享几页幻灯片，让你看看我们目前的情况。",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795697897435,
+        "isQuestion": false,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_2",
+        "en": "We run customer ops out of London, Austin and Singapore, about a hundred and forty agents, and our current stack is starting to crack.",
+        "zh": "我们的客户运营分布在伦敦、奥斯汀和新加坡，大约一百四十名坐席，现有的系统开始吃不消了。",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795697951435,
+        "isQuestion": false,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_3",
+        "en": "Sure — happy to walk through how Northline handles multi-region routing.",
+        "zh": "好的，我可以介绍一下 Northline 如何处理多区域路由。",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795698029435,
+        "isQuestion": false,
+        "speaker": "me",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_4",
+        "en": "These are our must-haves. What's your standard SLA for the enterprise tier, and what actually happens if you miss it?",
+        "zh": "这些是我们的硬性要求。你们企业版的标准 SLA 是多少？如果没达到，实际会怎样？",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795698101435,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900,
+        "answered": true
+      },
+      {
+        "id": "utt_5",
+        "en": "On budget, we have set aside up to one hundred and ninety thousand a year.",
+        "zh": "预算方面，我们每年最多预留十九万。",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795698185435,
+        "isQuestion": false,
+        "speaker": "them",
+        "spk": "B",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_6",
+        "en": "Can you walk through enterprise pricing if we have about two hundred seats?",
+        "zh": "如果我们大约有两百个席位，能讲讲企业版的定价吗？",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795698221435,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "B",
+        "firstTokenMs": 420,
+        "totalMs": 900
+      },
+      {
+        "id": "utt_7",
+        "en": "Alex, what do you think — could we start with a pilot in Singapore first?",
+        "zh": "Alex，你怎么看——我们能先在新加坡试点吗？",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795698317435,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "A",
+        "firstTokenMs": 420,
+        "totalMs": 900,
+        "addressed": true
+      },
+      {
+        "id": "utt_new",
+        "en": "And what about onboarding — how long does it usually take?",
+        "zh": "那上线培训呢？通常需要多久？",
+        "lang": "en",
+        "tl": "zh",
+        "status": "final",
+        "at": 1795701483394,
+        "isQuestion": true,
+        "speaker": "them",
+        "spk": "B"
+      }
+    ],
+    "answers": [
+      {
+        "id": "ans_new",
+        "question": "And what about onboarding — how long does it usually take?",
+        "raw": "- 标准上线 **4–6 周**\n---REPLY---\nOur standard onboarding takes four to six weeks.",
+        "sources": [],
+        "at": 1795701483394,
+        "status": "ready",
+        "mode": "reply"
+      },
+      {
+        "id": "ans_3",
+        "question": "Alex, what do you think — could we start with a pilot in Singapore first?",
+        "raw": "- 对方想先在**新加坡**小范围试点，再推广到伦敦和奥斯汀。\n- 新加坡 30 个坐席，适合 4–6 周试点。\n---REPLY---\nThat makes sense. Singapore is the smallest team, so a four-to-six-week pilot there would give us clean data on routing and SLA before we roll out to London and Austin.",
+        "sources": [],
+        "at": 1795698323435,
+        "status": "ready",
+        "mode": "addressed",
+        "firstTokenMs": 610,
+        "totalMs": 2100,
+        "model": "google/gemini-3.5-flash-lite",
+        "usage": {
+          "input": 3200,
+          "output": 160,
+          "cached": 2900,
+          "cost": 0.0004
+        }
+      },
+      {
+        "id": "ans_2",
+        "utteranceId": "utt_4",
+        "question": "What's your standard SLA for the enterprise tier, and what actually happens if you miss it?",
+        "raw": "- 企业版标准 SLA 为 **99.95%** 月可用性 [1]\n- 未达标按月费的 **10%–25%** 返还服务抵扣额（service credit）[1]\n- 连续两个月未达标，客户可无责解约 [1]\n---REPLY---\nOur enterprise tier is backed by a 99.95% monthly uptime SLA. If we miss it, you get service credits of 10 to 25 percent of the monthly fee, and two consecutive misses let you terminate without penalty.",
+        "sources": [
+          {
+            "title": "Northline 企业版简介 · SLA",
+            "excerpt": "Enterprise: 99.95% monthly uptime. Service credits 10%–25%…"
+          }
+        ],
+        "retrievalMode": "semantic",
+        "at": 1795698107435,
+        "status": "ready",
+        "mode": "reply",
+        "screenId": "scr_demo_0003",
+        "screenN": 3,
+        "imageAttached": false,
+        "firstTokenMs": 540,
+        "totalMs": 1900,
+        "model": "google/gemini-3.5-flash-lite",
+        "usage": {
+          "input": 4100,
+          "output": 210,
+          "cached": 3500,
+          "cost": 0.0005
+        }
+      }
+    ],
+    "screens": [
+      {
+        "id": "scr_demo_0001",
+        "n": 1,
+        "at": 1795697903435,
+        "readyAt": 1795697906435,
+        "status": "ready",
+        "raw": "",
+        "title": "Acme Logistics · Customer Ops RFP",
+        "summary": "客户 Acme Logistics 的客服运营 RFP 首页，说明本次评估的范围和时间线。",
+        "points": [
+          "评估范围：客服运营平台替换",
+          "决策时间：本季度末"
+        ],
+        "source": "demo",
+        "route": "text",
+        "routeReason": "文字足够",
+        "totalMs": 1400
+      },
+      {
+        "id": "scr_demo_0002",
+        "n": 2,
+        "at": 1795697957435,
+        "readyAt": 1795697963435,
+        "status": "ready",
+        "raw": "",
+        "title": "Where we are today",
+        "summary": "三地客服中心的现状：坐席数量、工单量和现有系统的痛点。",
+        "points": [
+          "伦敦 60 人、奥斯汀 50 人、新加坡 30 人",
+          "月工单约 85,000",
+          "现有系统高峰期延迟明显"
+        ],
+        "source": "demo",
+        "route": "text",
+        "totalMs": 1300
+      },
+      {
+        "id": "scr_demo_0003",
+        "n": 3,
+        "at": 1795698095435,
+        "readyAt": 1795698101435,
+        "status": "ready",
+        "raw": "",
+        "title": "Must-haves",
+        "summary": "必须满足的要求：99.9% 可用性、SSO、数据驻留在欧盟和新加坡、Salesforce 集成。",
+        "points": [
+          "99.9% 可用性 SLA",
+          "SSO 与 SCIM",
+          "数据驻留：欧盟 + 新加坡",
+          "Salesforce 双向同步"
+        ],
+        "source": "demo",
+        "route": "image",
+        "routeReason": "表格和图标较多",
+        "totalMs": 2100
+      },
+      {
+        "id": "scr_demo_0004",
+        "n": 4,
+        "at": 1795698179435,
+        "readyAt": 1795698185435,
+        "status": "ready",
+        "raw": "",
+        "title": "Budget & seats",
+        "summary": "预算上限每年 19 万美元，计划 200 个席位，第一年分两期上线。",
+        "points": [
+          "预算：≤ $190k / 年",
+          "席位：约 200",
+          "分两期上线"
+        ],
+        "source": "demo",
+        "route": "image",
+        "totalMs": 2300
+      }
+    ],
+    "checkpoints": [
+      {
+        "id": "cp_1",
+        "n": 1,
+        "from": 1795697897435,
+        "to": 1795698029436,
+        "status": "ready",
+        "title": "Acme 介绍现状",
+        "points": [
+          "三地共约 140 名坐席，现有系统高峰期吃紧",
+          "→ 我方介绍多区域路由"
+        ],
+        "totalMs": 1800
+      }
+    ],
+    "minutes": null,
+    "speakers": {
+      "A": {
+        "name": "Marc"
+      },
+      "B": {
+        "name": "Sophie"
+      }
+    },
+    "meetingId": "mtg_seed",
+    "title": "Acme · Customer Ops",
+    "brief": null,
+    "source": "both",
+    "qaMode": true,
+    "screenOn": true,
+    "crop": null
+  }
+}

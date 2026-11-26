@@ -1,0 +1,9 @@
+# Text files are stored and checked out with LF line endings, whatever the
+# editor wrote, so shell scripts run on macOS and Linux.
+* text=auto eol=lf
+# cmd.exe needs CRLF in batch files.
+*.cmd text eol=crlf
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary

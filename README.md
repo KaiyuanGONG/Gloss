@@ -1,0 +1,129 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/gloss-mark-dark.svg">
+    <img src="docs/brand/gloss-mark-light.svg" alt="" width="150">
+  </picture>
+</p>
+
+<h1 align="center">Gloss</h1>
+
+<p align="center"><b>A local-first bilingual meeting copilot.</b></p>
+
+<p align="center"><a href="README.zh-CN.md">简体中文</a></p>
+
+Gloss listens to the meeting, translates the languages you don't follow and only annotates the ones you do, reads the slides being shared, and drafts replies you can say out loud, grounded in your own documents.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/meeting-dark-en.webp">
+  <img src="docs/images/meeting-light-en.webp" alt="Gloss during a meeting held in French: the transcript with English translations on the left, the shared slides in the middle, and suggested replies on the right.">
+</picture>
+
+The app runs on your computer: a local server, a browser or desktop window, and your data in a local folder. Speech recognition, translation and answers use the cloud models you choose. In privacy mode they use models on your computer instead.
+
+## Features
+
+**Live Gloss.** Mark the languages you understand. Sentences in those languages are not translated; only rare words, idioms and jargon get a short note above them. Sentences in other languages are translated as they are spoken.
+
+**Phonetic glossary.** Gloss builds a glossary from your documents: product names, acronyms, technical terms, each with a fixed translation. When speech recognition mishears a term, Gloss finds it by how it sounds: Latin-script terms by their consonants and one-letter spelling slips ("cuber netties" → Kubernetes), Chinese terms by their pinyin ("红蒙" → 鸿蒙; in terms of three or more characters, the easily confused zh/z, ch/c, sh/s, n/l and -ng/-n also count as the same sound). The translation uses the intended term, and the transcript underlines the suspect word with the likely term on hover.
+
+**OCR-first screen reading.** On Windows, shared slides and documents are read with the text recognition built into Windows, and only the text goes to the model. Screenshots are sent only for charts, diagrams, photos and screens with little text. On macOS and Linux, Gloss sends the screenshot to a vision model instead.
+
+**Answers when you need them.** When someone asks you a question, Gloss drafts a few points and a reply in the meeting language, based on what was said, what was on screen and your documents. It alerts you when someone addresses you by name.
+
+**After the meeting.** Gloss writes running notes every few minutes. When the meeting ends, it writes minutes with decisions, action items with owners and dates, and a bilingual follow-up email. Past meetings are searchable, and Gloss can prepare a brief for the next one.
+
+**Private when you need it.** Privacy mode keeps speech, models and screens on your computer: Whisper runs in the browser, and a local model server such as Ollama or LM Studio does the rest.
+
+**Your choice of provider.** OpenRouter, Anthropic directly, any OpenAI-compatible endpoint (DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and others) or local models. A Hugging Face mirror can be set for downloading speech models.
+
+**JavaScript only.** Node.js, Express, React and Electron. Local speech recognition runs Whisper through Transformers.js in the browser. There is no Python to install.
+
+Also included: separating and naming the voices on the other side, meeting scenes (interview, client call, team sync, presentation), headphone interpretation with text-to-speech, and a floating window that stays on top of the meeting app.
+
+<img src="docs/images/start-light-en.webp" alt="The New meeting page: audio input, meeting and translation languages, scene, and the switches for watching the screen and answering automatically." width="720">
+
+## Platform support
+
+| | Windows 10/11 desktop app | Windows web | macOS / Linux web |
+|---|:---:|:---:|:---:|
+| Live transcription, translation, glosses | ✓ | ✓ | ✓ |
+| Answers, notes, minutes, history | ✓ | ✓ | ✓ |
+| Microphone | ✓ | ✓ | ✓ |
+| Computer audio (the other side of a call) | ✓ any window | when sharing the entire screen or a browser tab | browser tab; system audio depends on the browser and OS |
+| Screen reading | OCR first | OCR first | screenshots to a vision model |
+| Scanned PDF pages read locally | ✓ | ✓ | — |
+| Privacy mode | ✓ | ✓ | ✓ (screens need a local vision model) |
+| Floating window | always on top, hidden from screen sharing | Chrome / Edge 116+ | Chrome / Edge 116+ |
+| Global shortcuts | ✓ | — | — |
+
+The web app needs Chrome or Edge. The desktop app is built for Windows only.
+
+## Quick start
+
+You need [Node.js](https://nodejs.org) 22.12 or newer and an [OpenRouter](https://openrouter.ai/keys) API key (or one of the other providers below).
+
+```bash
+git clone https://github.com/KaiyuanGONG/Gloss.git
+cd Gloss
+cp .env.example .env    # then add your key, or enter it later in Settings
+```
+
+**Windows:** double-click `Start-Gloss.cmd`. It installs dependencies on the first run, builds the app, starts the server and opens http://127.0.0.1:3210. `Stop-Gloss.cmd` stops the server.
+
+**macOS / Linux:**
+
+```bash
+scripts/start.sh            # add --no-browser to skip opening the browser
+scripts/stop.sh
+```
+
+The server log is in `data/server.log` and `data/server-error.log`.
+
+**Development:**
+
+```bash
+npm ci
+npm run dev          # http://127.0.0.1:3210 with hot reload
+npm run typecheck
+npm test
+```
+
+**Desktop app (Windows):**
+
+```bash
+npm run app          # run the desktop app from source
+npm run app:dist     # build the installer and the portable .exe into release/
+```
+
+The installers are not code-signed, so Windows SmartScreen may warn on first run ("More info → Run anyway").
+
+## Configuration
+
+Keys can be entered in the app under **Settings → Keys & services**, or in `.env`. A key entered in the app takes precedence. [`.env.example`](.env.example) lists every variable:
+
+| Variable | Purpose |
+|---|---|
+| `OPENROUTER_API_KEY` | Default provider for speech recognition, translation, answers, screens and document search |
+| `OPENROUTER_BASE_URL` | A proxy or relay in front of OpenRouter (overrides the address in Settings) |
+| `ANTHROPIC_API_KEY` | Optional: Claude models called directly through Anthropic |
+| `OPENAI_COMPAT_API_KEY` | Key for a custom OpenAI-compatible endpoint (`OPENAI_API_KEY` is used if this is empty) |
+| `PORT` | Port of the local server, default `3210` |
+| `GLOSS_DATA_DIR` | Data folder, default `./data` |
+
+**Custom OpenAI-compatible endpoint.** In **Settings → Keys & services**, enter the endpoint (for example `https://api.deepseek.com/v1`), its key, and optionally an embedding model. Its models then appear in the model picker as `custom/<model-id>`.
+
+**Hugging Face mirror.** In privacy mode the Whisper speech models are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, set a mirror in **Settings → Privacy → Hugging Face mirror**, or click **Use hf-mirror.com**.
+
+**Privacy mode.** Install [Ollama](https://ollama.com) (or LM Studio), pull a model such as `ollama pull qwen3:8b`, then in **Settings → Privacy** turn on privacy mode, detect the server, pick the model and load a Whisper model. The server then refuses every cloud model call.
+
+The [user guide](docs/guide.md) covers every feature and setting in detail.
+
+## Privacy and recording consent
+
+Gloss records, transcribes and analyzes speech and screen content. Recording or transcribing other people may require their consent, and the rules differ between countries, states and employers. **Before you use Gloss in a meeting, tell the other participants and get their consent where the law or your organization requires it.** You are responsible for using Gloss lawfully.
+
+Outside privacy mode, audio, transcripts, screen text or screenshots and excerpts of your documents are sent to the model providers you configure, under their terms. The default microphone recognition is the browser's own, which Chrome and Edge process on Google's or Microsoft's servers; choose cloud recognition in **Settings → Languages** to use your configured provider instead, or privacy mode to keep it on your computer. Meetings, documents, settings and keys entered in the app are stored unencrypted in the data folder on your computer. The local server listens only on 127.0.0.1 and answers only the pages it serves itself; requests from other websites are refused. Gloss has no telemetry and no account.
+
+## License
+
+Gloss is released under the [MIT License](LICENSE). Third-party packages and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

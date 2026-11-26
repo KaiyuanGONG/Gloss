@@ -1,0 +1,961 @@
+import express from "express";
+import multer from "multer";
+import {
+  settings,
+  publicConfig,
+  updateSettings,
+  saveKeys,
+  saveJson,
+  readJson,
+} from "./config.mjs";
+import { transcribe } from "./openrouter.mjs";
+import {
+  chat,
+  invalidateCatalog,
+  modelCatalog,
+  supportsVision,
+} from "./llm.mjs";
+import {
+  askParts,
+  askSystem,
+  briefSystem,
+  checkpointSystem,
+  historySystem,
+  hardWordsSystem,
+  minutesSystem,
+  screenSystem,
+  screenUser,
+} from "./prompts.mjs";
+import { completeJson } from "./tasks.mjs";
+import {
+  archiveMeeting,
+  currentMeeting,
+  deleteMeeting,
+  getMeeting,
+  listMeetings,
+  searchMeetings,
+} from "./history.mjs";
+import { checkpointLine } from "../src/lib/checkpoints.mjs";
+import { cleanMinutes } from "../src/lib/minutes.mjs";
+import { cleanNotes } from "../src/lib/hard-words.mjs";
+import { sceneText } from "../src/lib/scenes.mjs";
+import { translateStream } from "./translation.mjs";
+import {
+  documents,
+  publicDocs,
+  addDocument,
+  deleteDocument,
+  retrieve,
+} from "./knowledge.mjs";
+import {
+  SCREEN_FILE,
+  clearScreens,
+  decodeColors,
+  decodeJpeg,
+  saveScreen,
+  screenFile,
+  screenImage,
+  screensDir,
+  validScreenId,
+} from "./screens.mjs";
+import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.mjs";
+import { extractPdf } from "./pdf-text.mjs";
+import { englishBody, wantsEnglish } from "./messages.mjs";
+import { localModels } from "./local.mjs";
+import {
+  localScreen,
+  ocrPrompt,
+  ocrRows,
+  ocrText,
+  screenRoute,
+} from "../src/lib/ocr-text.mjs";
+import {
+  clearExtracted,
+  deleteTerm,
+  extractTerms,
+  forgetDocument,
+  glossary,
+  saveTerm,
+  sttHint,
+} from "./glossary.mjs";
+import { glossaryInstructions } from "../src/lib/glossary.mjs";
+import { memoryChunks, memoryLine } from "../src/lib/memory.mjs";
+import {
+  isLang,
+  isMeetingLang,
+  sttLanguage,
+  sttModelFor,
+} from "../src/lib/languages.mjs";
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+});
+const translations = new Map();
+const text = (value, max) =>
+  typeof value === "string" ? value.trim().slice(0, max) : "";
+function requestSignal(res) {
+  const controller = new AbortController();
+  res.on("close", () => controller.abort());
+  return controller.signal;
+}
+function sse(res) {
+  res.status(200).set({
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    "X-Accel-Buffering": "no",
+  });
+  res.flushHeaders();
+  const english = !!res.locals.english;
+  return (packet) => {
+    if (!res.destroyed)
+      res.write(`data: ${JSON.stringify(english ? englishBody(packet) : packet)}\n\n`);
+  };
+}
+
+// Only pages served by this server may call it. Another site cannot: neither
+// by sending requests to 127.0.0.1 from its own page, nor by pointing its own
+// domain name at 127.0.0.1 (DNS rebinding), which would otherwise let it read
+// meetings and documents or redirect API calls, keys included, to itself.
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+function sameOrigin(origin, host) {
+  try {
+    const url = new URL(origin);
+    return /^https?:$/.test(url.protocol) && url.host === host;
+  } catch {
+    return false;
+  }
+}
+function onlyThisComputer(req, res, next) {
+  const host = String(req.headers.host ?? "").toLowerCase();
+  const site = req.headers["sec-fetch-site"];
+  const origin = req.headers.origin;
+  if (
+    LOCAL_HOSTS.has(host.replace(/:\d+$/, "")) &&
+    (site === undefined || site === "same-origin" || site === "none") &&
+    (origin === undefined || sameOrigin(origin, host))
+  )
+    return next();
+  res.status(403).json({ error: "只接受本机 Gloss 页面的请求。" });
+}
+
+// Messages for people go out in English when the English interface asks.
+function interfaceLanguage(req, res, next) {
+  if (wantsEnglish(req)) {
+    res.locals.english = true;
+    const json = res.json.bind(res);
+    res.json = (body) => json(englishBody(body));
+  }
+  next();
+}
+function errorMessage(error) {
+  if (error.name === "TimeoutError")
+    return "模型响应超时，请重试或在模型设置中切换。";
+  if (error.message === "fetch failed")
+    return "无法连接 OpenRouter，请检查网络或代理后重试。";
+  return error.message || "请求失败";
+}
+const streamRoute = (handler) => async (req, res) => {
+  const signal = requestSignal(res),
+    send = sse(res);
+  try {
+    await handler(req.body, send, signal);
+  } catch (error) {
+    if (!signal.aborted) send({ type: "error", error: errorMessage(error) });
+  } finally {
+    res.end();
+  }
+};
+
+/** Memory entries from the browser, validated and trimmed. */
+function parseMemory(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-6000).flatMap((e) => {
+    const body = text(e?.text, 4000);
+    if (!body || !Number.isFinite(e.at)) return [];
+    return [
+      {
+        at: e.at,
+        kind: e.kind === "screen" ? "screen" : "speech",
+        ...(e.who === "me" || e.who === "them" ? { who: e.who } : {}),
+        ...(typeof e.spk === "string" && /^[A-H]$/.test(e.spk) ? { spk: e.spk } : {}),
+        ...(Number.isInteger(e.n) && e.n > 0 ? { n: e.n } : {}),
+        text: body,
+      },
+    ];
+  });
+}
+/** Names the user gave to voices: "A = Marc; B = Sophie", or "". */
+function participantsLine(value) {
+  if (!Array.isArray(value)) return "";
+  const named = value
+    .filter((p) => /^[A-H]$/.test(p?.id) && text(p?.name, 40))
+    .slice(0, 8)
+    .map((p) => `${p.id} = ${text(p.name, 40)}`);
+  return named.length
+    ? `PARTICIPANTS (voices in the memory, THEM-A or SPEAKER-A is voice A): ${named.join("; ")}`
+    : "";
+}
+
+/** Running notes from the browser: [{ from, to, title, points }]. */
+function parseNotes(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-200).flatMap((n) =>
+    Number.isFinite(n?.from) && Number.isFinite(n?.to)
+      ? [
+          {
+            from: n.from,
+            to: n.to,
+            title: text(n.title, 120),
+            points: Array.isArray(n.points)
+              ? n.points.slice(0, 8).map((p) => text(p, 400)).filter(Boolean)
+              : [],
+          },
+        ]
+      : [],
+  );
+}
+const ASKER = {
+  them: "asked by another participant",
+  me: "asked aloud by the user",
+  typed: "typed privately by the user",
+};
+// Memory budget in characters: quick answers stay fast, deep ones see more.
+// With running notes covering the older part, quick answers read less.
+const MEMORY_BUDGET = { quick: 48_000, quickWithNotes: 24_000, deep: 160_000 };
+/** What was said in the last `ms` before the latest speech, as memory lines. */
+function recentLines(entries, ms) {
+  const speech = entries.filter((e) => e.kind === "speech");
+  const last = speech.at(-1)?.at ?? 0;
+  return speech.filter((e) => e.at >= last - ms).slice(-30).map(memoryLine);
+}
+
+export function createApp() {
+  const app = express();
+  app.use(interfaceLanguage);
+  app.use(onlyThisComputer);
+  app.use(express.json({ limit: "16mb" }));
+  app.get("/api/health", (_, res) =>
+    res.json({ app: "gloss-local", ready: true }),
+  );
+  app.get("/api/config", (_, res) => res.json(publicConfig()));
+  app.put("/api/config", (req, res) => {
+    updateSettings(req.body ?? {});
+    res.json(publicConfig());
+  });
+  app.put("/api/keys", (req, res) => {
+    saveKeys(req.body ?? {});
+    invalidateCatalog();
+    res.json(publicConfig());
+  });
+  app.get("/api/models", async (_, res) => res.json(await modelCatalog()));
+
+  app.post(
+    "/api/translate",
+    streamRoute(async (body, send, signal) => {
+      const input = text(body.text, 8000);
+      if (!input) throw new Error("请输入需要翻译的文字。");
+      if (String(body.text).trim().length > 8000)
+        throw new Error("单条转写超过 8000 字，请分段发送。");
+      const config = settings();
+      const model = config.translateModel;
+      const source = isMeetingLang(body.source) ? body.source : config.meetingLang;
+      const target = isLang(body.target) ? body.target : config.targetLang;
+      const extra = glossaryInstructions(input, glossary().entries, config.myNames);
+      const cacheKey = `${model}:${source}>${target}:${extra}:${input}`;
+      const hit = translations.get(cacheKey);
+      if (hit) {
+        send({
+          type: "delta",
+          delta: hit.text,
+          firstTokenMs: 0,
+          model: hit.model,
+        });
+        send({
+          type: "done",
+          firstTokenMs: 0,
+          totalMs: 0,
+          model: hit.model,
+          cached: true,
+        });
+        return;
+      }
+      const result = await translateStream({
+        input,
+        model,
+        source,
+        target,
+        extra,
+        signal,
+        send,
+      });
+      if (translations.size >= 500)
+        translations.delete(translations.keys().next().value);
+      translations.set(cacheKey, { text: result.text, model: result.model });
+      send({ type: "done", ...result, text: undefined });
+    }),
+  );
+
+  // A sentence in a language the user understands: glosses for its hard words.
+  const glosses = new Map();
+  app.post("/api/annotate", async (req, res) => {
+    const input = text(req.body?.text, 2000);
+    if (!input) throw new Error("没有需要标注的句子。");
+    const config = settings();
+    const lang = isLang(req.body.lang) ? req.body.lang : config.meetingLang;
+    if (!isLang(lang)) throw new Error("不知道这句话的语言。");
+    const key = `${config.translateModel}:${lang}>${config.targetLang}:${config.annotateLevel}:${input}`;
+    const hit = glosses.get(key);
+    if (hit) return res.json({ ...hit, cached: true, totalMs: 0 });
+    const result = await completeJson({
+      model: config.translateModel,
+      system: hardWordsSystem({
+        lang,
+        userLang: config.targetLang,
+        level: config.annotateLevel,
+      }),
+      user: JSON.stringify({ sentence: input }),
+      maxTokens: 300,
+      signal: requestSignal(res),
+    });
+    const out = {
+      words: cleanNotes(result.data, input),
+      model: result.model,
+      usage: result.usage,
+      totalMs: result.totalMs,
+      firstTokenMs: result.firstTokenMs,
+    };
+    if (glosses.size >= 500) glosses.delete(glosses.keys().next().value);
+    glosses.set(key, out);
+    res.json(out);
+  });
+
+  // Questions about the meeting: detected in speech or typed by the user.
+  app.post("/api/ask", streamRoute(async (body, send, signal) => {
+    const question = text(body.question, 3000);
+    if (!question) throw new Error("请输入问题。");
+    const started = performance.now();
+    const config = settings();
+    const mode = ["explain", "addressed"].includes(body.mode) ? body.mode : "reply";
+    const deep = body.deep === true;
+    const model = deep ? config.deepModel : config.qaModel;
+    const entries = parseMemory(body.memory);
+    const notes = parseNotes(body.notes);
+    const memory = memoryChunks(
+      entries,
+      deep
+        ? MEMORY_BUDGET.deep
+        : notes.length
+          ? MEMORY_BUDGET.quickWithNotes
+          : MEMORY_BUDGET.quick,
+      notes,
+    );
+    const recent = entries
+      .filter((e) => e.kind === "speech")
+      .slice(-6)
+      .map((e) => e.text)
+      .join(" ");
+    const allDocs = documents();
+    const referenceDocs = allDocs.some((d) => !d.builtin)
+      ? allDocs.filter((d) => !d.builtin)
+      : allDocs;
+    const { hits, mode: retrievalMode } = await retrieve(
+      referenceDocs,
+      question,
+      recent,
+      signal,
+    );
+    send({ type: "sources", sources: hits, retrievalMode });
+    const screen =
+      body.screen && typeof body.screen === "object"
+        ? {
+            id: body.screen.id,
+            n: Number.isInteger(body.screen.n) ? body.screen.n : undefined,
+            text: text(body.screen.text, 4000),
+          }
+        : null;
+    let image = null;
+    if (body.attachImage === true && screen && validScreenId(screen.id)) {
+      if (config.screenMode === "local")
+        send({
+          type: "notice",
+          notice: "屏幕设置为「只在本机」，这次不发送截图，只用识别出的文字。",
+        });
+      else if (!supportsVision(model))
+        send({
+          type: "notice",
+          notice: "所选模型不能看图，这次只使用画面摘要。",
+        });
+      else image = screenImage(screen.id)?.toString("base64") ?? null;
+    }
+    const retrievalMs = performance.now() - started;
+    const result = await chat({
+      model,
+      effort: deep ? config.deepEffort : config.qaEffort,
+      system: askSystem({
+        mode,
+        userLang: config.targetLang,
+        meetingLang: config.meetingLang,
+        names: config.myNames,
+        scene: sceneText(config.scene, config.sceneNote),
+      }),
+      parts: askParts({
+        question,
+        asker: ASKER[body.asker],
+        hits,
+        retrievalMode,
+        memory,
+        screen,
+        image,
+        recent: mode === "addressed" ? recentLines(entries, 45_000) : [],
+        participants: participantsLine(body.participants),
+        brief: text(body.brief, 12_000),
+      }),
+      maxTokens: mode === "explain" ? 1100 : mode === "addressed" ? 500 : 900,
+      signal,
+      onDelta: (delta, info) =>
+        send({
+          type: "delta",
+          delta,
+          ...info,
+          firstTokenMs: Math.round(info.firstTokenMs + retrievalMs),
+        }),
+    });
+    send({
+      type: "done",
+      ...result,
+      text: undefined,
+      imageAttached: !!image,
+      totalMs: Math.round(performance.now() - started),
+      firstTokenMs: Math.round(result.firstTokenMs + retrievalMs),
+    });
+  }));
+
+  // Minutes after the meeting: summary, decisions, action items, follow-up email.
+  app.post("/api/minutes", async (req, res) => {
+    const entries = parseMemory(req.body?.memory);
+    if (entries.filter((e) => e.kind === "speech").length < 2)
+      throw new Error("会议内容太少，还不能整理。");
+    const notes = parseNotes(req.body?.notes);
+    const config = settings();
+    const memory = memoryChunks(entries, MEMORY_BUDGET.deep, notes);
+    const first = entries[0].at,
+      last = entries.at(-1).at;
+    const stamp = (at) => new Date(at).toLocaleString("en-GB", { hour12: false });
+    const result = await completeJson({
+      model: config.deepModel,
+      // Minutes need care, not long deliberation.
+      effort: config.deepEffort === "none" ? "none" : "low",
+      system: minutesSystem({
+        userLang: config.targetLang,
+        meetingLang: config.meetingLang,
+        names: config.myNames,
+        date: first,
+        scene: sceneText(config.scene, config.sceneNote, "email"),
+      }),
+      user: [
+        `MEETING: ${stamp(first)} – ${stamp(last)}`,
+        participantsLine(req.body?.participants),
+        `NOTES:\n${notes.map(checkpointLine).join("\n") || "(none)"}`,
+        memory.earlier && `EARLIER (before the memory below):\n${memory.earlier}`,
+        `MEETING MEMORY:\n${memory.chunks.join("\n")}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      maxTokens: 3500,
+      timeoutMs: 180_000,
+      signal: requestSignal(res),
+    });
+    res.json({
+      data: cleanMinutes(result.data),
+      model: result.model,
+      usage: result.usage,
+      totalMs: result.totalMs,
+    });
+  });
+
+  // Running notes: what was said since the previous note, summarized.
+  app.post(
+    "/api/checkpoint",
+    streamRoute(async (body, send, signal) => {
+      const entries = parseMemory(body.entries);
+      if (!entries.length) throw new Error("这段时间没有可以小结的内容。");
+      const previous = Array.isArray(body.previous)
+        ? body.previous.slice(-2).map((p) => text(p, 800)).filter(Boolean)
+        : [];
+      const config = settings();
+      const result = await chat({
+        model: config.notesModel,
+        system: checkpointSystem(config.targetLang),
+        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(memoryLine).join("\n")}`.trim(),
+        maxTokens: 450,
+        signal,
+        onDelta: (delta, info) => send({ type: "delta", delta, ...info }),
+      });
+      send({ type: "done", ...result, text: undefined });
+    }),
+  );
+
+  // A screenshot of the shared screen: stored, then described by the screen model.
+  app.post(
+    "/api/screens",
+    streamRoute(async (body, send, signal) => {
+      if (!validScreenId(body.id)) throw new Error("无效的画面编号。");
+      const image = decodeJpeg(body.image, 6_000_000);
+      const thumb = body.thumb ? decodeJpeg(body.thumb, 800_000) : null;
+      saveScreen(body.id, image, thumb);
+      send({ type: "stored" });
+      const previous = Array.isArray(body.previous)
+        ? body.previous
+            .slice(-3)
+            .map((p) => text(p, 200))
+            .filter(Boolean)
+        : [];
+      const config = settings();
+      // Read the text on this computer first; the screenshot goes to the
+      // model only when the text is not enough (charts, pictures, little text).
+      let route = config.screenMode === "image" ? "image" : null,
+        reason = "设置为总是发截图",
+        ocr = null,
+        ocrMs;
+      if (!route && !ocrSupported) {
+        if (config.screenMode === "local")
+          throw new Error("本机文字识别仅支持 Windows 10/11，请将屏幕模式切换为「智能」或「总是发截图」。");
+        route = "image";
+        reason = "非 Windows 系统，自动发送截图";
+      }
+      if (!route) {
+        const began = performance.now();
+        try {
+          ocr = await readScreenText(screenFile(body.id), config);
+          ocrMs = Math.round(performance.now() - began);
+          ({ route, reason } = screenRoute({
+            lines: ocr.lines,
+            width: ocr.width,
+            height: ocr.height,
+            colors: decodeColors(body.colors),
+            mode: config.screenMode,
+          }));
+        } catch (error) {
+          if (config.screenMode === "local") throw error;
+          route = "image";
+          reason = error.message;
+        }
+      }
+      const rows = ocr ? ocrRows(ocr.lines) : [];
+      // Privacy mode: a screenshot only goes to a local model that reads images.
+      if (route === "image" && config.privacy && !supportsVision(config.screenModel)) {
+        if (!ocr) throw new Error("本地隐私模式需要本机文字识别（Windows OCR）。");
+        route = rows.length && config.localModel ? "text" : "local";
+        reason = "本地隐私模式：只用识别出的文字";
+      }
+      send({
+        type: "ocr",
+        route,
+        reason,
+        ocr: rows.length ? ocrText(rows).slice(0, 4000) : undefined,
+        ocrMs,
+      });
+      if (route === "local") {
+        const model = "本机文字识别";
+        send({ type: "delta", delta: localScreen(rows, ocr.height), firstTokenMs: ocrMs, model });
+        send({
+          type: "done",
+          firstTokenMs: ocrMs,
+          totalMs: ocrMs,
+          model,
+          usage: { input: 0, output: 0, cached: 0, cost: 0 },
+        });
+        return;
+      }
+      const result = await chat({
+        model: config.screenModel,
+        system: screenSystem(config.targetLang, route),
+        parts:
+          route === "text"
+            ? [
+                {
+                  type: "text",
+                  text: `${screenUser(previous)}\n\nSCREEN TEXT:\n${ocrPrompt(rows, ocr.height)}`,
+                },
+              ]
+            : [
+                { type: "image", mime: "image/jpeg", data: image.toString("base64") },
+                { type: "text", text: screenUser(previous) },
+              ],
+        maxTokens: 700,
+        timeoutMs: 45_000,
+        signal,
+        onDelta: (delta, info) =>
+          send({ type: "delta", delta, ...info, firstTokenMs: info.firstTokenMs + (ocrMs ?? 0) }),
+      });
+      send({
+        type: "done",
+        ...result,
+        text: undefined,
+        firstTokenMs: result.firstTokenMs + (ocrMs ?? 0),
+        totalMs: result.totalMs + (ocrMs ?? 0),
+      });
+    }),
+  );
+  // The local model server (privacy mode): reachable, and which models it has.
+  app.get("/api/local", async (_, res) => {
+    const { localBaseUrl } = settings({ raw: true });
+    try {
+      res.json({ baseUrl: localBaseUrl, reachable: true, models: await localModels() });
+    } catch (error) {
+      res.json({
+        baseUrl: localBaseUrl,
+        reachable: false,
+        models: [],
+        error: error.name === "TimeoutError" || error.message === "fetch failed" ? "连接不上" : error.message,
+      });
+    }
+  });
+  // Languages the local text recognition can read (Windows OCR).
+  app.get("/api/ocr", async (_, res) =>
+    res.json({ supported: ocrSupported, languages: await ocrLanguages(), platform: process.platform }),
+  );
+  app.get("/api/screens/:file", (req, res) => {
+    if (!SCREEN_FILE.test(req.params.file))
+      return res.status(404).json({ error: "画面不存在。" });
+    res.sendFile(
+      req.params.file,
+      { root: screensDir, maxAge: "7d", immutable: true },
+      (error) => {
+        if (error && !res.headersSent)
+          res.status(404).json({ error: "画面不存在。" });
+      },
+    );
+  });
+  app.delete("/api/screens", (_, res) => {
+    clearScreens();
+    res.json({ ok: true });
+  });
+
+  app.post("/api/transcribe", async (req, res) => {
+    const audio = text(req.body.audioBase64, 3_000_000);
+    if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio))
+      throw new Error("无效的音频数据。");
+    const { meetingLang, sttModel, myNames, privacy } = settings();
+    if (privacy)
+      throw new Error("本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
+    res.json(
+      await transcribeAudio(
+        audio,
+        sttModelFor(meetingLang, sttModel),
+        requestSignal(res),
+        sttLanguage(meetingLang),
+        sttHint(myNames),
+      ),
+    );
+  });
+
+  app.get("/api/glossary", (_, res) => res.json(glossary()));
+  app.post("/api/glossary", (req, res) => {
+    saveTerm(req.body ?? {});
+    res.json(glossary());
+  });
+  app.put("/api/glossary/:id", (req, res) => {
+    saveTerm(req.body ?? {}, req.params.id);
+    res.json(glossary());
+  });
+  app.delete("/api/glossary/:id", (req, res) => {
+    deleteTerm(req.params.id);
+    res.json(glossary());
+  });
+  // Terms extracted earlier from documents go; the user's own terms stay.
+  app.delete("/api/glossary", (_, res) => {
+    clearExtracted();
+    res.json(glossary());
+  });
+  app.post("/api/glossary/extract", async (req, res) => {
+    const docId = text(req.body?.docId, 80);
+    const docs = documents().filter((d) => (docId ? d.id === docId : true));
+    if (!docs.length) throw new Error("没有可以提取术语的资料。");
+    const signal = requestSignal(res);
+    let added = 0,
+      updated = 0,
+      cost = 0;
+    for (const doc of docs) {
+      const result = await extractTerms(doc, signal);
+      added += result.added;
+      updated += result.updated;
+      cost += result.usage?.cost ?? 0;
+    }
+    res.json({ added, updated, cost, ...glossary() });
+  });
+  app.get("/api/documents", (_, res) => res.json(publicDocs()));
+  app.post("/api/documents", async (req, res) => {
+    res.json(
+      await addDocument(
+        text(req.body.name, 200) || (res.locals.english ? "Pasted text" : "粘贴资料"),
+        String(req.body.text || ""),
+        req.body.builtin === true,
+      ),
+    );
+  });
+  app.post("/api/documents/upload", upload.single("file"), async (req, res) => {
+    if (!req.file) throw new Error("请选择文件。");
+    const name = Buffer.from(req.file.originalname, "latin1").toString("utf8");
+    let content;
+    let scan;
+    if (/\.pdf$/i.test(name)) {
+      // Text pages through pdf.js; scanned pages through Windows' own OCR.
+      const { meetingLang, targetLang } = settings();
+      const pdf = await extractPdf(req.file.buffer, {
+        ocr: ocrSupported ? readPdfText : null,
+        langs: { meetingLang, targetLang },
+      });
+      content = pdf.content;
+      scan = {
+        scannedPages: pdf.scannedPages,
+        ocrPages: pdf.ocrPages,
+        ocrRan: pdf.ocrRan,
+        ocrError: pdf.ocrError,
+      };
+    } else if (/\.docx$/i.test(name)) {
+      const mammoth = await import("mammoth");
+      content = (await mammoth.extractRawText({ buffer: req.file.buffer }))
+        .value;
+    } else if (/\.(txt|md|markdown|csv|json|log)$/i.test(name)) {
+      content = req.file.buffer.toString("utf8").replace(/^﻿/, "");
+      if (content.includes("�"))
+        content = new TextDecoder("gb18030").decode(req.file.buffer);
+    } else throw new Error("支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。");
+    res.json({ ...(await addDocument(name, content)), ...scan });
+  });
+  app.delete("/api/documents/:id", (req, res) => {
+    deleteDocument(req.params.id);
+    forgetDocument(req.params.id);
+    res.json({ ok: true });
+  });
+  // Past meetings: list, search, read, delete, keep the current one.
+  const withCurrent = () => {
+    const saved = listMeetings().map((s) => getMeeting(s.id)).filter(Boolean);
+    const current = currentMeeting();
+    return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
+  };
+  const dateOf = (at) => new Date(at).toLocaleDateString("en-CA");
+  app.get("/api/meetings", (_, res) => res.json(listMeetings()));
+  app.get("/api/meetings/search", (req, res) =>
+    res.json(searchMeetings(text(req.query.q, 300), { limit: 40, meetings: withCurrent() })),
+  );
+  app.get("/api/meetings/:id", (req, res) => {
+    const meeting = getMeeting(req.params.id);
+    if (!meeting) return res.status(404).json({ error: "这场会议不存在。" });
+    res.json(meeting);
+  });
+  app.delete("/api/meetings/:id", (req, res) => {
+    deleteMeeting(req.params.id);
+    res.json({ ok: true });
+  });
+  // Keeps the meeting that is ending (the browser sends its latest state).
+  app.post("/api/meetings", (req, res) =>
+    res.json(archiveMeeting(req.body?.session ?? {}, text(req.body?.id, 64))),
+  );
+  app.post(
+    "/api/meetings/ask",
+    streamRoute(async (body, send, signal) => {
+      const question = text(body.question, 1000);
+      if (!question) throw new Error("请输入问题。");
+      const started = performance.now();
+      const hits = searchMeetings(question, { limit: 14, meetings: withCurrent() });
+      send({
+        type: "sources",
+        sources: hits.map((h) => ({
+          title: `${h.meetingTitle} · ${dateOf(h.startedAt)} ${h.time} · ${h.who}`,
+          excerpt: h.translation ? `${h.text}\n${h.translation}` : h.text,
+          meetingId: h.meetingId,
+          at: h.at,
+        })),
+      });
+      if (!hits.length) {
+        const none = "在历史会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。";
+        send({ type: "delta", delta: none, firstTokenMs: 0 });
+        send({ type: "done", firstTokenMs: 0, totalMs: Math.round(performance.now() - started) });
+        return;
+      }
+      const config = settings();
+      const deep = body.deep === true;
+      const result = await chat({
+        model: deep ? config.deepModel : config.qaModel,
+        effort: deep ? config.deepEffort : config.qaEffort,
+        system: historySystem(config.targetLang),
+        user: `PASSAGES:\n${hits
+          .map(
+            (h, i) =>
+              `[${i + 1}] ${h.meetingTitle} (${dateOf(h.startedAt)} ${h.time}) · ${h.who}: ${h.text}${h.translation ? ` (${h.translation})` : ""}`,
+          )
+          .join("\n")}\n\nQUESTION:\n${question}`,
+        maxTokens: 900,
+        signal,
+        onDelta: (delta, info) => send({ type: "delta", delta, ...info }),
+      });
+      send({ type: "done", ...result, text: undefined, totalMs: Math.round(performance.now() - started) });
+    }),
+  );
+  // A brief before a meeting: earlier meetings, open items and the documents.
+  app.post(
+    "/api/brief",
+    streamRoute(async (body, send, signal) => {
+      const topic = text(body.topic, 1500);
+      if (!topic) throw new Error("请写下这场会议的主题。");
+      const people = text(body.participants, 300);
+      const started = performance.now();
+      const hits = searchMeetings(`${topic} ${people}`, { limit: 18 });
+      const from = [...new Set(hits.map((h) => h.meetingId))].slice(0, 4).map(getMeeting).filter(Boolean);
+      const open = from.flatMap((m) => [
+        ...(m.minutes?.actions ?? []).map(
+          (a) =>
+            `[${m.title}, ${dateOf(m.startedAt)}] ${a.owner === "ME" ? "the user" : a.owner === "THEM" ? "the other side" : a.owner}: ${a.task}${a.due || a.dueText ? ` (due ${a.due || a.dueText})` : ""}`,
+        ),
+        ...(m.minutes?.open ?? []).map((q) => `[${m.title}, ${dateOf(m.startedAt)}] open question: ${q}`),
+      ]);
+      const allDocs = documents();
+      const docs = allDocs.some((d) => !d.builtin) ? allDocs.filter((d) => !d.builtin) : allDocs;
+      const { hits: docHits } = await retrieve(docs, topic, people, signal);
+      send({
+        type: "sources",
+        sources: [
+          ...hits.map((h) => ({
+            title: `${h.meetingTitle} · ${dateOf(h.startedAt)} ${h.time} · ${h.who}`,
+            excerpt: h.text,
+            meetingId: h.meetingId,
+            at: h.at,
+          })),
+          ...docHits.map((d, i) => ({ ...d, title: `[D${i + 1}] ${d.title}` })),
+        ],
+      });
+      const config = settings();
+      const result = await chat({
+        model: config.deepModel,
+        effort: config.deepEffort === "none" ? "none" : "low",
+        system: briefSystem({ userLang: config.targetLang, meetingLang: config.meetingLang }),
+        user: [
+          `TOPIC: ${topic}`,
+          people && `PARTICIPANTS: ${people}`,
+          `PASSAGES FROM EARLIER MEETINGS:\n${hits.map((h, i) => `[${i + 1}] ${h.meetingTitle} (${dateOf(h.startedAt)} ${h.time}) · ${h.who}: ${h.text}`).join("\n") || "(none)"}`,
+          `OPEN ITEMS FROM THOSE MEETINGS:\n${open.join("\n") || "(none)"}`,
+          `REFERENCE DOCUMENTS:\n${docHits.map((d, i) => `[D${i + 1}] ${d.title}\n${d.excerpt.slice(0, 6000)}`).join("\n\n") || "(none)"}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        maxTokens: 2500,
+        timeoutMs: 120_000,
+        signal,
+        onDelta: (delta, info) => send({ type: "delta", delta, ...info }),
+      });
+      send({ type: "done", ...result, text: undefined, totalMs: Math.round(performance.now() - started) });
+    }),
+  );
+
+  app.get("/api/session", (_, res) => res.json(readJson("session.json", null)));
+  app.put("/api/session", (req, res) => {
+    const {
+      utterances,
+      answers,
+      screens,
+      checkpoints,
+      minutes,
+      speakers,
+      meetingId,
+      title,
+      brief,
+      source,
+      qaMode,
+      screenOn,
+      crop,
+    } = req.body;
+    if (!Array.isArray(utterances) || !Array.isArray(answers))
+      throw new Error("会议记录格式不正确。");
+    saveJson("session.json", {
+      utterances: utterances.slice(-3000),
+      answers: answers.slice(0, 100),
+      screens: Array.isArray(screens) ? screens.slice(-400) : [],
+      checkpoints: Array.isArray(checkpoints) ? checkpoints.slice(-300) : [],
+      minutes: minutes && typeof minutes === "object" ? minutes : null,
+      speakers:
+        speakers && typeof speakers === "object" && !Array.isArray(speakers) ? speakers : {},
+      meetingId: text(meetingId, 64) || undefined,
+      title: text(title, 200) || undefined,
+      brief: brief && typeof brief === "object" ? brief : null,
+      source,
+      qaMode,
+      screenOn: screenOn === true,
+      crop: crop && typeof crop === "object" ? crop : null,
+    });
+    res.json({ ok: true });
+  });
+
+  // One real request with a fixed input, for the speed tests in settings.
+  app.post(
+    "/api/model-test",
+    streamRoute(async (body, send, signal) => {
+      const model = text(body.model, 160);
+      const config = settings();
+      const onDelta = (delta, info) => send({ type: "delta", delta, ...info });
+      let result;
+      if (body.kind === "translate")
+        result = await translateStream({
+          input:
+            "We can start within three business days after the contract is signed.",
+          model,
+          source: "en",
+          target: config.targetLang,
+          signal,
+          send,
+        });
+      else if (body.kind === "screen") {
+        const image = decodeJpeg(body.image, 6_000_000);
+        result = await chat({
+          model,
+          system: screenSystem(config.targetLang),
+          parts: [
+            { type: "image", mime: "image/jpeg", data: image.toString("base64") },
+            { type: "text", text: screenUser([]) },
+          ],
+          maxTokens: 700,
+          timeoutMs: 45_000,
+          signal,
+          onDelta,
+        });
+      } else
+        result = await chat({
+          model,
+          effort:
+            body.kind === "deep" ? config.deepEffort : config.qaEffort,
+          system: askSystem({
+            mode: "reply",
+            userLang: config.targetLang,
+            meetingLang: "en",
+          }),
+          parts: askParts({
+            question: "When can we start?",
+            asker: ASKER.them,
+            hits: [
+              {
+                title: "测试资料",
+                excerpt: "项目可以在合同签署后的 3 个工作日内启动。",
+              },
+            ],
+            retrievalMode: "full",
+            memory: { earlier: "", chunks: [], omitted: 0 },
+            screen: null,
+            image: null,
+          }),
+          maxTokens: 500,
+          signal,
+          onDelta,
+        });
+      send({ type: "done", ...result, text: undefined });
+    }),
+  );
+  app.use("/api", (_, res) => res.status(404).json({ error: "接口不存在。" }));
+  app.use((error, req, res, next) => {
+    if (res.headersSent) return next(error);
+    console.warn(`${req.method} ${req.path}: ${error.message}`);
+    res.status(400).json({ error: errorMessage(error) });
+  });
+  return app;
+}
