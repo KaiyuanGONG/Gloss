@@ -224,3 +224,18 @@ test("A narrow window shows the transcript, with the answers as a sheet that a n
     { window: { width: 760, height: 1000 } },
   );
 });
+
+test("A line the recognition missed can be typed in at any time during the meeting", { skip, timeout: 60_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "en" }, async ({ provider, page, at }) => {
+    provider.transcribe = () => ({ json: { text: "" } });
+    await at.startStop.click();
+    // The box is there without asking for it.
+    const box = page.getByPlaceholder("补一句会上的原话…");
+    await box.waitFor({ timeout: 20_000 });
+    await box.fill("We can start the pilot next week.");
+    await page.keyboard.press("Enter");
+    await until(async () => /我们可以下周开始试点/.test(await at.lines.first().innerText().catch(() => "")), "the typed line was not translated");
+    assert.equal(await box.inputValue(), "");
+    await at.startStop.click();
+  });
+});

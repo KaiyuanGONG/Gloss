@@ -8,7 +8,6 @@ import {
   ListChecks,
   MessageSquareQuote,
   MonitorPlay,
-  Plus,
   RotateCcw,
   ArrowUp,
 } from "lucide-react";
@@ -298,24 +297,15 @@ function InterpretButton() {
   );
 }
 
+/** A line the recognition missed, typed in. Always there, and quieter than the question box. */
 function Composer({ source }: { source: string }) {
   const { submitTyped } = useActions();
   const { lang, tr: t } = useTr();
-  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const id = useId();
-  if (!open)
-    return (
-      <div className="shrink-0 border-t border-line px-3 py-1 md:px-5">
-        <Button size="xs" variant="quiet" onClick={() => setOpen(true)}>
-          <Plus />
-          {t("补录一句", "Add a line")}
-        </Button>
-      </div>
-    );
   return (
     <form
-      className="swap-in flex shrink-0 gap-2 border-t border-line px-3 py-2.5 md:px-5"
+      className="flex shrink-0 items-center gap-1.5 border-t border-line px-3 py-1.5 md:px-5"
       onSubmit={(e) => {
         e.preventDefault();
         const text = draft.trim();
@@ -329,22 +319,21 @@ function Composer({ source }: { source: string }) {
       </label>
       <input
         id={id}
-        autoFocus
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-        onBlur={() => !draft && setOpen(false)}
-        placeholder={t(
+        onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+        title={t(
           `输入一句${langLabel(source, lang)}原文，会翻译，是问题的话也会作答`,
           `Type a line in ${langLabel(source, lang)}; it is translated, and answered if it is a question`,
         )}
-        className="h-9 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
+        placeholder={t("补一句会上的原话…", "Add a line said in the meeting…")}
+        className="h-8 min-w-0 flex-1 rounded-lg bg-transparent px-2.5 text-[15px] text-fg outline-none transition-colors placeholder:text-faint hover:bg-surface-2/60 focus-visible:bg-surface-2/60"
       />
       <Button
         type="submit"
         size="icon-sm"
-        variant="brand"
-        className="size-9 rounded-full"
+        variant="ghost"
+        className={cn(draft.trim() && "text-brand hover:text-brand")}
         aria-label={t("添加", "Add")}
         disabled={!draft.trim()}
       >
