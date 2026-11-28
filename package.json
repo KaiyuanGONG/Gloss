@@ -26,7 +26,7 @@
     "dev": "node server/index.mjs --dev",
     "build": "vite build",
     "start": "node server/index.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node scripts/check-server.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "bench:fixtures": "node --experimental-strip-types scripts/make-screen-fixtures.mjs",
     "bench:screen": "node scripts/benchmark-screen.mjs",
