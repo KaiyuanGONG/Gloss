@@ -1,0 +1,125 @@
+// The main paths of a meeting, driven through a real browser against the real
+// local server. Models are a fake provider on this computer; the microphone
+// plays a generated WAV. Run with `npm run test:e2e`.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss } from "./helpers.mjs";
+
+const browser = await launchBrowser(speechWav());
+const skip = browser ? false : "no browser could be started";
+test.after(cleanup);
+
+const CLOUD_MIC = { micEngine: "cloud", checkpoints: false };
+
+// Where things are on the page, in one place.
+const ui = (page) => ({
+  startStop: page.locator("header").getByRole("button", { name: /^(开始聆听|停止聆听)$/ }),
+  newMeeting: page.getByRole("heading", { name: "新会议" }),
+  lines: page.locator("[data-utterance]"),
+  answers: page.locator("[data-answer]"),
+  screenMarkers: page.locator("[data-screen-marker]"),
+  banner: page.getByRole("alert"),
+  more: page.locator("header").getByRole("button", { name: "更多" }),
+});
+
+async function until(check, message, timeout = 20_000) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) assert.fail(message);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+}
+
+async function meeting(settings, run) {
+  const provider = await fakeProvider();
+  const gloss = await startGloss(provider, settings);
+  const app = await openApp(browser, gloss.url);
+  try {
+    await run({ provider, gloss, page: app.page, at: ui(app.page) });
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+}
+
+test("Microphone with cloud recognition, Chinese to Chinese: lines appear, nothing is translated", { skip, timeout: 90_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "zh", targetLang: "zh" }, async ({ provider, at }) => {
+    provider.transcribe = (n) => ({ json: { text: `第 ${n} 句：我们下周开始试点。` } });
+    await at.startStop.click();
+    await at.lines.first().waitFor({ timeout: 30_000 });
+    assert.match(await at.lines.first().innerText(), /我们下周开始试点/);
+    const heard = provider.to("/audio/transcriptions")[0].body;
+    assert.equal(heard.model, "qwen/qwen3-asr-0.6b");
+    assert.equal(heard.language, "zh");
+    await until(async () => (await at.lines.count()) >= 2, "a second line never appeared");
+    await at.startStop.click();
+    assert.equal(provider.to("/chat/completions").length, 0, "no translation request for a same-language meeting");
+  });
+});
+
+test("English to Chinese: the original and its translation appear", { skip, timeout: 90_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "en", targetLang: "zh" }, async ({ provider, at }) => {
+    provider.transcribe = (n) => ({ json: { text: `We can start the pilot next week, part ${n}.` } });
+    await at.startStop.click();
+    const first = at.lines.first();
+    await first.waitFor({ timeout: 30_000 });
+    await until(async () => /我们可以下周开始试点/.test(await first.innerText()), "the translation never appeared");
+    assert.match(await first.innerText(), /We can start the pilot next week/);
+    assert.equal(provider.to("/audio/transcriptions")[0].body.language, "en");
+    await at.startStop.click();
+  });
+});
+
+test("The demo meeting: screens, an automatic answer, minutes, saved to history", { skip, timeout: 180_000 }, async () => {
+  await meeting({ checkpoints: false }, async ({ gloss, page, at }) => {
+    await page.getByRole("radio", { name: "演示" }).click();
+    await page.getByRole("switch", { name: "识别屏幕" }).first().click();
+    await page.getByRole("switch", { name: "自动回答对方的问题" }).first().click();
+    await at.startStop.click();
+    await until(async () => (await at.screenMarkers.count()) === 5, "the five slides were not all read", 90_000);
+    await until(async () => (await at.answers.filter({ hasText: "可以这样说" }).count()) >= 1, "no automatic answer", 30_000);
+    // The demo stops by itself after its last line.
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
+
+    await page.locator("header").getByRole("button", { name: "会后整理" }).click();
+    await page.getByRole("button", { name: "生成会后整理" }).click();
+    await page.getByRole("heading", { name: "Northline 企业版洽谈" }).waitFor({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+
+    await at.more.click();
+    await page.getByRole("menuitem", { name: /结束本场并存入历史/ }).click();
+    await page.getByRole("button", { name: "保存并开始新会议" }).click();
+    await at.newMeeting.waitFor({ timeout: 30_000 });
+    const saved = await until(async () => {
+      const meetings = await gloss.api("/api/meetings");
+      return meetings.length === 1 ? meetings : null;
+    }, "the meeting was not saved to the history");
+    assert.equal(saved[0].screens, 5);
+    assert.ok(saved[0].hasMinutes);
+  });
+});
+
+test("Speech recognition answers 401: the page says where to fix the key and stops listening", { skip, timeout: 90_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "en" }, async ({ provider, page, at }) => {
+    provider.transcribe = () => ({ status: 401, json: { error: { message: "No auth credentials found" } } });
+    await at.startStop.click();
+    await at.banner.waitFor({ timeout: 40_000 });
+    assert.match(await at.banner.innerText(), /API Key 无效.*设置/);
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 40_000 });
+    await at.newMeeting.waitFor();
+    assert.ok(await at.startStop.isEnabled());
+    assert.equal(await at.lines.count(), 0);
+  });
+});
+
+// Fails until the start screen stops depending on the number of answers.
+test("A quick question before the meeting leaves the start screen in place", { skip, todo: true, timeout: 60_000 }, async () => {
+  await meeting({}, async ({ page, at }) => {
+    await at.newMeeting.waitFor();
+    await page.getByRole("button", { name: "我该怎么说？" }).click();
+    await at.answers.first().waitFor({ timeout: 20_000 });
+    assert.ok(await at.newMeeting.isVisible());
+  });
+});

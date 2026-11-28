@@ -425,7 +425,7 @@ const ScreenMarker = memo(function ScreenMarker({
   const { tr: t } = useTr();
   const thumb = useThumb(shown);
   return (
-    <li className={cn("flex items-center gap-3 py-2.5", fresh && "arrive")}>
+    <li data-screen-marker={s.id} className={cn("flex items-center gap-3 py-2.5", fresh && "arrive")}>
       <span className="h-px flex-1 bg-line" />
       <button
         type="button"

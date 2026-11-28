@@ -213,6 +213,7 @@ npm run build
 npm start          # 使用已构建版本
 npm run typecheck
 npm test
+npm run test:e2e   # 用真实浏览器跑主流程
 npm run app        # 桌面版（开发）
 npm run app:dist   # 打包桌面版
 npm run screenshots  # 重新生成 README 截图和 GitHub 预览图
@@ -221,6 +222,8 @@ npm run screenshots  # 重新生成 README 截图和 GitHub 预览图
 开发模式和正式模式共用端口，先关闭已运行的实例。`.env` 中可设置 `PORT`；启动脚本（Windows 的 `Start-Gloss.cmd`，macOS / Linux 的 `scripts/start.sh`）会读取同一个端口。
 
 `npm test` 在任何系统上都能跑；读扫描版 PDF 的实机测试（`tests/ocr-pdf.test.mjs` 最后一项）只在装了英文识别语言的 Windows 上运行，其他系统自动跳过。
+
+`npm run test:e2e` 会先构建，再用浏览器（Playwright 的 Chromium，或已安装的 Edge / Chrome）操作真实页面：假麦克风播放现场生成的音频，所有模型请求都发给本机的假服务，不需要密钥，也不花钱。找不到浏览器时这些测试自动跳过。
 
 前端为 React + Vite + Tailwind，后端为本地 Express 服务；桌面版用 Electron 包装同一套代码。浏览器只请求本地 `/api`（隐私模式下首次下载 Whisper 模型除外；浏览器自带的语音识别由浏览器厂商处理）。屏幕文字识别由服务端调用 Windows 自带的 OCR（`server/ocr.ps1`，一个常驻的 Windows PowerShell 进程）；扫描版 PDF 的页面也由它渲染和识别（`Windows.Data.Pdf`），每次 3 页，期间的屏幕识别只需等一批。本机语音识别用 transformers.js 在 Web Worker 里运行，ONNX 运行时随应用打包，不走 CDN。
 

@@ -152,6 +152,7 @@ export const AnswerCard = memo(function AnswerCard({
     .join(" · ");
   return (
     <article
+      data-answer={card.id}
       className={cn(
         "rounded-2xl bg-surface shadow-elev-1",
         compact ? "p-3" : "px-4 pt-3.5 pb-3",

@@ -86,6 +86,7 @@ npm ci
 npm run dev          # http://127.0.0.1:3210，支持热更新
 npm run typecheck
 npm test
+npm run test:e2e    # 用真实浏览器跑主流程，模型是本机的假服务
 ```
 
 **桌面版（Windows）：**

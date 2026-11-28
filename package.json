@@ -28,6 +28,7 @@
     "start": "node server/index.mjs",
     "typecheck": "tsc --noEmit && node scripts/check-server.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:e2e": "vite build && node --test --test-concurrency=1 tests/e2e/*.test.mjs",
     "bench:fixtures": "node --experimental-strip-types scripts/make-screen-fixtures.mjs",
     "bench:screen": "node scripts/benchmark-screen.mjs",
     "screenshots": "vite build && node --experimental-strip-types scripts/readme-screenshots.mjs",

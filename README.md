@@ -86,6 +86,7 @@ npm ci
 npm run dev          # http://127.0.0.1:3210 with hot reload
 npm run typecheck
 npm test
+npm run test:e2e    # the main paths in a real browser, with a fake model provider
 ```
 
 **Desktop app (Windows):**

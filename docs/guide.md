@@ -213,6 +213,7 @@ npm run build
 npm start          # serve the built app
 npm run typecheck
 npm test
+npm run test:e2e   # the main paths in a real browser
 npm run app        # desktop app (development)
 npm run app:dist   # package the desktop app
 npm run screenshots  # redo the README screenshots and the social preview
@@ -221,6 +222,8 @@ npm run screenshots  # redo the README screenshots and the social preview
 The development and production servers use the same port, so stop one before starting the other. `PORT` can be set in `.env`; the start scripts (`Start-Gloss.cmd` on Windows, `scripts/start.sh` on macOS and Linux) read the same port.
 
 `npm test` runs on any system. The real scanned-PDF test (the last one in `tests/ocr-pdf.test.mjs`) runs only on Windows with an English recognition language installed, and is skipped elsewhere.
+
+`npm run test:e2e` builds the app and drives it in a browser (Playwright's Chromium, or the installed Edge or Chrome): a fake microphone plays generated audio and every model request goes to a fake provider on this computer, so it needs no key and costs nothing. Without a browser its tests are skipped.
 
 The front end is React, Vite and Tailwind; the back end is a local Express server; the desktop app wraps the same code in Electron. The browser only calls the local `/api` (except for downloading Whisper models in privacy mode; the browser's own speech recognition is handled by the browser vendor). Screen text recognition runs on the server through the OCR built into Windows (`server/ocr.ps1`, one long-running Windows PowerShell process). It also renders and reads scanned PDF pages (`Windows.Data.Pdf`), three pages at a time, so a screen waiting to be read waits for one batch at most. Local speech recognition runs Transformers.js in a Web Worker; the ONNX runtime is bundled with the app, not loaded from a CDN.
 
