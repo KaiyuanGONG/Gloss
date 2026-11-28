@@ -10,6 +10,7 @@ import { KnowledgeDialog } from "./knowledge-dialog";
 import { MemoryDialog } from "./memory-dialog";
 import { PreflightList } from "./preflight-list";
 import { MinutesDialog } from "./minutes-dialog";
+import { PageStrip } from "./page-strip";
 import { QaPanel } from "./qa-panel";
 import { ReadyPanel } from "./ready-panel";
 import { ScreenPanel } from "./screen-panel";
@@ -312,14 +313,17 @@ function Stage({ onStart, preparing }: { onStart: () => void; preparing: boolean
   );
   const checking = useGlossStore((s) => !!s.preflight);
   return (
-    <div key={idle ? "ready" : "live"} className="swap-in relative h-full min-h-0 min-w-0">
-      {idle ? <ReadyPanel onStart={onStart} preparing={preparing} /> : <TranscriptPanel />}
-      {/* Restarting in the middle of a meeting: the checks float over the transcript. */}
-      {!idle && checking && (
-        <div className="enter-pop absolute top-3 right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-xl bg-elevated p-3 shadow-elev-2">
-          <PreflightList />
-        </div>
-      )}
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <PageStrip />
+      <div key={idle ? "ready" : "live"} className="swap-in relative min-h-0 flex-1">
+        {idle ? <ReadyPanel onStart={onStart} preparing={preparing} /> : <TranscriptPanel />}
+        {/* Restarting in the middle of a meeting: the checks float over the transcript. */}
+        {!idle && checking && (
+          <div className="enter-pop absolute top-3 right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-xl bg-elevated p-3 shadow-elev-2">
+            <PreflightList />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -2,7 +2,6 @@ import { memo, useEffect, useRef, useState } from "react";
 import {
   Camera,
   ChevronRight,
-  Crop,
   ImagePlus,
   MessageCircleQuestion,
   MonitorPlay,
@@ -73,7 +72,7 @@ function LivePreview({ stream }: { stream: MediaStream }) {
 }
 
 /** What left this computer to read the screen: privacy, said plainly. */
-function RouteTag({ card }: { card: ScreenCard }) {
+export function RouteTag({ card }: { card: ScreenCard }) {
   const { tr: t } = useTr();
   if (!card.route) return null;
   const reason = card.routeReason ? ` (${card.routeReason})` : "";
@@ -152,9 +151,6 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
               <IconButton label={t("立即识别当前画面", "Read the screen now")} shortcut="S" onClick={() => void captureScreen()}>
                 <Camera />
               </IconButton>
-              <IconButton label={t("框选识别区域", "Choose the area to read")} onClick={() => useGlossStore.setState({ cropOpen: true })}>
-                <Crop />
-              </IconButton>
               <IconButton label={t("停止识别屏幕", "Stop watching the screen")} onClick={stopScreen}>
                 <MonitorX />
               </IconButton>
@@ -191,7 +187,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           <div className="mb-3">
             <button
               type="button"
-              className="mb-1.5 inline-flex items-center gap-1 rounded-md px-1 text-[12px] text-faint transition-colors hover:text-muted"
+              className="mb-0.5 inline-flex h-8 items-center gap-1 rounded-md px-1 text-[13px] text-faint transition-colors hover:text-muted"
               onClick={() => setPreview(!preview)}
               aria-expanded={preview}
             >
@@ -375,7 +371,7 @@ const ScreenItem = memo(function ScreenItem({
               type="button"
               onClick={() => setOpen(!open)}
               aria-expanded={open}
-              className="-ml-1 inline-flex items-center gap-1 rounded-md px-1 text-[12px] text-faint transition-colors hover:text-muted"
+              className="-ml-1 inline-flex h-8 items-center gap-1 rounded-md px-1 text-[13px] text-faint transition-colors hover:text-muted"
             >
               <ChevronRight className={cn("size-3 transition-transform duration-300", open && "rotate-90")} />
               {t(`要点 ${card.points.length}`, `${card.points.length} key point${card.points.length > 1 ? "s" : ""}`)}
@@ -395,8 +391,8 @@ const ScreenItem = memo(function ScreenItem({
           </div>
         )}
         {card.ocr && (
-          <details className="mt-1.5 text-[12px] text-faint">
-            <summary className="cursor-pointer hover:text-muted">{t("本机识别出的文字", "Text read on this computer")}</summary>
+          <details className="text-[13px] text-faint">
+            <summary className="flex h-8 cursor-pointer items-center hover:text-muted">{t("本机识别出的文字", "Text read on this computer")}</summary>
             <p className="mt-1 max-h-40 overflow-y-auto rounded-md bg-surface-2 px-2 py-1.5 font-mono leading-5 whitespace-pre-wrap text-muted">
               {card.ocr}
             </p>
@@ -430,7 +426,7 @@ const ScreenItem = memo(function ScreenItem({
   );
 });
 
-function ImageViewer({ card, onClose }: { card: ScreenCard | null; onClose: () => void }) {
+export function ImageViewer({ card, onClose }: { card: ScreenCard | null; onClose: () => void }) {
   const { tr: t } = useTr();
   const local = useGlossStore((s) => (card ? s.thumbs[card.id] : undefined));
   const [failed, setFailed] = useState(false);

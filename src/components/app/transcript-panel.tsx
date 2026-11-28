@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ArrowDown,
   AudioLines,
+  ChevronRight,
   Headphones,
   Languages,
   ListChecks,
@@ -17,7 +18,8 @@ import { Segmented } from "@/components/ui/segmented";
 import { IconButton } from "./icon-button";
 import { SpeakerChip } from "./speaker-chip";
 import { TermText } from "./term-text";
-import { useThumb } from "./screen-panel";
+import { ScreenFacts } from "./page-strip";
+import { ImageViewer, RouteTag, useThumb } from "./screen-panel";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { CAPTION_SCALES, useAppearance, type DisplayMode } from "@/lib/appearance";
@@ -425,12 +427,16 @@ const ScreenMarker = memo(function ScreenMarker({
 }) {
   const { tr: t } = useTr();
   const thumb = useThumb(shown);
+  const [open, setOpen] = useState(false);
+  const [viewing, setViewing] = useState(false);
   return (
-    <li data-screen-marker={s.id} className={cn("flex items-center gap-3 py-2.5", fresh && "arrive")}>
+    <li data-screen-marker={s.id} className={cn("py-2.5", fresh && "arrive")}>
+     <div className="flex items-center gap-3">
       <span className="h-px flex-1 bg-line" />
       <button
         type="button"
-        onClick={() => focusScreen(s.id)}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
         className="group inline-flex h-8 max-w-[80%] items-center gap-2 rounded-full pr-3 pl-1.5 text-[13px] text-screen transition-colors hover:bg-screen/8"
       >
         {thumb ? (
@@ -443,8 +449,34 @@ const ScreenMarker = memo(function ScreenMarker({
           {s.repeatOf ? t(`（回到画面 ${shown.n}）`, ` (back to ${shown.n})`) : ""}
           <span className="text-muted group-hover:text-fg"> · {shown.title}</span>
         </span>
+        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform duration-300", open && "rotate-90")} />
       </button>
       <span className="h-px flex-1 bg-line" />
+     </div>
+      {/* The same card as "this page", opened where the screen was shown. */}
+      <div className="disclosure" data-open={open}>
+        <div>
+          <div className="mt-2 flex gap-3 rounded-xl bg-bg px-3.5 py-3">
+            <button
+              type="button"
+              onClick={() => setViewing(true)}
+              aria-label={t(`查看画面 ${shown.n} 大图`, `View screen ${shown.n} larger`)}
+              className="h-[63px] w-28 shrink-0 overflow-hidden rounded-md bg-surface-2 shadow-[0_0_0_1px_var(--line)]"
+            >
+              {thumb && <img src={thumb} alt="" loading="lazy" className="size-full object-cover" />}
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2 text-[12px] text-faint">
+                <span className="min-w-0 truncate text-[15px] font-semibold text-fg">{shown.title}</span>
+                <RouteTag card={shown} />
+              </p>
+              {shown.summary && <p className="mt-0.5 text-[13px] leading-[1.45] text-muted">{shown.summary}</p>}
+              <ScreenFacts card={shown} className="mt-2" />
+            </div>
+          </div>
+        </div>
+      </div>
+      {viewing && <ImageViewer card={shown} onClose={() => setViewing(false)} />}
     </li>
   );
 });

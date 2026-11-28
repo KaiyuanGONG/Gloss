@@ -532,7 +532,7 @@ export function SettingsDialog() {
     screen: (
       <>
         <Heading title={t("屏幕", "Screen")}>
-          {t("共享的画面怎么读、多敏感，以及怎么共享最合适。", "How shared screens are read, how sensitive the change detection is, and how best to share.")}
+          {t("共享的画面怎么读、多敏感。", "How shared screens are read and how sensitive the change detection is.")}
         </Heading>
         <ScreenModeField draft={draft} set={set} />
         <Group>
@@ -548,29 +548,6 @@ export function SettingsDialog() {
               ]}
             />
           </Row>
-          <Row label={t("只读画面的一部分", "Read only part of the screen")} hint={t("例如只看幻灯片，不看聊天栏和摄像头。需要先共享屏幕。", "For example just the slides, not the chat or cameras. Share a screen first.")}>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={useGlossStore.getState().screenState !== "on"}
-              onClick={() => useGlossStore.setState({ cropOpen: true, settingsOpen: false })}
-            >
-              {t("框选区域", "Choose area")}
-            </Button>
-          </Row>
-        </Group>
-        <Group title={t("怎么共享最合适", "How to share")}>
-          <div className="grid gap-2 px-3.5 py-3 text-[13px] leading-relaxed text-muted">
-            <p>{t("只需要画面：共享会议软件的窗口，或网页会议的标签页。Gloss 自己不会被拍进去。", "Picture only: share the meeting app's window or the web meeting's tab. Gloss itself stays out of the picture.")}</p>
-            <p>{t("还要电脑声音：Windows 上要选「整个屏幕」才能带系统音频。这时 Gloss 的窗口也在画面里，建议用悬浮窗，或框选只看幻灯片的区域。", "With computer audio: on Windows only Entire Screen carries system audio, so Gloss is in the picture too. Use the floating window, or choose just the slide area.")}</p>
-            <p>{t("画面停稳约 1 秒后识别；连续变化的视频和摄像头画面会被忽略，只有 Gloss 自己的界面时会自动跳过。", "A screen is read after it holds still for about a second; video and camera feeds are ignored, and a screen showing only Gloss is skipped.")}</p>
-            <p className="flex items-start gap-1.5 text-fg/80">
-              <Info className="mt-0.5 size-3.5 shrink-0" />
-              {isElectron
-                ? t("桌面版的所有窗口都对屏幕共享隐藏：别人看不到，Gloss 读屏时也不会读到自己。共享单个窗口时也能收录电脑声音。", "Every desktop-app window is hidden from screen sharing: others can't see it and Gloss never reads itself. A single shared window carries computer audio too.")
-                : t("网页版的悬浮窗会出现在整屏共享里；桌面版可以对共享隐藏。", "In the browser, the floating window shows up in an entire-screen share; the desktop app can hide it.")}
-            </p>
-          </div>
         </Group>
       </>
     ),

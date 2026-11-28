@@ -84,6 +84,22 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     // The demo stops by itself after its last line.
     await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
 
+    // "This page" shows the latest screen; its points open below it.
+    const strip = page.locator("[data-page-strip]");
+    assert.match(await strip.innerText(), /画面 5 · 企业版方案/);
+    await strip.getByRole("button", { name: /要点 2/ }).click();
+    await strip.getByText("预算上限每年 19 万美元").waitFor();
+    // A marker in the timeline opens the same card where the screen was shown.
+    await at.screenMarkers.first().locator("button[aria-expanded]").click();
+    await at.screenMarkers.first().getByRole("button", { name: "就这页提问" }).waitFor();
+    // Every screen, as a drawer over the answers.
+    await strip.getByRole("button", { name: /全部画面 5/ }).click();
+    const drawer = page.locator("[data-screens-drawer]");
+    await drawer.getByRole("heading", { name: "全部画面" }).waitFor();
+    assert.equal(await drawer.locator("li[id^='screen-']").count(), 5);
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "detached" });
+
     await page.locator("header").getByRole("button", { name: "会后整理" }).click();
     await page.getByRole("button", { name: "生成会后整理" }).click();
     await page.getByRole("heading", { name: "Northline 企业版洽谈" }).waitFor({ timeout: 30_000 });
