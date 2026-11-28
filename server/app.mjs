@@ -8,12 +8,12 @@ import {
   saveJson,
   readJson,
 } from "./config.mjs";
-import { transcribe } from "./openrouter.mjs";
 import {
   chat,
   invalidateCatalog,
   modelCatalog,
   supportsVision,
+  transcribeAudio,
 } from "./llm.mjs";
 import {
   askParts,
