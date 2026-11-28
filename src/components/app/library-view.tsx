@@ -151,7 +151,7 @@ function SearchAndAsk() {
     setAnswer(null);
   }
   return (
-    <section className="grid gap-3" data-library-search>
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-3" data-library-search>
       <form
         className="flex flex-wrap gap-2"
         onSubmit={(e) => {
@@ -339,7 +339,7 @@ function List() {
   }, [replaying]);
   return (
     <div className={cn("min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", replaying && "hidden")} data-library-list>
-      <div className="mx-auto grid w-full max-w-[900px] gap-5 px-4 py-6 md:px-8">
+      <div className="mx-auto grid w-full max-w-[900px] grid-cols-[minmax(0,1fr)] gap-5 px-4 py-6 md:px-8">
         <header className="grid gap-1.5">
           <h1 className="flex items-center gap-2 font-display text-[20px] font-semibold tracking-[-0.02em]">
             <LibraryBig className="size-5 text-muted" />
@@ -394,7 +394,7 @@ function List() {
               </Button>
             </div>
           ) : (
-            <ul className="-mx-3 grid divide-y divide-line/60">
+            <ul className="-mx-3 grid grid-cols-[minmax(0,1fr)] divide-y divide-line/60">
               {list.map((m) => (
                 <Row key={m.id} m={m} onDelete={() => setDoomed(m)} />
               ))}

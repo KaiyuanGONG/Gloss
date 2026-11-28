@@ -349,15 +349,15 @@ export async function launchBrowser(wav) {
 }
 
 /** A page on the app, in the Chinese interface unless told otherwise. */
-export async function openApp(browser, url, { uiLang = "zh", width = 1440, height = 900 } = {}) {
+export async function openApp(browser, url, { uiLang = "zh", width = 1440, height = 900, theme = "light" } = {}) {
   const context = await browser.newContext({
     viewport: { width, height },
     locale: uiLang === "zh" ? "zh-CN" : "en-US",
     permissions: ["microphone"],
   });
   await context.addInitScript(
-    (lang) => localStorage.setItem("gloss-appearance", JSON.stringify({ theme: "light", uiLang: lang })),
-    uiLang,
+    ([theme, lang]) => localStorage.setItem("gloss-appearance", JSON.stringify({ theme, uiLang: lang })),
+    [theme, uiLang],
   );
   const page = await context.newPage();
   await page.goto(url, { waitUntil: "networkidle" });

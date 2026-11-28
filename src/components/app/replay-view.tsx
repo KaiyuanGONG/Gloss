@@ -390,6 +390,10 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
     const i = nearestIndex(answers, time);
     requestAnimationFrame(() => right.current?.querySelector(`[data-replay-answer="${i}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
   }
+  // The sheet of a narrow window opens on the answer closest to the chosen moment.
+  useEffect(() => {
+    if (sheet && nearest >= 0) right.current?.querySelector(`[data-replay-answer="${nearest}"]`)?.scrollIntoView({ block: "center" });
+  }, [sheet]);
   function goTo(time: number, key: string, selector: string) {
     select(time, key);
     requestAnimationFrame(() => left.current?.querySelector(selector)?.scrollIntoView({ block: "center", behavior: "smooth" }));
