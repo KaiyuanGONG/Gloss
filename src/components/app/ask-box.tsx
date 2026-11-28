@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Image, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Image, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
 import { tr, useTr } from "@/lib/i18n";
@@ -74,6 +80,12 @@ export const QUICK: Quick[] = [
   },
 ];
 
+/** How many quick questions are shown; the others are under "More". */
+const SHOWN = 3;
+const chip =
+  "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150";
+const chipOn = "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]";
+
 export function AskBox({ floating = false }: { floating?: boolean }) {
   const { ask } = useActions();
   const { tr: t } = useTr();
@@ -87,6 +99,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const deepModel = useGlossStore((s) => s.config?.deepModel);
   // Quick questions are about what was just said or shown; typed ones are not.
   const started = useGlossStore(meetingStarted);
+  const notYet = t("会议开始后可用", "Available once the meeting starts");
   const pinned = pinnedId ? screens.find((s) => s.id === pinnedId) : undefined;
   const target = pinned ?? currentScreen(screens.filter((s) => s.status === "ready"));
 
@@ -130,23 +143,40 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
     <div className={cn("shrink-0 border-t border-line", floating ? "p-2" : "px-3 pt-2.5 pb-3 md:px-4")}>
       {!floating && (
         <div className="fade-x -mx-3 mb-2 flex gap-1.5 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] md:-mx-4 md:px-4">
-          {QUICK.map((q) => (
+          {QUICK.slice(0, SHOWN).map((q) => (
             <button
               key={q.id}
               type="button"
               aria-disabled={!started}
-              title={started ? undefined : t("会议开始后可用", "Available once the meeting starts")}
+              title={started ? undefined : notYet}
               onClick={() => started && send(q.question(), q)}
-              className={cn(
-                "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150",
-                started
-                  ? "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]"
-                  : "cursor-not-allowed text-faint",
-              )}
+              className={cn(chip, started ? chipOn : "cursor-not-allowed text-faint")}
             >
               {q.label()}
             </button>
           ))}
+          {/* The rest are one more click away. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild disabled={!started}>
+              <button
+                type="button"
+                aria-label={t("更多快捷问题", "More quick questions")}
+                aria-disabled={!started}
+                title={started ? undefined : notYet}
+                className={cn(chip, "inline-flex items-center gap-1", started ? chipOn : "cursor-not-allowed text-faint")}
+              >
+                {t("更多", "More")}
+                <ChevronDown className="size-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top">
+              {QUICK.slice(SHOWN).map((q) => (
+                <DropdownMenuItem key={q.id} onSelect={() => send(q.question(), q)}>
+                  {q.label()}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
       <div className="rounded-[18px] bg-surface p-1.5 shadow-[0_0_0_1px_var(--line-strong),0_1px_2px_var(--shadow-soft)] transition-shadow duration-200 focus-within:shadow-focus">

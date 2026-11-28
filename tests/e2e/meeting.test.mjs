@@ -236,6 +236,15 @@ test("A line the recognition missed can be typed in at any time during the meeti
     await page.keyboard.press("Enter");
     await until(async () => /我们可以下周开始试点/.test(await at.lines.first().innerText().catch(() => "")), "the typed line was not translated");
     assert.equal(await box.inputValue(), "");
+    // Three quick questions are in view; the others are under "More".
+    for (const name of ["我该怎么说？", "我错过了什么？", "这页讲什么？"])
+      assert.ok(await page.getByRole("button", { name }).isVisible(), name);
+    assert.equal(await page.getByRole("button", { name: "解释术语" }).count(), 0);
+    await page.getByRole("button", { name: "更多快捷问题" }).click();
+    for (const name of ["解释术语", "可以追问什么？", "到目前为止"])
+      assert.ok(await page.getByRole("menuitem", { name }).isVisible(), name);
+    await page.getByRole("menuitem", { name: "到目前为止" }).click();
+    await at.answers.filter({ hasText: "总结到目前为止的会议" }).first().waitFor({ timeout: 20_000 });
     await at.startStop.click();
   });
 });

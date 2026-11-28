@@ -71,7 +71,7 @@ When you add a document, the notes model picks up to 40 technical terms, product
   - **Help me follow:** an explanation in your language of what is being discussed, the key points of the screen, terms and numbers.
   - **Deep:** uses the deep-thinking model (Claude Sonnet 5.5 at medium effort by default): slower, more thorough.
   - **Screen 3:** sends that screenshot with the question (otherwise only the screen's text summary is used). **Ask about this** under **Screens** switches to an earlier screen. Every sentence in the transcript also has **Ask about this**.
-  - Quick questions: What should I say? / What did I miss? / What's on screen? / Explain terms / What could I ask? / Recap so far.
+  - Quick questions: What should I say? / What did I miss? / What's on screen?, and under **More**: Explain terms / What could I ask? / Recap so far. They are about the meeting so far, so they wait until it has started; a typed question is answered at any time.
 - Below each answer: time to first token, total time, cost (estimated for direct Anthropic calls), cache hits and the model. Document excerpts that were used can be expanded. Without documents, no [1]-style citations appear.
 - Points and replies render LaTeX; dollar signs in prices are shown as plain text.
 
