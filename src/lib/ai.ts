@@ -47,6 +47,8 @@ export type AiConfig = {
   resolved: Record<Role, ResolvedRole>;
   /** How speech is recognized; "auto" picks from what is connected. */
   sttEngine: SttEngine;
+  /** The first-run guide was finished or skipped. */
+  onboarded: boolean;
   qaEffort: Effort;
   deepEffort: Effort;
   /** Spoken language of the meeting, or "auto". */

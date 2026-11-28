@@ -141,7 +141,7 @@ export type PreflightItem = {
 };
 export type ScreenState = "off" | "starting" | "on";
 
-type Session = {
+export type Session = {
   utterances: Utterance[];
   answers: AnswerCard[];
   screens: ScreenCard[];
@@ -160,6 +160,11 @@ type Session = {
 };
 type State = Session & {
   loaded: boolean;
+  /**
+   * The built-in example meeting is on screen (the first-run guide). It is
+   * never saved, and the user's own meeting comes back when it is left.
+   */
+  sample: boolean;
   listening: boolean;
   starting: boolean;
   startedAt: number | null;
@@ -227,6 +232,7 @@ type State = Session & {
 };
 export const useGlossStore = create<State>()((set, get) => ({
   loaded: false,
+  sample: false,
   source: "mic",
   listening: false,
   starting: false,
@@ -469,7 +475,7 @@ export async function hydrateGlossStore() {
   });
 }
 
-const sessionOf = (s: State): Session => ({
+export const sessionOf = (s: State): Session => ({
   utterances: s.utterances,
   answers: s.answers,
   screens: s.screens,
@@ -494,7 +500,7 @@ export function watchGlossStore() {
   async function save() {
     if (saving || disposed) return;
     saving = true;
-    while (dirty && !disposed) {
+    while (dirty && !disposed && !useGlossStore.getState().sample) {
       dirty = false;
       try {
         await api("/api/session", {
@@ -514,7 +520,11 @@ export function watchGlossStore() {
   const unsub = useGlossStore.subscribe((s, prev) => {
     if (
       !s.loaded ||
-      (s.utterances === prev.utterances &&
+      // The example meeting is not the user's: it never reaches the disk.
+      s.sample ||
+      // Coming back from it, the user's own meeting is saved as it is.
+      (!prev.sample &&
+        s.utterances === prev.utterances &&
         s.answers === prev.answers &&
         s.screens === prev.screens &&
         s.checkpoints === prev.checkpoints &&
@@ -538,7 +548,7 @@ export function watchGlossStore() {
   });
   const flush = () => {
     const state = useGlossStore.getState();
-    if (state.loaded && dirty)
+    if (state.loaded && dirty && !state.sample)
       void fetch("/api/session", {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...langHeader() },

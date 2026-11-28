@@ -18,6 +18,7 @@ import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
 import { SourcePicker } from "./source-picker";
 import { TranscriptPanel } from "./transcript-panel";
+import { Welcome } from "./welcome";
 import {
   Dialog,
   DialogContent,
@@ -57,7 +58,8 @@ export function MeetingApp() {
   useEffect(() => interpreter.watch(), []);
 
   const start = useCallback(async () => {
-    const { listening, starting, source, docs } = useGlossStore.getState();
+    const { listening, starting, source, docs, sample } = useGlossStore.getState();
+    if (sample) return;
     if (listening || starting) {
       meeting.stop();
       return;
@@ -123,6 +125,7 @@ export function MeetingApp() {
             secondary={{ label: t("不保存，直接清空", "Discard"), onClick: meeting.clear }}
           />
           <HistoryDialog />
+          <Welcome />
           <SourcePicker />
           <FloatingWindow onStart={onStart} />
         </div>
@@ -346,7 +349,7 @@ function ScreensDrawer() {
 function RightPane({ drawer }: { drawer: boolean }) {
   // The answers stay mounted under the drawer (the question being typed).
   return (
-    <div className="relative h-full min-h-0 min-w-0 bg-bg">
+    <div data-tour="answers" className="relative h-full min-h-0 min-w-0 bg-bg">
       <div className="absolute inset-0" inert={drawer}>
         <QaPanel />
       </div>
@@ -372,6 +375,7 @@ function AnswerSheet() {
   }, [newest?.id]);
   return (
     <div
+      data-tour="answers"
       data-answer-sheet={open ? "open" : "folded"}
       className={cn(
         "shrink-0 overflow-hidden border-t border-line bg-bg transition-[height] duration-300 ease-[var(--ease-sheet)]",

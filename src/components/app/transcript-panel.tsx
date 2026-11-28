@@ -178,7 +178,7 @@ export function TranscriptPanel() {
   const empty = rows.length === 0 && !interim;
 
   return (
-    <section className="flex h-full min-h-0 flex-col bg-surface" aria-label={t("实时转写", "Live transcript")}>
+    <section data-tour="transcript" className="flex h-full min-h-0 flex-col bg-surface" aria-label={t("实时转写", "Live transcript")}>
       {/* The same gutter as the list below keeps the two in line at any width. */}
       <header className="shrink-0 overflow-hidden px-4 [scrollbar-gutter:stable] md:px-8">
        <div className="mx-auto flex h-11 w-full max-w-[836px] items-center gap-2">

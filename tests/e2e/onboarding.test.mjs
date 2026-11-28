@@ -1,0 +1,152 @@
+// The first start: the guide appears once on a fresh data folder, the tour
+// runs on the built-in example meeting without a single model request, and
+// More → Guided tour shows it again.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanup, fakeOpenAI, fakeProvider, launchBrowser, openApp, startGloss } from "./helpers.mjs";
+
+const browser = await launchBrowser();
+const skip = browser ? false : "no browser could be started";
+test.after(cleanup);
+
+const FRESH = { providers: [], onboarded: false };
+const tour = (page) => ({
+  popover: page.locator(".driver-popover.gloss-tour"),
+  title: page.locator(".driver-popover.gloss-tour .driver-popover-title"),
+  next: page.locator(".driver-popover.gloss-tour .driver-popover-next-btn"),
+  skip: page.locator(".driver-popover.gloss-tour .gloss-tour-skip"),
+});
+/** Waits until the tour's popover has this title. */
+async function stop(page, title) {
+  await page.locator(".driver-popover.gloss-tour .driver-popover-title", { hasText: title }).waitFor({ timeout: 10_000 });
+}
+
+test("A fresh data folder opens on the guide; the tour of the example asks no model for anything", { skip, timeout: 120_000 }, async () => {
+  const provider = await fakeProvider();
+  const gloss = await startGloss(provider, FRESH, { key: false });
+  const app = await openApp(browser, gloss.url);
+  const { page } = app;
+  const at = tour(page);
+  try {
+    // Step 1: the languages, saved as they are chosen.
+    const guide = page.locator("[data-welcome]");
+    await guide.waitFor();
+    assert.equal(await guide.getAttribute("data-welcome"), "1");
+    await guide.getByRole("combobox", { name: "常开会的语言" }).selectOption("fr");
+    await guide.locator('[data-action="welcome-next"]').click();
+    // Step 2: connecting a service, or looking at the example first.
+    await page.locator('[data-welcome="2"] [data-add-service="1"]').waitFor();
+    assert.equal((await gloss.api("/api/config")).meetingLang, "fr");
+    await page.locator('[data-action="see-example"]').click();
+    await guide.waitFor({ state: "detached" });
+
+    // The tour: the Start button, then the example plays under the captions.
+    await stop(page, "从这里开始");
+    await page.locator("[data-sample]").waitFor();
+    assert.equal(await page.locator("[data-utterance]").count(), 0, "the example starts empty");
+    assert.match(await at.popover.innerText(), /1 \/ 4/);
+    await at.next.click();
+    await stop(page, "字幕");
+    await page.locator("[data-utterance]").first().waitFor();
+    await at.next.click();
+    await stop(page, "回答");
+    await page.locator("[data-answer]").first().waitFor();
+    await at.next.click();
+    await stop(page, "共享画面");
+    assert.equal(await at.skip.count(), 0, "the last stop only has Done");
+    assert.equal(await at.next.innerText(), "完成");
+    // Everything of the example is on screen by now: lines with translations, screens, answers.
+    await page.locator("[data-utterance]").nth(7).waitFor({ timeout: 10_000 });
+    assert.equal(await page.locator("[data-utterance]").count(), 8);
+    assert.ok((await page.locator("[data-screen-marker]").count()) >= 1);
+    await at.next.click();
+    await at.popover.waitFor({ state: "detached" });
+
+    // The example is gone, was never saved, and nothing was asked of a model.
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
+    assert.equal(await page.locator("[data-utterance]").count(), 0);
+    assert.equal(await page.locator("[data-sample]").count(), 0);
+    await page.waitForTimeout(1200);
+    const session = await gloss.api("/api/session");
+    assert.equal(session?.utterances?.length ?? 0, 0, "the example is not written to the session");
+    assert.deepEqual(await gloss.api("/api/meetings"), []);
+    assert.deepEqual(provider.requests.map((r) => r.route), [], "no request to the model provider");
+    assert.equal((await gloss.api("/api/config")).onboarded, true);
+
+    // It does not come back by itself.
+    await page.reload({ waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
+    assert.equal(await page.locator("[data-welcome]").count(), 0);
+    assert.equal(await at.popover.count(), 0);
+
+    // More → Guided tour shows it again; Skip leaves it at once.
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "新手引导" }).click();
+    await stop(page, "从这里开始");
+    await at.skip.click();
+    await at.popover.waitFor({ state: "detached" });
+    assert.equal(await page.locator("[data-sample]").count(), 0);
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+});
+
+test("The guide connects a service, then goes on to the tour", { skip, timeout: 90_000 }, async () => {
+  const fake = await fakeOpenAI({ models: ["deepseek-chat"] });
+  const gloss = await startGloss(await fakeProvider(), FRESH, { key: false });
+  const app = await openApp(browser, gloss.url);
+  const { page } = app;
+  try {
+    await page.locator('[data-action="welcome-next"]').click();
+    const flow = page.locator('[data-welcome="2"] [data-add-service]');
+    await flow.locator('[data-preset="other"]').click();
+    await flow.locator('[data-field="name"]').fill("Relay");
+    await flow.locator('[data-field="baseUrl"]').fill(fake.url);
+    await flow.locator('[data-field="key"]').fill(fake.key);
+    // Going on needs a check that passed.
+    assert.ok(await flow.locator('[data-action="next"]').isDisabled());
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="ok"]').waitFor();
+    await flow.locator('[data-action="next"]').click();
+    // The only model the service lists is taken as its text model.
+    assert.equal(await flow.locator('[data-slot="chat"]').inputValue(), "deepseek-chat");
+    await flow.locator('[data-action="save-service"]').click();
+    await page.locator("[data-welcome]").waitFor({ state: "detached" });
+    await stop(page, "从这里开始");
+    await tour(page).skip.click();
+    const config = await gloss.api("/api/config");
+    assert.deepEqual([config.providers.map((p) => p.id), config.onboarded], [["relay"], true]);
+    assert.equal(await page.locator('[data-action="add-first-service"]').count(), 0);
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+});
+
+test("Skipping the guide closes it for good; someone with a service is never shown it", { skip, timeout: 60_000 }, async () => {
+  const provider = await fakeProvider();
+  const fresh = await startGloss(provider, FRESH, { key: false });
+  const first = await openApp(browser, fresh.url);
+  try {
+    await first.page.locator('[data-action="skip-welcome"]').click();
+    await first.page.locator("[data-welcome]").waitFor({ state: "detached" });
+    assert.equal(await tour(first.page).popover.count(), 0);
+    await first.page.waitForTimeout(300);
+    assert.equal((await fresh.api("/api/config")).onboarded, true);
+  } finally {
+    await first.close();
+    await fresh.stop();
+  }
+  // A service is connected, though the guide was never finished.
+  const set = await startGloss(provider, { onboarded: false });
+  const second = await openApp(browser, set.url);
+  try {
+    await second.page.getByRole("heading", { name: "新会议" }).waitFor();
+    await second.page.waitForTimeout(500);
+    assert.equal(await second.page.locator("[data-welcome]").count(), 0);
+  } finally {
+    await second.close();
+    await set.stop();
+  }
+});

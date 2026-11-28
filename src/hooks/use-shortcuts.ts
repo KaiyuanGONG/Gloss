@@ -61,6 +61,8 @@ export function useShortcuts(
   const floating = useFloating((s) => s.win);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The example meeting of the tour is for looking at, not for working in.
+      if (useGlossStore.getState().sample) return;
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !typing(e.target)) {
         e.preventDefault();
         quickReply(meeting);
@@ -89,6 +91,7 @@ export function useShortcuts(
     };
     // Screenshots pasted anywhere become screens; text pastes are untouched.
     const onPaste = (e: ClipboardEvent) => {
+      if (useGlossStore.getState().sample) return;
       const images = [...(e.clipboardData?.files ?? [])].filter((f) =>
         f.type.startsWith("image/"),
       );
@@ -116,6 +119,7 @@ export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
   useEffect(
     () =>
       native?.onShortcut?.((name) => {
+        if (useGlossStore.getState().sample) return;
         const fail = (err: unknown) =>
           toast.error(err instanceof Error ? err.message : tr("操作失败", "Action failed"));
         if (name === "floating") void toggleFloating().catch(fail);

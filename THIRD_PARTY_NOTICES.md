@@ -12,7 +12,7 @@ Gloss is released under the [MIT License](LICENSE). It is built on the open-sour
 |---|---|---|---|
 | `@anthropic-ai/sdk` | Direct Anthropic API calls | Yes | https://github.com/anthropics/anthropic-sdk-typescript |
 | `pdfjs-dist` | Text extraction from uploaded PDFs | Yes | https://github.com/mozilla/pdf.js |
-| `@huggingface/transformers` | Whisper speech recognition in the browser (privacy mode) | Yes | https://github.com/huggingface/transformers.js |
+| `@huggingface/transformers` | Whisper speech recognition in the browser | Yes | https://github.com/huggingface/transformers.js |
 | `class-variance-authority` | Component style variants | Yes | https://github.com/joe-bell/cva |
 | `typescript` | Type checking | Build and test | https://github.com/microsoft/TypeScript |
 | `playwright` | Rendering the sample slides for the screen benchmark (`npm run bench:fixtures`) and taking the README screenshots (`npm run screenshots`) | Build and test | https://github.com/microsoft/playwright |
@@ -39,6 +39,7 @@ Gloss is released under the [MIT License](LICENSE). It is built on the open-sour
 | `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-slot`, `@radix-ui/react-switch`, `@radix-ui/react-tabs`, `@radix-ui/react-tooltip` | Accessible dialog, menu, switch, tab and tooltip primitives | Yes | https://github.com/radix-ui/primitives |
 | `zustand` | App state | Yes | https://github.com/pmndrs/zustand |
 | `sonner` | Notifications | Yes | https://github.com/emilkowalski/sonner |
+| `driver.js` | The first-run tour (one part of the window lit at a time) | Yes | https://github.com/kamranahmedse/driver.js |
 | `react-markdown` | Rendering answers | Yes | https://github.com/remarkjs/react-markdown |
 | `remark-math`, `rehype-katex` | Math in answers | Yes | https://github.com/remarkjs/remark-math |
 | `katex` (including its fonts) | Math typesetting | Yes | https://github.com/KaTeX/KaTeX |
@@ -75,8 +76,8 @@ The desktop app includes Electron, which contains Chromium, Node.js, FFmpeg and 
 
 ## Downloaded at run time, not distributed
 
-- **Whisper speech models** (privacy mode) are downloaded from Hugging Face (`onnx-community/whisper-*`) or the mirror you set, and cached in the browser. Each model is subject to the license on its model card.
-- **Models you choose** through OpenRouter, Anthropic, a custom OpenAI-compatible endpoint or a local model server (such as Ollama or LM Studio) are governed by those providers' terms and the models' licenses.
+- **Whisper speech models** (on-device speech recognition) are downloaded from Hugging Face (`onnx-community/whisper-*`) or the mirror you set, and cached in the browser. Each model is subject to the license on its model card.
+- **Models you choose** through the AI services you connect (OpenRouter, Anthropic, any OpenAI-compatible service) or a local model server (such as Ollama or LM Studio) are governed by those providers' terms and the models' licenses.
 - **Text recognition on Windows** uses the OCR engine built into Windows (`Windows.Media.Ocr`, `Windows.Data.Pdf`) through Windows PowerShell. Gloss does not include or redistribute it.
 
 ## Acknowledgements

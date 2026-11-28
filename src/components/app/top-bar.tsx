@@ -6,6 +6,7 @@ import {
   Brain,
   ChevronDown,
   CircleHelp,
+  Compass,
   Download,
   Ellipsis,
   History,
@@ -49,6 +50,7 @@ import { estimateTokens } from "@/lib/memory.mjs";
 import { isElectron } from "@/lib/platform";
 import { SCENE_IDS, sceneHint, sceneLabel } from "@/lib/scenes.mjs";
 import { openSettings, showScreens, useGlossStore } from "@/lib/store";
+import { startTour } from "@/lib/tour";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
 import {
@@ -341,6 +343,7 @@ export function TopBar({
     screenCount = useGlossStore((s) => s.screens.filter((c) => c.status === "ready").length);
   const minutesState = useGlossStore((s) => s.minutes?.status);
   const privacy = useGlossStore((s) => !!s.config?.privacy);
+  const sample = useGlossStore((s) => s.sample);
   const theme = useAppearance((s) => s.theme);
   const floating = useFloating((s) => !!s.win);
   const dark = resolvedTheme(theme) === "dark";
@@ -367,6 +370,11 @@ export function TopBar({
         </span>
       )}
       <StatusPill />
+      {sample && (
+        <span className="hidden h-7 shrink-0 items-center rounded-full bg-brand/10 px-2.5 text-[13px] font-medium text-brand sm:inline-flex" data-sample>
+          {t("示例会议", "Example meeting")}
+        </span>
+      )}
       {privacy && (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -390,6 +398,7 @@ export function TopBar({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
         <BarButton
+          data-tour="share"
           label={t("共享画面", "Share screen")}
           tip={watching ? t("停止读共享的画面", "Stop reading the shared screen") : t("读共享的画面", "Read the shared screen")}
           icon={<MonitorPlay />}
@@ -488,10 +497,19 @@ export function TopBar({
               {t("快捷键", "Keyboard shortcuts")}
               <Kbd className="ml-auto">?</Kbd>
             </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={busy}
+              // After the menu has closed and given the page back.
+              onSelect={() => setTimeout(() => startTour(), 200)}
+            >
+              <Compass />
+              {t("新手引导", "Guided tour")}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <BarButton label={t("设置", "Settings")} icon={<Settings />} onClick={() => openSettings()} />
         <Button
+          data-tour="start"
           className="ml-1.5 h-9 rounded-full px-4 text-[15px]"
           variant={busy ? "rec" : "brand"}
           disabled={!loaded || preparing}

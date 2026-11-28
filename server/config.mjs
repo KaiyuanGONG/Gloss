@@ -41,6 +41,8 @@ export const defaults = {
   roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto" },
   /** How speech is recognized: "auto", "cloud", "browser" or "local" (Whisper in the browser). */
   sttEngine: "auto",
+  /** The first-run guide was finished or skipped. */
+  onboarded: false,
   qaEffort: "none",
   deepEffort: "medium",
   meetingLang: "en",
@@ -309,7 +311,7 @@ export function updateSettings(body) {
     next.hfMirror = url;
   }
   if (LOCAL_STT.includes(body.localStt)) next.localStt = body.localStt;
-  for (const key of ["alertOn", "alertSound", "autoGlossary", "checkpoints", "autoMinutes", "diarize"])
+  for (const key of ["alertOn", "alertSound", "autoGlossary", "checkpoints", "autoMinutes", "diarize", "onboarded"])
     if (typeof body[key] === "boolean") next[key] = body[key];
   if ([1, 2, 3, 5].includes(body.checkpointMinutes))
     next.checkpointMinutes = body.checkpointMinutes;
