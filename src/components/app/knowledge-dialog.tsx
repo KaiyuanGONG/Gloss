@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { BookA, ChevronRight, FileText, Plus, Trash2, Upload, LoaderCircle } from "lucide-react";
-import { DOCUMENT_TYPES, addTextDocument, removeDocument, uploadDocument } from "./document-actions";
+import { DOCUMENT_TYPES, addTextDocument, keepDocument, removeDocument, uploadDocument } from "./document-actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -28,6 +28,19 @@ function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
           <p className="mt-0.5 flex items-center gap-2 text-[12px] text-faint">
             {doc.builtin ? t("示例 · ", "Sample · ") : ""}
             {t(`${doc.text.length.toLocaleString()} 字`, `${doc.text.length.toLocaleString()} characters`)}
+            {doc.scope === "meeting" && (
+              <>
+                <span className="rounded-full bg-brand/10 px-1.5 py-px font-medium text-brand">{t("本场", "This meeting")}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void keepDocument(doc.id)}
+                  className="rounded px-1 text-muted underline-offset-2 transition-colors hover:text-fg hover:underline"
+                >
+                  {t("设为常用", "Keep")}
+                </button>
+              </>
+            )}
             <button
               type="button"
               aria-expanded={open}
@@ -93,8 +106,8 @@ export function KnowledgeDialog() {
           <DialogTitle>{t("资料库", "Documents")}</DialogTitle>
           <DialogDescription>
             {t(
-              "资料保存在本机，回答会以它们为依据；资料里没有的内容，回答会说明。支持 PDF、DOCX、TXT、Markdown、CSV、JSON。",
-              "Documents stay on this computer and ground the answers; when they don't cover something, the answer says so. PDF, DOCX, TXT, Markdown, CSV and JSON.",
+              "资料保存在本机，回答会以它们为依据；资料里没有的内容，回答会说明。这里加入的资料每场会议都用；新会议页加入的只用于那一场，结束时跟会议一起保存。支持 PDF、DOCX、TXT、Markdown、CSV、JSON。",
+              "Documents stay on this computer and ground the answers; when they don't cover something, the answer says so. Documents added here are used in every meeting; those added on the New meeting page are for that meeting only and are saved with it. PDF, DOCX, TXT, Markdown, CSV and JSON.",
             )}
           </DialogDescription>
         </DialogHeader>

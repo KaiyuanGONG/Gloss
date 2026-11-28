@@ -236,3 +236,42 @@ test("A question about one meeting only reads that meeting", async () => {
   assert.match(await english.text(), /Nothing about this was found in this meeting\./);
   assert.match((await stream({ question: "pilot", meetingId: "mtg_nobody" })).at(-1).error, /这场会议不存在/);
 });
+
+test("Documents for one meeting are filed with it and leave when the next meeting begins", async () => {
+  const del = send("DELETE");
+  // Documents of the tests above are out of the way first.
+  for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
+  const kept = await post("/api/documents", { name: "Company facts", text: "Northline has 140 support agents." });
+  const today = await post("/api/documents", { name: "Agenda: Q4 / pricing?", text: "1. Pricing\n2. Rollout plan", scope: "meeting" });
+  const other = await post("/api/documents", { name: "Draft offer", text: "Offer: 79 dollars per seat.", scope: "meeting" });
+  assert.deepEqual([kept.body.scope, today.body.scope, other.body.scope], [undefined, "meeting", "meeting"]);
+  // A sample document is never one meeting's.
+  assert.equal((await post("/api/documents", { name: "Sample", text: "A built-in sample.", builtin: true, scope: "meeting" })).body.scope, undefined);
+
+  // "Keep": from this meeting's to one used in every meeting; nothing else can be set.
+  assert.equal((await put(`/api/documents/${other.body.id}`, { scope: "library" })).body.scope, undefined);
+  assert.equal((await put(`/api/documents/${other.body.id}`, { scope: "meeting" })).status, 400);
+  assert.equal((await put("/api/documents/nobody", { scope: "library" })).status, 404);
+  assert.deepEqual((await get("/api/documents")).body.map((d) => [d.name, d.scope]), [["Company facts", undefined], ["Agenda: Q4 / pricing?", "meeting"], ["Draft offer", undefined], ["Sample", undefined]]);
+
+  // Saving the meeting files this meeting's documents in its folder, under names any system accepts.
+  const at = Date.now() - 30_000;
+  const session = { title: "With papers", utterances: [{ at, en: "Let us go through the agenda.", status: "final" }], screens: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  const saved = await post("/api/meetings", { id: "mtg_papers_001", session });
+  assert.equal(saved.body.documents, 1);
+  const folder = path.join(library, saved.body.folder);
+  assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Agenda Q4 pricing.md"]);
+  assert.equal(readFileSync(path.join(folder, "documents", "Agenda Q4 pricing.md"), "utf8"), "1. Pricing\n2. Rollout plan");
+  assert.deepEqual(getMeeting("mtg_papers_001").documents, [{ name: "Agenda: Q4 / pricing?", file: "documents/Agenda Q4 pricing.md", chars: 26 }]);
+  // Saving again does not file it twice.
+  await post("/api/meetings", { id: "mtg_papers_001", session });
+  assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Agenda Q4 pricing.md"]);
+
+  // The next meeting begins: only the documents kept for every meeting remain.
+  assert.equal((await del("/api/documents")).status, 400, "never every document at once");
+  assert.deepEqual((await del("/api/documents?scope=meeting")).body, { removed: 1 });
+  assert.deepEqual((await get("/api/documents")).body.map((d) => d.name), ["Company facts", "Draft offer", "Sample"]);
+  assert.deepEqual((await del("/api/documents?scope=meeting")).body, { removed: 0 });
+  // What was filed stays with the meeting.
+  assert.equal(existsSync(path.join(folder, "documents", "Agenda Q4 pricing.md")), true);
+});

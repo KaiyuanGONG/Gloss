@@ -57,13 +57,38 @@ function glossaryFrom(doc: KnowledgeDoc) {
 }
 
 export const DOCUMENT_TYPES = ".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log";
+/** For this meeting only, or for every meeting. */
+export type DocumentScope = "meeting" | "library";
+
+/** Keeps a document of this meeting for every later one. */
+export async function keepDocument(id: string) {
+  try {
+    await api(`/api/documents/${id}`, { method: "PUT", body: JSON.stringify({ scope: "library" }) });
+    await useGlossStore.getState().reloadDocs();
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : tr("保存失败", "Failed to save"));
+  }
+}
+
+/** A new meeting begins: the documents of the last one are no longer used. */
+export async function dropMeetingDocuments() {
+  const store = useGlossStore.getState();
+  if (!store.docs.some((d) => d.scope === "meeting")) return;
+  try {
+    await api("/api/documents?scope=meeting", { method: "DELETE" });
+    await store.reloadDocs();
+    store.setGlossary(await api("/api/glossary"));
+  } catch {
+    /* they stay until the next meeting ends */
+  }
+}
 
 /** Adds pasted or typed text as a document; false when it failed. */
-export async function addTextDocument(name: string, text: string, builtin = false) {
+export async function addTextDocument(name: string, text: string, builtin = false, scope: DocumentScope = "library") {
   try {
     const doc = await api<KnowledgeDoc>("/api/documents", {
       method: "POST",
-      body: JSON.stringify({ name, text, builtin }),
+      body: JSON.stringify({ name, text, builtin, scope }),
     });
     await useGlossStore.getState().reloadDocs();
     if (doc.indexWarning) toast.message(doc.indexWarning);
@@ -77,9 +102,11 @@ export async function addTextDocument(name: string, text: string, builtin = fals
 }
 
 /** Uploads one file (PDF, DOCX, text) as a document. */
-export async function uploadDocument(file: File) {
+export async function uploadDocument(file: File, scope: DocumentScope = "library") {
   try {
     const form = new FormData();
+    // Before the file, so the server has it when the file arrives.
+    form.append("scope", scope);
     form.append("file", file);
     const doc = await api<Uploaded>("/api/documents/upload", { method: "POST", body: form });
     await useGlossStore.getState().reloadDocs();

@@ -56,6 +56,9 @@ import {
   publicDocs,
   addDocument,
   deleteDocument,
+  dropMeetingDocuments,
+  keepDocument,
+  meetingDocuments,
   retrieve,
 } from "./knowledge.mjs";
 import {
@@ -742,6 +745,7 @@ export function createApp() {
         text(req.body.name, 200) || (res.locals.english ? "Pasted text" : "粘贴资料"),
         String(req.body.text || ""),
         req.body.builtin === true,
+        req.body.scope === "meeting" ? "meeting" : "library",
       ),
     );
   });
@@ -773,7 +777,21 @@ export function createApp() {
       if (content.includes("�"))
         content = new TextDecoder("gb18030").decode(req.file.buffer);
     } else throw new Error("支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。");
-    res.json({ ...(await addDocument(name, content)), ...scan });
+    res.json({ ...(await addDocument(name, content, false, req.body?.scope === "meeting" ? "meeting" : "library")), ...scan });
+  });
+  // "Keep for every meeting": a document of this meeting joins the library ones.
+  app.put("/api/documents/:id", (req, res) => {
+    if (req.body?.scope !== "library") throw new Error("只能把本场资料设为常用。");
+    const doc = keepDocument(req.params.id);
+    if (!doc) return res.status(404).json({ error: "这份资料不存在。" });
+    res.json(doc);
+  });
+  // A new meeting begins: the documents of the last one are no longer searched.
+  app.delete("/api/documents", (req, res) => {
+    if (req.query.scope !== "meeting") throw new Error("只能一次清除本场资料。");
+    const gone = dropMeetingDocuments();
+    gone.forEach(forgetDocument);
+    res.json({ removed: gone.length });
   });
   app.delete("/api/documents/:id", (req, res) => {
     deleteDocument(req.params.id);
@@ -807,6 +825,8 @@ export function createApp() {
       archiveMeeting(req.body?.session ?? {}, text(req.body?.id, 64), {
         saveScreens: req.body?.saveScreens === true,
         ui: res.locals.english ? "en" : "zh",
+        // What was added for this meeting only is filed with it.
+        documents: meetingDocuments().map(({ name, text }) => ({ name, text })),
       }),
     ),
   );

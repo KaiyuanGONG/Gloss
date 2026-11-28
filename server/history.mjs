@@ -211,7 +211,7 @@ export const meetingFolder = (id) => (validId(id) ? (scan().find((found) => foun
  * keeping. Returns its summary.
  * @param {{ saveScreens?: boolean, ui?: string }} [options] `ui`: the language of the Markdown files
  */
-export function archiveMeeting(session, id, { saveScreens = false, ui = "zh" } = {}) {
+export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", documents = [] } = {}) {
   if (!validId(id)) throw new Error("无效的会议编号。");
   const meeting = { format: 2, ...compactMeeting(session, id) };
   if (!meeting.utterances.length && !meeting.screens.length)
@@ -255,6 +255,18 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh" } =
       }
     }
   }
+  // The documents added for this meeting only are filed with it, as text.
+  const filed = existing?.entry.meeting.documents?.filter((d) => existsSync(path.join(folder, String(d?.file)))) ?? [];
+  if (documents.length) mkdirSync(path.join(folder, "documents"), { recursive: true });
+  for (const doc of documents) {
+    const name = str(doc?.name, 200) || "document";
+    if (typeof doc?.text !== "string" || filed.some((d) => d.name === name)) continue;
+    const base = name.replace(FORBIDDEN, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[. ]+$/, "") || "document";
+    const file = `documents/${freeName(path.join(folder, "documents"), `${RESERVED.test(base) ? "document" : base}.md`)}`;
+    writeWhole(path.join(folder, file), doc.text);
+    filed.push({ name, file, chars: doc.text.length });
+  }
+  if (filed.length) meeting.documents = filed;
   writeWhole(path.join(folder, MEETING_FILE), JSON.stringify(meeting));
   for (const [name, text] of Object.entries(meetingFiles(meeting, ui))) writeWhole(path.join(folder, name), text);
   cache.delete(path.join(folder, MEETING_FILE));
@@ -290,6 +302,7 @@ function summaryOf(m, folder) {
     screens: m.screens.length,
     images: m.screens.filter((s) => s.image).length,
     answers: m.answers?.length ?? 0,
+    documents: m.documents?.length ?? 0,
     hasMinutes: !!m.minutes,
     participants: Object.values(m.speakers ?? {}).map((s) => s.name).filter(Boolean),
     summary: m.minutes?.summary?.[0] ?? m.checkpoints?.[0]?.title ?? "",

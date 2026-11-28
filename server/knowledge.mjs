@@ -77,7 +77,12 @@ async function embed(inputs, signal) {
   };
 }
 
-export async function addDocument(name, text, builtin = false) {
+/**
+ * @param {"meeting" | "library"} [scope] "meeting": only for the meeting in
+ *   progress, filed with it when it ends; "library" (the default, and every
+ *   document from before scopes existed): used in every meeting.
+ */
+export async function addDocument(name, text, builtin = false, scope = "library") {
   if (text.length > MAX_DOC_CHARS)
     throw new Error(
       `文档超过 ${MAX_DOC_CHARS.toLocaleString()} 字，请拆成多个文件。`,
@@ -110,6 +115,7 @@ export async function addDocument(name, text, builtin = false) {
     name,
     text,
     builtin,
+    ...(scope === "meeting" && !builtin ? { scope: "meeting" } : {}),
     addedAt: Date.now(),
     vectors,
     indexWarning,
@@ -120,6 +126,24 @@ export async function addDocument(name, text, builtin = false) {
   saveJson("documents.json", [...current, doc]);
   const { vectors: _, ...visible } = doc;
   return visible;
+}
+/** Keeps a document of this meeting for every later one. */
+export function keepDocument(id) {
+  const all = documents();
+  const doc = all.find((d) => d.id === id);
+  if (!doc) return null;
+  delete doc.scope;
+  saveJson("documents.json", all);
+  const { vectors: _, ...visible } = doc;
+  return visible;
+}
+/** The documents added for the meeting in progress only. */
+export const meetingDocuments = () => documents().filter((d) => d.scope === "meeting");
+/** Takes this meeting's documents out when a new meeting begins; returns their ids. */
+export function dropMeetingDocuments() {
+  const gone = meetingDocuments().map((d) => d.id);
+  if (gone.length) saveJson("documents.json", documents().filter((d) => d.scope !== "meeting"));
+  return gone;
 }
 export function deleteDocument(id) {
   saveJson(

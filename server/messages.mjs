@@ -102,6 +102,9 @@ const EXACT = new Map([
   ["无效的会议编号。", "Invalid meeting ID."],
   ["这场会议没有内容，不用保存。", "This meeting is empty, so there is nothing to save."],
   ["这场会议没有画面。", "This meeting has no screens."],
+  ["只能把本场资料设为常用。", "A document can only be changed to one kept for every meeting."],
+  ["这份资料不存在。", "This document no longer exists."],
+  ["只能一次清除本场资料。", "Only the documents of this meeting can be removed together."],
   ["在这场会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。", "Nothing about this was found in this meeting. Rephrase, or ask again with words that came up in it."],
   ["在会议库里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。", "Nothing about this was found in the meeting library. Rephrase, or ask again with words that came up in a meeting."],
   // Where meetings are saved

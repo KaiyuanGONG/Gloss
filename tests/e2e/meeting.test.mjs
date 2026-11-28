@@ -3,7 +3,7 @@
 // plays a generated WAV. Run with `npm run test:e2e`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss } from "./helpers.mjs";
 
@@ -79,6 +79,11 @@ test("English to Chinese: the original and its translation appear", { skip, time
 
 test("The demo meeting: screens, an automatic answer, minutes, saved to history", { skip, timeout: 180_000 }, async () => {
   await meeting({ checkpoints: false }, async ({ gloss, page, at }) => {
+    // One document for every meeting, one for this meeting only.
+    const add = (body) => fetch(`${gloss.url}/api/documents`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    await add({ name: "Company facts", text: "Northline has 140 support agents in London, Austin and Singapore." });
+    await add({ name: "Notes for today: pricing?", text: "Budget ceiling for this deal: 190 thousand dollars a year.", scope: "meeting" });
+    await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("radio", { name: "演示" }).click();
     await page.getByRole("switch", { name: "读共享画面" }).first().click();
     await page.getByRole("switch", { name: "自动回答对方的问题" }).first().click();
@@ -127,9 +132,14 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     assert.deepEqual(readdirSync(gloss.library), [saved[0].folder]);
     assert.match(saved[0].folder, /^\d{4}-\d\d-\d\d \d{4} Northline 企业版洽谈$/);
     const folder = path.join(gloss.library, saved[0].folder);
-    assert.deepEqual(readdirSync(folder).sort(), ["answers.md", "meeting.json", "minutes.md", "screens.md", "transcript.md"]);
+    assert.deepEqual(readdirSync(folder).sort(), ["answers.md", "documents", "meeting.json", "minutes.md", "screens.md", "transcript.md"]);
     assert.equal(existsSync(path.join(folder, "screens")), false);
     assert.equal(saved[0].images, 0);
+    // The document of this meeting went into its folder and is no longer used; the other one stays.
+    assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Notes for today pricing.md"]);
+    assert.equal(readFileSync(path.join(folder, "documents", "Notes for today pricing.md"), "utf8"), "Budget ceiling for this deal: 190 thousand dollars a year.");
+    await until(async () => (await gloss.api("/api/documents")).length === 1, "the meeting's document is still in use");
+    assert.deepEqual((await gloss.api("/api/documents")).map((d) => d.name), ["Company facts"]);
   });
 });
 
@@ -297,7 +307,14 @@ test("The new meeting page: translation, meeting type, background and documents 
     });
     const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "删除 pricing.txt" }) });
     await row.waitFor({ timeout: 20_000 });
-    assert.equal((await gloss.api("/api/documents")).length, 1);
+    // Added here, it is for this meeting only, until it is kept for every meeting.
+    assert.equal(await row.getAttribute("data-document"), "meeting");
+    assert.match(await row.innerText(), /本场/);
+    assert.deepEqual((await gloss.api("/api/documents")).map((d) => d.scope), ["meeting"]);
+    await row.locator('[data-action="keep-document"]').click();
+    await until(async () => (await row.getAttribute("data-document")) === "library", "the document was not kept");
+    assert.match(await row.innerText(), /常用/);
+    assert.deepEqual((await gloss.api("/api/documents")).map((d) => d.scope), [undefined]);
     await row.getByRole("button", { name: "删除 pricing.txt" }).click();
     await row.waitFor({ state: "detached" });
     assert.equal((await gloss.api("/api/documents")).length, 0);

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
-import { DOCUMENT_TYPES, addTextDocument, removeDocument, uploadDocument } from "./document-actions";
+import { DOCUMENT_TYPES, addTextDocument, keepDocument, removeDocument, uploadDocument } from "./document-actions";
 import { GlossMark } from "./gloss-mark";
 import { PreflightList } from "./preflight-list";
 import {
@@ -171,7 +171,8 @@ function Documents() {
   async function addFiles(files: File[]) {
     for (const file of files) {
       setBusy(t(`正在读取并索引 ${file.name}…`, `Reading and indexing ${file.name}…`));
-      await uploadDocument(file);
+      // Added here, a document is for this meeting; "Keep" makes it one for every meeting.
+      await uploadDocument(file, "meeting");
     }
     setBusy("");
   }
@@ -180,7 +181,7 @@ function Documents() {
       return void toast.message(t("剪贴板里没有可以加入的文字。", "There is no text on the clipboard to add."));
     setBusy(t("正在保存并建立检索索引…", "Saving and indexing…"));
     const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    await addTextDocument(t(`粘贴的资料 ${stamp}`, `Pasted text ${stamp}`), text);
+    await addTextDocument(t(`粘贴的资料 ${stamp}`, `Pasted text ${stamp}`), text, false, "meeting");
     setBusy("");
   }
   const link = "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg";
@@ -259,15 +260,39 @@ function Documents() {
       {docs.length > 0 && (
         <ul className={cn(card, "divide-y divide-line overflow-hidden")}>
           {docs.map((doc) => (
-            <li key={doc.id} className="flex items-center gap-2.5 py-1 pr-1.5 pl-3.5">
+            <li key={doc.id} data-document={doc.scope ?? "library"} className="flex items-center gap-2.5 py-1 pr-1.5 pl-3.5">
               <FileText className="size-4 shrink-0 text-muted" />
               <span className="min-w-0 flex-1 truncate text-[15px]" title={doc.name}>
                 {doc.builtin ? t("示例 · ", "Sample · ") : ""}
                 {doc.name}
               </span>
-              <span className="shrink-0 text-[12px] text-faint tabular-nums">
+              <span className="hidden shrink-0 text-[12px] text-faint tabular-nums sm:inline">
                 {t(`${doc.text.length.toLocaleString()} 字`, `${doc.text.length.toLocaleString()} chars`)}
               </span>
+              {doc.scope === "meeting" ? (
+                <>
+                  <span
+                    className="shrink-0 rounded-full bg-brand/10 px-2 py-0.5 text-[12px] font-medium text-brand"
+                    title={t("只用于这场会议，结束时跟会议一起保存", "For this meeting only; saved with it when it ends")}
+                  >
+                    {t("本场", "This meeting")}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={!!busy}
+                    data-action="keep-document"
+                    title={t("以后每场会议都用这份资料", "Use this document in every meeting from now on")}
+                    onClick={() => void keepDocument(doc.id)}
+                  >
+                    {t("设为常用", "Keep")}
+                  </Button>
+                </>
+              ) : (
+                <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-muted" title={t("每场会议都用", "Used in every meeting")}>
+                  {t("常用", "Kept")}
+                </span>
+              )}
               <Button
                 variant="ghost"
                 size="icon-sm"

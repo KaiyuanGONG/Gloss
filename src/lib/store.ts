@@ -35,6 +35,8 @@ export type KnowledgeDoc = {
   text: string;
   addedAt: number;
   builtin?: boolean;
+  /** "meeting": added for the meeting in progress only, and filed with it when it ends. */
+  scope?: "meeting";
   indexWarning?: string;
 };
 export type Utterance = Timing &

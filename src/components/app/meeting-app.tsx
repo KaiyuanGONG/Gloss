@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { CropDialog } from "./crop-dialog";
+import { dropMeetingDocuments } from "./document-actions";
 import { EndMeetingDialog } from "./end-meeting-dialog";
 import { FloatingWindow } from "./floating-window";
 import { GlossaryDialog } from "./glossary-dialog";
@@ -89,6 +90,11 @@ export function MeetingApp() {
     }
   }, [meeting]);
   const onStart = useCallback(() => void start(), [start]);
+  // The documents added for the meeting that ends go with it.
+  const newMeeting = useCallback(() => {
+    meeting.clear();
+    void dropMeetingDocuments();
+  }, [meeting]);
   const showHelp = useCallback(() => setHelp(true), []);
   useShortcuts(meeting, onStart, showHelp);
   useGlobalShortcuts(meeting, onStart);
@@ -120,8 +126,8 @@ export function MeetingApp() {
           <EndMeetingDialog
             open={confirmClear}
             onOpenChange={setConfirmClear}
-            onSave={(saveScreens) => void saveMeetingToHistory({ saveScreens }).then((saved) => saved && meeting.clear())}
-            onDiscard={meeting.clear}
+            onSave={(saveScreens) => void saveMeetingToHistory({ saveScreens }).then((saved) => saved && newMeeting())}
+            onDiscard={newMeeting}
           />
           <BriefDialog />
           <Welcome />
