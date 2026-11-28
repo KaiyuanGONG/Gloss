@@ -32,6 +32,7 @@ const EXACT = new Map([
   ["语音转写失败。", "Speech recognition failed."],
   ["请求失败", "Request failed"],
   ["错误", "error"],
+  ["Gloss 内部出错了，已记录。", "Something went wrong inside Gloss. It has been logged."],
   // Custom endpoint and local models
   ["自定义接口没有返回数据流。", "The custom endpoint did not stream a response."],
   ["自定义接口数据流中断。", "The custom endpoint's response was interrupted."],

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
-import { streamRequest, api, type StreamPacket, type Timing } from "@/lib/ai";
+import { ApiError, appError, streamRequest, api, type ErrorKind, type StreamPacket, type Timing } from "@/lib/ai";
 import type { HardWord } from "@/lib/hard-words.mjs";
 import { tr } from "@/lib/i18n";
 import { isLang, sttLanguage } from "@/lib/languages.mjs";
@@ -48,6 +48,30 @@ import {
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : tr("请求失败，请重试。", "Request failed. Please retry.");
+/** Why listening stopped after failed transcriptions, by what to do next. */
+function stoppedMessage(kind: ErrorKind | undefined) {
+  if (kind === "config")
+    return tr(
+      "语音识别用不了，已停止收音。请到设置里检查密钥和语音识别模型。",
+      "Speech recognition is not usable; listening stopped. Check the key and the speech model in Settings.",
+    );
+  if (kind === "network")
+    return tr(
+      "连续几次连不上语音识别服务，已停止收音。请检查网络或代理后重试。",
+      "The speech service could not be reached several times; listening stopped. Check your network or proxy and retry.",
+    );
+  if (kind === "provider")
+    return tr(
+      "语音识别服务连续出错，已停止收音。稍后重试，或在设置里换一个识别模型。",
+      "The speech service kept failing; listening stopped. Retry shortly or choose another speech model in Settings.",
+    );
+  if (kind === "internal")
+    return tr(
+      "Gloss 内部出错，已停止收音。错误详情已记录，可以在顶部提示里复制。",
+      "Gloss ran into an internal error; listening stopped. The details were logged and can be copied from the banner.",
+    );
+  return tr("连续转写失败，已停止收音。请重试。", "Transcription failed repeatedly; listening stopped. Please retry.");
+}
 const sameText = (a: string, b: string) =>
   a.replace(/[\s\p{P}]/gu, "").toLowerCase() ===
   b.replace(/[\s\p{P}]/gu, "").toLowerCase();
@@ -848,16 +872,13 @@ export function useMeeting() {
             .catch((error) => {
               completed.set(job.seq, "");
               if (!controller.signal.aborted) {
-                store.setError(errorText(error));
+                store.setError(appError(error));
                 consecutiveFailures++;
-                if (consecutiveFailures >= 3) {
+                const kind = error instanceof ApiError ? error.kind : undefined;
+                // A missing or rejected key fails every time: stop at once.
+                if (wantListen.current && (kind === "config" || consecutiveFailures >= 3)) {
                   stop();
-                  toast.error(
-                    tr(
-                      "连续转写失败，已停止收音。请检查模型设置或网络。",
-                      "Transcription failed repeatedly; listening stopped. Check your model settings or network.",
-                    ),
-                  );
+                  toast.error(stoppedMessage(kind));
                 }
               }
             })
@@ -1016,15 +1037,17 @@ export function useMeeting() {
       }
     } catch (error) {
       stop();
-      const message =
+      const failure =
         error instanceof DOMException && error.name === "NotAllowedError"
-          ? tr(
-              "麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问。",
-              "Microphone permission denied. Allow mic access in the browser address bar.",
-            )
-          : errorText(error);
-      store.setError(message);
-      toast.error(message);
+          ? {
+              message: tr(
+                "麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问。",
+                "Microphone permission denied. Allow mic access in the browser address bar.",
+              ),
+            }
+          : appError(error);
+      store.setError(failure);
+      toast.error(failure.message);
     }
   }, [stop, listenInBrowser, transcribeStream, playDemo, screen, notes]);
 
@@ -1130,7 +1153,7 @@ export function useMeeting() {
         if (!disposed) unwatch = watchGlossStore();
       })
       .catch((error) => {
-        useGlossStore.getState().setError(errorText(error));
+        useGlossStore.getState().setError(appError(error));
         toast.error(errorText(error));
       });
     return () => {

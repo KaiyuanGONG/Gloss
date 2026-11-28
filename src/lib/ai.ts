@@ -138,26 +138,66 @@ export type StreamPacket = Timing & {
   delta?: string;
   text?: string;
   error?: string;
+  /** With `error`: what kind of failure, and for a bug the detail to report. */
+  kind?: ErrorKind;
+  detail?: string;
   notice?: string;
   sources?: SourceHit[];
   retrievalMode?: string;
   imageAttached?: boolean;
 };
 
+/** What the user can do about a failure; the server sets it (server/errors.mjs). */
+export type ErrorKind = "config" | "network" | "provider" | "input" | "internal";
+/** A failed request, with the server's `kind` and, for bugs, the detail to report. */
+export class ApiError extends Error {
+  kind?: ErrorKind;
+  detail?: string;
+  constructor(message: string, kind?: ErrorKind, detail?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.kind = kind;
+    this.detail = detail;
+  }
+}
+/** An error as the banner shows it. */
+export type AppError = { message: string; kind?: ErrorKind; detail?: string };
+export function appError(error: unknown): AppError {
+  if (error instanceof ApiError) return { message: error.message, kind: error.kind, detail: error.detail };
+  return { message: error instanceof Error ? error.message : tr("请求失败，请重试。", "Request failed. Please retry.") };
+}
+
+// The local server is not answering at all (stopped, or still starting).
+async function reach(url: string, init: RequestInit) {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    if (init.signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;
+    throw new ApiError(
+      tr("连不上本机的 Gloss 服务，请确认它还在运行。", "Cannot reach the Gloss service on this computer. Check that it is still running."),
+      "network",
+    );
+  }
+}
+
 export async function api<T>(
   url: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const res = await fetch(url, {
+  const res = await reach(url, {
     ...options,
     headers:
       options.body instanceof FormData
         ? { ...langHeader(), ...options.headers }
         : { "Content-Type": "application/json", ...langHeader(), ...options.headers },
   });
-  const value = await res.json();
+  const value = await res.json().catch(() => null);
   if (!res.ok || value?.error)
-    throw new Error(value?.error || tr(`请求失败 ${res.status}`, `Request failed (${res.status})`));
+    throw new ApiError(
+      value?.error || tr(`请求失败 ${res.status}`, `Request failed (${res.status})`),
+      value?.kind,
+      value?.detail,
+    );
   return value as T;
 }
 export async function streamRequest(
@@ -166,18 +206,21 @@ export async function streamRequest(
   onPacket: (packet: StreamPacket) => void,
   signal: AbortSignal,
 ) {
-  const response = await fetch(url, {
+  const response = await reach(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...langHeader() },
     body: JSON.stringify(body),
     signal,
   });
-  if (!response.ok || !response.body)
-    throw new Error((await response.json()).error || tr("请求失败", "Request failed"));
+  if (!response.ok || !response.body) {
+    const value = await response.json().catch(() => null);
+    throw new ApiError(value?.error || tr("请求失败", "Request failed"), value?.kind, value?.detail);
+  }
   let complete = false;
   for await (const data of readSSE(response.body)) {
     const packet: StreamPacket = JSON.parse(data);
-    if (packet.type === "error") throw new Error(packet.error || tr("生成失败", "Generation failed"));
+    if (packet.type === "error")
+      throw new ApiError(packet.error || tr("生成失败", "Generation failed"), packet.kind, packet.detail);
     onPacket(packet);
     if (packet.type === "done") complete = true;
   }

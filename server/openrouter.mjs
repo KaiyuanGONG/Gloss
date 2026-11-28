@@ -1,5 +1,6 @@
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { apiKey, settings } from "./config.mjs";
+import { fail } from "./errors.mjs";
 
 const base = () =>
   (
@@ -107,6 +108,15 @@ export function toContent(parts, model) {
   );
 }
 
+/** One event of a model's stream; anything else means the stream broke. */
+export function parsePacket(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    throw fail("provider", "模型数据流中断。");
+  }
+}
+
 export async function chatStream({
   model,
   system,
@@ -119,7 +129,7 @@ export async function chatStream({
   onDelta,
   extra = {},
 }) {
-  if (!apiKey()) throw new Error("尚未配置 OpenRouter API Key。");
+  if (!apiKey()) throw fail("config", "尚未配置 OpenRouter API Key。");
   const started = performance.now();
   const timedSignal = AbortSignal.any([
     signal || new AbortController().signal,
@@ -158,7 +168,7 @@ export async function chatStream({
       ended = true;
       break;
     }
-    const packet = JSON.parse(line);
+    const packet = parsePacket(line);
     if (packet.error)
       throw new Error(packet.error.message || "模型数据流中断。");
     actualModel = packet.model || actualModel;
@@ -196,7 +206,7 @@ export async function chatStream({
  * that provider, and only Groq's Whisper documents one, so others ignore it.
  */
 export async function transcribe(audioBase64, model, signal, language, hint) {
-  if (!apiKey()) throw new Error("尚未配置 OpenRouter API Key。");
+  if (!apiKey()) throw fail("config", "尚未配置 OpenRouter API Key。");
   const started = performance.now();
   const once = async () => {
     const response = await fetch(`${base()}/audio/transcriptions`, {

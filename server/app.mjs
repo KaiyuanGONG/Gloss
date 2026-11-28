@@ -61,6 +61,7 @@ import {
 import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.mjs";
 import { extractPdf } from "./pdf-text.mjs";
 import { englishBody, wantsEnglish } from "./messages.mjs";
+import { describeError, fail } from "./errors.mjs";
 import { localModels } from "./local.mjs";
 import {
   localScreen,
@@ -148,20 +149,14 @@ function interfaceLanguage(req, res, next) {
   }
   next();
 }
-function errorMessage(error) {
-  if (error.name === "TimeoutError")
-    return "模型响应超时，请重试或在模型设置中切换。";
-  if (error.message === "fetch failed")
-    return "无法连接 OpenRouter，请检查网络或代理后重试。";
-  return error.message || "请求失败";
-}
 const streamRoute = (handler) => async (req, res) => {
   const signal = requestSignal(res),
     send = sse(res);
   try {
     await handler(req.body, send, signal);
   } catch (error) {
-    if (!signal.aborted) send({ type: "error", error: errorMessage(error) });
+    if (!signal.aborted)
+      send({ type: "error", ...describeError(error, `${req.method} ${req.path}`).body });
   } finally {
     res.end();
   }
@@ -520,7 +515,7 @@ export function createApp() {
         ocrMs;
       if (!route && !ocrSupported) {
         if (config.screenMode === "local")
-          throw new Error("本机文字识别仅支持 Windows 10/11，请将屏幕模式切换为「智能」或「总是发截图」。");
+          throw fail("config", "本机文字识别仅支持 Windows 10/11，请将屏幕模式切换为「智能」或「总是发截图」。");
         route = "image";
         reason = "非 Windows 系统，自动发送截图";
       }
@@ -545,7 +540,7 @@ export function createApp() {
       const rows = ocr ? ocrRows(ocr.lines) : [];
       // Privacy mode: a screenshot only goes to a local model that reads images.
       if (route === "image" && config.privacy && !supportsVision(config.screenModel)) {
-        if (!ocr) throw new Error("本地隐私模式需要本机文字识别（Windows OCR）。");
+        if (!ocr) throw fail("config", "本地隐私模式需要本机文字识别（Windows OCR）。");
         route = rows.length && config.localModel ? "text" : "local";
         reason = "本地隐私模式：只用识别出的文字";
       }
@@ -639,7 +634,7 @@ export function createApp() {
       throw new Error("无效的音频数据。");
     const { meetingLang, sttModel, myNames, privacy } = settings();
     if (privacy)
-      throw new Error("本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
+      throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
     res.json(
       await transcribeAudio(
         audio,
@@ -955,7 +950,8 @@ export function createApp() {
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
     console.warn(`${req.method} ${req.path}: ${error.message}`);
-    res.status(400).json({ error: errorMessage(error) });
+    const { status, body } = describeError(error, `${req.method} ${req.path}`);
+    res.status(status).json(body);
   });
   return app;
 }

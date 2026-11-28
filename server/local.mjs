@@ -2,6 +2,8 @@
 // through their OpenAI-compatible API. Model IDs look like "local/qwen3:8b".
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { settings } from "./config.mjs";
+import { fail } from "./errors.mjs";
+import { parsePacket } from "./openrouter.mjs";
 
 export const isLocalModel = (model) => typeof model === "string" && model.startsWith("local/");
 const nameOf = (model) => model.slice("local/".length);
@@ -64,7 +66,7 @@ export async function localStream({
   onDelta,
   extra = {},
 }) {
-  if (!isLocalUrl(base())) throw new Error("本机模型地址必须是本机或局域网地址。");
+  if (!isLocalUrl(base())) throw fail("config", "本机模型地址必须是本机或局域网地址。");
   const started = performance.now();
   const content = parts
     ? parts.map((p) =>
@@ -97,7 +99,7 @@ export async function localStream({
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new Error(`连不上本机模型服务（${base()}）。请先启动 Ollama 或 LM Studio。`);
+    throw fail("network", `连不上本机模型服务（${base()}）。请先启动 Ollama 或 LM Studio。`);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -112,7 +114,7 @@ export async function localStream({
     finishReason = null;
   for await (const line of readSSE(response.body)) {
     if (line === "[DONE]") break;
-    const packet = JSON.parse(line);
+    const packet = parsePacket(line);
     if (packet.error) throw new Error(packet.error.message || "本机模型出错。");
     const choice = packet.choices?.[0];
     if (choice?.finish_reason) finishReason = choice.finish_reason;

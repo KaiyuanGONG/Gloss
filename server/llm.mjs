@@ -2,6 +2,7 @@
 // official SDK, "local/…" to the local model server, everything else to
 // OpenRouter.
 import { anthropicKey, apiKey, customKey, settings } from "./config.mjs";
+import { fail, withKind } from "./errors.mjs";
 import { isLocalModel, localModels, localStream, localVision } from "./local.mjs";
 import {
   chatStream,
@@ -75,7 +76,7 @@ const RETRY = new Set([429, 500, 502, 503, 529]);
 export async function chat(options) {
   // Privacy mode: nothing may reach a cloud model, whatever asked for it.
   if (settings({ raw: true }).privacy && !isLocalModel(options.model))
-    throw new Error("本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。");
+    throw fail("config", "本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。");
   const call = isLocalModel(options.model)
     ? localStream
     : isCustomModel(options.model)
@@ -93,20 +94,29 @@ export async function chat(options) {
   };
   let result;
   try {
-    result = await call(tracked);
+    try {
+      result = await call(tracked);
+    } catch (error) {
+      if (streamed || !RETRY.has(error.status) || options.signal?.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      options.signal?.throwIfAborted();
+      result = await call(tracked);
+    }
   } catch (error) {
-    if (streamed || !RETRY.has(error.status) || options.signal?.aborted) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    options.signal?.throwIfAborted();
-    result = await call(tracked);
+    // Whatever a model call fails with and does not explain is the provider's.
+    throw withKind(error, "provider");
   }
   return { ...result, usage: summarizeUsage(options.model, result.usage) };
 }
 
 export async function transcribeAudio(audioBase64, model, signal, language, hint) {
-  if (isCustomModel(model))
-    return customTranscribe(audioBase64, model, signal, language, hint);
-  return transcribe(audioBase64, model, signal, language, hint);
+  try {
+    if (isCustomModel(model))
+      return await customTranscribe(audioBase64, model, signal, language, hint);
+    return await transcribe(audioBase64, model, signal, language, hint);
+  } catch (error) {
+    throw withKind(error, "provider");
+  }
 }
 
 const VISION_NAMES =

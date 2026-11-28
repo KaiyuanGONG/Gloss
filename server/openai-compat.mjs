@@ -2,6 +2,8 @@
 // SiliconFlow, custom proxies, etc.). Model IDs look like "custom/gpt-4o-mini".
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { customKey, settings } from "./config.mjs";
+import { fail } from "./errors.mjs";
+import { parsePacket } from "./openrouter.mjs";
 
 export const isCustomModel = (model) =>
   typeof model === "string" && model.startsWith("custom/");
@@ -59,7 +61,7 @@ export async function customChatStream({
   const url = base();
   const key = customKey();
   if (!url || !key)
-    throw new Error("尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。");
+    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。");
   const started = performance.now();
   const content = parts
     ? parts.map((p) =>
@@ -126,7 +128,7 @@ export async function customChatStream({
       ended = true;
       break;
     }
-    const packet = JSON.parse(line);
+    const packet = parsePacket(line);
     if (packet.error) throw new Error(packet.error.message || "自定义接口数据流中断。");
     if (packet.usage) usage = packet.usage;
     const choice = packet.choices?.[0];
@@ -162,7 +164,7 @@ export async function customTranscribe(audioBase64, model, signal, language, hin
   const url = base();
   const key = customKey();
   if (!url || !key)
-    throw new Error("尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。");
+    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。");
   const started = performance.now();
   const bytes = Buffer.from(audioBase64, "base64");
   const once = async () => {

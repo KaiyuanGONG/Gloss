@@ -3,13 +3,14 @@
 // through OpenRouter. Needs an Anthropic API key (settings or .env).
 import Anthropic from "@anthropic-ai/sdk";
 import { anthropicKey } from "./config.mjs";
+import { fail } from "./errors.mjs";
 
 let client = null,
   clientKey = "";
 function sdk() {
   const key = anthropicKey();
   if (!key)
-    throw new Error("尚未配置 Anthropic API Key，请在设置 → 密钥与服务中填写。");
+    throw fail("config", "尚未配置 Anthropic API Key，请在设置 → 密钥与服务中填写。");
   if (!client || clientKey !== key) {
     client = new Anthropic({ apiKey: key, maxRetries: 1 });
     clientKey = key;
@@ -185,7 +186,7 @@ function describe(error) {
   if (error instanceof Anthropic.BadRequestError)
     return new Error(`Anthropic 拒绝了请求：${error.message.slice(0, 200)}`);
   if (error instanceof Anthropic.APIConnectionError)
-    return new Error("无法连接 Anthropic，请检查网络或代理。");
+    return fail("network", "无法连接 Anthropic，请检查网络或代理。");
   if (error instanceof Anthropic.APIError)
     return new Error(
       `Anthropic 返回 ${error.status ?? "错误"}：${error.message.slice(0, 200)}`,

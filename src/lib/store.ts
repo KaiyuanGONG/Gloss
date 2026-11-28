@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { langHeader, tr } from "./i18n";
 import { uid } from "./utils";
 import { isQuestion } from "./detect-question";
-import { api, type AiConfig, type Timing, type SourceHit } from "./ai";
+import { api, type AiConfig, type AppError, type Timing, type SourceHit } from "./ai";
 import type { GlossaryEntry } from "./glossary.mjs";
 import type { Checkpoint as CheckpointBase } from "./checkpoints.mjs";
 import type { MinutesData } from "./minutes.mjs";
@@ -163,7 +163,8 @@ type State = Session & {
   historyOpen: boolean;
   aiAvailable: boolean | null;
   config: AiConfig | null;
-  error: string | null;
+  /** Something that needs the user, shown as a banner under the toolbar. */
+  error: AppError | null;
   mobileTab: MobileTab;
   knowledgeOpen: boolean;
   settingsOpen: boolean;
@@ -188,7 +189,7 @@ type State = Session & {
   setQaMode: (qaMode: boolean) => void;
   setInterim: (interim: string) => void;
   setInterimZh: (interimZh: string) => void;
-  setError: (error: string | null) => void;
+  setError: (error: AppError | string | null) => void;
   setMobileTab: (mobileTab: MobileTab) => void;
   setKnowledgeOpen: (knowledgeOpen: boolean) => void;
   addFinal: (en: string, origin?: Origin, spk?: string) => Utterance;
@@ -257,7 +258,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   setQaMode: (qaMode) => set({ qaMode }),
   setInterim: (interim) => set({ interim, interimZh: "" }),
   setInterimZh: (interimZh) => set({ interimZh }),
-  setError: (error) => set({ error }),
+  setError: (error) => set({ error: typeof error === "string" ? { message: error } : error }),
   setMobileTab: (mobileTab) => set({ mobileTab }),
   setKnowledgeOpen: (knowledgeOpen) => set({ knowledgeOpen }),
   addFinal: (en, origin, spk) => {

@@ -96,7 +96,7 @@ export function MeetingApp() {
             onHelp={showHelp}
           />
           <CompactSession preparing={preparing} />
-          <Banners />
+          <Banners onStart={onStart} />
           <Workspace onStart={onStart} preparing={preparing} />
           <StatusBar onHelp={showHelp} />
           <KnowledgeDialog />
@@ -167,16 +167,59 @@ function Banner({
   );
 }
 
-function Banners() {
+function Banners({ onStart }: { onStart: () => void }) {
   const { tr: t } = useTr();
   const error = useGlossStore((s) => s.error);
   const config = useGlossStore((s) => s.config);
   const link = "mx-0.5 font-medium underline underline-offset-2";
+  const dismiss = () => useGlossStore.getState().setError(null);
+  // The next step depends on what went wrong.
+  const action = !error
+    ? null
+    : error.kind === "config"
+      ? {
+          label: t("打开设置", "Open Settings"),
+          run: () => {
+            dismiss();
+            openSettings(config?.privacy ? "privacy" : "keys");
+          },
+        }
+      : error.kind === "network" || error.kind === "provider"
+        ? {
+            label: t("重试", "Retry"),
+            run: () => {
+              const s = useGlossStore.getState();
+              dismiss();
+              if (!s.loaded) location.reload();
+              else if (!s.listening && !s.starting) onStart();
+            },
+          }
+        : error.kind === "internal"
+          ? {
+              label: t("复制错误详情", "Copy error details"),
+              run: () =>
+                void navigator.clipboard
+                  .writeText(error.detail || error.message)
+                  .then(() => toast.success(t("已复制错误详情", "Error details copied")))
+                  .catch(() => toast.error(t("复制失败", "Could not copy"))),
+            }
+          : null;
   return (
     <>
       {error && (
-        <Banner tone="danger" icon={<AlertTriangle />} onDismiss={() => useGlossStore.getState().setError(null)}>
-          {error}
+        <Banner tone="danger" icon={<AlertTriangle />} onDismiss={dismiss}>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="min-w-0">{error.message}</span>
+            {action && (
+              <button
+                type="button"
+                onClick={action.run}
+                className="shrink-0 rounded-md bg-danger/12 px-2 py-0.5 font-medium transition-colors hover:bg-danger/20"
+              >
+                {action.label}
+              </button>
+            )}
+          </span>
         </Banner>
       )}
       {config && !config.available && (

@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cjkShare, isCjkLang, isLang } from "../src/lib/languages.mjs";
 import { mergeOcr, tidyCjk } from "../src/lib/ocr-text.mjs";
+import { fail as kindError, withKind } from "./errors.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./ocr.ps1", import.meta.url));
 
@@ -111,7 +112,7 @@ export const ocrSupported = process.platform === "win32";
 
 function getHelper() {
   if (!ocrSupported)
-    throw new Error("本机文字识别使用 Windows 自带的 OCR，其他系统暂不支持。");
+    throw kindError("config", "本机文字识别使用 Windows 自带的 OCR，其他系统暂不支持。");
   helper ??= startHelper();
   return helper;
 }
@@ -146,6 +147,14 @@ export function pickOcrLanguage(preferred, installed) {
  * @param {number} timeoutMs
  */
 async function ask(payload, timeoutMs) {
+  try {
+    return await request(payload, timeoutMs);
+  } catch (error) {
+    // The recognizer failed or timed out: trying again may work.
+    throw withKind(error, "provider");
+  }
+}
+async function request(payload, timeoutMs) {
   const current = getHelper();
   await current.ready;
   const id = ++seq;
@@ -164,7 +173,7 @@ async function ask(payload, timeoutMs) {
 async function installedLanguages() {
   const { languages } = await getHelper().ready;
   if (!languages.length)
-    throw new Error("Windows 里没有安装文字识别语言（设置 → 时间和语言 → 语言）。");
+    throw kindError("config", "Windows 里没有安装文字识别语言（设置 → 时间和语言 → 语言）。");
   return languages;
 }
 

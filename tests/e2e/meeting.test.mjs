@@ -107,10 +107,14 @@ test("Speech recognition answers 401: the page says where to fix the key and sto
     await at.startStop.click();
     await at.banner.waitFor({ timeout: 40_000 });
     assert.match(await at.banner.innerText(), /API Key 无效.*设置/);
-    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 40_000 });
+    // A rejected key fails every time: listening stops at the first failure.
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 10_000 });
+    assert.equal(provider.to("/audio/transcriptions").length <= 2, true);
     await at.newMeeting.waitFor();
     assert.ok(await at.startStop.isEnabled());
     assert.equal(await at.lines.count(), 0);
+    await at.banner.getByRole("button", { name: "打开设置" }).click();
+    await page.getByRole("dialog").getByText("OpenRouter").first().waitFor();
   });
 });
 
@@ -129,5 +133,20 @@ test("Questions before the meeting leave the start screen in place", { skip, tim
     await page.keyboard.press("Enter");
     await at.answers.filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
     assert.ok(await at.newMeeting.isVisible());
+  });
+});
+
+test("A busy provider offers a retry that starts listening again", { skip, timeout: 90_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "en" }, async ({ provider, page, at }) => {
+    provider.transcribe = () => ({ status: 503, json: { error: { message: "overloaded" } } });
+    await at.startStop.click();
+    await at.banner.getByRole("button", { name: "重试" }).waitFor({ timeout: 40_000 });
+    // Three failures in a row stop the capture.
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 40_000 });
+    provider.transcribe = (n) => ({ json: { text: `Back again, part ${n}.` } });
+    await at.banner.getByRole("button", { name: "重试" }).click();
+    await at.lines.first().waitFor({ timeout: 30_000 });
+    assert.equal(await at.banner.count(), 0);
+    await at.startStop.click();
   });
 });

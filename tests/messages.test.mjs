@@ -19,6 +19,8 @@ function fixedMessages() {
     const source = readFileSync(path.join(serverDir, file), "utf8");
     const patterns = [
       /new Error\(\s*"([^"]+)"/g,
+      /\b(?:fail|kindError)\(\s*"\w+",\s*"([^"]+)"/g,
+      /_MESSAGE\s*=\s*"([^"]+)"/g,
       /\b(?:error|warning|notice|indexWarning|reason|model)\s*[:=]\s*"([^"]*[㐀-鿿][^"]*)"/g,
       /\|\|\s*"([^"]*[㐀-鿿][^"]*)"/g,
       /\?\?\s*"([^"]*[㐀-鿿][^"]*)"/g,
