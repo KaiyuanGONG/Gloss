@@ -330,6 +330,12 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     // AI services: the keys, then the four jobs; the deep model only on request.
     await nav.getByRole("button", { name: "AI 服务" }).click();
     for (const job of ["听写", "翻译", "回答", "读屏"]) await dialog.getByRole("heading", { name: job, exact: true }).waitFor();
+    // A chosen model shows no price while its list is closed; the list spells the price out.
+    const chosen = dialog.getByRole("button", { name: /^翻译模型/ });
+    assert.ok(!/\$|上下文/.test(await chosen.innerText()), await chosen.innerText());
+    await chosen.click();
+    await dialog.getByRole("option").filter({ hasText: "输入 $0.10 · 输出 $0.40 / 百万 token" }).first().waitFor();
+    await page.keyboard.press("Escape");
     // The defaults use a stronger model for deep answers; without the tick, the answer model does both.
     const separate = dialog.getByRole("checkbox", { name: /深度思考时用另一个模型/ });
     assert.ok(await separate.isChecked());

@@ -275,8 +275,8 @@ export function SettingsDialog() {
     }
   }
   const chatNote = t(
-    "价格为每百万 token 的输入 / 输出美元价。本机模型免费；「直连」走 Anthropic 官方接口；「自定义」走你配置的 OpenAI 兼容接口；其余经 OpenRouter。强制推理的模型首字更慢。",
-    "Prices are USD per million input / output tokens. Local models are free; Direct uses the Anthropic API; Custom uses your OpenAI-compatible endpoint; the rest go through OpenRouter. Models that always reason are slower to start.",
+    "价格是美元。本机模型免费；「官方接口」走 Anthropic 自己的接口；「自定义」走你配置的 OpenAI 兼容接口；其余经 OpenRouter。强制推理的模型首字更慢。",
+    "Prices are in US dollars. Local models are free; Official API uses Anthropic's own API; Custom uses your OpenAI-compatible endpoint; the rest go through OpenRouter. Models that always reason are slower to start.",
   );
   const sttNote = t(
     "语音识别的计价方式因服务商而异（按音频时长或按 token），以服务商的模型页为准。",
@@ -1513,8 +1513,8 @@ function Keys({
       <Group
         title={t("Anthropic（可选）", "Anthropic (optional)")}
         footer={t(
-          "填写后，模型列表里会出现「直连」的 Claude 模型，走 Anthropic 官方接口，可以和经 OpenRouter 的同款模型比较速度和价格。",
-          "Adds Direct Claude models through the Anthropic API, so you can compare speed and price with the same models via OpenRouter.",
+          "填写后，模型列表里会多出标着「官方接口」的 Claude 模型，走 Anthropic 自己的接口，可以和经 OpenRouter 的同款模型比较速度和价格。",
+          "Adds Claude models marked Official API, called through Anthropic's own API, so you can compare speed and price with the same models via OpenRouter.",
         )}
       >
         <Row label="API Key">

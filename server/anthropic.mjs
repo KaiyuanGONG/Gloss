@@ -58,7 +58,7 @@ export async function anthropicModels() {
       caps.set(model.id, c);
       out.push({
         id: model.id,
-        name: `${model.display_name} · Anthropic 直连`,
+        name: `${model.display_name} · Anthropic 官方接口`,
         created: Math.round(Date.parse(model.created_at) / 1000) || undefined,
         context: model.max_input_tokens ?? undefined,
         vision: c.vision,

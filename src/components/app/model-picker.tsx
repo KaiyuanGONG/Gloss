@@ -24,7 +24,7 @@ export function modelName(m: Pick<ModelOption, "id" | "name" | "provider">) {
   const source = modelSource(m);
   if (source === "local") return m.id.slice("local/".length);
   if (source === "custom") return m.id.slice("custom/".length);
-  if (source === "anthropic") return m.name.replace(/\s*·\s*Anthropic 直连$/, "");
+  if (source === "anthropic") return m.name.replace(/\s*·\s*Anthropic (官方接口|直连)$/, "");
   return m.name;
 }
 
@@ -37,7 +37,10 @@ function priceLabel(m: ModelOption, lang: UiLang) {
   if (m.input === undefined) return "";
   if (m.input === null || m.output == null) return lang === "en" ? "Price varies by route" : "价格随路由变化";
   if (m.input === 0 && m.output === 0) return lang === "en" ? "Free" : "免费";
-  return `$${money(m.input)} / $${money(m.output)}`;
+  // Spelled out: "$0.10 / $0.40" does not say which is which, or per what.
+  return lang === "en"
+    ? `Input $${money(m.input)} · Output $${money(m.output)} / M tokens`
+    : `输入 $${money(m.input)} · 输出 $${money(m.output)} / 百万 token`;
 }
 function contextLabel(n: number) {
   return n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
@@ -64,21 +67,27 @@ function Tag({ tone, children }: { tone?: "live" | "warn" | "brand" | "screen"; 
   );
 }
 
-function ModelFacts({ m, tested, tag }: { m: ModelOption; tested: boolean; tag: string }) {
+/**
+ * What to know about a model. `brief` is for the chosen model while the list
+ * is closed: where it runs and what it can do, without price or context size.
+ */
+function ModelFacts({ m, tested, tag, brief = false }: { m: ModelOption; tested: boolean; tag: string; brief?: boolean }) {
   const { lang, tr: t } = useTr();
-  const price = priceLabel(m, lang);
+  const price = brief ? "" : priceLabel(m, lang);
   const source = modelSource(m);
   return (
     <span className="flex shrink-0 flex-col items-end gap-1">
-      {price && <span className="font-mono text-[12px] text-fg/80 tabular-nums">{price}</span>}
+      {price && <span className="text-[12px] text-fg/80 tabular-nums">{price}</span>}
       <span className="flex flex-wrap justify-end gap-1">
         {source === "local" && <Tag tone="live">{t("本机", "Local")}</Tag>}
         {source === "custom" && <Tag tone="screen">{t("自定义", "Custom")}</Tag>}
-        {source === "anthropic" && <Tag tone="brand">{t("直连", "Direct")}</Tag>}
+        {source === "anthropic" && <Tag tone="brand">{t("官方接口", "Official API")}</Tag>}
         {tested && <Tag tone="live">{tag}</Tag>}
         {m.vision && <Tag>{t("看图", "Vision")}</Tag>}
         {m.reasoning === "mandatory" && <Tag tone="warn">{t("强制推理", "Always reasons")}</Tag>}
-        {m.context ? <Tag>{contextLabel(m.context)}</Tag> : null}
+        {m.context && !brief ? (
+          <Tag>{t(`上下文 ${contextLabel(m.context)}`, `${contextLabel(m.context)} context`)}</Tag>
+        ) : null}
       </span>
     </span>
   );
@@ -130,7 +139,7 @@ export function ModelPicker({
     suggested: testedTag,
     local: t("本机模型", "On this computer"),
     custom: t("自定义接口", "Custom endpoint"),
-    anthropic: t("Anthropic 直连", "Anthropic direct"),
+    anthropic: t("Anthropic（官方接口）", "Anthropic (official API)"),
     openrouter: "OpenRouter",
   };
 
@@ -209,7 +218,7 @@ export function ModelPicker({
             <span className="block truncate font-mono text-[12px] text-faint">{value}</span>
           )}
         </span>
-        {current && <ModelFacts m={current} tested={tested.includes(value)} tag={testedTag} />}
+        {current && <ModelFacts m={current} tested={tested.includes(value)} tag={testedTag} brief />}
         <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-300", open && "rotate-180")} />
       </button>
       <div className="disclosure" data-open={open}>
