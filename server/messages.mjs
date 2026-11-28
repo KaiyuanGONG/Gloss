@@ -102,6 +102,8 @@ const EXACT = new Map([
   ["无效的会议编号。", "Invalid meeting ID."],
   ["这场会议没有内容，不用保存。", "This meeting is empty, so there is nothing to save."],
   ["这场会议没有画面。", "This meeting has no screens."],
+  ["在这场会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。", "Nothing about this was found in this meeting. Rephrase, or ask again with words that came up in it."],
+  ["在会议库里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。", "Nothing about this was found in the meeting library. Rephrase, or ask again with words that came up in a meeting."],
   // Where meetings are saved
   ["保存位置由环境变量 GLOSS_LIBRARY_DIR 指定，不能在这里更改。", "The save location is set by the GLOSS_LIBRARY_DIR environment variable and cannot be changed here."],
   ["请填写完整的文件夹路径（从盘符或 / 开始）。", "Enter the full path of a folder (starting with a drive letter or /)."],
@@ -176,6 +178,11 @@ export function englishBody(body) {
     if (typeof value !== "string" || !CJK.test(value)) continue;
     copy ??= { ...body };
     copy[key] = toEnglish(value);
+  }
+  // A fixed reply sent in place of a model's answer; what a model writes is left alone.
+  if (typeof body.delta === "string" && EXACT.has(body.delta)) {
+    copy ??= { ...body };
+    copy.delta = EXACT.get(body.delta);
   }
   // The model catalog reports each service's failure in a list.
   if (Array.isArray(body.services) && body.services.some((service) => CJK.test(service?.error ?? ""))) {

@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import { api, streamRequest, type SourceHit, type Timing } from "./ai";
 import { tr } from "./i18n";
+import type { MinutesData } from "./minutes.mjs";
 import { useGlossStore } from "./store";
 
 export type MeetingSummary = {
@@ -14,6 +15,40 @@ export type MeetingSummary = {
   hasMinutes: boolean;
   participants: string[];
   summary: string;
+  /** Screenshots kept with it. */
+  images: number;
+  answers: number;
+  /** Its folder in the library. */
+  folder: string;
+};
+export type SavedScreen = {
+  at: number;
+  n: number;
+  title: string;
+  summary: string;
+  points: string[];
+  ocr?: string;
+  /** Its picture inside the meeting's folder, when pictures were kept. */
+  image?: string;
+  /** The screen whose picture stands for this one (a page that filled in step by step). */
+  imageOf?: number;
+};
+export type SavedLine = { at: number; en: string; zh?: string; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean };
+export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number };
+/** A meeting as it is kept in the library (server/history.mjs). */
+export type SavedMeeting = {
+  id: string;
+  title: string;
+  startedAt: number;
+  endedAt: number;
+  scene?: string;
+  utterances: SavedLine[];
+  screens: SavedScreen[];
+  returns?: { at: number; n: number }[];
+  checkpoints: { from: number; to: number; title: string; points: string[] }[];
+  minutes: MinutesData | null;
+  answers: SavedAnswer[];
+  speakers: Record<string, { name?: string }>;
 };
 export type SearchHit = {
   meetingId: string;
@@ -131,3 +166,9 @@ export async function generateBrief(topic: string, participants: string) {
     if (briefRequest === controller) briefRequest = null;
   }
 }
+
+export const listMeetings = () => api<MeetingSummary[]>("/api/meetings");
+export const readMeeting = (id: string) => api<SavedMeeting>(`/api/meetings/${id}`);
+export const removeMeeting = (id: string) => api(`/api/meetings/${id}`, { method: "DELETE" });
+/** Adds what was on a saved meeting's screens to the documents. */
+export const screensToDocuments = (id: string) => api<{ name: string }>(`/api/meetings/${id}/documents`, { method: "POST", body: "{}" });

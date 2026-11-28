@@ -271,7 +271,7 @@ export const openrouterService = (provider) => ({
  * keys of other services by id; `files` are written into the data folder
  * first (to start from older data).
  */
-export async function startGloss(provider, settings = {}, { key = true, keys = {}, files, env: extraEnv = {} } = {}) {
+export async function startGloss(provider, settings = {}, { key = true, keys = {}, files, extraFiles, env: extraEnv = {} } = {}) {
   const dir = tempDir("data");
   mkdirSync(dir, { recursive: true });
   if (files) for (const [name, value] of Object.entries(files)) writeFileSync(path.join(dir, name), JSON.stringify(value));
@@ -292,6 +292,11 @@ export async function startGloss(provider, settings = {}, { key = true, keys = {
       path.join(dir, "secrets.json"),
       JSON.stringify({ providers: { ...(key ? { openrouter: `sk-or-v1-${"0".repeat(64)}` } : {}), ...keys } }),
     );
+  }
+  // Files of an earlier version, next to the settings (paths inside the data folder).
+  for (const [name, value] of Object.entries(extraFiles ?? {})) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), JSON.stringify(value));
   }
   const port = await freePort();
   // Saved meetings go to a folder of the test's own, never the real Documents.

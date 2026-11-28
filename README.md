@@ -30,7 +30,7 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **Answers when you need them.** When someone asks you a question, Gloss drafts a few points and a reply in the meeting language, based on what was said, what was on screen and your documents. It alerts you when someone addresses you by name.
 
-**After the meeting.** Gloss writes running notes every few minutes. When the meeting ends, it writes minutes with decisions, action items with owners and dates, and a bilingual follow-up email. Past meetings are searchable, and Gloss can prepare a brief for the next one.
+**After the meeting.** Gloss writes running notes every few minutes. When the meeting ends, it writes minutes with decisions, action items with owners and dates, and a bilingual follow-up email. Meetings you end go to the meeting library, one folder each with Markdown files you can open directly; there you can replay them, search them, ask across them, and prepare a brief for the next one.
 
 **Private when you need it.** Privacy mode keeps speech, models and screens on your computer: Whisper runs in the browser, and a local model server such as Ollama or LM Studio does the rest.
 
@@ -47,7 +47,7 @@ Also included: separating and naming the voices on the other side, meeting scene
 | | Windows 10/11 desktop app | Windows web | macOS / Linux web |
 |---|:---:|:---:|:---:|
 | Live transcription, translation, glosses | ✓ | ✓ | ✓ |
-| Answers, notes, minutes, history | ✓ | ✓ | ✓ |
+| Answers, notes, minutes, meeting library | ✓ | ✓ | ✓ |
 | Microphone | ✓ | ✓ | ✓ |
 | Computer audio (the other side of a call) | ✓ any window | when sharing the entire screen or a browser tab | browser tab; system audio depends on the browser and OS |
 | Screen reading | OCR first | OCR first | screenshots to a vision model |

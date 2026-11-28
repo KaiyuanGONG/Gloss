@@ -230,6 +230,9 @@ test("A question about one meeting only reads that meeting", async () => {
   // A meeting that says nothing about it answers without asking any model.
   const none = await stream({ question: "roadmap", meetingId: "mtg_old_two" });
   assert.deepEqual(none.find((p) => p.type === "sources").sources, []);
+  assert.match(none.find((p) => p.type === "delta").delta, /^在这场会议里没有找到相关内容。/);
   assert.equal(none.at(-1).type, "done");
+  const english = await fetch(`${base}/api/meetings/ask`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gloss-Lang": "en" }, body: JSON.stringify({ question: "roadmap", meetingId: "mtg_old_two" }) });
+  assert.match(await english.text(), /Nothing about this was found in this meeting\./);
   assert.match((await stream({ question: "pilot", meetingId: "mtg_nobody" })).at(-1).error, /这场会议不存在/);
 });

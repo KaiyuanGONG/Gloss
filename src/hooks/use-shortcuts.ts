@@ -52,6 +52,10 @@ const typing = (target: EventTarget | null) =>
   target instanceof Element &&
   !!target.closest("input, textarea, select, [contenteditable='true']");
 
+/** The event happened in the main window while it shows the library. */
+const inLibrary = (e: Event) =>
+  useGlossStore.getState().view === "library" && (e.target as Node | null)?.ownerDocument === document;
+
 /** Keyboard shortcuts in the main window and the floating window. */
 export function useShortcuts(
   meeting: Meeting,
@@ -63,6 +67,9 @@ export function useShortcuts(
     const onKey = (e: KeyboardEvent) => {
       // The example meeting of the tour is for looking at, not for working in.
       if (useGlossStore.getState().sample) return;
+      // In the library, keys typed in the main window are not for the meeting under it.
+      const reading = inLibrary(e);
+      if (reading && !["p", "t", "?"].includes(e.key.toLowerCase())) return;
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !typing(e.target)) {
         e.preventDefault();
         quickReply(meeting);
@@ -91,7 +98,7 @@ export function useShortcuts(
     };
     // Screenshots pasted anywhere become screens; text pastes are untouched.
     const onPaste = (e: ClipboardEvent) => {
-      if (useGlossStore.getState().sample) return;
+      if (useGlossStore.getState().sample || inLibrary(e)) return;
       const images = [...(e.clipboardData?.files ?? [])].filter((f) =>
         f.type.startsWith("image/"),
       );

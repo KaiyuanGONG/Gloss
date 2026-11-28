@@ -9,7 +9,8 @@ import {
   Compass,
   Download,
   Ellipsis,
-  History,
+  LibraryBig,
+  FileText,
   Images,
   Info,
   Keyboard,
@@ -49,7 +50,7 @@ import { langLabel } from "@/lib/languages.mjs";
 import { estimateTokens } from "@/lib/memory.mjs";
 import { isElectron } from "@/lib/platform";
 import { SCENE_IDS, sceneHint, sceneLabel } from "@/lib/scenes.mjs";
-import { openSettings, showScreens, useGlossStore } from "@/lib/store";
+import { openSettings, showLibrary, showMeeting, showScreens, useGlossStore } from "@/lib/store";
 import { startTour } from "@/lib/tour";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
@@ -344,6 +345,7 @@ export function TopBar({
   const minutesState = useGlossStore((s) => s.minutes?.status);
   const privacy = useGlossStore((s) => !!s.config?.privacy);
   const sample = useGlossStore((s) => s.sample);
+  const library = useGlossStore((s) => s.view === "library");
   const theme = useAppearance((s) => s.theme);
   const floating = useFloating((s) => !!s.win);
   const dark = resolvedTheme(theme) === "dark";
@@ -364,8 +366,19 @@ export function TopBar({
         <GlossMark className="size-[22px]" />
         <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>
       </span>
-      {title && (
-        <span className="hidden max-w-48 truncate text-[15px] text-muted lg:inline" title={title}>
+      <Segmented
+        size="sm"
+        className="ml-1 hidden shrink-0 min-[860px]:inline-flex"
+        label={t("视图", "View")}
+        value={library ? "library" : "meeting"}
+        onChange={(v) => (v === "library" ? showLibrary() : showMeeting())}
+        options={[
+          { value: "meeting", label: t("当前会议", "Current meeting") },
+          { value: "library", label: t("会议库", "Library") },
+        ]}
+      />
+      {title && !library && (
+        <span className="hidden max-w-48 truncate text-[15px] text-muted min-[1180px]:inline" title={title}>
           {title}
         </span>
       )}
@@ -392,10 +405,14 @@ export function TopBar({
           </TooltipContent>
         </Tooltip>
       )}
-      <div className="mx-1 hidden h-5 w-px bg-line min-[860px]:block" />
-      <div className="hidden min-w-0 min-[860px]:flex">
-        <SessionButton preparing={preparing} />
-      </div>
+      {!library && (
+        <>
+          <div className="mx-1 hidden h-5 w-px bg-line min-[860px]:block" />
+          <div className="hidden min-w-0 min-[860px]:flex">
+            <SessionButton preparing={preparing} />
+          </div>
+        </>
+      )}
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
         <BarButton
           data-tour="share"
@@ -464,10 +481,15 @@ export function TopBar({
               {t("术语表", "Glossary")}
               <span className={hint}>{terms}</span>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => useGlossStore.setState({ historyOpen: true })}>
-              <History />
-              {t("历史会议与会前简报", "History & brief")}
-              {brief === "ready" && <span className={hint}>{t("简报已备", "Brief ready")}</span>}
+            {/* Narrow windows have no room for the switch next to the logo. */}
+            <DropdownMenuItem className="min-[860px]:hidden" data-action="toggle-library" onSelect={() => (library ? showMeeting() : showLibrary())}>
+              <LibraryBig />
+              {library ? t("回到当前会议", "Back to the current meeting") : t("会议库", "Meeting library")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => useGlossStore.setState({ briefOpen: true })}>
+              <FileText />
+              {t("会前简报", "Pre-meeting brief")}
+              {brief === "ready" && <span className={hint}>{t("已备", "Ready")}</span>}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => useGlossStore.setState({ memoryOpen: true })}>
               <Brain />
@@ -499,8 +521,7 @@ export function TopBar({
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={busy}
-              // After the menu has closed and given the page back.
-              onSelect={() => setTimeout(() => startTour(), 200)}
+              onSelect={() => void startTour()}
             >
               <Compass />
               {t("新手引导", "Guided tour")}

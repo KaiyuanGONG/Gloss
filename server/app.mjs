@@ -871,7 +871,9 @@ export function createApp() {
         })),
       });
       if (!hits.length) {
-        const none = "在历史会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。";
+        const none = only
+          ? "在这场会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。"
+          : "在会议库里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。";
         send({ type: "delta", delta: none, firstTokenMs: 0 });
         send({ type: "done", firstTokenMs: 0, totalMs: Math.round(performance.now() - started) });
         return;

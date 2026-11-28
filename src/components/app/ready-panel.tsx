@@ -300,7 +300,7 @@ function Documents() {
           {t("术语表", "Glossary")}
           <span className="text-faint tabular-nums">{terms}</span>
         </button>
-        <button type="button" className={link} onClick={() => useGlossStore.setState({ historyOpen: true })}>
+        <button type="button" className={link} data-action="open-brief" onClick={() => useGlossStore.setState({ briefOpen: true })}>
           <FileText className="size-4" />
           {t("会前简报", "Brief")}
           <span className="text-faint">

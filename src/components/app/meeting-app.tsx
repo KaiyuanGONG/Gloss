@@ -5,8 +5,9 @@ import { CropDialog } from "./crop-dialog";
 import { EndMeetingDialog } from "./end-meeting-dialog";
 import { FloatingWindow } from "./floating-window";
 import { GlossaryDialog } from "./glossary-dialog";
-import { HistoryDialog } from "./history-dialog";
+import { BriefDialog } from "./brief-dialog";
 import { KnowledgeDialog } from "./knowledge-dialog";
+import { LibraryView } from "./library-view";
 import { MemoryDialog } from "./memory-dialog";
 import { PreflightList } from "./preflight-list";
 import { MinutesDialog } from "./minutes-dialog";
@@ -43,7 +44,7 @@ import { saveMeetingToHistory } from "@/lib/history";
 import { useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
-import { addService, openSettings, useGlossStore } from "@/lib/store";
+import { addService, openSettings, showMeeting, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function MeetingApp() {
@@ -52,6 +53,7 @@ export function MeetingApp() {
   const [preparing, setPreparing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [help, setHelp] = useState(false);
+  const library = useGlossStore((s) => s.view === "library");
 
   useEffect(() => watchAppearance(), []);
   useServiceWatch();
@@ -60,6 +62,8 @@ export function MeetingApp() {
   const start = useCallback(async () => {
     const { listening, starting, source, docs, sample } = useGlossStore.getState();
     if (sample) return;
+    // Starting or stopping from the library goes back to the meeting it acts on.
+    showMeeting();
     if (listening || starting) {
       meeting.stop();
       return;
@@ -99,9 +103,13 @@ export function MeetingApp() {
             onClear={() => setConfirmClear(true)}
             onHelp={showHelp}
           />
-          <CompactSession preparing={preparing} />
+          {!library && <CompactSession preparing={preparing} />}
           <Banners onStart={onStart} />
-          <Workspace onStart={onStart} preparing={preparing} />
+          {/* The meeting stays mounted and goes on under the library. */}
+          <div className={cn("flex min-h-0 flex-1 flex-col", library && "hidden")} inert={library}>
+            <Workspace onStart={onStart} preparing={preparing} />
+          </div>
+          {library && <LibraryView />}
           <KnowledgeDialog />
           <GlossaryDialog />
           <MinutesDialog />
@@ -115,7 +123,7 @@ export function MeetingApp() {
             onSave={(saveScreens) => void saveMeetingToHistory({ saveScreens }).then((saved) => saved && meeting.clear())}
             onDiscard={meeting.clear}
           />
-          <HistoryDialog />
+          <BriefDialog />
           <Welcome />
           <SourcePicker />
           <FloatingWindow onStart={onStart} />

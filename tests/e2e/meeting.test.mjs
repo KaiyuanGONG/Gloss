@@ -383,3 +383,24 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     assert.equal(saved.resolved.deep.ref, saved.resolved.answer.ref);
   });
 });
+
+test("A dialog opened from More closes with Escape and gives the page back", { skip, timeout: 60_000 }, async () => {
+  await meeting({}, async ({ page, at }) => {
+    for (const item of ["快捷键", "术语表", "会议记忆"]) {
+      await at.more.click();
+      await page.getByRole("menuitem", { name: item }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+    }
+    await at.more.click();
+    await page.getByRole("menuitem", { name: "快捷键" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    // The page takes clicks again.
+    assert.equal(await page.evaluate(() => document.body.style.pointerEvents), "");
+    await page.locator("header").getByRole("button", { name: "设置" }).click({ timeout: 5000 });
+    await page.getByRole("dialog").locator("aside").waitFor();
+  });
+});

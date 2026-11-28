@@ -20,6 +20,8 @@ export function startTour() {
   if (tourRunning()) return true;
   const lang = resolvedUiLang(useAppearance.getState().uiLang);
   if (!enterSample(lang)) return false;
+  // The tour's stops are on the meeting, not in the library.
+  useGlossStore.setState({ view: "meeting" });
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const tour = driver({
     animate: !still,

@@ -1,5 +1,5 @@
-// Saved meetings in the browser: where they are kept, and what a meeting
-// leaves in its folder when its screenshots are kept.
+// Saved meetings in the browser: where they are kept, what a meeting leaves
+// in its folder, the library that lists them, and reading one again.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -31,10 +31,11 @@ async function withApp(settings, options, run) {
   }
 }
 
-/** Runs the demo meeting to its end, with screens read. */
+/** Runs the demo meeting to its end, with screens read and questions answered. */
 async function demoMeeting(page) {
   await page.getByRole("radio", { name: "演示" }).click();
   await page.getByRole("switch", { name: "读共享画面" }).first().click();
+  await page.getByRole("switch", { name: "自动回答对方的问题" }).first().click();
   await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
   await until(async () => (await page.locator("[data-screen-marker]").count()) === 5, "the five slides were not all read", 90_000);
   await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
@@ -89,6 +90,7 @@ test("Settings → Save location: the folder is shown, opened, and changed by ty
 test("Ending a meeting with its screenshots: the folder has the pictures, and the choice is remembered", { skip, timeout: 240_000 }, async () => {
   await withApp({ checkpoints: false }, {}, async ({ gloss, page }) => {
     await demoMeeting(page);
+    await until(async () => (await page.locator("[data-answer]").filter({ hasText: "可以这样说" }).count()) >= 1, "no automatic answer", 30_000);
     await page.locator("header").getByRole("button", { name: "更多" }).click();
     await page.getByRole("menuitem", { name: /结束并保存/ }).click();
     const end = page.locator("[data-end-meeting]");
@@ -108,7 +110,7 @@ test("Ending a meeting with its screenshots: the folder has the pictures, and th
     assert.deepEqual([saved.screens, saved.images], [5, count]);
 
     const folder = path.join(gloss.library, saved.folder);
-    assert.deepEqual(readdirSync(folder).sort(), ["meeting.json", "screens", "screens.md", "transcript.md"]);
+    assert.deepEqual(readdirSync(folder).sort(), ["answers.md", "meeting.json", "screens", "screens.md", "transcript.md"]);
     const pictures = readdirSync(path.join(folder, "screens")).sort();
     assert.equal(pictures.length, count);
     for (const name of pictures) {
@@ -128,5 +130,185 @@ test("Ending a meeting with its screenshots: the folder has the pictures, and th
     assert.deepEqual([image.status, image.headers.get("content-type")], [200, "image/jpeg"]);
     // Remembered for the next meeting.
     assert.equal((await gloss.api("/api/config")).saveScreens, true);
+
+    // The library lists it, with what it holds.
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const row = page.locator(`[data-library-row="${saved.id}"]`);
+    await row.waitFor();
+    assert.equal(await page.locator("[data-library-row]").count(), 1);
+    assert.equal(await page.locator("[data-library] [data-library-dir]").innerText(), gloss.library);
+    const facts = await row.innerText();
+    assert.ok(facts.includes(saved.title), facts);
+    assert.match(facts, new RegExp(`\\d+ 分钟[\\s\\S]*\\d+ 句[\\s\\S]*5 个画面（存了 ${count} 张图）[\\s\\S]*无会后整理`));
+    // The new-meeting page is still there underneath, out of reach.
+    assert.equal(await page.getByRole("heading", { name: "新会议" }).isVisible(), false);
+
+    // Reading it again: the same two columns, nothing live in them.
+    await row.locator('[data-action="open-meeting"]').click();
+    const replay = page.locator(`[data-replay="${saved.id}"]`);
+    await replay.waitFor();
+    assert.equal(await replay.locator("h1").innerText(), saved.title);
+    const lines = replay.locator("[data-replay-line]");
+    assert.equal(await lines.count(), meeting.utterances.length);
+    assert.equal(await replay.locator("[data-replay-marker]").count(), 5);
+    assert.equal(await replay.locator("[data-replay-answer]").count(), meeting.answers.length);
+    assert.ok(meeting.answers.length >= 1);
+    for (const name of ["开始聆听", "停止聆听", "生成回复", "就这页提问", "立即识别"]) assert.equal(await replay.getByRole("button", { name }).count(), 0, name);
+    assert.equal(await replay.getByRole("switch").count(), 0);
+    // "This page" starts on the first screen, with its picture.
+    const strip = replay.locator("[data-replay-strip]");
+    assert.equal(await strip.getAttribute("data-screen"), "1");
+    assert.equal(await strip.getAttribute("data-picture"), "true");
+    await until(() => strip.locator("img").evaluate((img) => img.complete && img.naturalWidth > 0), "the saved picture did not load");
+    // Clicking a late line shows the screen that was up then, and the answer closest to it.
+    const last = lines.nth((await lines.count()) - 1);
+    await last.click();
+    await until(async () => (await strip.getAttribute("data-screen")) === "5", "the strip did not follow the line");
+    assert.equal(await last.getAttribute("aria-current"), "true");
+    assert.match(await strip.innerText(), /画面 5 · 企业版方案/);
+    assert.equal(await replay.locator("[data-replay-answer][data-nearest]").count(), 1);
+    await until(() => replay.locator("[data-replay-answer][data-nearest]").evaluate((el) => {
+      const box = el.getBoundingClientRect(), pane = el.closest(".overflow-y-auto").getBoundingClientRect();
+      return box.bottom > pane.top && box.top < pane.bottom;
+    }), "the closest answer was not scrolled into view");
+    // A screen marker does the same.
+    await replay.locator('[data-replay-marker="2"] button').click();
+    await until(async () => (await strip.getAttribute("data-screen")) === "2", "the strip did not follow the marker");
+    // The first line was said before any screen was up... or with the first one.
+    await lines.first().click();
+    const firstScreen = await strip.getAttribute("data-screen");
+    assert.ok(firstScreen === "" || firstScreen === "1", firstScreen);
+
+    // A question about this meeting only.
+    const before = (await gloss.api("/api/meetings")).length;
+    await replay.locator('[data-field="replay-question"]').fill("Singapore pilot budget?");
+    await replay.locator('[data-field="replay-question"]').press("Enter");
+    const asked = replay.locator("[data-replay-asked]");
+    await asked.waitFor();
+    assert.match(await asked.innerText(), /现在问的[\s\S]*Singapore pilot budget\?/);
+    assert.equal((await gloss.api("/api/meetings")).length, before);
+
+    // Back to the meeting under it, and to the list again.
+    await replay.locator('[data-action="back-to-meeting"]').click();
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    await row.waitFor();
+    assert.equal(await page.locator("[data-replay]").count(), 0);
+
+    // Deleting says that the whole folder goes, and it does.
+    await row.locator('[data-action="delete-meeting"]').click();
+    const confirm = page.getByRole("dialog");
+    assert.ok((await confirm.innerText()).includes(`整个文件夹「${saved.folder}」`));
+    await confirm.getByRole("button", { name: "删除整个文件夹" }).click();
+    const empty = page.locator("[data-library-empty]");
+    await empty.waitFor();
+    assert.match(await empty.innerText(), /还没有保存过会议[\s\S]*结束并保存[\s\S]*保存位置：/);
+    assert.ok((await empty.innerText()).includes(gloss.library));
+    assert.equal(existsSync(folder), false);
+  });
+});
+
+// A meeting as an earlier version kept it: one JSON file in the data folder.
+const T = new Date(2026, 9, 12, 14, 30).getTime();
+const OLD = {
+  id: "mtg_old_format1",
+  title: "Pilot kickoff",
+  startedAt: T,
+  endedAt: T + 20 * 60_000,
+  utterances: [
+    { at: T, en: "We should start the pilot in Singapore.", zh: "我们应该先在新加坡试点。", speaker: "them", spk: "A" },
+    { at: T + 60_000, en: "How long would the pilot run?", zh: "试点要跑多久？", speaker: "me", isQuestion: true },
+    { at: T + 20 * 60_000, en: "Two weeks, then we review the numbers.", zh: "两周，然后看数据。", speaker: "them", spk: "A" },
+  ],
+  screens: [
+    { at: T + 30_000, n: 1, title: "Pilot plan", summary: "Three regions", points: ["Singapore first"], ocr: "Pilot plan\nSingapore" },
+    { at: T + 10 * 60_000, n: 2, title: "Timeline", summary: "Two weeks", points: ["Review after two weeks"] },
+  ],
+  checkpoints: [{ from: T, to: T + 60_000, title: "试点安排", points: ["先在新加坡"] }],
+  minutes: { title: "Pilot kickoff", summary: ["先在新加坡试点"], decisions: ["试点两周"], actions: [{ owner: "me", task: "准备试点名单", due: "", dueText: "", at: "" }], open: [], email: { subject: "", body: "" }, emailTranslation: { subject: "", body: "" } },
+  answers: [{ at: T + 70_000, question: "How long would the pilot run?", raw: "- 两周\n---REPLY---\nTwo weeks.", mode: "reply" }],
+  speakers: { A: { name: "Sophie" } },
+};
+
+test("A meeting from an earlier version is in the library after the first start, and opens from a search", { skip, timeout: 90_000 }, async () => {
+  await withApp({}, { extraFiles: { "meetings/mtg_old_format1.json": OLD } }, async ({ gloss, page }) => {
+    // Converted when the server started; the old file is kept aside.
+    assert.deepEqual(readdirSync(gloss.library), ["2026-10-12 1430 Pilot kickoff"]);
+    assert.deepEqual(readdirSync(path.join(gloss.dir, "meetings.migrated")), ["mtg_old_format1.json"]);
+    assert.equal(existsSync(path.join(gloss.dir, "meetings")), false);
+
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const row = page.locator('[data-library-row="mtg_old_format1"]');
+    await row.waitFor();
+    const facts = await row.innerText();
+    assert.match(facts, /Pilot kickoff[\s\S]*2026年10月12日[\s\S]*14:30[\s\S]*20 分钟[\s\S]*3 句[\s\S]*2 个画面[\s\S]*有会后整理[\s\S]*参会人：Sophie/);
+
+    // Searching every meeting; a result opens the meeting at that sentence.
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("review the numbers");
+    await search.getByRole("button", { name: "搜索原话" }).click();
+    await search.locator("[data-search-hit]").first().click();
+    const replay = page.locator('[data-replay="mtg_old_format1"]');
+    await replay.waitFor();
+    assert.equal(await replay.locator('[data-replay-line="2"]').getAttribute("aria-current"), "true");
+    // No pictures were kept then: the strip shows what the screen said.
+    const strip = replay.locator("[data-replay-strip]");
+    assert.deepEqual([await strip.getAttribute("data-screen"), await strip.getAttribute("data-picture")], ["2", "false"]);
+    assert.match(await strip.innerText(), /画面 2 · Timeline[\s\S]*Two weeks/);
+    assert.equal(await strip.locator("img").count(), 0);
+    await replay.locator('[data-replay-line="0"]').click();
+    assert.equal(await strip.getAttribute("data-screen"), "", "nothing was on screen yet");
+    await replay.locator('[data-replay-line="1"]').click();
+    assert.equal(await strip.getAttribute("data-screen"), "1");
+    assert.match(await replay.locator('[data-replay-line="0"]').innerText(), /Sophie/);
+    // The note of the meeting sits in the transcript; the minutes are on their own tab.
+    await replay.getByText("试点安排").waitFor();
+    assert.match(await replay.locator("[data-replay-answer]").innerText(), /两周[\s\S]*可以这样说[\s\S]*Two weeks\./);
+    await replay.getByRole("tab", { name: "会后整理" }).click();
+    await replay.getByText("准备试点名单").waitFor();
+
+    // What was on its screens becomes a document for later meetings.
+    await replay.getByRole("button", { name: "这场会议的更多操作" }).click();
+    await page.getByRole("menuitem", { name: "把画面加入资料库" }).click();
+    await page.getByText("已加入资料库：Pilot kickoff · 画面").waitFor();
+    const docs = await gloss.api("/api/documents");
+    assert.deepEqual(docs.map((d) => d.name), ["Pilot kickoff · 画面"]);
+
+    // Back to the list: the search results are still there.
+    await replay.locator('[data-action="back-to-library"]').click();
+    await search.locator("[data-search-hit]").first().waitFor();
+  });
+});
+
+test("A narrow window reaches the library from More; the brief is on the new-meeting page", { skip, timeout: 90_000 }, async () => {
+  await withApp({}, { extraFiles: { "meetings/mtg_old_format1.json": OLD }, window: { width: 760, height: 1000 } }, async ({ page }) => {
+    assert.equal(await page.locator("header").getByRole("radio", { name: "会议库" }).isVisible(), false);
+    // The brief keeps its form, behind the link on the new-meeting page.
+    await page.locator('[data-action="open-brief"]').click();
+    const brief = page.locator("[data-brief]");
+    await brief.getByRole("textbox", { name: "会议主题" }).waitFor();
+    await brief.getByRole("button", { name: "生成会前简报" }).waitFor();
+    await page.keyboard.press("Escape");
+
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "会议库" }).click();
+    const row = page.locator('[data-library-row="mtg_old_format1"]');
+    await row.waitFor();
+    // Every action of a row is also in its menu.
+    await row.getByRole("button", { name: "Pilot kickoff 的更多操作" }).click();
+    for (const name of ["打开文件夹", "导出 Markdown", "把画面加入资料库", "删除…"]) await page.getByRole("menuitem", { name }).waitFor();
+    await page.keyboard.press("Escape");
+    await row.locator('[data-action="open-meeting"]').click();
+    // The answers and the minutes are a sheet under the transcript.
+    const sheet = page.locator("[data-replay-sheet]");
+    await sheet.waitFor();
+    assert.equal(await sheet.getAttribute("data-replay-sheet"), "folded");
+    await sheet.locator("button[aria-expanded]").click();
+    await page.locator("[data-replay-answer]").waitFor();
+    assert.equal(await sheet.getAttribute("data-replay-sheet"), "open");
+    // More → back to the meeting in progress.
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "回到当前会议" }).click();
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
   });
 });

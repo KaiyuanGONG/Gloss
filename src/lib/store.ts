@@ -148,7 +148,7 @@ export type Session = {
   checkpoints: Checkpoint[];
   minutes: Minutes | null;
   speakers: Speakers;
-  /** This meeting, as it will be kept in the history. */
+  /** This meeting, as it will be kept in the library. */
   meetingId: string;
   title?: string;
   brief: Brief | null;
@@ -174,7 +174,12 @@ type State = Session & {
   glossary: GlossaryEntry[];
   glossaryOpen: boolean;
   minutesOpen: boolean;
-  historyOpen: boolean;
+  /** The pre-meeting brief is open. */
+  briefOpen: boolean;
+  /** The meeting in progress, or the library of saved ones over it. */
+  view: "meeting" | "library";
+  /** The saved meeting being read again in the library, and the moment to show first. */
+  replay: { id: string; at?: number } | null;
   aiAvailable: boolean | null;
   config: AiConfig | null;
   /** The checks of the current (or last failed) start; null when there is nothing to show. */
@@ -254,7 +259,9 @@ export const useGlossStore = create<State>()((set, get) => ({
   glossary: [],
   glossaryOpen: false,
   minutesOpen: false,
-  historyOpen: false,
+  briefOpen: false,
+  view: "meeting",
+  replay: null,
   aiAvailable: null,
   config: null,
   error: null,
@@ -573,6 +580,19 @@ export function showScreens(id?: string) {
 /** Brings the answers forward: over the screens list, and up on narrow windows. */
 export function showAnswers() {
   useGlossStore.setState({ answersOpen: true, screensOpen: false });
+}
+
+/** The list of saved meetings. */
+export function showLibrary() {
+  useGlossStore.setState({ view: "library", replay: null, briefOpen: false });
+}
+/** Reads a saved meeting again, at a moment in it when one is given. */
+export function openReplay(id: string, at?: number) {
+  useGlossStore.setState({ view: "library", replay: { id, at }, briefOpen: false });
+}
+/** Back to the meeting in progress, which went on underneath. */
+export function showMeeting() {
+  useGlossStore.setState({ view: "meeting" });
 }
 
 /** Opens the settings at one section ("ai", "privacy", …). */

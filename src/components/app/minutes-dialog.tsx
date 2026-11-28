@@ -132,7 +132,8 @@ function Email({ data }: { data: MinutesData }) {
   );
 }
 
-function MinutesBody({ data }: { data: MinutesData }) {
+/** The minutes as they are read; `onLine` finds the sentence an action item points at. */
+export function MinutesBody({ data, onLine = focusLine }: { data: MinutesData; onLine?: (time: string) => void }) {
   const { lang, tr: t } = useTr();
   return (
     <div className="grid gap-5">
@@ -179,7 +180,7 @@ function MinutesBody({ data }: { data: MinutesData }) {
                   <button
                     type="button"
                     title={t("在转写里找到这一句", "Find this line in the transcript")}
-                    onClick={() => focusLine(a.at)}
+                    onClick={() => onLine(a.at)}
                     className="font-mono text-[12px] text-faint underline-offset-2 hover:text-fg hover:underline"
                   >
                     {a.at}
