@@ -3,9 +3,8 @@ import { ArrowUp, Image, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
-import { useAppearance } from "@/lib/appearance";
 import { tr, useTr } from "@/lib/i18n";
-import { currentScreen, meetingStarted, useGlossStore, type AnswerMode } from "@/lib/store";
+import { currentScreen, meetingStarted, showAnswers, useGlossStore, type AnswerMode } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 // Every mounted question box (main window and floating window), so the "/"
@@ -96,9 +95,9 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
       floating,
       focus: () => {
         if (floating) return inputRef.current?.focus();
-        // The answers may be behind the screens tab; bring them forward first,
-        // then focus once the pane is interactive again.
-        useAppearance.getState().set({ inspectorTab: "answers" });
+        // The answers may be behind the screens list or folded away; bring
+        // them forward first, then focus once the pane is interactive again.
+        showAnswers();
         requestAnimationFrame(() => inputRef.current?.focus());
       },
     };
@@ -110,7 +109,8 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    // Not laid out (a folded sheet): one row until it is shown.
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
   }, [text]);
 
   function send(question = text, overrides: Partial<Quick> = {}) {

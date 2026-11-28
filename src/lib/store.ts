@@ -129,7 +129,6 @@ export type ScreenCard = Timing & {
   /** Text read by local OCR, one row per line. */
   ocr?: string;
 };
-export type MobileTab = "transcript" | "screen" | "qa";
 /** One check made between the click on Start and listening. */
 export type PreflightItem = {
   id: "audio" | "stt";
@@ -177,7 +176,12 @@ type State = Session & {
   preflight: PreflightItem[] | null;
   /** Something that needs the user, shown as a banner under the toolbar. */
   error: AppError | null;
-  mobileTab: MobileTab;
+  /** Narrow windows: the answers sheet is up. */
+  answersOpen: boolean;
+  /** The list of every screen is open over the right-hand column. */
+  screensOpen: boolean;
+  /** The local server stopped answering. */
+  serviceDown: boolean;
   knowledgeOpen: boolean;
   settingsOpen: boolean;
   /** Settings section to show when the settings open. */
@@ -202,7 +206,6 @@ type State = Session & {
   setInterim: (interim: string) => void;
   setInterimZh: (interimZh: string) => void;
   setError: (error: AppError | string | null) => void;
-  setMobileTab: (mobileTab: MobileTab) => void;
   setKnowledgeOpen: (knowledgeOpen: boolean) => void;
   addFinal: (en: string, origin?: Origin, spk?: string) => Utterance;
   updateUtterance: (id: string, patch: Partial<Utterance>) => void;
@@ -248,7 +251,9 @@ export const useGlossStore = create<State>()((set, get) => ({
   config: null,
   error: null,
   preflight: null,
-  mobileTab: "transcript",
+  answersOpen: false,
+  screensOpen: false,
+  serviceDown: false,
   knowledgeOpen: false,
   settingsOpen: false,
   settingsSection: null,
@@ -272,7 +277,6 @@ export const useGlossStore = create<State>()((set, get) => ({
   setInterim: (interim) => set({ interim, interimZh: "" }),
   setInterimZh: (interimZh) => set({ interimZh }),
   setError: (error) => set({ error: typeof error === "string" ? { message: error } : error }),
-  setMobileTab: (mobileTab) => set({ mobileTab }),
   setKnowledgeOpen: (knowledgeOpen) => set({ knowledgeOpen }),
   addFinal: (en, origin, spk) => {
     const config = get().config;
@@ -547,6 +551,15 @@ export function watchGlossStore() {
     unsub();
     window.removeEventListener("pagehide", flush);
   };
+}
+
+/** Opens the list of every screen, at one of them if given. */
+export function showScreens(id?: string) {
+  useGlossStore.setState({ screensOpen: true, ...(id ? { focusScreenId: id } : {}) });
+}
+/** Brings the answers forward: over the screens list, and up on narrow windows. */
+export function showAnswers() {
+  useGlossStore.setState({ answersOpen: true, screensOpen: false });
 }
 
 /** Opens the settings at one section ("keys", "privacy", …). */

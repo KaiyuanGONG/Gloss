@@ -7,9 +7,9 @@ For installation and starting Gloss, see the [README](../README.md#quick-start).
 ## Using Gloss
 
 ### The window
-The window has two parts. On the left is the **stage**: before a meeting it shows the **New meeting** page (input, languages, scene, and the documents, glossary and brief this meeting will use); once you start, it shows the live transcript. On the right is the **inspector**, with a switch at the top between **Answers** and **Screens**. On windows wider than 1560 pixels, screens get their own column (you can turn this off in **Settings → Appearance**). On narrow windows and phones, the three panes become tabs: Transcript, Answers, Screens. Drag the dividers to resize the columns.
+The window has two columns. On the left is what happens in the meeting: before it starts, the **New meeting** page (input, languages, scene, and the documents, glossary and brief this meeting will use); once you start, the live transcript. On the right are the **answers** and the question box. The right-hand column follows the width of the window; drag the divider to resize it and double-click to reset. Below 860 pixels only the transcript is shown and the answers fold into a bar at the bottom ("Answers · 3" and a question box) that comes up when a new answer arrives or when you click it, and folds away again. Every screen is under **More → All screens**, which opens over the right-hand column and closes with Esc; to keep it in view on a very wide window, pin it as a third column in **Settings → Appearance** (off by default).
 
-The toolbar, from left to right: the status (listening or not started, with a mark in on-device mode); **Session** (the arrow next to the title: input, languages, scene, screen watching and auto-answer); the screen toggle; the floating window; the **Library** menu (Documents, Glossary, History & brief, meeting memory); **Minutes**; the **More** menu (Export Markdown, End and save to history, light or dark theme, Shortcuts); **Settings**; and **Start** / **Stop** on the far right.
+The toolbar, from left to right: the status (listening or not started, with a mark in on-device mode); **Session** (the arrow next to the title: input, languages, scene, screen watching and auto-answer); **Share screen**; **Minutes** (once there is something to write up); the **More** menu (this meeting's usage, Floating window, All screens, Documents, Glossary, History & brief, Meeting memory, Export Markdown, End and save, light or dark appearance, interface language, Keyboard shortcuts); **Settings**; and **Start** / **Stop** on the far right. Above 1280 pixels every button has its text; narrower windows keep the icons, with a tooltip. If the local service stops responding, a notice appears under the toolbar.
 
 ### Input
 - **Microphone:** by default the browser's live speech recognition, with interim captions. Chrome and Edge send this audio to Google's or Microsoft's speech service. To use your configured provider instead, choose **Cloud** under **Settings → Languages → Microphone recognition**. Allow microphone access the first time.
@@ -28,7 +28,7 @@ Choose the **Meeting language** and the language to **Translate into** on the Ne
 Under **Settings → Languages**, tick the languages you understand (English, for example). Sentences in these languages are not translated as a whole; only rare words, idioms and jargon get a small note above them, at one of two levels (**Fewer: rare words** / **More: advanced words too**). Other languages are translated sentence by sentence as usual. Every sentence also has a **Translate** button. With **Auto-detect**, the language of each sentence is judged separately.
 
 ### Watching the screen
-Turn on **Watch the screen** in the toolbar and start, or click **Share a screen and start watching** in the inspector's **Screens**. If the input is computer audio, one share provides both sound and picture, so you pick only once.
+Turn on **Share screen** in the toolbar and start, or click **Share a screen and start watching** under **More → All screens**. If the input is computer audio, one share provides both sound and picture, so you pick only once.
 
 **Reading text on this computer first** (**Settings → Screen → How screens are read**):
 - **Smart** (default): the text recognition built into Windows reads the screen on this computer (with a Chinese interface, both the Chinese and the English engines), and only the text goes to the screen model. This is faster and cheaper, and the screenshot stays on your computer. A screenshot is sent only for charts, pictures, photos or screens with little text. Each card is marked **Text only**, **Screenshot sent** or **On device**, and can expand **Text read on this computer**.
@@ -38,16 +38,16 @@ Turn on **Watch the screen** in the toolbar and start, or click **Share a screen
 - macOS and Linux have no local text recognition: **Smart** sends screenshots instead, and **On device only** is not available.
 
 - The screen is compared about every 0.75 seconds and read **once new content has stayed still for about a second**. The mouse, a blinking cursor, camera thumbnails and video areas are ignored; scrolling is read once it stops. Going back to an earlier page costs nothing and is recorded as "Back to screen 3".
-- Each screen gets a title, a summary and points, shown under **Screens** and added to the meeting memory. The transcript gets a "Screen 3 · title" marker that jumps to that screen.
-- Under **Screens** you can read the screen now (the camera button or S), **choose the area to read** (just the slides), stop watching, view a screen larger, and **Ask about this**.
-- You can also **paste a screenshot with Ctrl+V** or drop an image onto **Screens**.
+- Each screen gets a title, a summary and points, shown under **All screens** and added to the meeting memory. The transcript gets a "Screen 3 · title" marker that jumps to that screen.
+- Under **All screens** you can read the screen now (the camera button or S), **choose the area to read** (just the slides), stop watching, view a screen larger, and **Ask about this**.
+- You can also **paste a screenshot with Ctrl+V** or drop an image onto **All screens**.
 - Screens that show only the desktop, a blank page or Gloss itself are skipped.
 - Adjust **Change sensitivity** under **Settings → Screen**. The cost and time of each screen are shown on its card (about US$0.0005 per screen with the default model).
 
 **How best to share:** if you only need the picture, share the meeting app's window or the meeting's browser tab; Gloss itself is not captured. If you also need computer audio, the web app has to share the **entire screen**; then use the floating window, or choose the area to read so that only the slides are read. The desktop app has none of these constraints.
 
 ### Meeting memory and running notes
-What was said (by you, by the other side and by each of their speakers) and the summary of every screen build up in order, and go to the model together with your documents when it answers. **Library → meeting memory** shows the full text the model reads and an estimate of its tokens. New content is only appended at the end, so models such as Claude and Gemini can reuse their prompt cache.
+What was said (by you, by the other side and by each of their speakers) and the summary of every screen build up in order, and go to the model together with your documents when it answers. **More → Meeting memory** shows the full text the model reads and an estimate of its tokens. New content is only appended at the end, so models such as Claude and Gemini can reuse their prompt cache.
 
 **Running notes:** every 2 minutes (adjustable from 1 to 5) and when the slide changes, the notes model writes the latest discussion as two or three points in the transcript (✓ marks a decision, → a to-do). The floating window shows the latest one at the top, and the notes button at the top of the transcript writes one right away. For answers, older parts of the meeting are replaced by their notes, so a quick answer in a long meeting reads only the last 24,000 characters or so of transcript plus all the notes: faster and cheaper.
 
@@ -62,7 +62,7 @@ When you add a document, the notes model picks up to 40 technical terms, product
   - Chinese terms by their pinyin ("红蒙" → 鸿蒙). Two-character terms need the same syllables and at least one right character; in longer terms, zh/z, ch/c, sh/s, n/l and -ng/-n also count as the same sound. The pinyin table covers the 8,105 characters of the Table of General Standard Chinese Characters;
 - terms in the transcript get a dotted underline; hover to see the translation and definition.
 
-**Library → Glossary** lets you search, add and edit terms (yours take precedence). Deleting a document deletes the terms taken from it. With Groq's Whisper models, the terms are also passed to speech recognition as a hint.
+**More → Glossary** lets you search, add and edit terms (yours take precedence). Deleting a document deletes the terms taken from it. With Groq's Whisper models, the terms are also passed to speech recognition as a hint.
 
 ### Answers
 - **Auto-answer:** with the **Auto-answer** switch at the top of **Answers** on (it is also in **Session**), the other side's questions are answered automatically: first points in your language, then a reply **you can say out loud** in the meeting language. Copy it, or play it with the speaker icon to hear the pronunciation (use headphones). With auto-answer off, questions in the transcript get a **Draft a reply** button.
@@ -81,15 +81,15 @@ When you add a document, the notes model picks up to 40 technical terms, product
 
 ### Minutes and meeting history
 - **Minutes:** after you stop listening (a meeting of at least 2 minutes and 8 sentences), the deep model reads the whole meeting and writes a summary, decisions, **action items (owner and due date; "next Friday" becomes a date)**, open questions and a **bilingual follow-up email** (in the meeting language with a version in your language). Copy it or open it in your mail app; the time on an action item jumps to where it was said. **Minutes** in the toolbar writes them at any time.
-- **Ending a meeting:** **More → End and save to history** saves the meeting to the **history** (transcript, screen text, notes, minutes, speaker names; no screenshots) and starts a new one. You can also delete it instead.
-- **History** (**Library → History & brief**): search everything said, every screen, decision and action item across meetings (Chinese works too). A result opens that meeting at that sentence. **Ask** has the model read the passages found and answer with sources.
+- **Ending a meeting:** **More → End and save** saves the meeting to the **history** (transcript, screen text, notes, minutes, speaker names; no screenshots) and starts a new one. You can also delete it instead.
+- **History** (**More → History & brief**): search everything said, every screen, decision and action item across meetings (Chinese works too). A result opens that meeting at that sentence. **Ask** has the model read the passages found and answer with sources.
 - **Brief:** describe the next meeting's topic and participants, and Gloss writes a one-page brief from past meetings, open action items and your documents (where things stand, to-dos, key numbers, likely questions with suggested answers, useful phrases). The brief is saved with the new meeting, shown at the top of **Answers** and on the New meeting page, and used by every answer that follows.
 
 ### Headphone interpretation
 The headphones button at the top of the transcript reads each of the other side's sentences aloud with a system voice once it is translated, skipping older sentences when it falls behind. Choose the voice, the speed and whether to read only the other side under **Settings → Languages**. Use headphones; the reading picked up again through computer audio is ignored.
 
 ### Floating window
-The floating window button in the toolbar, or **P**, opens a small window that stays on top: live captions, the latest note, the current screen, the latest answer and a question box, for when the meeting app is full screen. The web app uses the Picture-in-Picture window of Chrome or Edge, which does show up when you share the entire screen; the desktop app's floating window does not, and it also has adjustable opacity and **click-through** (clicks reach the meeting window below; Ctrl+Alt+Shift+T turns it off).
+**More → Floating window**, or **P**, opens a small window that stays on top: live captions, the latest note, the current screen, the latest answer and a question box, for when the meeting app is full screen. The web app uses the Picture-in-Picture window of Chrome or Edge, which does show up when you share the entire screen; the desktop app's floating window does not, and it also has adjustable opacity and **click-through** (clicks reach the meeting window below; Ctrl+Alt+Shift+T turns it off).
 
 ### Privacy mode
 With privacy mode on under **Settings → Privacy**, **nothing goes to the cloud**. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`; only local or LAN addresses are accepted). Screens use only local text recognition or a local vision model, and documents use keyword search unless a local embedding model is set. The server refuses every cloud model call. The toolbar shows **On-device**, and so does the top of **Settings → Models**.

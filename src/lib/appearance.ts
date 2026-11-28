@@ -7,20 +7,18 @@ export type UiLangPref = "auto" | "zh" | "en";
 export type UiLang = "zh" | "en";
 /** Transcript rows: original + translation, translation only, or original only. */
 export type DisplayMode = "both" | "target" | "source";
-export type InspectorTab = "answers" | "screens";
 
 type Prefs = {
   theme: ThemePref;
   uiLang: UiLangPref;
   captionScale: number;
   display: DisplayMode;
-  /** Width of the inspector (answers) and, on very wide windows, of the screens column, in px. */
-  inspectorWidth: number;
+  /** Width of the right-hand column in px once dragged; null follows the window. */
+  rightWidth: number | null;
+  /** Width of the screens column (very wide windows, when pinned), in px. */
   screensWidth: number;
-  /** Very wide windows: screens get their own column instead of an inspector tab. */
-  showScreen: boolean;
-  /** What the inspector shows when screens share it with the answers. */
-  inspectorTab: InspectorTab;
+  /** Very wide windows: keep the screens in a third column. */
+  screensColumn: boolean;
 };
 type Appearance = Prefs & {
   set: (patch: Partial<Prefs>) => void;
@@ -33,10 +31,9 @@ const defaults: Prefs = {
   uiLang: "auto",
   captionScale: 1,
   display: "both",
-  inspectorWidth: 420,
+  rightWidth: null,
   screensWidth: 360,
-  showScreen: true,
-  inspectorTab: "answers",
+  screensColumn: false,
 };
 
 export function detectUiLang(): UiLang {
@@ -51,9 +48,9 @@ function load(): Partial<Prefs> {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
     if (!saved || typeof saved !== "object") return {};
-    // Column fractions from before the inspector layout are not widths.
-    delete saved.columns;
-    for (const key of ["inspectorWidth", "screensWidth"])
+    // Layout preferences of earlier versions meant something else.
+    for (const key of ["columns", "inspectorWidth", "showScreen", "inspectorTab"]) delete saved[key];
+    for (const key of ["rightWidth", "screensWidth"])
       if (typeof saved[key] !== "number" || !Number.isFinite(saved[key])) delete saved[key];
     return saved;
   } catch {
@@ -66,11 +63,11 @@ export const useAppearance = create<Appearance>()((set, get) => ({
   ...load(),
   set: (patch) => {
     set(patch);
-    const { theme, uiLang, captionScale, display, inspectorWidth, screensWidth, showScreen, inspectorTab } = get();
+    const { theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn } = get();
     try {
       localStorage.setItem(
         KEY,
-        JSON.stringify({ theme, uiLang, captionScale, display, inspectorWidth, screensWidth, showScreen, inspectorTab }),
+        JSON.stringify({ theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn }),
       );
     } catch {
       /* private window or blocked storage: keep it for this session only */

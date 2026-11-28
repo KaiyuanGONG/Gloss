@@ -19,6 +19,7 @@ import {
   describedScreen,
   useGlossStore,
   hydrateGlossStore,
+  showAnswers,
   watchGlossStore,
   type AnswerMode,
   type Crop,
@@ -1243,7 +1244,7 @@ export function useMeeting() {
       const store = useGlossStore.getState(),
         row = store.utterances.find((u) => u.id === id);
       if (row) {
-        store.setMobileTab("qa");
+        showAnswers();
         runAnswer(row.en, row.id);
       }
     },

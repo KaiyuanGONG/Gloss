@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   Camera,
   ChevronRight,
@@ -9,6 +9,7 @@ import {
   MonitorX,
   RotateCcw,
   Undo2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +24,6 @@ import { focusAskBox } from "./ask-box";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { formatCost } from "@/lib/ai";
-import { useAppearance } from "@/lib/appearance";
 import { useTr } from "@/lib/i18n";
 import { describedScreen, useGlossStore, type ScreenCard } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
@@ -37,8 +37,7 @@ export function useThumb(card: ScreenCard | undefined) {
 
 /** Ask about a specific screen from the question box. */
 export function askAboutScreen(id: string) {
-  useGlossStore.setState({ pinnedScreenId: id, mobileTab: "qa" });
-  useAppearance.getState().set({ inspectorTab: "answers" });
+  useGlossStore.setState({ pinnedScreenId: id });
   focusAskBox();
 }
 
@@ -93,7 +92,8 @@ function RouteTag({ card }: { card: ScreenCard }) {
   );
 }
 
-export function ScreenPanel({ chrome }: { chrome?: ReactNode }) {
+/** Every screen of the meeting; `onClose` when it is a drawer over the answers. */
+export function ScreenPanel({ onClose }: { onClose?: () => void }) {
   const { startScreen, stopScreen, captureScreen, addScreenImage } = useActions();
   const { tr: t } = useTr();
   const screens = useGlossStore((s) => s.screens);
@@ -136,13 +136,11 @@ export function ScreenPanel({ chrome }: { chrome?: ReactNode }) {
       }}
     >
       <header className="flex h-11 shrink-0 items-center gap-2 px-3 md:px-4">
-        {chrome ?? <h2 className="text-[13px] font-semibold">{t("画面", "Screens")}</h2>}
-        {!chrome && (
-          <span className={cn("inline-flex items-center gap-1.5 text-xs", state === "on" ? "text-screen" : "text-faint")}>
-            {state === "on" && <span className="live-dot size-1.5 rounded-full bg-screen" />}
-            {state === "on" ? t("识别中", "Watching") : state === "starting" ? t("连接中", "Connecting") : t("未共享", "Not sharing")}
-          </span>
-        )}
+        <h2 className="text-[15px] font-semibold">{t("全部画面", "All screens")}</h2>
+        <span className={cn("inline-flex items-center gap-1.5 text-[12px]", state === "on" ? "text-screen" : "text-faint")}>
+          {state === "on" && <span className="live-dot size-1.5 rounded-full bg-screen" />}
+          {state === "on" ? t("识别中", "Watching") : state === "starting" ? t("连接中", "Connecting") : t("未共享", "Not sharing")}
+        </span>
         <div className="ml-auto flex items-center gap-0.5">
           {state === "off" && (
             <IconButton label={t("共享屏幕并开始识别", "Share a screen and start watching")} onClick={() => void startScreen()}>
@@ -181,6 +179,11 @@ export function ScreenPanel({ chrome }: { chrome?: ReactNode }) {
               <span className="sr-only">{t("添加截图", "Add a screenshot")}</span>
             </span>
           </label>
+          {onClose && (
+            <IconButton label={t("关闭", "Close")} shortcut="Esc" onClick={onClose}>
+              <X />
+            </IconButton>
+          )}
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 md:px-4">

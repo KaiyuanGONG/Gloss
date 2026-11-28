@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BookOpen, ChevronRight, FileText, LoaderCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BookOpen, ChevronDown, ChevronRight, FileText, LoaderCircle } from "lucide-react";
 import { AnswerMarkdown } from "./answer-markdown";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AnswerCard } from "./answer-card";
 import { AskBox } from "./ask-box";
+import { IconButton } from "./icon-button";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { useTr } from "@/lib/i18n";
@@ -91,7 +92,8 @@ function EmptyAnswers() {
   );
 }
 
-export function QaPanel({ chrome }: { chrome?: ReactNode }) {
+/** The answers and the question box; `onCollapse` when it is the sheet of a narrow window. */
+export function QaPanel({ onCollapse }: { onCollapse?: () => void }) {
   const { toggleQa } = useActions();
   const { tr: t } = useTr();
   const qaMode = useGlossStore((s) => s.qaMode),
@@ -106,7 +108,10 @@ export function QaPanel({ chrome }: { chrome?: ReactNode }) {
   return (
     <section className="flex h-full min-h-0 flex-col bg-bg" aria-label={t("回答", "Answers")}>
       <header className="flex h-11 shrink-0 items-center gap-2 px-3 md:px-4">
-        {chrome ?? <h2 className="text-[13px] font-semibold">{t("回答", "Answers")}</h2>}
+        <h2 className="text-[15px] font-semibold">
+          {t("回答", "Answers")}
+          {answers.length > 0 && <span className="ml-1.5 font-normal text-faint tabular-nums">{answers.length}</span>}
+        </h2>
         <Tooltip>
           <TooltipTrigger asChild>
             <label className="ml-auto flex h-8 cursor-pointer items-center gap-2 rounded-lg px-1.5">
@@ -118,6 +123,11 @@ export function QaPanel({ chrome }: { chrome?: ReactNode }) {
             {t("打开后，对方提问时自动起草回复；关掉后只在你要求时作答。", "On: replies are drafted when the other side asks something. Off: only when you ask.")}
           </TooltipContent>
         </Tooltip>
+        {onCollapse && (
+          <IconButton label={t("收起回答", "Fold the answers away")} onClick={onCollapse}>
+            <ChevronDown />
+          </IconButton>
+        )}
       </header>
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 md:px-4">
         <BriefCard />

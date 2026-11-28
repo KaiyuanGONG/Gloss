@@ -38,7 +38,8 @@ export function focusLine(time: string) {
     useGlossStore.setState({
       focusUtteranceId: hit.id,
       minutesOpen: false,
-      mobileTab: "transcript",
+      answersOpen: false,
+      screensOpen: false,
     });
   else toast.message(tr("转写里没有找到这一句。", "That line isn't in the transcript."));
 }

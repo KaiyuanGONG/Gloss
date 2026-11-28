@@ -36,7 +36,7 @@ async function until(check, message, timeout = 20_000) {
 async function meeting(settings, run, options) {
   const provider = await fakeProvider();
   const gloss = await startGloss(provider, settings, options);
-  const app = await openApp(browser, gloss.url);
+  const app = await openApp(browser, gloss.url, options?.window);
   try {
     await run({ provider, gloss, page: app.page, at: ui(app.page) });
   } finally {
@@ -90,7 +90,7 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     await page.keyboard.press("Escape");
 
     await at.more.click();
-    await page.getByRole("menuitem", { name: /结束本场并存入历史/ }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
     await page.getByRole("button", { name: "保存并开始新会议" }).click();
     await at.newMeeting.waitFor({ timeout: 30_000 });
     const saved = await until(async () => {
@@ -169,5 +169,42 @@ test("Without a key the checks stop at speech recognition and say where to fix i
       await page.getByRole("dialog").getByText("OpenRouter").first().waitFor();
     },
     { key: false },
+  );
+});
+
+test("Two columns: every screen opens as a drawer over the answers and Escape closes it", { skip, timeout: 60_000 }, async () => {
+  await meeting({}, async ({ page, at }) => {
+    await at.more.click();
+    // What the meeting has used so far sits at the top of the menu.
+    assert.match(await page.locator("[data-usage]").innerText(), /0 句 · 0 个画面 · 0 次回答/);
+    await page.getByRole("menuitem", { name: /全部画面/ }).click();
+    const drawer = page.locator("[data-screens-drawer]");
+    await drawer.getByRole("heading", { name: "全部画面" }).waitFor();
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "detached" });
+    assert.ok(await page.getByRole("heading", { name: "回答" }).isVisible());
+  });
+});
+
+test("A narrow window shows the transcript, with the answers as a sheet that a new answer brings up", { skip, timeout: 60_000 }, async () => {
+  await meeting(
+    {},
+    async ({ page, at }) => {
+      const sheet = page.locator("[data-answer-sheet]");
+      assert.equal(await sheet.getAttribute("data-answer-sheet"), "folded");
+      assert.match(await sheet.innerText(), /回答\s*· 0/);
+      assert.equal((await sheet.boundingBox()).height, 44);
+      await sheet.getByRole("textbox", { name: "向 Gloss 提问" }).fill("标准 SLA 是多少？");
+      await page.keyboard.press("Enter");
+      await at.answers.filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
+      assert.equal(await sheet.getAttribute("data-answer-sheet"), "open");
+      await page.waitForTimeout(500);
+      const height = (await sheet.boundingBox()).height;
+      const workspace = await sheet.evaluate((el) => el.parentElement.getBoundingClientRect().height);
+      assert.ok(Math.abs(height - workspace * 0.55) < 3, `sheet is ${height}px of ${workspace}px`);
+      await sheet.getByRole("button", { name: "收起回答" }).click();
+      assert.equal(await sheet.getAttribute("data-answer-sheet"), "folded");
+    },
+    { window: { width: 760, height: 1000 } },
   );
 });

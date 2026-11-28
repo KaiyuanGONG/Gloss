@@ -55,7 +55,7 @@ export function flashTitle(text: string) {
  */
 export function raiseAlert(alert: Alert) {
   const store = useGlossStore.getState();
-  useGlossStore.setState({ alert, mobileTab: "qa" });
+  useGlossStore.setState({ alert, answersOpen: true, screensOpen: false });
   if (store.config?.alertSound) chime();
   flashTitle(
     alert.name

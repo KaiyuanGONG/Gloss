@@ -1158,7 +1158,7 @@ function Appearance() {
     uiLang = useAppearance((s) => s.uiLang),
     scale = useAppearance((s) => s.captionScale),
     display = useAppearance((s) => s.display),
-    showScreen = useAppearance((s) => s.showScreen),
+    screensColumn = useAppearance((s) => s.screensColumn),
     set = useAppearance((s) => s.set);
   return (
     <>
@@ -1214,8 +1214,8 @@ function Appearance() {
             ]}
           />
         </Row>
-        <Row label={t("超宽屏时画面单独一栏", "Screens in their own column on very wide windows")} hint={t("窗口宽于 1560 像素时，画面不再和回答共用右栏。", "Above 1560 px, screens stop sharing the right-hand pane with answers.")}>
-          <Switch checked={showScreen} onCheckedChange={(on) => set({ showScreen: on })} aria-label={t("超宽屏时画面单独一栏", "Screens in their own column")} />
+        <Row label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column on very wide windows")} hint={t("窗口宽于 1560 像素时，全部画面一直显示在字幕和回答之间。", "Above 1560 px, every screen stays visible between the transcript and the answers.")}>
+          <Switch checked={screensColumn} onCheckedChange={(on) => set({ screensColumn: on })} aria-label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column")} />
         </Row>
       </Group>
     </>

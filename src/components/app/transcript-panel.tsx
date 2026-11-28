@@ -27,6 +27,7 @@ import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import {
   describedScreen,
+  showScreens,
   useGlossStore,
   type Checkpoint,
   type ScreenCard,
@@ -40,8 +41,7 @@ import {
 
 /** Moves to a screen card (transcript markers, answer chips). */
 export function focusScreen(id: string) {
-  useGlossStore.setState({ focusScreenId: id, mobileTab: "screen" });
-  useAppearance.getState().set({ inspectorTab: "screens" });
+  showScreens(id);
 }
 
 function CaptionSize() {
@@ -198,7 +198,8 @@ export function TranscriptPanel() {
           >
             <ListChecks />
           </IconButton>
-          <Segmented
+          {/* Nothing is translated: there is only the original to show. */}
+          {source !== target && <Segmented
             size="sm"
             className="mx-1 hidden sm:inline-flex"
             label={t("字幕显示", "Caption display")}
@@ -209,7 +210,7 @@ export function TranscriptPanel() {
               { value: "target", label: t("译文", "Translation") },
               { value: "source", label: t("原文", "Original") },
             ]}
-          />
+          />}
           <CaptionSize />
         </div>
       </header>
@@ -219,7 +220,7 @@ export function TranscriptPanel() {
           onScroll={handleScroll}
           className="h-full overflow-y-auto [scrollbar-gutter:stable]"
         >
-          <div ref={listRef} className="mx-auto w-full max-w-[820px] px-4 pt-1 pb-8 md:px-8">
+          <div ref={listRef} className="mx-auto w-full max-w-[900px] px-4 pt-1 pb-8 md:px-8">
             {empty ? (
               <EmptyTranscript listening={listening} />
             ) : (

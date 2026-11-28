@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Keyboard, ShieldAlert, X } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "./confirm-dialog";
 import { CropDialog } from "./crop-dialog";
@@ -13,7 +13,7 @@ import { MinutesDialog } from "./minutes-dialog";
 import { QaPanel } from "./qa-panel";
 import { ReadyPanel } from "./ready-panel";
 import { ScreenPanel } from "./screen-panel";
-import { CompactSession, TopBar, useSessionCost } from "./top-bar";
+import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
 import { SourcePicker } from "./source-picker";
 import { TranscriptPanel } from "./transcript-panel";
@@ -24,9 +24,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd, Segmented } from "@/components/ui/segmented";
+import { Kbd } from "@/components/ui/segmented";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { MeetingContext } from "@/hooks/meeting-context";
+import { MeetingContext, useActions } from "@/hooks/meeting-context";
 import { useMeeting } from "@/hooks/use-meeting";
 import {
   globalShortcutsList,
@@ -35,14 +35,13 @@ import {
   useMediaQuery,
   useShortcuts,
 } from "@/hooks/use-shortcuts";
-import { api, formatCost } from "@/lib/ai";
-import { useAppearance, watchAppearance, type InspectorTab } from "@/lib/appearance";
+import { api } from "@/lib/ai";
+import { useAppearance, watchAppearance } from "@/lib/appearance";
 import { saveMeetingToHistory } from "@/lib/history";
 import { useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
-import { estimateTokens } from "@/lib/memory.mjs";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
-import { openSettings, useGlossStore, type MobileTab } from "@/lib/store";
+import { openSettings, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function MeetingApp() {
@@ -53,6 +52,7 @@ export function MeetingApp() {
   const [help, setHelp] = useState(false);
 
   useEffect(() => watchAppearance(), []);
+  useServiceWatch();
   useEffect(() => interpreter.watch(), []);
 
   const start = useCallback(async () => {
@@ -99,7 +99,6 @@ export function MeetingApp() {
           <CompactSession preparing={preparing} />
           <Banners onStart={onStart} />
           <Workspace onStart={onStart} preparing={preparing} />
-          <StatusBar onHelp={showHelp} />
           <KnowledgeDialog />
           <GlossaryDialog />
           <MinutesDialog />
@@ -172,6 +171,7 @@ function Banners({ onStart }: { onStart: () => void }) {
   const { tr: t } = useTr();
   const error = useGlossStore((s) => s.error);
   const config = useGlossStore((s) => s.config);
+  const serviceDown = useGlossStore((s) => s.serviceDown);
   const link = "mx-0.5 font-medium underline underline-offset-2";
   const dismiss = () => useGlossStore.getState().setError(null);
   // The next step depends on what went wrong.
@@ -207,6 +207,14 @@ function Banners({ onStart }: { onStart: () => void }) {
           : null;
   return (
     <>
+      {serviceDown && (
+        <Banner tone="warn" icon={<Unplug />}>
+          {t(
+            "本机的 Gloss 服务没有响应，这段时间的记录存不下来，翻译和回答也会失败。请确认它还在运行；恢复后这条提示会自己消失。",
+            "The Gloss service on this computer is not responding: nothing is being saved, and translations and answers will fail. Check that it is still running; this notice goes away when it is back.",
+          )}
+        </Banner>
+      )}
       {error && (
         <Banner tone="danger" icon={<AlertTriangle />} onDismiss={dismiss}>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -248,28 +256,32 @@ function Banners({ onStart }: { onStart: () => void }) {
   );
 }
 
-const MIN_PANE = 300;
-/** Drag handle on the left edge of a right-hand pane; the pane's width is stored in px. */
-function Resizer({ pref }: { pref: "inspectorWidth" | "screensWidth" }) {
+const RIGHT_MIN = 340;
+// The right-hand column follows the window until it is dragged.
+const RIGHT_DEFAULT = "clamp(340px, 38%, 600px)";
+const SCREENS_MIN = 300;
+/** Drag handle on the left edge of a right-hand column; double-click restores its default width. */
+function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
   const { tr: t } = useTr();
   const [active, setActive] = useState(false);
-  const fallback = pref === "inspectorWidth" ? 420 : 360;
+  const min = pref === "rightWidth" ? RIGHT_MIN : SCREENS_MIN;
   return (
     <div
       role="separator"
       aria-orientation="vertical"
       aria-label={t("拖动调整宽度，双击还原", "Drag to resize, double-click to reset")}
       className="group relative z-10 w-px cursor-col-resize bg-line"
-      onDoubleClick={() => useAppearance.getState().set({ [pref]: fallback })}
+      onDoubleClick={() => useAppearance.getState().set(pref === "rightWidth" ? { rightWidth: null } : { screensWidth: 360 })}
       onPointerDown={(e) => {
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         setActive(true);
         const startX = e.clientX;
-        const startWidth = useAppearance.getState()[pref];
-        const max = Math.max(MIN_PANE, window.innerWidth * 0.5);
+        // The column this handle belongs to is the next element.
+        const startWidth = e.currentTarget.nextElementSibling?.getBoundingClientRect().width ?? min;
+        const max = Math.max(min, window.innerWidth * 0.5);
         const move = (ev: PointerEvent) => {
-          const next = Math.round(Math.min(max, Math.max(MIN_PANE, startWidth - (ev.clientX - startX))));
+          const next = Math.round(Math.min(max, Math.max(min, startWidth - (ev.clientX - startX))));
           useAppearance.getState().set({ [pref]: next });
         };
         const up = () => {
@@ -312,181 +324,159 @@ function Stage({ onStart, preparing }: { onStart: () => void; preparing: boolean
   );
 }
 
-/** Answers and screens; they share it with a switch unless screens have their own column. */
-function Inspector({ shared }: { shared: boolean }) {
-  const { tr: t } = useTr();
-  const tab = useAppearance((s) => s.inspectorTab);
-  const answers = useGlossStore((s) => s.answers.length);
-  const screens = useGlossStore((s) => s.screens.filter((c) => c.status === "ready").length);
-  const watching = useGlossStore((s) => s.screenState === "on");
-  const showing: InspectorTab = shared ? tab : "answers";
-  const count = (n: number) => (n ? <span className="text-faint tabular-nums">{n}</span> : null);
-  const switcher = shared ? (
-    <Segmented
-      size="sm"
-      label={t("右侧显示", "Inspector")}
-      value={tab}
-      onChange={(v) => useAppearance.getState().set({ inspectorTab: v })}
-      options={[
-        { value: "answers", label: <>{t("回答", "Answers")}{count(answers)}</> },
-        {
-          value: "screens",
-          label: (
-            <>
-              {watching && <span className="live-dot size-1.5 rounded-full bg-screen" />}
-              {t("画面", "Screens")}
-              {count(screens)}
-            </>
-          ),
-        },
-      ]}
-    />
-  ) : undefined;
-  // Both stay mounted (the question being typed, the live preview); the
-  // hidden one keeps its layout so nothing replays its entrance.
-  const pane = (on: boolean) =>
-    cn("absolute inset-0", on ? "swap-in" : "invisible pointer-events-none");
+/** Every screen of the meeting, over the answers (or over the transcript on narrow windows). */
+function ScreensDrawer() {
+  const close = useCallback(() => useGlossStore.setState({ screensOpen: false }), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Dialogs (the large screenshot) handle their own Escape.
+      if (e.key === "Escape" && !(e.target as Element | null)?.closest?.("[role='dialog']")) close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [close]);
+  return (
+    <div className="swap-in absolute inset-0 z-20 bg-bg shadow-elev-2" data-screens-drawer>
+      <ScreenPanel onClose={close} />
+    </div>
+  );
+}
+
+/** "What should I do": the answers and the question box. */
+function RightPane({ drawer }: { drawer: boolean }) {
+  // The answers stay mounted under the drawer (the question being typed).
   return (
     <div className="relative h-full min-h-0 min-w-0 bg-bg">
-      <div className={pane(showing === "answers")} inert={showing !== "answers"}>
-        <QaPanel chrome={switcher} />
+      <div className="absolute inset-0" inert={drawer}>
+        <QaPanel />
       </div>
-      {shared && (
-        <div className={pane(showing === "screens")} inert={showing !== "screens"}>
-          <ScreenPanel chrome={switcher} />
-        </div>
+      {drawer && <ScreensDrawer />}
+    </div>
+  );
+}
+
+/**
+ * Narrow windows: the answers are a sheet under the transcript. Folded, it is
+ * a 44px bar with the count and a question box; a new answer brings it up.
+ */
+function AnswerSheet() {
+  const { ask } = useActions();
+  const { tr: t } = useTr();
+  const open = useGlossStore((s) => s.answersOpen);
+  const count = useGlossStore((s) => s.answers.length);
+  const newest = useGlossStore((s) => s.answers[0]);
+  const [draft, setDraft] = useState("");
+  // An answer that has just arrived, not the ones of a meeting loaded from disk.
+  useEffect(() => {
+    if (newest && Date.now() - newest.at < 10_000) useGlossStore.setState({ answersOpen: true });
+  }, [newest?.id]);
+  return (
+    <div
+      data-answer-sheet={open ? "open" : "folded"}
+      className={cn(
+        "shrink-0 overflow-hidden border-t border-line bg-bg transition-[height] duration-300 ease-[var(--ease-sheet)]",
+        open ? "h-[55%]" : "h-11",
+      )}
+    >
+      {/* Stays mounted while folded, so a question being typed is kept. */}
+      <div className={cn("h-full", !open && "hidden")}>
+        <QaPanel onCollapse={() => useGlossStore.setState({ answersOpen: false })} />
+      </div>
+      {!open && (
+        <form
+          className="flex h-11 items-center gap-2 px-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const question = draft.trim();
+            if (!question) return;
+            ask({ question, mode: "reply", asker: "typed" });
+            setDraft("");
+            useGlossStore.setState({ answersOpen: true });
+          }}
+        >
+          <button
+            type="button"
+            aria-expanded={false}
+            onClick={() => useGlossStore.setState({ answersOpen: true })}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-[13px] font-medium text-fg transition-colors hover:bg-surface-2"
+          >
+            <ChevronUp className="size-4 text-muted" />
+            {t("回答", "Answers")}
+            <span className="text-faint tabular-nums">· {count}</span>
+          </button>
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label={t("向 Gloss 提问", "Ask Gloss")}
+            placeholder={t("问 Gloss…", "Ask Gloss…")}
+            className="h-8 min-w-0 flex-1 rounded-full bg-surface-2 px-3.5 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
+          />
+        </form>
       )}
     </div>
   );
 }
 
 function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
-  const { tr: t } = useTr();
-  const wide = useMediaQuery("(min-width: 1024px)");
-  const mid = useMediaQuery("(min-width: 760px)");
+  const two = useMediaQuery("(min-width: 860px)");
   const ultra = useMediaQuery("(min-width: 1560px)");
-  const inspectorWidth = useAppearance((s) => s.inspectorWidth);
+  const rightWidth = useAppearance((s) => s.rightWidth);
   const screensWidth = useAppearance((s) => s.screensWidth);
-  const showScreen = useAppearance((s) => s.showScreen);
-  const tab = useGlossStore((s) => s.mobileTab);
-  const answers = useGlossStore((s) => s.answers.length);
-  const screenCount = useGlossStore((s) => s.screens.filter((c) => c.status === "ready").length);
+  const pinned = useAppearance((s) => s.screensColumn) && ultra;
+  const screensOpen = useGlossStore((s) => s.screensOpen);
+  const right = rightWidth ? `${rightWidth}px` : RIGHT_DEFAULT;
 
-  if (mid) {
-    const split = ultra && showScreen;
-    const inspector = wide ? inspectorWidth : Math.min(inspectorWidth, 360);
+  if (two)
     return (
       <div
         className="grid min-h-0 flex-1 bg-surface"
         style={{
-          gridTemplateColumns: split
-            ? `minmax(0,1fr) 1px ${screensWidth}px 1px ${inspectorWidth}px`
-            : `minmax(0,1fr) 1px ${inspector}px`,
+          gridTemplateColumns: pinned
+            ? `minmax(0,1fr) 1px ${screensWidth}px 1px ${right}`
+            : `minmax(0,1fr) 1px ${right}`,
         }}
       >
         <Stage onStart={onStart} preparing={preparing} />
-        {wide ? <Resizer pref={split ? "screensWidth" : "inspectorWidth"} /> : <div className="bg-line" />}
-        {split && (
+        {pinned && (
           <>
+            <Resizer pref="screensWidth" />
             <div className="min-h-0 min-w-0 bg-bg">
               <ScreenPanel />
             </div>
-            <Resizer pref="inspectorWidth" />
           </>
         )}
-        <Inspector shared={!split} />
+        <Resizer pref="rightWidth" />
+        <RightPane drawer={screensOpen && !pinned} />
       </div>
     );
-  }
-  const label = (text: string, n?: number) => (
-    <>
-      {text}
-      {n ? <span className="text-faint tabular-nums">{n}</span> : null}
-    </>
-  );
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface">
-      <div className="shrink-0 px-3 pt-2.5 pb-1">
-        <Segmented
-          stretch
-          label={t("视图", "View")}
-          value={tab}
-          onChange={(v: MobileTab) => useGlossStore.getState().setMobileTab(v)}
-          options={[
-            { value: "transcript", label: label(t("转写", "Transcript")) },
-            { value: "qa", label: label(t("回答", "Answers"), answers) },
-            { value: "screen", label: label(t("画面", "Screens"), screenCount) },
-          ]}
-        />
+      <div className="relative min-h-0 flex-1">
+        <Stage onStart={onStart} preparing={preparing} />
+        {screensOpen && <ScreensDrawer />}
       </div>
-      <div key={tab} className="swap-in min-h-0 flex-1">
-        {tab === "transcript" ? (
-          <Stage onStart={onStart} preparing={preparing} />
-        ) : tab === "qa" ? (
-          <div className="h-full bg-bg">
-            <QaPanel />
-          </div>
-        ) : (
-          <div className="h-full bg-bg">
-            <ScreenPanel />
-          </div>
-        )}
-      </div>
+      <AnswerSheet />
     </div>
   );
 }
 
-function StatusBar({ onHelp }: { onHelp: () => void }) {
-  const { tr: t } = useTr();
-  const loaded = useGlossStore((s) => s.loaded);
-  const utterances = useGlossStore((s) => s.utterances);
-  const screens = useGlossStore((s) => s.screens);
-  const answers = useGlossStore((s) => s.answers.length);
-  const cost = useSessionCost();
-  const described = screens.filter((s) => s.status === "ready").length;
-  const tokens = useMemo(
-    () =>
-      estimateTokens(
-        utterances.map((u) => u.en).join("\n") +
-          screens.map((s) => `${s.title}${s.summary}${s.points.join("")}`).join("\n"),
-      ),
-    [utterances, screens],
-  );
-  return (
-    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-bg px-3 text-[11px] text-faint md:px-4">
-      <span className="inline-flex items-center gap-1.5 truncate">
-        <span className={cn("size-1.5 rounded-full", loaded ? "bg-live" : "bg-warn")} />
-        {loaded ? t("本机服务已连接 · 自动保存", "Local service connected · Saved automatically") : t("正在连接本机服务…", "Connecting to the local service…")}
-      </span>
-      <span className="ml-auto hidden tabular-nums sm:inline">
-        {t(
-          `${utterances.length} 句 · ${described} 个画面 · ${answers} 次回答`,
-          `${utterances.length} lines · ${described} screens · ${answers} answers`,
-        )}
-      </span>
-      <button
-        type="button"
-        className="tabular-nums transition-colors hover:text-muted"
-        title={t("查看提问时交给模型的会议记忆", "See the meeting memory sent with each question")}
-        onClick={() => useGlossStore.setState({ memoryOpen: true })}
-      >
-        {t("记忆", "Memory")} ≈ {tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens
-      </button>
-      {cost > 0 && (
-        <span className="tabular-nums" title={t("本场所有请求的费用合计（Anthropic 直连为估算）", "Total spend of this meeting (Anthropic direct is estimated)")}>
-          {formatCost(cost)}
-        </span>
-      )}
-      <button
-        type="button"
-        className="hidden items-center gap-1 transition-colors hover:text-muted md:inline-flex"
-        onClick={onHelp}
-      >
-        <Keyboard className="size-3.5" />
-        {t("快捷键", "Shortcuts")}
-      </button>
-    </footer>
-  );
+/** Says so when the local server stops answering, and when it is back. */
+function useServiceWatch() {
+  useEffect(() => {
+    let failures = 0;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+        if (!res.ok) throw new Error(String(res.status));
+        failures = 0;
+        if (useGlossStore.getState().serviceDown) useGlossStore.setState({ serviceDown: false });
+      } catch {
+        // One slow answer is not an outage.
+        if (++failures >= 2 && !useGlossStore.getState().serviceDown) useGlossStore.setState({ serviceDown: true });
+      }
+    }, 8000);
+    return () => clearInterval(timer);
+  }, []);
 }
 
 function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {

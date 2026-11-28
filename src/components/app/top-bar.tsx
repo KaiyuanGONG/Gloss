@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Archive,
   ArrowRight,
@@ -10,9 +10,9 @@ import {
   Ellipsis,
   Headphones,
   History,
+  Images,
   Keyboard,
   Languages,
-  Library,
   LoaderCircle,
   Mic,
   MonitorPlay,
@@ -32,7 +32,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -42,17 +41,18 @@ import { Kbd, Segmented } from "@/components/ui/segmented";
 import { SmoothWidth } from "@/components/ui/smooth-width";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { IconButton } from "./icon-button";
 import { useActions } from "@/hooks/meeting-context";
 import { resolvedTheme, useAppearance } from "@/lib/appearance";
 import { saveConfig } from "@/lib/config-client";
+import { formatCost } from "@/lib/ai";
 import { downloadText, meetingMarkdown } from "@/lib/export";
 import { floatingSupported, toggleFloating, useFloating } from "@/lib/floating";
 import { useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
+import { estimateTokens } from "@/lib/memory.mjs";
 import { isElectron } from "@/lib/platform";
 import { SCENE_IDS, sceneHint, sceneLabel } from "@/lib/scenes.mjs";
-import { openSettings, useGlossStore, type CaptureSource } from "@/lib/store";
+import { openSettings, showScreens, useGlossStore, type CaptureSource } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
 
@@ -343,47 +343,60 @@ function SessionButton({ preparing }: { preparing: boolean }) {
   );
 }
 
-/** Documents, glossary, earlier meetings and the memory, with their counts. */
-function LibraryMenu() {
+/** What this meeting has used so far; shown at the top of the More menu. */
+function UsageSummary() {
   const { tr: t } = useTr();
-  const docs = useGlossStore((s) => s.docs.length),
-    terms = useGlossStore((s) => s.glossary.length),
-    brief = useGlossStore((s) => s.brief?.status);
+  const utterances = useGlossStore((s) => s.utterances);
+  const screens = useGlossStore((s) => s.screens);
+  const answers = useGlossStore((s) => s.answers.length);
+  const cost = useSessionCost();
+  const described = screens.filter((s) => s.status === "ready").length;
+  const tokens = useMemo(
+    () =>
+      estimateTokens(
+        utterances.map((u) => u.en).join("\n") +
+          screens.map((s) => `${s.title}${s.summary}${s.points.join("")}`).join("\n"),
+      ),
+    [utterances, screens],
+  );
   return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={t("资料与历史", "Library")}>
-              <Library />
-            </Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{t("资料与历史", "Library")}</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => useGlossStore.getState().setKnowledgeOpen(true)}>
-          <BookOpen />
-          {t("资料库", "Documents")}
-          <span className="menu-hint ml-auto text-xs tabular-nums">{docs}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => useGlossStore.setState({ glossaryOpen: true })}>
-          <BookA />
-          {t("术语表", "Glossary")}
-          <span className="menu-hint ml-auto text-xs tabular-nums">{terms}</span>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => useGlossStore.setState({ historyOpen: true })}>
-          <History />
-          {t("历史会议与会前简报", "History & brief")}
-          {brief === "ready" && <span className="menu-hint ml-auto text-xs">{t("简报已备", "Brief ready")}</span>}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => useGlossStore.setState({ memoryOpen: true })}>
-          <Brain />
-          {t("会议记忆", "Meeting memory")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <div className="px-2.5 pt-1.5 pb-2" data-usage>
+      <p className="text-[12px] font-medium text-faint">{t("本场用量", "This meeting")}</p>
+      <p className="mt-0.5 text-[13px] text-fg tabular-nums">
+        {t(
+          `${utterances.length} 句 · ${described} 个画面 · ${answers} 次回答`,
+          `${utterances.length} lines · ${described} screens · ${answers} answers`,
+        )}
+      </p>
+      <p
+        className="text-[13px] text-muted tabular-nums"
+        title={t("本场所有请求的费用合计（Anthropic 官方接口为估算）", "Total spend of this meeting (estimated for the Anthropic API)")}
+      >
+        {t("记忆", "Memory")} ≈ {tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens
+        {cost > 0 ? ` · ${formatCost(cost)}` : ""}
+      </p>
+    </div>
+  );
+}
+
+/** A toolbar button: icon and text on wide windows, the icon with a tooltip otherwise. */
+function BarButton({
+  label,
+  tip,
+  icon,
+  className,
+  ...props
+}: Omit<React.ComponentProps<typeof Button>, "children"> & { label: string; tip?: ReactNode; icon: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label={label} className={cn("px-2 xl:px-2.5", className)} {...props}>
+          {icon}
+          <span className="hidden xl:inline">{label}</span>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">{tip ?? label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -410,6 +423,10 @@ export function TopBar({
   const hasContent = useGlossStore(
     (s) => s.utterances.length + s.screens.length + s.answers.length > 0,
   );
+  const docs = useGlossStore((s) => s.docs.length),
+    terms = useGlossStore((s) => s.glossary.length),
+    brief = useGlossStore((s) => s.brief?.status),
+    screenCount = useGlossStore((s) => s.screens.filter((c) => c.status === "ready").length);
   const minutesState = useGlossStore((s) => s.minutes?.status);
   const privacy = useGlossStore((s) => !!s.config?.privacy);
   const theme = useAppearance((s) => s.theme);
@@ -425,8 +442,9 @@ export function TopBar({
       meetingMarkdown(useGlossStore.getState()),
     );
   }
+  const hint = "menu-hint ml-auto text-[12px] tabular-nums";
   return (
-    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line px-3 md:gap-2 md:px-4">
+    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line px-3 min-[860px]:gap-2 min-[860px]:px-4">
       <span className="flex items-center gap-1.5 select-none">
         <GlossMark className="size-[22px]" />
         <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>
@@ -443,7 +461,7 @@ export function TopBar({
             <button
               type="button"
               onClick={() => openSettings("privacy")}
-              className="hidden h-7 items-center gap-1 rounded-full bg-live/10 px-2.5 text-xs font-medium text-live sm:inline-flex"
+              className="hidden h-8 items-center gap-1 rounded-full bg-live/10 px-2.5 text-[12px] font-medium text-live sm:inline-flex"
             >
               <ShieldCheck className="size-3.5" />
               {t("本机模式", "On-device")}
@@ -454,86 +472,95 @@ export function TopBar({
           </TooltipContent>
         </Tooltip>
       )}
-      <div className="mx-1 hidden h-5 w-px bg-line md:block" />
-      <div className="hidden min-w-0 md:flex">
+      <div className="mx-1 hidden h-5 w-px bg-line min-[860px]:block" />
+      <div className="hidden min-w-0 min-[860px]:flex">
         <SessionButton preparing={preparing} />
       </div>
-      <div className="ml-auto flex items-center gap-0.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-pressed={watching}
-              disabled={screenState === "starting"}
-              className={cn("hidden px-2.5 sm:inline-flex", watching && "bg-screen/10 text-screen hover:bg-screen/15 hover:text-screen")}
-              onClick={() => {
-                if (watching) stopScreen();
-                else if (listening && source !== "demo") void startScreen();
-                else useGlossStore.setState({ screenOn: true });
-              }}
-            >
-              <MonitorPlay />
-              <span className="hidden xl:inline">{t("屏幕", "Screen")}</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {watching ? t("停止识别屏幕", "Stop watching the screen") : t("识别共享的屏幕", "Watch the shared screen")}
-          </TooltipContent>
-        </Tooltip>
-        {floatingSupported && (
-          <IconButton
-            label={floating ? t("关闭悬浮窗", "Close floating window") : t("打开悬浮窗", "Open floating window")}
-            shortcut="P"
-            aria-pressed={floating}
-            className={cn("hidden sm:inline-flex", floating && "bg-surface-2 text-fg")}
-            onClick={() =>
-              void toggleFloating().catch((e) =>
-                toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open the floating window")),
-              )
-            }
-          >
-            <PictureInPicture2 />
-          </IconButton>
-        )}
-        <LibraryMenu />
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <BarButton
+          label={t("共享画面", "Share screen")}
+          tip={watching ? t("停止读共享的画面", "Stop reading the shared screen") : t("读共享的画面", "Read the shared screen")}
+          icon={<MonitorPlay />}
+          aria-pressed={watching}
+          disabled={screenState === "starting"}
+          className={cn(watching && "bg-screen/10 text-screen hover:bg-screen/15 hover:text-screen")}
+          onClick={() => {
+            if (watching) stopScreen();
+            else if (listening && source !== "demo") void startScreen();
+            else useGlossStore.setState({ screenOn: true });
+          }}
+        />
         {hasContent && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn("hidden px-2.5 md:inline-flex", minutesState === "ready" && "text-brand hover:text-brand")}
+          <BarButton
+            label={t("会后整理", "Minutes")}
+            icon={minutesState === "pending" ? <LoaderCircle className="animate-spin" /> : <NotebookPen />}
+            className={cn(minutesState === "ready" && "text-brand hover:text-brand")}
             onClick={() => useGlossStore.setState({ minutesOpen: true })}
-          >
-            {minutesState === "pending" ? <LoaderCircle className="animate-spin" /> : <NotebookPen />}
-            <span className="hidden lg:inline">{t("会后整理", "Minutes")}</span>
-          </Button>
+          />
         )}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={t("更多", "More")}>
+                <Button variant="ghost" size="sm" aria-label={t("更多", "More")} className="px-2 xl:px-2.5">
                   <Ellipsis />
+                  <span className="hidden xl:inline">{t("更多", "More")}</span>
                 </Button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
             <TooltipContent>{t("更多", "More")}</TooltipContent>
           </Tooltip>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem className="md:hidden" disabled={!hasContent} onSelect={() => useGlossStore.setState({ minutesOpen: true })}>
-              <NotebookPen />
-              {t("会后整理", "Minutes")}
+          <DropdownMenuContent align="end" className="min-w-64">
+            <UsageSummary />
+            <DropdownMenuSeparator />
+            {floatingSupported && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  void toggleFloating().catch((e) =>
+                    toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open the floating window")),
+                  )
+                }
+              >
+                <PictureInPicture2 />
+                {floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
+                <Kbd className="ml-auto">P</Kbd>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => showScreens()}>
+              <Images />
+              {t("全部画面", "All screens")}
+              <span className={hint}>{screenCount}</span>
             </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => useGlossStore.getState().setKnowledgeOpen(true)}>
+              <BookOpen />
+              {t("资料库", "Documents")}
+              <span className={hint}>{docs}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => useGlossStore.setState({ glossaryOpen: true })}>
+              <BookA />
+              {t("术语表", "Glossary")}
+              <span className={hint}>{terms}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => useGlossStore.setState({ historyOpen: true })}>
+              <History />
+              {t("历史会议与会前简报", "History & brief")}
+              {brief === "ready" && <span className={hint}>{t("简报已备", "Brief ready")}</span>}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => useGlossStore.setState({ memoryOpen: true })}>
+              <Brain />
+              {t("会议记忆", "Meeting memory")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem disabled={!hasContent} onSelect={exportMeeting}>
               <Download />
               {t("导出 Markdown", "Export Markdown")}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={!hasContent} onSelect={onClear}>
               <Archive />
-              {t("结束本场并存入历史…", "End and save to history…")}
+              {t("结束并保存…", "End and save…")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>{t("显示", "View")}</DropdownMenuLabel>
             <DropdownMenuItem onSelect={toggleTheme}>
               {dark ? <Sun /> : <Moon />}
               {dark ? t("浅色外观", "Light appearance") : t("深色外观", "Dark appearance")}
@@ -550,11 +577,9 @@ export function TopBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <IconButton label={t("设置", "Settings")} onClick={() => openSettings()}>
-          <Settings />
-        </IconButton>
+        <BarButton label={t("设置", "Settings")} icon={<Settings />} onClick={() => openSettings()} />
         <Button
-          className="ml-1.5 h-8 rounded-full px-3.5"
+          className="ml-1.5 h-9 rounded-full px-4 text-[15px]"
           variant={busy ? "rec" : "brand"}
           disabled={!loaded || preparing}
           aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
@@ -582,7 +607,7 @@ export function TopBar({
 /** Narrow windows: the session summary sits under the toolbar. */
 export function CompactSession({ preparing }: { preparing: boolean }) {
   return (
-    <div className="flex shrink-0 items-center border-b border-line px-2 py-1 md:hidden">
+    <div className="flex shrink-0 items-center border-b border-line px-2 py-1 min-[860px]:hidden">
       <SessionButton preparing={preparing} />
     </div>
   );
