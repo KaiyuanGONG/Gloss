@@ -183,7 +183,7 @@ function Banners({ onStart }: { onStart: () => void }) {
           label: t("打开设置", "Open Settings"),
           run: () => {
             dismiss();
-            openSettings(config?.privacy ? "privacy" : "keys");
+            openSettings(config?.privacy ? "privacy" : "ai");
           },
         }
       : error.kind === "network" || error.kind === "provider"
@@ -235,8 +235,8 @@ function Banners({ onStart }: { onStart: () => void }) {
       {config && !config.available && (
         <Banner tone="warn" icon={<AlertTriangle />}>
           {t("还没有可用的模型服务。在", "No model service is set up yet. Add a key in")}
-          <button type="button" className={link} onClick={() => openSettings("keys")}>
-            {t("设置 → 密钥与服务", "Settings → Keys & services")}
+          <button type="button" className={link} onClick={() => openSettings("ai")}>
+            {t("设置 → AI 服务", "Settings → AI services")}
           </button>
           {t(
             "里填写 OpenRouter、Anthropic 或自定义接口，或在「隐私」里改用本机模型。",

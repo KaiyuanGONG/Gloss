@@ -10,7 +10,7 @@ let client = null,
 function sdk() {
   const key = anthropicKey();
   if (!key)
-    throw fail("config", "尚未配置 Anthropic API Key，请在设置 → 密钥与服务中填写。");
+    throw fail("config", "尚未配置 Anthropic API Key，请在设置 → AI 服务中填写。");
   if (!client || clientKey !== key) {
     client = new Anthropic({ apiKey: key, maxRetries: 1 });
     clientKey = key;
@@ -176,7 +176,7 @@ function friendly(error) {
 }
 function describe(error) {
   if (error instanceof Anthropic.AuthenticationError)
-    return new Error("Anthropic API Key 无效，请在设置 → 密钥与服务中更新。");
+    return new Error("Anthropic API Key 无效，请在设置 → AI 服务中更新。");
   if (error instanceof Anthropic.PermissionDeniedError)
     return new Error("这个 Anthropic Key 没有权限使用该模型。");
   if (error instanceof Anthropic.NotFoundError)

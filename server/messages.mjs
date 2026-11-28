@@ -6,11 +6,11 @@
 /** Messages without variable parts. */
 const EXACT = new Map([
   // Keys and providers
-  ["尚未配置 OpenRouter API Key。", "No OpenRouter API key yet. Add one in Settings → Keys & services."],
-  ["尚未配置 Anthropic API Key，请在设置 → 密钥与服务中填写。", "No Anthropic API key yet. Add one in Settings → Keys & services."],
-  ["尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。", "The custom endpoint or its API key is missing. Add them in Settings → Keys & services."],
-  ["OpenRouter API Key 无效，请在设置 → 密钥与服务中更新。", "The OpenRouter API key is not valid. Update it in Settings → Keys & services."],
-  ["Anthropic API Key 无效，请在设置 → 密钥与服务中更新。", "The Anthropic API key is not valid. Update it in Settings → Keys & services."],
+  ["尚未配置 OpenRouter API Key。", "No OpenRouter API key yet. Add one in Settings → AI services."],
+  ["尚未配置 Anthropic API Key，请在设置 → AI 服务中填写。", "No Anthropic API key yet. Add one in Settings → AI services."],
+  ["尚未配置自定义接口地址或 API Key，请在设置 → AI 服务中填写。", "The custom endpoint or its API key is missing. Add them in Settings → AI services."],
+  ["OpenRouter API Key 无效，请在设置 → AI 服务中更新。", "The OpenRouter API key is not valid. Update it in Settings → AI services."],
+  ["Anthropic API Key 无效，请在设置 → AI 服务中更新。", "The Anthropic API key is not valid. Update it in Settings → AI services."],
   ["OpenRouter 余额不足，请充值或更换 API Key。", "Your OpenRouter credit has run out. Top up or use another API key."],
   ["这个 Anthropic Key 没有权限使用该模型。", "This Anthropic key is not allowed to use this model."],
   ["Anthropic 没有这个模型 ID，请在模型设置中重新选择。", "Anthropic has no model with this ID. Choose another one in the model settings."],

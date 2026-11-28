@@ -100,7 +100,7 @@ npm run app:dist     # 在 release/ 里生成安装版和免安装版 .exe
 
 ## 配置
 
-Key 可以在应用的 **设置 → 密钥与服务** 里填写，也可以写在 `.env` 里；应用里填写的优先。[`.env.example`](.env.example) 列出了全部变量：
+Key 可以在应用的 **设置 → AI 服务** 里填写，也可以写在 `.env` 里；应用里填写的优先。[`.env.example`](.env.example) 列出了全部变量：
 
 | 变量 | 用途 |
 |---|---|
@@ -111,9 +111,9 @@ Key 可以在应用的 **设置 → 密钥与服务** 里填写，也可以写�
 | `PORT` | 本机服务端口，默认 `3210` |
 | `GLOSS_DATA_DIR` | 数据文件夹，默认 `./data` |
 
-**自定义 OpenAI 兼容接口。** 在 **设置 → 密钥与服务** 里填接口地址（例如 `https://api.deepseek.com/v1`）、Key，可选一个向量模型。之后它的模型会以 `custom/<模型 ID>` 出现在模型列表里。
+**自定义 OpenAI 兼容接口。** 在 **设置 → AI 服务** 里填接口地址（例如 `https://api.deepseek.com/v1`）和 Key；向量模型（可选）在 **设置 → 高级 → 接口**。之后它的模型会以 `custom/<模型 ID>` 出现在模型列表里。
 
-**Hugging Face 镜像。** 隐私模式第一次使用时会从 Hugging Face 下载 Whisper 语音模型。下载慢时（例如在中国大陆），在 **设置 → 隐私 → Hugging Face 镜像** 里填镜像地址，或点 **用 hf-mirror.com**。
+**Hugging Face 镜像。** 隐私模式第一次使用时会从 Hugging Face 下载 Whisper 语音模型。下载慢时（例如在中国大陆），在 **设置 → 高级 → 接口** 里打开 **下载慢？用国内镜像**（默认填 hf-mirror.com，地址可以改）。
 
 **隐私模式。** 安装 [Ollama](https://ollama.com)（或 LM Studio），拉取一个模型，例如 `ollama pull qwen3:8b`，然后在 **设置 → 隐私** 里打开隐私模式、检测服务、选择模型并加载 Whisper 模型。之后服务端会拒绝所有云端模型调用。
 

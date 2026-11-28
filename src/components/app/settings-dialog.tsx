@@ -2,17 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   AlertCircle,
   BellRing,
+  ChevronRight,
   Cpu,
   Info,
-  KeyRound,
   Languages,
-  ListChecks,
   LoaderCircle,
-  MonitorPlay,
   Palette,
   RotateCcw,
   ShieldCheck,
-  Users,
+  SlidersHorizontal,
   Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -22,7 +20,6 @@ import { Callout, Group, Row, selectClass } from "@/components/ui/form-list";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { ModelPicker, modelName } from "./model-picker";
 import {
   api,
@@ -38,9 +35,8 @@ import { interpreter, speechSupported, useInterpreter, voicesFor } from "@/lib/i
 import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { bitmapFromSvg, blobToBase64, encodeJpeg } from "@/lib/image";
 import { useTr, type UiLang } from "@/lib/i18n";
-import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
+import { LANGUAGES, TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
 import { isElectron } from "@/lib/platform";
-import { SCENE_IDS, sceneHint, sceneLabel } from "@/lib/scenes.mjs";
 import { saveConfig } from "@/lib/config-client";
 import { LOCAL_STT_MODELS, loadLocalStt, useLocalStt } from "@/lib/local-stt";
 import { useGlossStore } from "@/lib/store";
@@ -104,29 +100,18 @@ const VOICE_SAMPLE: Record<string, string> = {
 
 type Role = "translateModel" | "qaModel" | "deepModel" | "screenModel" | "notesModel" | "sttModel";
 type TestKind = "translate" | "qa" | "deep" | "screen";
-type Section =
-  | "language"
-  | "meeting"
-  | "alert"
-  | "notes"
-  | "screen"
-  | "models"
-  | "keys"
-  | "privacy"
-  | "look";
+type Section = "language" | "ai" | "privacy" | "me" | "look" | "advanced";
 type SetDraft = (patch: Partial<AiConfig>) => void;
 type T = (zh: string, en: string) => string;
 
-const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; group: 0 | 1 | 2 }[] = [
-  { id: "language", icon: Languages, zh: "语言", en: "Languages", group: 0 },
-  { id: "meeting", icon: Users, zh: "会议", en: "Meeting", group: 0 },
-  { id: "alert", icon: BellRing, zh: "提醒", en: "Alerts", group: 0 },
-  { id: "notes", icon: ListChecks, zh: "笔记", en: "Notes", group: 0 },
-  { id: "screen", icon: MonitorPlay, zh: "屏幕", en: "Screen", group: 0 },
-  { id: "models", icon: Cpu, zh: "模型", en: "Models", group: 1 },
-  { id: "keys", icon: KeyRound, zh: "密钥与服务", en: "Keys & services", group: 1 },
-  { id: "privacy", icon: ShieldCheck, zh: "隐私", en: "Privacy", group: 1 },
-  { id: "look", icon: Palette, zh: "外观", en: "Appearance", group: 2 },
+// Basics first; everything that is rarely touched is under Advanced.
+const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; basic: boolean }[] = [
+  { id: "language", icon: Languages, zh: "语言", en: "Languages", basic: true },
+  { id: "ai", icon: Cpu, zh: "AI 服务", en: "AI services", basic: true },
+  { id: "privacy", icon: ShieldCheck, zh: "隐私", en: "Privacy", basic: true },
+  { id: "me", icon: BellRing, zh: "称呼与提醒", en: "Name & alerts", basic: true },
+  { id: "look", icon: Palette, zh: "外观", en: "Appearance", basic: true },
+  { id: "advanced", icon: SlidersHorizontal, zh: "高级", en: "Advanced", basic: false },
 ];
 const isSection = (id: unknown): id is Section => SECTIONS.some((s) => s.id === id);
 
@@ -147,6 +132,32 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
+/** A group of advanced settings, folded until asked for. */
+function Fold({ id, title, summary, children }: { id: string; title: string; summary: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section data-fold={id} className="border-b border-line last:border-b-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-14 w-full items-center gap-3 rounded-lg px-1 py-2 text-left outline-none focus-visible:shadow-focus"
+      >
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="text-[15px] font-semibold">{title}</span>
+          <span className="truncate text-[13px] text-faint">{summary}</span>
+        </span>
+        <ChevronRight className={cn("size-4 shrink-0 text-faint transition-transform duration-300", open && "rotate-90")} />
+      </button>
+      <div className="disclosure" data-open={open}>
+        <div>
+          <div className="grid gap-4 px-px pt-1 pb-5">{children}</div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function SettingsDialog() {
   const { lang, tr: t } = useTr();
   const open = useGlossStore((s) => s.settingsOpen);
@@ -162,6 +173,9 @@ export function SettingsDialog() {
     [result, setResult] = useState(""),
     [saving, setSaving] = useState(false);
   const [section, setSection] = useState<Section>("language");
+  // Deep answers use the answer model unless another one is asked for.
+  const [deepSeparate, setDeepSeparate] = useState(false);
+  const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
   const loadModels = useCallback(() => {
     setCatalogState("loading");
@@ -175,9 +189,10 @@ export function SettingsDialog() {
   useEffect(() => {
     if (open) {
       setDraft(config);
+      setDeepSeparate(!!config && config.deepModel !== config.qaModel);
       loadModels();
       if (isSection(requested)) setSection(requested);
-      else if (config && !config.available) setSection("keys");
+      else if (config && !config.available) setSection("ai");
     } else {
       testAbort.current?.abort();
       setTesting("");
@@ -273,7 +288,10 @@ export function SettingsDialog() {
       tag={tag}
       label={label}
       value={draft[role]}
-      onChange={(id) => set({ [role]: id })}
+      onChange={(id) =>
+        // Without a deep model of its own, deep answers follow the answer model.
+        set(role === "qaModel" && !deepSeparate ? { qaModel: id, deepModel: id } : { [role]: id })
+      }
       options={role === "sttModel" ? models.stt : vision ? models.chat.filter((m) => m.vision) : models.chat}
       tested={testedIds}
       note={note}
@@ -297,29 +315,22 @@ export function SettingsDialog() {
       </div>
     ) : null;
   const effectiveStt = sttModelFor(draft.meetingLang, draft.sttModel);
-  const groups = [t("会议", "Meeting"), t("AI 服务", "AI services"), "Gloss"];
+  const mirrorOn = !!draft.hfMirror;
 
   const content: Record<Section, ReactNode> = {
     language: (
       <>
         <Heading title={t("语言", "Languages")}>
-          {t("会上说什么语言、你的语言，以及哪些语言你听得懂。翻译、只标难词还是不翻译，在新会议页选。", "What is spoken in the meeting, your own language, and which languages you already follow. Whether to translate, gloss or neither is chosen on the New meeting page.")}
+          {t("你的语言和界面的语言。会上说什么语言、要不要翻译，每场会在新会议页选。", "Your language and the language of the interface. The language spoken and whether to translate are chosen per meeting, on the New meeting page.")}
         </Heading>
         <Group>
-          <Row
-            label={t("会议语言", "Meeting language")}
-            hint={t("选「自动识别」会改用云端识别，每段话单独判断语言，适合几种语言混用的会议。", "Auto-detect uses cloud recognition and judges each segment separately, for meetings that mix languages.")}
-          >
-            <select className={cn(selectClass, "w-48")} value={draft.meetingLang} onChange={(e) => set({ meetingLang: e.target.value })}>
-              {MEETING_LANGS.map((code) => (
-                <option key={code} value={code}>
-                  {code === "auto" ? t("自动识别", "Auto-detect") : langOption(code, lang)}
-                </option>
-              ))}
-            </select>
-          </Row>
           <Row label={t("我的语言", "My language")} hint={t("译文、要点、解释和会后整理都用它。", "Translations, notes, explanations and minutes are written in it.")}>
-            <select className={cn(selectClass, "w-48")} value={draft.targetLang} onChange={(e) => set({ targetLang: e.target.value })}>
+            <select
+              aria-label={t("我的语言", "My language")}
+              className={cn(selectClass, "w-48")}
+              value={draft.targetLang}
+              onChange={(e) => set({ targetLang: e.target.value })}
+            >
               {TARGET_LANGS.map((code) => (
                 <option key={code} value={code}>
                   {langOption(code, lang)}
@@ -327,212 +338,38 @@ export function SettingsDialog() {
               ))}
             </select>
           </Row>
-        </Group>
-        <Group
-          title={t("听得懂的语言", "Languages you follow")}
-          footer={t(
-            "用在会议语言是「自动识别」的时候。例如英语听得懂、法语跟不上：选英语后，英语句子只在少见词上方标一个小注释，法语照常整句翻译。只说一种语言的会议，在新会议页的「翻译」里选「只标难词」。每句旁边都可以点「翻译这句」。",
-            "Used when the meeting language is Auto-detect. Say you follow English but not French: pick English and English lines only get small glosses over rare words, while French is translated in full. For a meeting in one language, choose Only gloss hard words under Translation on the New meeting page. Any line can still be translated on request.",
-          )}
-        >
-          <Row label={t("不整句翻译，只标难词", "Gloss hard words instead of translating")} stack>
-            <div className="flex flex-wrap gap-1.5">
-              {TARGET_LANGS.filter((code) => code !== draft.targetLang).map((code) => {
-                const on = draft.understood.includes(code);
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() =>
-                      set({ understood: on ? draft.understood.filter((c) => c !== code) : [...draft.understood, code] })
-                    }
-                    className={cn(
-                      "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
-                      on ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
-                    )}
-                  >
-                    {langLabel(code, lang)}
-                  </button>
-                );
-              })}
-            </div>
-          </Row>
-          <Row label={t("难词标注多少", "How many words to gloss")}>
-            <Segmented
-              label={t("难词标注多少", "How many words to gloss")}
-              value={draft.annotateLevel}
-              disabled={!draft.understood.length && draft.translateMode !== "gloss"}
-              onChange={(v) => set({ annotateLevel: v })}
+          <Row label={t("界面语言", "Interface language")} hint={t("立即生效。跟随系统：系统语言是中文时用中文，否则用英文。", "Applies right away. System: Chinese when the system language is Chinese, otherwise English.")}>
+            <Segmented<UiLangPref>
+              label={t("界面语言", "Interface language")}
+              value={uiLang}
+              onChange={(v) => useAppearance.getState().set({ uiLang: v })}
               options={[
-                { value: "fewer", label: t("少：只标少见词", "Fewer: rare words") },
-                { value: "more", label: t("多：中高级词也标", "More: advanced words too") },
-              ]}
-            />
-          </Row>
-        </Group>
-        <Group title={t("语音识别", "Speech recognition")}>
-          <Row
-            label={t("麦克风识别方式", "Microphone recognition")}
-            hint={
-              isElectron
-                ? t("桌面版没有浏览器语音服务，麦克风固定用云端识别。", "The desktop app has no browser speech service, so the microphone always uses cloud recognition.")
-                : t("浏览器识别有临时字幕，但只支持选定的一种语言。", "Browser recognition shows interim captions but hears only the chosen language.")
-            }
-          >
-            <select
-              className={cn(selectClass, "w-48")}
-              value={draft.micEngine}
-              disabled={isElectron}
-              onChange={(e) => set({ micEngine: e.target.value as "browser" | "cloud" })}
-            >
-              <option value="browser">{t("浏览器实时识别", "Browser, live")}</option>
-              <option value="cloud">{t("云端识别", "Cloud")}</option>
-            </select>
-          </Row>
-          <Row
-            label={t("云端识别实际使用", "Cloud recognition uses")}
-            hint={effectiveStt !== draft.sttModel ? t("所选模型听不懂这种语言，已自动替换。", "The chosen model can't hear this language, so another is used.") : undefined}
-          >
-            <span className="max-w-56 truncate font-mono text-[13px] text-muted">{effectiveStt}</span>
-          </Row>
-          <Row
-            label={t("优先用浏览器本地翻译", "Prefer on-device translation")}
-            hint={t("浏览器支持时更快；第一次可能要下载语言包。不支持时自动改用云端模型。", "Faster where the browser supports it; the first use may download a language pack. Falls back to the cloud model otherwise.")}
-          >
-            <Switch
-              checked={draft.localTranslate}
-              aria-label={t("优先用浏览器本地翻译", "Prefer on-device translation")}
-              onCheckedChange={(checked) => {
-                set({ localTranslate: checked });
-                if (checked && draft.meetingLang !== "auto")
-                  void warmOnDeviceTranslator(draft.meetingLang, draft.targetLang).then((ready) =>
-                    toast.message(
-                      ready
-                        ? t("浏览器本地翻译已就绪", "On-device translation is ready")
-                        : t("本地翻译暂不可用，会自动用云端模型", "On-device translation isn't available; the cloud model is used"),
-                    ),
-                  );
-              }}
-            />
-          </Row>
-        </Group>
-        <InterpreterSettings targetLang={draft.targetLang} />
-      </>
-    ),
-    meeting: (
-      <>
-        <Heading title={t("会议", "Meeting")}>
-          {t("会议类型和背景在新会议页选。这里是对方说话人的区分。", "The meeting type and its background are chosen on the New meeting page. Here: telling the other side's voices apart.")}
-        </Heading>
-        <Group
-          title={t("说话人", "Speakers")}
-          footer={t(
-            "按声纹在本机把电脑声音里的不同声音标成 A、B、C…，点名字可以改名、合并或改正；有人自我介绍时会自动起名。只对云端识别的声音有效，太短的句子不判断。",
-            "Voices in the computer audio are told apart on this computer by voiceprint and labeled A, B, C…; click a name to rename, merge or correct it. Self-introductions name a voice automatically. Works on cloud-recognized audio; very short lines are skipped.",
-          )}
-        >
-          <Row label={t("区分对方的不同说话人", "Tell their voices apart")}>
-            <Switch checked={draft.diarize} onCheckedChange={(on) => set({ diarize: on })} aria-label={t("区分对方的不同说话人", "Tell their voices apart")} />
-          </Row>
-          <Row
-            label={t("区分程度", "Separation")}
-            hint={t("一个人被分成两个声音：选「少分」；两个人被当成一个：选「多分」。", "One person split into two voices: choose Fewer. Two people merged into one: choose More.")}
-          >
-            <Segmented
-              label={t("区分程度", "Separation")}
-              value={draft.separation}
-              disabled={!draft.diarize}
-              onChange={(v) => set({ separation: v })}
-              options={[
-                { value: "fewer", label: t("少分", "Fewer") },
-                { value: "normal", label: t("标准", "Normal") },
-                { value: "more", label: t("多分", "More") },
+                { value: "auto", label: t("跟随系统", "System") },
+                { value: "zh", label: "中文" },
+                { value: "en", label: "English" },
               ]}
             />
           </Row>
         </Group>
       </>
     ),
-    alert: (
+    ai: (
       <>
-        <Heading title={t("提醒", "Alerts")}>
-          {t("有人叫你或问你看法时，提醒你并给出最近 45 秒的回顾和一句可以说的回复。", "When someone says your name or asks your view, you get an alert with a recap of the last 45 seconds and a reply you can say.")}
+        <Heading title={t("AI 服务", "AI services")}>
+          {t("Gloss 通过这些服务调用模型：先填一个密钥，再看每件事交给哪个模型。也可以在「隐私」里改用本机模型。", "Gloss reaches models through these services: add a key first, then see which model does each job. Or use local models under Privacy.")}
         </Heading>
-        <AlertSettings draft={draft} set={set} />
-      </>
-    ),
-    notes: (
-      <>
-        <Heading title={t("笔记", "Notes")}>
-          {t("会上的滚动小结、会后整理和术语表，都用笔记模型或深度模型在后台完成。", "Running notes, minutes and the glossary are written in the background by the notes or deep model.")}
-        </Heading>
-        <Group>
-          <Row
-            label={t("滚动小结", "Running notes")}
-            hint={t("每隔几分钟、以及幻灯片翻页时，把刚才的讨论写成两三条要点插进转写。较早的内容在回答时用小结代替原文，更快也更省。", "Every few minutes and at slide changes, the discussion is summed up in two or three points in the transcript. Older parts are then sent as notes instead of verbatim, which is faster and cheaper.")}
-          >
-            <Switch checked={draft.checkpoints} onCheckedChange={(on) => set({ checkpoints: on })} aria-label={t("滚动小结", "Running notes")} />
-          </Row>
-          <Row label={t("多久一次", "How often")} hint={t("至少说了四句话才会小结；只有寒暄时跳过。", "Needs at least four lines; small talk is skipped.")}>
-            <Segmented
-              label={t("小结间隔", "Note interval")}
-              value={String(draft.checkpointMinutes)}
-              disabled={!draft.checkpoints}
-              onChange={(v) => set({ checkpointMinutes: Number(v) as AiConfig["checkpointMinutes"] })}
-              options={[1, 2, 3, 5].map((m) => ({ value: String(m), label: t(`${m} 分钟`, `${m} min`) }))}
-            />
-          </Row>
-          <Row
-            label={t("会后自动整理", "Minutes after the meeting")}
-            hint={t(
-              `停止聆听后，用深度模型（${draft.deepModel}）整理概要、决定、行动项和一封双语跟进邮件。会议至少 2 分钟、8 句话才会自动整理；随时可以在顶栏「会后整理」里手动生成。`,
-              `When listening stops, the deep model (${draft.deepModel}) writes a summary, decisions, action items and a bilingual follow-up email. Needs at least 2 minutes and 8 lines; you can always make them from Minutes in the toolbar.`,
-            )}
-          >
-            <Switch checked={draft.autoMinutes} onCheckedChange={(on) => set({ autoMinutes: on })} aria-label={t("会后自动整理", "Minutes after the meeting")} />
-          </Row>
-          <Row
-            label={t("加入资料后自动提取术语", "Build the glossary from new documents")}
-            hint={t("每份资料一次请求，通常不到 $0.01。", "One request per document, usually under $0.01.")}
-          >
-            <Switch checked={draft.autoGlossary} onCheckedChange={(on) => set({ autoGlossary: on })} aria-label={t("加入资料后自动提取术语", "Build the glossary from new documents")} />
-          </Row>
-        </Group>
-      </>
-    ),
-    screen: (
-      <>
-        <Heading title={t("屏幕", "Screen")}>
-          {t("共享的画面怎么读、多敏感。", "How shared screens are read and how sensitive the change detection is.")}
-        </Heading>
-        <ScreenModeField draft={draft} set={set} />
-        <Group>
-          <Row label={t("变化灵敏度", "Change sensitivity")} hint={t("高：新增一行字也会识别；低：只在整页切换时识别，更省钱。", "High: a new line of text triggers a read. Low: only whole-page changes, cheaper.")}>
-            <Segmented
-              label={t("变化灵敏度", "Change sensitivity")}
-              value={draft.screenSensitivity}
-              onChange={(v) => set({ screenSensitivity: v })}
-              options={[
-                { value: "high", label: t("高", "High") },
-                { value: "normal", label: t("标准", "Normal") },
-                { value: "low", label: t("低", "Low") },
-              ]}
-            />
-          </Row>
-        </Group>
-      </>
-    ),
-    models: (
-      <>
-        <Heading title={t("模型", "Models")}>
-          {t("每类任务用哪个模型。「测试」会发起一次真实请求，显示首字时间和费用。", "Which model does each job. Test sends one real request and shows the time to first token and the cost.")}
-        </Heading>
+        <Keys draft={draft} set={set} catalog={models} catalogReady={catalogState === "ready"} onSaved={loadModels} />
+        <div className="grid gap-1 pt-2">
+          <h3 className="text-[15px] font-semibold">{t("每件事交给哪个模型", "Which model does each job")}</h3>
+          <p className="text-[13px] leading-relaxed text-muted">
+            {t("「测试」会发起一次真实请求，显示首字时间和费用。", "Test sends one real request and shows the time to first token and the cost.")}
+          </p>
+        </div>
         {(config?.privacy || draft.privacy) && (
           <Callout tone="ok">
             <ShieldCheck />
             <span>
-              {t("本地隐私模式已开启：云端模型已停用，翻译、问答、读屏和笔记都使用本机模型", "Privacy mode is on: cloud models are off and every job uses the local model")}{" "}
+              {t("本地隐私模式已开启：云端模型已停用，翻译、回答、读屏和笔记都使用本机模型", "Privacy mode is on: cloud models are off and every job uses the local model")}{" "}
               <span className="font-mono">{draft.localModel ? modelName({ id: draft.localModel, name: draft.localModel }) : t("（还没选）", "(none chosen)")}</span>
               {config?.privacy ? t("。", ".") : t("（保存后生效）。", " (after you save).")}
               <button type="button" className="ml-1 font-medium underline underline-offset-2" onClick={() => setSection("privacy")}>
@@ -571,6 +408,11 @@ export function SettingsDialog() {
             </span>
           </Callout>
         ) : null}
+        <Group title={t("听写", "Listening")} footer={t("把会上的声音变成文字：电脑声音，以及用云端识别的麦克风。", "Turns what is said into text: computer audio, and the microphone when it uses cloud recognition.")}>
+          <Row stack label={t("语音识别模型", "Speech model")}>
+            {picker("sttModel", t("语音识别模型", "Speech model"), TESTED_STT, sttNote)}
+          </Row>
+        </Group>
         <Group title={t("翻译", "Translation")}>
           <Row stack label={t("翻译模型", "Translation model")}>
             {picker("translateModel", t("翻译模型", "Translation model"), TESTED_CHAT, chatNote)}
@@ -578,51 +420,47 @@ export function SettingsDialog() {
           <Row label={t("用一句会议原文试一下", "Try it with one meeting line")}>{testButton("translate", t("测试", "Test"))}</Row>
           {testResult("translate")}
         </Group>
-        <Group title={t("回答", "Answers")} footer={t("自动作答和普通提问都用它。", "Used for automatic answers and your questions.")}>
-          <Row stack label={t("问答模型", "Answer model")}>
-            {picker("qaModel", t("问答模型", "Answer model"), TESTED_CHAT, chatNote)}
+        <Group title={t("回答", "Answers")} footer={t("自动作答和你的提问都用它。", "Used for automatic answers and your questions.")}>
+          <Row stack label={t("回答模型", "Answer model")}>
+            {picker("qaModel", t("回答模型", "Answer model"), TESTED_CHAT, chatNote)}
           </Row>
-          <Row label={t("思考强度", "Reasoning effort")}>
-            <Segmented size="sm" label={t("问答思考强度", "Answer reasoning effort")} value={draft.qaEffort} onChange={(v) => set({ qaEffort: v })} options={efforts(t)} />
-            {testButton("qa", t("测试", "Test"))}
-          </Row>
+          <Row label={t("用一个问题试一下", "Try it with one question")}>{testButton("qa", t("测试", "Test"))}</Row>
           {testResult("qa")}
-        </Group>
-        <Group title={t("深度思考", "Deep answers")} footer={t("提问框打开「深度」时，以及会后整理使用。", "Used when Deep is on in the question box, and for minutes.")}>
-          <Row stack label={t("深度模型", "Deep model")}>
-            {picker("deepModel", t("深度模型", "Deep model"), DEEP_SUGGESTED, chatNote, false, t("推荐", "Suggested"))}
-          </Row>
-          <Row label={t("思考强度", "Reasoning effort")}>
-            <Segmented size="sm" label={t("深度思考强度", "Deep reasoning effort")} value={draft.deepEffort} onChange={(v) => set({ deepEffort: v })} options={efforts(t)} />
-            {testButton("deep", t("测试", "Test"))}
-          </Row>
-          {testResult("deep")}
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3.5 py-2.5">
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-[var(--brand)]"
+              checked={deepSeparate}
+              onChange={(e) => {
+                setDeepSeparate(e.target.checked);
+                // Back to one model: deep answers use the answer model again.
+                set({ deepModel: e.target.checked ? (config && config.deepModel !== draft.qaModel ? config.deepModel : DEEP_SUGGESTED[0]) : draft.qaModel });
+              }}
+            />
+            <span className="grid gap-0.5">
+              <span className="text-[15px] text-fg">{t("深度思考时用另一个模型", "Use another model for deep answers")}</span>
+              <span className="text-[13px] leading-[1.45] text-faint">
+                {t("提问框打开「深度」时，以及会后整理使用。不勾就用上面的回答模型。", "For Deep in the question box, and for minutes. Unticked: the answer model above.")}
+              </span>
+            </span>
+          </label>
+          {deepSeparate && (
+            <>
+              <Row stack label={t("深度模型", "Deep model")}>
+                {picker("deepModel", t("深度模型", "Deep model"), DEEP_SUGGESTED, chatNote, false, t("推荐", "Suggested"))}
+              </Row>
+              <Row label={t("用一个问题试一下深度模型", "Try the deep model with one question")}>{testButton("deep", t("测试", "Test"))}</Row>
+              {testResult("deep")}
+            </>
+          )}
         </Group>
         <Group title={t("读屏", "Screen reading")} footer={t("需要能看图的模型。", "Needs a model that can see images.")}>
-          <Row stack label={t("画面识别模型", "Screen model")}>
-            {picker("screenModel", t("画面识别模型", "Screen model"), SCREEN_SUGGESTED, chatNote, true, t("推荐", "Suggested"))}
+          <Row stack label={t("读屏模型", "Screen model")}>
+            {picker("screenModel", t("读屏模型", "Screen model"), SCREEN_SUGGESTED, chatNote, true, t("推荐", "Suggested"))}
           </Row>
           <Row label={t("用示例幻灯片试一下", "Try it with a sample slide")}>{testButton("screen", t("测试", "Test"))}</Row>
           {testResult("screen")}
         </Group>
-        <Group title={t("笔记", "Notes")} footer={t("术语表、滚动小结等后台整理。", "Glossary, running notes and other background work.")}>
-          <Row stack label={t("笔记模型", "Notes model")}>
-            {picker("notesModel", t("笔记模型", "Notes model"), TESTED_CHAT, chatNote)}
-          </Row>
-        </Group>
-        <Group title={t("语音识别", "Speech recognition")} footer={t("电脑声音和云端麦克风识别使用。", "Used for computer audio and cloud microphone recognition.")}>
-          <Row stack label={t("语音识别模型", "Speech model")}>
-            {picker("sttModel", t("语音识别模型", "Speech model"), TESTED_STT, sttNote)}
-          </Row>
-        </Group>
-      </>
-    ),
-    keys: (
-      <>
-        <Heading title={t("密钥与服务", "Keys & services")}>
-          {t("Gloss 通过这些服务调用模型。至少配置一个，或在「隐私」里改用本机模型。", "Gloss reaches models through these services. Set up at least one, or use local models under Privacy.")}
-        </Heading>
-        <Keys draft={draft} set={set} catalog={models} catalogReady={catalogState === "ready"} onSaved={loadModels} />
       </>
     ),
     privacy: (
@@ -633,10 +471,281 @@ export function SettingsDialog() {
         <PrivacySettings draft={draft} set={set} />
       </>
     ),
+    me: (
+      <>
+        <Heading title={t("称呼与提醒", "Name & alerts")}>
+          {t("有人叫你或问你看法时，提醒你并给出最近 45 秒的回顾和一句可以说的回复。", "When someone says your name or asks your view, you get an alert with a recap of the last 45 seconds and a reply you can say.")}
+        </Heading>
+        <NameAndAlert draft={draft} set={set} />
+      </>
+    ),
     look: (
       <>
         <Heading title={t("外观", "Appearance")}>{t("这些设置立即生效，只保存在这个浏览器里。", "These apply right away and are kept in this browser only.")}</Heading>
         <Appearance />
+      </>
+    ),
+    advanced: (
+      <>
+        <Heading title={t("高级", "Advanced")}>
+          {t("不改也能正常用。每一项写的是它会改变什么。", "Everything works without touching these. Each one says what it changes.")}
+        </Heading>
+        <div>
+          <Fold id="speech" title={t("识别与翻译", "Recognition & translation")} summary={t("麦克风怎么识别、本地翻译、难词标注", "How the microphone is heard, on-device translation, glosses")}>
+            <Group>
+              <Row
+                label={t("麦克风识别方式", "Microphone recognition")}
+                hint={
+                  isElectron
+                    ? t("桌面版的麦克风固定用云端识别。", "In the desktop app the microphone always uses cloud recognition.")
+                    : t("浏览器：话没说完就有临时字幕，但只听得懂一种语言。云端：一句说完才出字，更准，几种语言混着说也行。", "Browser: captions appear while someone is still speaking, in one language only. Cloud: a line appears once it is finished, more accurate, and mixed languages work.")
+                }
+              >
+                <select
+                  aria-label={t("麦克风识别方式", "Microphone recognition")}
+                  className={cn(selectClass, "w-48")}
+                  value={draft.micEngine}
+                  disabled={isElectron}
+                  onChange={(e) => set({ micEngine: e.target.value as "browser" | "cloud" })}
+                >
+                  <option value="browser">{t("浏览器实时识别", "Browser, live")}</option>
+                  <option value="cloud">{t("云端识别", "Cloud")}</option>
+                </select>
+              </Row>
+              <Row
+                label={t("优先用浏览器本地翻译", "Prefer on-device translation")}
+                hint={t("译文出得更快，也不花钱；质量通常不如云端模型。浏览器不支持时照常用云端。", "Translations arrive sooner and cost nothing; usually not as good as a cloud model. Where the browser can't, the cloud model is used as before.")}
+              >
+                <Switch
+                  checked={draft.localTranslate}
+                  aria-label={t("优先用浏览器本地翻译", "Prefer on-device translation")}
+                  onCheckedChange={(checked) => {
+                    set({ localTranslate: checked });
+                    if (checked && draft.meetingLang !== "auto")
+                      void warmOnDeviceTranslator(draft.meetingLang, draft.targetLang).then((ready) =>
+                        toast.message(
+                          ready
+                            ? t("浏览器本地翻译已就绪", "On-device translation is ready")
+                            : t("本地翻译暂不可用，会自动用云端模型", "On-device translation isn't available; the cloud model is used"),
+                        ),
+                      );
+                  }}
+                />
+              </Row>
+              <Row label={t("难词标注多少", "How many words to gloss")} hint={t("用在「只标难词」的会议里。少：只标少见词。多：中高级词也标，注释更多。", "For meetings set to Only gloss hard words. Fewer: rare words only. More: advanced words too, so more notes.")}>
+                <Segmented
+                  label={t("难词标注多少", "How many words to gloss")}
+                  value={draft.annotateLevel}
+                  onChange={(v) => set({ annotateLevel: v })}
+                  options={[
+                    { value: "fewer", label: t("少", "Fewer") },
+                    { value: "more", label: t("多", "More") },
+                  ]}
+                />
+              </Row>
+              <Row
+                stack
+                label={t("我能看懂的语言", "Languages I can follow")}
+                hint={t("会议语言选「自动识别」时，这些语言的句子只标难词，不整句翻译；其他语言照常翻译。", "When the meeting language is Auto-detect, lines in these languages only get glosses; other languages are translated as usual.")}
+              >
+                <div className="flex flex-wrap gap-1.5">
+                  {TARGET_LANGS.filter((code) => code !== draft.targetLang).map((code) => {
+                    const on = draft.understood.includes(code);
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() =>
+                          set({ understood: on ? draft.understood.filter((c) => c !== code) : [...draft.understood, code] })
+                        }
+                        className={cn(
+                          "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
+                          on ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
+                        )}
+                      >
+                        {langLabel(code, lang)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Row>
+              <Row
+                label={t("语音识别模型", "Speech model")}
+                hint={
+                  effectiveStt !== draft.sttModel
+                    ? t("所选模型听不懂现在的会议语言，这场会自动换成它。", "The chosen model can't hear the current meeting language, so this one is used for it.")
+                    : t("云端听写实际用它。在「AI 服务 → 听写」里更改。", "What cloud listening actually uses. Change it under AI services → Listening.")
+                }
+              >
+                <span className="max-w-56 truncate font-mono text-[13px] text-muted">{effectiveStt}</span>
+              </Row>
+            </Group>
+          </Fold>
+          <Fold id="speakers" title={t("说话人", "Speakers")} summary={t("区分对方的不同声音", "Telling the other side's voices apart")}>
+            <Group>
+              <Row
+                label={t("区分对方的不同说话人", "Tell their voices apart")}
+                hint={t("对方的每句话前标出是谁说的（A、B、C…，点名字可以改名或合并）。关掉后只分「我」和「对方」。", "Each of their lines says who spoke (A, B, C…; click a name to rename or merge). Off: only you and the other side.")}
+              >
+                <Switch checked={draft.diarize} onCheckedChange={(on) => set({ diarize: on })} aria-label={t("区分对方的不同说话人", "Tell their voices apart")} />
+              </Row>
+              <Row
+                label={t("区分程度", "Separation")}
+                hint={t("一个人被分成两个：选「少分」。两个人被当成一个：选「多分」。", "One person split into two: choose Fewer. Two people merged into one: choose More.")}
+              >
+                <Segmented
+                  label={t("区分程度", "Separation")}
+                  value={draft.separation}
+                  disabled={!draft.diarize}
+                  onChange={(v) => set({ separation: v })}
+                  options={[
+                    { value: "fewer", label: t("少分", "Fewer") },
+                    { value: "normal", label: t("标准", "Normal") },
+                    { value: "more", label: t("多分", "More") },
+                  ]}
+                />
+              </Row>
+            </Group>
+          </Fold>
+          <Fold id="notes" title={t("笔记", "Notes")} summary={t("滚动小结、会后整理、术语", "Running notes, minutes, glossary terms")}>
+            <Group>
+              <Row
+                label={t("滚动小结", "Running notes")}
+                hint={t("每隔几分钟在转写里插入两三条要点，走神后一眼能跟上；回答较早的内容时也更快。", "Every few minutes two or three points go into the transcript, so you can catch up at a glance; answers about earlier parts are faster too.")}
+              >
+                <Switch checked={draft.checkpoints} onCheckedChange={(on) => set({ checkpoints: on })} aria-label={t("滚动小结", "Running notes")} />
+              </Row>
+              <Row label={t("多久一次", "How often")} hint={t("越短越及时，请求也越多。", "Shorter is more current and makes more requests.")}>
+                <Segmented
+                  label={t("小结间隔", "Note interval")}
+                  value={String(draft.checkpointMinutes)}
+                  disabled={!draft.checkpoints}
+                  onChange={(v) => set({ checkpointMinutes: Number(v) as AiConfig["checkpointMinutes"] })}
+                  options={[1, 2, 3, 5].map((m) => ({ value: String(m), label: t(`${m} 分钟`, `${m} min`) }))}
+                />
+              </Row>
+              <Row
+                label={t("会后自动整理", "Minutes after the meeting")}
+                hint={t(
+                  "停止聆听后自动写好概要、决定、行动项和跟进邮件（会议至少 2 分钟、8 句话）。关掉后在「会后整理」里手动生成。",
+                  "When listening stops, the summary, decisions, action items and follow-up email are written for you (after at least 2 minutes and 8 lines). Off: make them yourself from Minutes.",
+                )}
+              >
+                <Switch checked={draft.autoMinutes} onCheckedChange={(on) => set({ autoMinutes: on })} aria-label={t("会后自动整理", "Minutes after the meeting")} />
+              </Row>
+              <Row
+                label={t("加入资料后自动提取术语", "Build the glossary from new documents")}
+                hint={t("新资料里的专有名词会进术语表，转写和译文里的写法更一致。每份资料多一次请求，通常不到 $0.01。", "Names and terms from new documents go into the glossary, so they are written consistently in the transcript and translations. One more request per document, usually under $0.01.")}
+              >
+                <Switch checked={draft.autoGlossary} onCheckedChange={(on) => set({ autoGlossary: on })} aria-label={t("加入资料后自动提取术语", "Build the glossary from new documents")} />
+              </Row>
+              <Row stack label={t("笔记模型", "Notes model")} hint={t("小结和术语表的质量和费用由它决定。", "Decides how good and how costly the running notes and the glossary are.")}>
+                {picker("notesModel", t("笔记模型", "Notes model"), TESTED_CHAT, chatNote)}
+              </Row>
+            </Group>
+          </Fold>
+          <Fold id="screen" title={t("画面", "Screens")} summary={t("怎么读、多久读一次、第三栏", "How they are read, how often, the third column")}>
+            <ScreenModeField draft={draft} set={set} />
+            <Group>
+              <Row label={t("画面多久读一次", "How often screens are read")} hint={t("读得越勤，画面记录越全，费用也越高。", "The more often, the fuller the record of what was shown, and the higher the cost.")} stack>
+                <Segmented
+                  stretch
+                  label={t("画面多久读一次", "How often screens are read")}
+                  value={draft.screenSensitivity}
+                  onChange={(v) => set({ screenSensitivity: v })}
+                  options={[
+                    { value: "low", label: t("只在翻页时", "Only on a new page") },
+                    { value: "normal", label: t("标准", "Normal") },
+                    { value: "high", label: t("有新内容就读（更费）", "Whenever something is new (costs more)") },
+                  ]}
+                />
+              </Row>
+              <ScreensColumnRow />
+            </Group>
+          </Fold>
+          <Fold id="answers" title={t("回答", "Answers")} summary={t("思考强度", "Reasoning effort")}>
+            <Group footer={t("越高想得越久：回答更周全，但出来得更慢、更贵。", "Higher means longer thinking: more thorough answers that arrive later and cost more.")}>
+              <Row label={t("回答的思考强度", "Effort for answers")} hint={t("会上要快，建议「最快」。", "In a meeting speed matters; Fastest is recommended.")}>
+                <Segmented size="sm" label={t("回答的思考强度", "Effort for answers")} value={draft.qaEffort} onChange={(v) => set({ qaEffort: v })} options={efforts(t)} />
+              </Row>
+              <Row label={t("深度回答的思考强度", "Effort for deep answers")} hint={t("提问框的「深度」和会后整理。", "For Deep in the question box, and for minutes.")}>
+                <Segmented size="sm" label={t("深度回答的思考强度", "Effort for deep answers")} value={draft.deepEffort} onChange={(v) => set({ deepEffort: v })} options={efforts(t)} />
+              </Row>
+            </Group>
+          </Fold>
+          <Fold id="alerts" title={t("提醒", "Alerts")} summary={t("什么时候提醒、提醒声音", "When to alert, the sound")}>
+            <AlertDetails draft={draft} set={set} />
+          </Fold>
+          {speechSupported && (
+            <Fold id="interpreter" title={t("同传朗读", "Spoken translation")} summary={t("在耳机里读出对方的译文", "Their translations read into your headphones")}>
+              <InterpreterSettings targetLang={draft.targetLang} />
+            </Fold>
+          )}
+          <Fold id="endpoints" title={t("接口", "Endpoints")} summary={t("代理地址、资料搜索、下载镜像", "Proxy address, document search, download mirror")}>
+            <Group>
+              <Row
+                stack
+                label={t("OpenRouter 接口地址", "OpenRouter address")}
+                hint={t(`网络到不了 OpenRouter 时，换成你的代理或中转地址。留空用官方的 ${DEFAULT_OPENROUTER}。`, `If your network can't reach OpenRouter, use your proxy or relay instead. Empty: the official ${DEFAULT_OPENROUTER}.`)}
+              >
+                <Input
+                  aria-label={t("OpenRouter 接口地址", "OpenRouter address")}
+                  value={draft.openrouterBaseUrl === DEFAULT_OPENROUTER ? "" : draft.openrouterBaseUrl}
+                  placeholder={DEFAULT_OPENROUTER}
+                  spellCheck={false}
+                  onChange={(e) => set({ openrouterBaseUrl: e.target.value.trim() })}
+                />
+              </Row>
+            </Group>
+            <Group
+              title={t("让资料搜索更准", "Better document search")}
+              footer={t("有了它，问法和资料里的写法不一样也能找到对应的段落。留空只按关键词找。有 OpenRouter 密钥时已经自动使用，不用填。", "With it, a passage is found even when the question is worded differently from the document. Empty: keyword search only. With an OpenRouter key this already happens and nothing is needed here.")}
+            >
+              <Row stack label={t("自定义接口的向量模型", "Embedding model of the custom endpoint")} hint={t("例如 text-embedding-3-small、BAAI/bge-m3。", "e.g. text-embedding-3-small or BAAI/bge-m3.")}>
+                <Input
+                  aria-label={t("自定义接口的向量模型", "Embedding model of the custom endpoint")}
+                  value={draft.customEmbedModel}
+                  placeholder="text-embedding-3-small"
+                  spellCheck={false}
+                  onChange={(e) => set({ customEmbedModel: e.target.value.trim() })}
+                />
+              </Row>
+              <Row stack label={t("本机向量模型（隐私模式）", "Local embedding model (privacy mode)")} hint={t("例如 nomic-embed-text、bge-m3，需先在 Ollama 里拉取。", "e.g. nomic-embed-text or bge-m3; pull it in Ollama first.")}>
+                <Input
+                  aria-label={t("本机向量模型", "Local embedding model")}
+                  value={draft.localEmbedModel}
+                  placeholder="nomic-embed-text"
+                  spellCheck={false}
+                  onChange={(e) => set({ localEmbedModel: e.target.value.trim() })}
+                />
+              </Row>
+            </Group>
+            <Group>
+              <Row
+                label={t("下载慢？用国内镜像", "Slow downloads? Use a mirror")}
+                hint={t("打开后从镜像下载本机语音模型，在中国大陆快得多。", "The local speech model is downloaded from a mirror, much faster in mainland China.")}
+              >
+                <Switch
+                  checked={mirrorOn}
+                  aria-label={t("下载慢？用国内镜像", "Slow downloads? Use a mirror")}
+                  onCheckedChange={(on) => set({ hfMirror: on ? HF_MIRROR : "" })}
+                />
+              </Row>
+              {mirrorOn && (
+                <Row stack label={t("镜像地址", "Mirror address")}>
+                  <Input
+                    aria-label={t("镜像地址", "Mirror address")}
+                    value={draft.hfMirror}
+                    placeholder={HF_MIRROR}
+                    spellCheck={false}
+                    onChange={(e) => set({ hfMirror: e.target.value.trim() })}
+                  />
+                </Row>
+              )}
+            </Group>
+          </Fold>
+        </div>
       </>
     ),
   };
@@ -656,12 +765,12 @@ export function SettingsDialog() {
         <aside className="flex gap-1 overflow-x-auto border-b border-line bg-bg px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-b-0 sm:px-3 sm:pt-5 sm:pb-3">
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
-            {t("语言、会议、提醒、笔记、屏幕、模型、密钥、隐私和外观。", "Languages, meeting, alerts, notes, screen, models, keys, privacy and appearance.")}
+            {t("基础：语言、AI 服务、隐私、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, privacy, name and alerts, appearance. Everything else is under Advanced.")}
           </DialogDescription>
-          {[0, 1, 2].map((g) => (
-            <div key={g} className="flex gap-1 sm:mb-3 sm:grid sm:gap-0.5">
-              <p className="hidden px-2.5 pb-1 text-[12px] font-semibold text-faint sm:block">{groups[g]}</p>
-              {SECTIONS.filter((s) => s.group === g).map((s) => (
+          {[true, false].map((basic) => (
+            <div key={String(basic)} className={cn("flex gap-1 sm:grid sm:gap-0.5", !basic && "sm:mt-3 sm:border-t sm:border-line sm:pt-3")}>
+              {basic && <p className="hidden px-2.5 pb-1 text-[12px] font-semibold text-faint sm:block">{t("基础", "Basics")}</p>}
+              {SECTIONS.filter((s) => s.basic === basic).map((s) => (
                 <button
                   key={s.id}
                   type="button"
@@ -677,7 +786,7 @@ export function SettingsDialog() {
                 >
                   <s.icon className={cn("size-4", section === s.id ? "text-brand-fg" : "text-muted")} />
                   {lang === "en" ? s.en : s.zh}
-                  {s.id === "keys" && config && !config.available && (
+                  {s.id === "ai" && config && !config.available && (
                     <span className="ml-auto size-1.5 rounded-full bg-warn" aria-label={t("需要配置", "Needs setup")} />
                   )}
                 </button>
@@ -694,15 +803,16 @@ export function SettingsDialog() {
           <p className="hidden min-w-0 flex-1 truncate text-[13px] text-faint md:block">
             {section === "look"
               ? t("外观已经生效；其余改动点「保存」后生效。", "Appearance has applied; other changes take effect when you save.")
-              : t("改动点「保存」后生效，密钥和接口地址在各自的分组里保存。", "Changes apply when you save; keys and endpoints are saved in their own groups.")}
+              : t("改动点「保存」后生效；密钥在各自的分组里保存。", "Changes apply when you save; keys are saved in their own groups.")}
           </p>
           <div className="ml-auto flex gap-2">
-            <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+            <Button variant="ghost" size="sm" className="h-9" onClick={() => onOpenChange(false)}>
               {t("取消", "Cancel")}
             </Button>
             <Button
               variant="brand"
               size="sm"
+              className="h-9 px-4"
               disabled={saving || !draft.translateModel.trim() || !draft.qaModel.trim()}
               onClick={() => void save()}
             >
@@ -731,78 +841,151 @@ function langOption(code: string, lang: UiLang) {
 }
 
 type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string };
+type OcrInfo = { supported: boolean; languages: string[]; platform: string };
+/** What the text recognition of this computer can do; none when it cannot be asked. */
+const readOcr = () =>
+  api<OcrInfo>("/api/ocr")
+    .then((info) => ({ supported: !!info.supported, languages: info.languages ?? [], platform: info.platform ?? "" }))
+    .catch(() => ({ supported: false, languages: [], platform: "" }));
 
-/** Privacy mode: the local model server, the local speech model, what stays local. */
+/** One thing privacy mode needs, whether it is ready, and a button to look again. */
+function Readiness({
+  label,
+  ready,
+  text,
+  busy,
+  onCheck,
+}: {
+  label: string;
+  ready: boolean | null;
+  text: string;
+  busy: boolean;
+  onCheck: () => void;
+}) {
+  const { tr: t } = useTr();
+  return (
+    <div className="flex min-h-11 items-center gap-3 px-3.5 py-2" data-ready={ready === null ? "checking" : String(ready)}>
+      <span className="w-24 shrink-0 text-[15px] text-fg">{label}</span>
+      <span className={cn("flex min-w-0 flex-1 items-start gap-1.5 text-[13px] leading-[1.45]", ready ? "text-live" : ready === false ? "text-warn" : "text-faint")}>
+        <span className={cn("mt-[7px] size-1.5 shrink-0 rounded-full", ready ? "bg-live" : ready === false ? "bg-warn" : "bg-faint")} />
+        <span className="min-w-0">{text}</span>
+      </span>
+      <Button variant="secondary" size="sm" disabled={busy} aria-label={t(`检测${label}`, `Check ${label}`)} onClick={onCheck}>
+        {busy && <LoaderCircle className="animate-spin" />}
+        {t("检测", "Check")}
+      </Button>
+    </div>
+  );
+}
+
+/** Privacy mode: the switch, what it still needs, the local model server and the local speech model. */
 function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
   const { tr: t } = useTr();
   const [status, setStatus] = useState<LocalStatus | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [ocr, setOcr] = useState<OcrInfo | null>(null);
+  const [checking, setChecking] = useState<"" | "server" | "screen">("");
   const stt = useLocalStt();
-  async function check() {
-    setChecking(true);
+  async function check(what: "server" | "screen" = "server") {
+    setChecking(what);
     try {
       await saveConfig({ localBaseUrl: draft.localBaseUrl });
       setStatus(await api<LocalStatus>("/api/local"));
+      if (what === "screen") setOcr(await readOcr());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("检测失败", "Check failed"));
     } finally {
-      setChecking(false);
+      setChecking("");
     }
   }
   useEffect(() => {
     void api<LocalStatus>("/api/local").then(setStatus).catch(() => {});
+    void readOcr().then(setOcr);
   }, []);
   const models = status?.models ?? [];
   const local = (id: string) => id.replace(/^local\//, "");
+  const chosen = models.find((m) => m.id === draft.localModel);
+
+  // Speech: Whisper in the browser.
+  const sttReady = stt.status === "ready" && stt.model === draft.localStt;
+  const sttText = sttReady
+    ? t(`已就绪 · ${stt.device === "webgpu" ? "显卡（WebGPU）" : "CPU"}`, `Ready · ${stt.device === "webgpu" ? "graphics card (WebGPU)" : "CPU"}`)
+    : stt.status === "loading"
+      ? t(`正在下载并加载 ${stt.progress}%`, `Downloading and loading ${stt.progress}%`)
+      : stt.status === "error"
+        ? stt.error
+        : t("本机语音模型还没有下载。点「检测」下载并加载。", "The local speech model is not downloaded yet. Check downloads and loads it.");
+  // Translation and answers: the local model server and a model on it.
+  const chatReady = !status ? null : status.reachable && !!chosen;
+  const chatText = !status
+    ? t("正在检查…", "Checking…")
+    : !status.reachable
+      ? t(`连不上本机模型服务（${status.baseUrl}）。请先启动 Ollama 或 LM Studio。`, `Cannot reach the local model server (${status.baseUrl}). Start Ollama or LM Studio first.`)
+      : !draft.localModel
+        ? t("服务已连接，还没有选本机模型。", "The server is connected; no local model is chosen yet.")
+        : !chosen
+          ? t(`服务里没有 ${local(draft.localModel)}，请重新选一个。`, `The server has no ${local(draft.localModel)}. Choose another.`)
+          : t(`已就绪 · ${local(draft.localModel)}`, `Ready · ${local(draft.localModel)}`);
+  // Screens: the system's text recognition, or a local model that reads images.
+  const ocrReady = !!ocr?.supported && ocr.languages.length > 0;
+  const screenReady = !ocr || !status ? null : ocrReady || !!chosen?.vision;
+  const screenText =
+    !ocr || !status
+      ? t("正在检查…", "Checking…")
+      : ocrReady
+        ? t(`已就绪 · 本机文字识别（${ocr.languages.join("、")}）`, `Ready · on-device text recognition (${ocr.languages.join(", ")})`)
+        : chosen?.vision
+          ? t(`已就绪 · 用 ${local(chosen.id)} 看图`, `Ready · ${local(chosen.id)} reads the images`)
+          : ocr.supported
+            ? t("缺文字识别语言：在 Windows 设置 → 时间和语言 → 语言里添加。", "No text recognition language: add one in Windows Settings → Time & language → Language.")
+            : t("本机文字识别只支持 Windows；这里需要选一个能看图的本机模型。", "On-device text recognition is Windows-only; here a local model that reads images is needed.");
   return (
     <>
       <Group>
         <Row
           label={t("本地隐私模式", "Privacy mode")}
           hint={t(
-            "打开后什么都不发到云端：语音在浏览器里用 Whisper 识别，翻译、回答、小结和会后整理都交给本机模型（Ollama、LM Studio 等），屏幕只用系统自带的文字识别，资料只用关键词或本机向量检索。效果和速度取决于你的电脑和所选的模型。",
-            "Nothing goes to the cloud: speech is recognized in the browser with Whisper; translation, answers, notes and minutes use a local model (Ollama, LM Studio…); screens use the system's own text recognition; documents use keyword or local vector search. Quality and speed depend on your computer and model.",
+            "打开后什么都不发到云端：语音在浏览器里识别，翻译、回答、小结和会后整理都交给本机模型，屏幕只用本机识别。效果和速度取决于你的电脑和所选的模型。",
+            "Nothing goes to the cloud: speech is recognized in the browser; translation, answers, notes and minutes use a local model; screens are read on this computer. Quality and speed depend on your computer and model.",
           )}
         >
           <Switch checked={draft.privacy} onCheckedChange={(on) => set({ privacy: on })} aria-label={t("本地隐私模式", "Privacy mode")} />
         </Row>
       </Group>
-      {draft.privacy && !draft.localModel && (
-        <Callout tone="warn">
-          <AlertCircle />
-          {t("还没有选本机模型：翻译和回答会失败，屏幕只能显示识别出的文字。先启动本机模型服务，再在下面选一个模型。", "No local model chosen yet: translations and answers will fail, and screens only show their recognized text. Start the local model server, then pick a model below.")}
-        </Callout>
-      )}
+      <Group title={t("本机模式需要的三样", "What privacy mode needs")}>
+        <Readiness
+          label={t("语音识别", "Speech")}
+          ready={stt.status === "loading" ? null : sttReady}
+          text={sttText}
+          busy={stt.status === "loading"}
+          onCheck={() => void loadLocalStt(draft.localStt, draft.hfMirror).catch((e) => toast.error(e.message))}
+        />
+        <Readiness label={t("翻译和回答", "Translation & answers")} ready={chatReady} text={chatText} busy={checking === "server"} onCheck={() => void check("server")} />
+        <Readiness label={t("读屏", "Screens")} ready={screenReady} text={screenText} busy={checking === "screen"} onCheck={() => void check("screen")} />
+      </Group>
       <Group
         title={t("本机模型服务", "Local model server")}
         footer={t("Ollama 默认 http://127.0.0.1:11434/v1，LM Studio 默认 http://127.0.0.1:1234/v1。只接受本机或局域网地址。", "Ollama listens on http://127.0.0.1:11434/v1 and LM Studio on http://127.0.0.1:1234/v1 by default. Only local or LAN addresses are accepted.")}
       >
-        <Row stack label={t("服务地址（OpenAI 兼容接口）", "Address (OpenAI-compatible)")}>
-          <div className="flex gap-2">
-            <Input value={draft.localBaseUrl} onChange={(e) => set({ localBaseUrl: e.target.value })} spellCheck={false} />
-            <Button variant="secondary" size="sm" className="h-9" disabled={checking} onClick={() => void check()}>
-              {checking && <LoaderCircle className="animate-spin" />}
-              {t("检测", "Check")}
-            </Button>
-          </div>
-          {status && (
-            <p className={cn("mt-1.5 text-[13px]", status.reachable ? "text-live" : "text-warn")}>
-              {status.reachable
-                ? t(`已连接，有 ${models.length} 个模型`, `Connected, ${models.length} model${models.length === 1 ? "" : "s"}`)
-                : t(
-                    `连接不上 ${status.baseUrl}${status.error ? `（${status.error}）` : ""}。请先启动 Ollama 或 LM Studio。`,
-                    `Can't reach ${status.baseUrl}${status.error ? ` (${status.error})` : ""}. Start Ollama or LM Studio first.`,
-                  )}
-            </p>
-          )}
+        <Row stack label={t("服务地址", "Address")}>
+          <Input
+            aria-label={t("本机模型服务地址", "Local model server address")}
+            value={draft.localBaseUrl}
+            onChange={(e) => set({ localBaseUrl: e.target.value })}
+            spellCheck={false}
+          />
         </Row>
         <Row
           label={t("本机模型", "Local model")}
           hint={t("所有任务都用它。建议 7B–14B 的指令模型，如 qwen3:8b、gemma3:12b；能看图的模型也会用来读图表。", "Used for every job. A 7B–14B instruct model works well, e.g. qwen3:8b or gemma3:12b; a vision model also reads charts.")}
         >
-          <select className={cn(selectClass, "w-52")} value={draft.localModel} onChange={(e) => set({ localModel: e.target.value })}>
+          <select
+            aria-label={t("本机模型", "Local model")}
+            className={cn(selectClass, "w-52")}
+            value={draft.localModel}
+            onChange={(e) => set({ localModel: e.target.value })}
+          >
             <option value="">{models.length ? t("请选择", "Choose…") : t("（先检测服务）", "(check the server first)")}</option>
-            {draft.localModel && !models.some((m) => m.id === draft.localModel) && (
+            {draft.localModel && !chosen && (
               <option value={draft.localModel}>
                 {local(draft.localModel)} {t("（未检测到）", "(not found)")}
               </option>
@@ -815,32 +998,19 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
             ))}
           </select>
         </Row>
-        <Row
-          stack
-          label={t("本机向量模型（可选）", "Local embedding model (optional)")}
-          hint={t("隐私模式下给资料做语义检索，例如 nomic-embed-text、bge-m3（需先在 Ollama 里拉取）。留空则只用关键词检索。", "Gives documents semantic search in privacy mode, e.g. nomic-embed-text or bge-m3 (pull it in Ollama first). Empty: keyword search only.")}
-        >
-          <Input
-            list="gloss-local-models"
-            value={draft.localEmbedModel}
-            placeholder="nomic-embed-text"
-            spellCheck={false}
-            onChange={(e) => set({ localEmbedModel: e.target.value.trim() })}
-          />
-          <datalist id="gloss-local-models">
-            {models.map((m) => (
-              <option key={m.id} value={local(m.id)} />
-            ))}
-          </datalist>
-        </Row>
       </Group>
       <Group
-        title={t("本机语音识别（Whisper）", "On-device speech (Whisper)")}
-        footer={t("第一次使用时下载并缓存在浏览器里，之后断网也能用。有独立显卡时用 WebGPU，否则用 CPU。", "Downloaded on first use and cached in the browser, so it works offline afterwards. Uses WebGPU with a graphics card, otherwise the CPU.")}
+        title={t("本机语音模型", "Local speech model")}
+        footer={t("第一次使用时下载并缓存在浏览器里，之后断网也能用。下载慢可以在「高级 → 接口」里打开镜像。", "Downloaded on first use and cached in the browser, so it works offline afterwards. If it is slow, turn on the mirror under Advanced → Endpoints.")}
       >
         <Row stack label={t("模型", "Model")}>
           <div className="flex flex-wrap gap-2">
-            <select className={cn(selectClass, "h-9 min-w-0 flex-1")} value={draft.localStt} onChange={(e) => set({ localStt: e.target.value })}>
+            <select
+              aria-label={t("本机语音模型", "Local speech model")}
+              className={cn(selectClass, "h-9 min-w-0 flex-1")}
+              value={draft.localStt}
+              onChange={(e) => set({ localStt: e.target.value })}
+            >
               {LOCAL_STT_MODELS.map((m) => (
                 <option key={m.id} value={m.id}>
                   {t(m.label, m.labelEn)}
@@ -855,7 +1025,7 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
               onClick={() => void loadLocalStt(draft.localStt, draft.hfMirror).catch((e) => toast.error(e.message))}
             >
               {stt.status === "loading" && <LoaderCircle className="animate-spin" />}
-              {stt.status === "ready" && stt.model === draft.localStt ? t("已就绪", "Ready") : t("下载并加载", "Download and load")}
+              {sttReady ? t("已就绪", "Ready") : t("下载并加载", "Download and load")}
             </Button>
           </div>
           {stt.status === "loading" && (
@@ -863,30 +1033,7 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
               <div className="h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${stt.progress}%` }} />
             </div>
           )}
-          {stt.status === "ready" && stt.model === draft.localStt && (
-            <p className="mt-1.5 text-[13px] text-live">
-              {t("已加载", "Loaded")} · {stt.device === "webgpu" ? t("WebGPU（显卡）", "WebGPU (graphics card)") : "CPU"}
-            </p>
-          )}
           {stt.status === "error" && <p className="mt-1.5 text-[13px] text-danger">{stt.error}</p>}
-        </Row>
-        <Row
-          stack
-          label={t("Hugging Face 镜像（可选）", "Hugging Face mirror (optional)")}
-          hint={t("在中国大陆下载 Whisper 模型很慢时，填镜像地址。留空用官方 huggingface.co。", "If downloading Whisper is slow (e.g. in mainland China), use a mirror. Empty: the official huggingface.co.")}
-        >
-          <div className="flex gap-2">
-            <Input value={draft.hfMirror} placeholder="https://huggingface.co" spellCheck={false} onChange={(e) => set({ hfMirror: e.target.value.trim() })} />
-            <Button
-              variant="secondary"
-              size="sm"
-              className="h-9 shrink-0"
-              disabled={draft.hfMirror === HF_MIRROR}
-              onClick={() => set({ hfMirror: HF_MIRROR })}
-            >
-              {t("用 hf-mirror.com", "Use hf-mirror.com")}
-            </Button>
-          </div>
         </Row>
       </Group>
     </>
@@ -908,7 +1055,6 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
   if (!speechSupported) return null;
   return (
     <Group
-      title={t("同传朗读", "Spoken translation")}
       footer={t(
         "对方每句话翻译完就用系统语音读出来；跟不上时跳过较早的句子。转写栏的耳机按钮可以随时开关。请戴耳机，外放会被会议收进去（Gloss 会忽略收回来的自己的声音）。这些设置只保存在这个浏览器里。",
         "Each of their lines is read aloud with a system voice once translated; older lines are skipped if it falls behind. The headphones button in the transcript toggles it. Wear headphones, or the meeting will hear it (Gloss ignores its own voice coming back). Kept in this browser only.",
@@ -956,7 +1102,6 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
   );
 }
 
-type OcrInfo = { supported: boolean; languages: string[]; platform: string };
 const PLATFORM: Record<string, string> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 
 /** How screens are read; on-device OCR exists only on Windows. */
@@ -964,9 +1109,7 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
   const { tr: t } = useTr();
   const [ocr, setOcr] = useState<OcrInfo | null>(null);
   useEffect(() => {
-    void api<OcrInfo>("/api/ocr")
-      .then((info) => setOcr({ supported: !!info.supported, languages: info.languages ?? [], platform: info.platform ?? "" }))
-      .catch(() => setOcr({ supported: false, languages: [], platform: "" }));
+    void readOcr().then(setOcr);
   }, []);
   const unsupported = ocr !== null && !ocr.supported;
   const platform = ocr ? (PLATFORM[ocr.platform] ?? ocr.platform) : "";
@@ -977,8 +1120,8 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
         unsupported
           ? undefined
           : t(
-              "智能：先在本机识别文字，只把文字发给画面模型（更快、更省）；遇到图表、图片或字很少的画面才发截图。只在本机：不发送任何内容，标题和要点直接取自识别出的文字。",
-              "Smart: text is read on this computer first and only the text goes to the screen model (faster, cheaper); charts, pictures and sparse screens send the screenshot. On device only: nothing is sent; the title and points come straight from the recognized text.",
+              "智能：大多数画面只发文字，更快更省，截图不出这台电脑；图表和图片才发截图。总是发截图：图表读得更准，但更慢、更贵。只在本机：什么都不发，只有识别出的文字，没有归纳。",
+              "Smart: most screens send only their text, which is faster and cheaper and keeps the screenshot on this computer; charts and pictures send the screenshot. Always screenshot: charts are read better, slower and at a higher cost. On device only: nothing is sent, so you get the recognized text without a summary.",
             )
       }
     >
@@ -1040,134 +1183,144 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
 
 const NAME_SPLIT = /[,，、;；\n]+/;
 
-function AlertSettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
+/** What colleagues call the user, and whether to be alerted when they do. */
+function NameAndAlert({ draft, set }: { draft: AiConfig; set: SetDraft }) {
   const { tr: t } = useTr();
   const [names, setNames] = useState(() => draft.myNames.join(", "));
   return (
-    <>
-      <Group>
-        <Row
-          stack
-          label={t("同事怎么称呼你", "What colleagues call you")}
-          hint={t("可以写多个，用逗号隔开：英文名、中文名、昵称，以及识别常写错的样子。", "Several, separated by commas: your English name, other names, nicknames, and how recognition tends to misspell them.")}
+    <Group footer={t("什么时候算点到你、要不要响一声，在「高级 → 提醒」里。", "What counts as being addressed, and the sound, are under Advanced → Alerts.")}>
+      <Row
+        stack
+        label={t("同事怎么称呼你", "What colleagues call you")}
+        hint={t("可以写多个，用逗号隔开：英文名、中文名、昵称，以及识别常写错的样子。", "Several, separated by commas: your English name, other names, nicknames, and how recognition tends to misspell them.")}
+      >
+        <Input
+          aria-label={t("同事怎么称呼你", "What colleagues call you")}
+          value={names}
+          placeholder={t("例如：Kevin, Kaiyuan, 开元", "e.g. Kevin, Kaiyuan")}
+          onChange={(e) => {
+            setNames(e.target.value);
+            set({ myNames: e.target.value.split(NAME_SPLIT).map((n) => n.trim()).filter(Boolean) });
+          }}
+        />
+      </Row>
+      <Row
+        label={t("被点名时提醒", "Alert me when addressed")}
+        hint={t("悬浮窗闪一下并切到回答页。桌面版还会闪任务栏，悬浮窗没开时自动弹出（不抢焦点）。", "The floating window flashes and shows the answer. The desktop app also flashes the taskbar and opens the floating window without taking focus.")}
+      >
+        <Switch checked={draft.alertOn} onCheckedChange={(on) => set({ alertOn: on })} aria-label={t("被点名时提醒", "Alert me when addressed")} />
+      </Row>
+    </Group>
+  );
+}
+
+/** When an alert fires and whether it makes a sound. */
+function AlertDetails({ draft, set }: { draft: AiConfig; set: SetDraft }) {
+  const { tr: t } = useTr();
+  return (
+    <Group>
+      <Row
+        stack
+        label={t("什么时候算点到你", "What counts as being addressed")}
+        hint={t("叫名字或问你看法：提醒更多，偶尔会误报。只在叫名字时：更少、更准。只用麦克风时一律只认名字。", "Name or your view: more alerts, now and then a false one. Name only: fewer and surer. With the microphone alone, only names ever count.")}
+      >
+        <Segmented
+          stretch
+          label={t("提醒范围", "Alert scope")}
+          value={draft.alertScope}
+          disabled={!draft.alertOn}
+          onChange={(v) => set({ alertScope: v })}
+          options={[
+            { value: "view", label: t("叫名字或问你看法", "Name or your view") },
+            { value: "name", label: t("只在叫名字时", "Name only") },
+          ]}
+        />
+      </Row>
+      <Row label={t("提醒时轻响一声", "Play a sound")} hint={t("不看屏幕也能注意到。建议戴耳机，免得被会议收进去。", "You notice without looking at the screen. Best with headphones, so the meeting doesn't hear it.")}>
+        <Switch checked={draft.alertSound} disabled={!draft.alertOn} onCheckedChange={(on) => set({ alertSound: on })} aria-label={t("提醒声音", "Alert sound")} />
+      </Row>
+      <Row label={t("看看提醒的样子", "See what an alert looks like")}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            if (draft.alertSound) chime();
+            flashTitle(t("有人叫你（预览）", "Someone said your name (preview)"));
+            useGlossStore.setState({ alert: { at: Date.now(), answerId: "preview" } });
+          }}
         >
-          <Input
-            value={names}
-            placeholder={t("例如：Kevin, Kaiyuan, 开元", "e.g. Kevin, Kaiyuan")}
-            onChange={(e) => {
-              setNames(e.target.value);
-              set({ myNames: e.target.value.split(NAME_SPLIT).map((n) => n.trim()).filter(Boolean) });
-            }}
-          />
-        </Row>
-        <Row
-          label={t("被点名时提醒", "Alert me when addressed")}
-          hint={t("悬浮窗闪一下并切到回答页。桌面版还会闪任务栏，悬浮窗没开时自动弹出（不抢焦点）。", "The floating window flashes and shows the answer. The desktop app also flashes the taskbar and opens the floating window without taking focus.")}
-        >
-          <Switch checked={draft.alertOn} onCheckedChange={(on) => set({ alertOn: on })} aria-label={t("被点名时提醒", "Alert me when addressed")} />
-        </Row>
-        <Row label={t("什么时候算点到你", "What counts")} hint={t("只用麦克风时，屋里所有人的话混在一起，所以只认名字。", "With the microphone only, everyone in the room is mixed together, so only names count.")}>
-          <Segmented
-            size="sm"
-            label={t("提醒范围", "Alert scope")}
-            value={draft.alertScope}
-            disabled={!draft.alertOn}
-            onChange={(v) => set({ alertScope: v })}
-            options={[
-              { value: "view", label: t("叫名字或问你看法", "Name or your view") },
-              { value: "name", label: t("只在叫名字时", "Name only") },
-            ]}
-          />
-        </Row>
-        <Row label={t("提醒时轻响一声", "Play a sound")} hint={t("建议戴耳机时再打开，免得被会议收进去。", "Best with headphones, so the meeting doesn't hear it.")}>
-          <Switch checked={draft.alertSound} disabled={!draft.alertOn} onCheckedChange={(on) => set({ alertSound: on })} aria-label={t("提醒声音", "Alert sound")} />
-        </Row>
-        <Row label={t("看看提醒的样子", "See what an alert looks like")}>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              if (draft.alertSound) chime();
-              flashTitle(t("有人叫你（预览）", "Someone said your name (preview)"));
-              useGlossStore.setState({ alert: { at: Date.now(), answerId: "preview" } });
-            }}
-          >
-            <BellRing />
-            {t("预览", "Preview")}
-          </Button>
-        </Row>
-      </Group>
-    </>
+          <BellRing />
+          {t("预览", "Preview")}
+        </Button>
+      </Row>
+    </Group>
+  );
+}
+
+/** Very wide windows: keep every screen in view as a third column. */
+function ScreensColumnRow() {
+  const { tr: t } = useTr();
+  const screensColumn = useAppearance((s) => s.screensColumn);
+  return (
+    <Row
+      label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column on very wide windows")}
+      hint={t("窗口宽于 1560 像素时，全部画面一直显示在字幕和回答之间。立即生效。", "Above 1560 px, every screen stays visible between the transcript and the answers. Applies right away.")}
+    >
+      <Switch
+        checked={screensColumn}
+        onCheckedChange={(on) => useAppearance.getState().set({ screensColumn: on })}
+        aria-label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column")}
+      />
+    </Row>
   );
 }
 
 function Appearance() {
   const { tr: t } = useTr();
   const theme = useAppearance((s) => s.theme),
-    uiLang = useAppearance((s) => s.uiLang),
     scale = useAppearance((s) => s.captionScale),
     display = useAppearance((s) => s.display),
-    screensColumn = useAppearance((s) => s.screensColumn),
     set = useAppearance((s) => s.set);
   return (
-    <>
-      <Group>
-        <Row label={t("界面语言", "Interface language")} hint={t("跟随系统：系统语言是中文时用中文，否则用英文。", "System: Chinese when the system language is Chinese, otherwise English.")}>
-          <Segmented<UiLangPref>
-            label={t("界面语言", "Interface language")}
-            value={uiLang}
-            onChange={(v) => set({ uiLang: v })}
-            options={[
-              { value: "auto", label: t("跟随系统", "System") },
-              { value: "zh", label: "中文" },
-              { value: "en", label: "English" },
-            ]}
-          />
-        </Row>
-        <Row label={t("外观", "Appearance")}>
-          <Segmented<ThemePref>
-            label={t("外观", "Appearance")}
-            value={theme}
-            onChange={(v) => set({ theme: v })}
-            options={[
-              { value: "system", label: t("跟随系统", "System") },
-              { value: "light", label: t("浅色", "Light") },
-              { value: "dark", label: t("深色", "Dark") },
-            ]}
-          />
-        </Row>
-      </Group>
-      <Group title={t("转写", "Transcript")}>
-        <Row label={t("字幕字号", "Caption size")}>
-          <Segmented
-            size="sm"
-            label={t("字幕字号", "Caption size")}
-            value={String(scale)}
-            onChange={(v) => set({ captionScale: Number(v) })}
-            options={CAPTION_SCALES.map((s, i) => ({
-              value: String(s),
-              label: [t("小", "S"), t("标准", "M"), t("大", "L"), t("更大", "XL"), t("特大", "XXL")][i],
-            }))}
-          />
-        </Row>
-        <Row label={t("显示", "Show")}>
-          <Segmented
-            size="sm"
-            label={t("转写显示", "Transcript shows")}
-            value={display}
-            onChange={(v) => set({ display: v })}
-            options={[
-              { value: "both", label: t("原文 + 译文", "Both") },
-              { value: "target", label: t("只看译文", "Translation") },
-              { value: "source", label: t("只看原文", "Original") },
-            ]}
-          />
-        </Row>
-        <Row label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column on very wide windows")} hint={t("窗口宽于 1560 像素时，全部画面一直显示在字幕和回答之间。", "Above 1560 px, every screen stays visible between the transcript and the answers.")}>
-          <Switch checked={screensColumn} onCheckedChange={(on) => set({ screensColumn: on })} aria-label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column")} />
-        </Row>
-      </Group>
-    </>
+    <Group>
+      <Row label={t("深浅色", "Light or dark")}>
+        <Segmented<ThemePref>
+          label={t("深浅色", "Light or dark")}
+          value={theme}
+          onChange={(v) => set({ theme: v })}
+          options={[
+            { value: "system", label: t("跟随系统", "System") },
+            { value: "light", label: t("浅色", "Light") },
+            { value: "dark", label: t("深色", "Dark") },
+          ]}
+        />
+      </Row>
+      <Row label={t("字幕字号", "Caption size")}>
+        <Segmented
+          size="sm"
+          label={t("字幕字号", "Caption size")}
+          value={String(scale)}
+          onChange={(v) => set({ captionScale: Number(v) })}
+          options={CAPTION_SCALES.map((s, i) => ({
+            value: String(s),
+            label: [t("小", "S"), t("标准", "M"), t("大", "L"), t("更大", "XL"), t("特大", "XXL")][i],
+          }))}
+        />
+      </Row>
+      <Row label={t("转写显示", "Transcript shows")} hint={t("翻译的会议里，每句显示原文、译文还是两样都显示。", "In a translated meeting: each line's original, its translation, or both.")}>
+        <Segmented
+          size="sm"
+          label={t("转写显示", "Transcript shows")}
+          value={display}
+          onChange={(v) => set({ display: v })}
+          options={[
+            { value: "both", label: t("原文 + 译文", "Both") },
+            { value: "target", label: t("只看译文", "Translation") },
+            { value: "source", label: t("只看原文", "Original") },
+          ]}
+        />
+      </Row>
+    </Group>
   );
 }
 
@@ -1256,16 +1409,13 @@ function Keys({
       </Button>
     ) : null;
 
-  const orUrl = draft.openrouterBaseUrl === DEFAULT_OPENROUTER ? "" : draft.openrouterBaseUrl;
-  const orUrlChanged = (orUrl || DEFAULT_OPENROUTER) !== (config.openrouterBaseUrl || DEFAULT_OPENROUTER);
-  const customChanged =
-    draft.customBaseUrl !== config.customBaseUrl || draft.customEmbedModel !== config.customEmbedModel;
+  const customChanged = draft.customBaseUrl !== config.customBaseUrl;
 
   return (
     <>
       <Group
         title="OpenRouter"
-        footer={t("翻译、语音识别和大多数模型默认经过 OpenRouter。", "Translation, speech recognition and most models go through OpenRouter by default.")}
+        footer={t("翻译、语音识别和大多数模型默认经过 OpenRouter。网络到不了它时，可以在「高级 → 接口」里换地址。", "Translation, speech recognition and most models go through OpenRouter by default. If your network can't reach it, change its address under Advanced → Endpoints.")}
       >
         <Row label="API Key">
           <KeyState name="openrouter" />
@@ -1273,36 +1423,19 @@ function Keys({
         <Row stack label={t("新的密钥", "New key")}>
           {keyInput("openrouter", "sk-or-…")}
         </Row>
-        <Row
-          stack
-          label={t("接口地址（可选）", "Endpoint (optional)")}
-          hint={t(`反向代理或中转地址。留空用官方的 ${DEFAULT_OPENROUTER}。`, `A reverse proxy or relay. Empty: the official ${DEFAULT_OPENROUTER}.`)}
-        >
-          <Input
-            value={orUrl}
-            placeholder={DEFAULT_OPENROUTER}
-            spellCheck={false}
-            onChange={(e) => set({ openrouterBaseUrl: e.target.value.trim() })}
-          />
-          {catalogReady && catalog.cloudError && config.openrouter && (
-            <p className="mt-1.5 text-[13px] text-warn">
-              {t("连接出错：", "Connection error: ")}
-              {catalog.cloudError}
-            </p>
-          )}
-        </Row>
+        {catalogReady && catalog.cloudError && config.openrouter && (
+          <p className="px-3.5 py-2.5 text-[13px] text-warn">
+            {t("连接出错：", "Connection error: ")}
+            {catalog.cloudError}
+          </p>
+        )}
         <div className="flex justify-end gap-2 px-3.5 py-2.5">
           {removeButton("openrouter")}
           <Button
             variant="secondary"
             size="sm"
-            disabled={!!busy || (!values.openrouter.trim() && !orUrlChanged)}
-            onClick={() =>
-              void save("openrouter", {
-                key: values.openrouter.trim() || undefined,
-                patch: orUrlChanged ? { openrouterBaseUrl: orUrl } : undefined,
-              })
-            }
+            disabled={!!busy || !values.openrouter.trim()}
+            onClick={() => void save("openrouter", { key: values.openrouter.trim() })}
           >
             {busy === "openrouter" && <LoaderCircle className="animate-spin" />}
             {t("保存", "Save")}
@@ -1313,8 +1446,8 @@ function Keys({
       <Group
         title={t("自定义 OpenAI 兼容接口", "Custom OpenAI-compatible endpoint")}
         footer={t(
-          "DeepSeek、硅基流动、通义千问、Groq、OneAPI 等兼容 OpenAI 的服务都可以。保存后到「模型」里选择，模型 ID 以 custom/ 开头，例如 custom/deepseek-chat。",
-          "Works with any OpenAI-compatible service: DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and more. After saving, pick its models under Models; their IDs start with custom/, e.g. custom/deepseek-chat.",
+          "DeepSeek、硅基流动、通义千问、Groq、OneAPI 等兼容 OpenAI 的服务都可以。保存后在下面的模型里选择，模型 ID 以 custom/ 开头，例如 custom/deepseek-chat。",
+          "Works with any OpenAI-compatible service: DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and more. After saving, pick its models below; their IDs start with custom/, e.g. custom/deepseek-chat.",
         )}
       >
         <Row stack label={t("接口地址", "Endpoint")}>
@@ -1348,21 +1481,6 @@ function Keys({
         <Row stack label={t("新的密钥", "New key")}>
           {keyInput("custom", "sk-…")}
         </Row>
-        <Row
-          stack
-          label={t("向量模型（可选）", "Embedding model (optional)")}
-          hint={t(
-            "没有 OpenRouter 密钥时，用它给资料做语义检索，例如 text-embedding-3-small、BAAI/bge-m3。留空则只用关键词检索。",
-            "Without an OpenRouter key, this gives documents semantic search, e.g. text-embedding-3-small or BAAI/bge-m3. Empty: keyword search only.",
-          )}
-        >
-          <Input
-            value={draft.customEmbedModel}
-            placeholder="text-embedding-3-small"
-            spellCheck={false}
-            onChange={(e) => set({ customEmbedModel: e.target.value.trim() })}
-          />
-        </Row>
         <div className="flex flex-wrap items-center justify-end gap-2 px-3.5 py-2.5">
           <span className="mr-auto min-w-0 text-[13px]">
             {!catalogReady ? null : catalog.customError ? (
@@ -1382,7 +1500,7 @@ function Keys({
             onClick={() =>
               void save("custom", {
                 key: values.custom.trim() || undefined,
-                patch: customChanged ? { customBaseUrl: draft.customBaseUrl, customEmbedModel: draft.customEmbedModel } : undefined,
+                patch: customChanged ? { customBaseUrl: draft.customBaseUrl } : undefined,
               })
             }
           >

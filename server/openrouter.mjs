@@ -16,7 +16,7 @@ const headers = () => ({
 export function apiError(status, detail) {
   const error =
     status === 401
-      ? new Error("OpenRouter API Key 无效，请在设置 → 密钥与服务中更新。")
+      ? new Error("OpenRouter API Key 无效，请在设置 → AI 服务中更新。")
       : status === 402
         ? new Error("OpenRouter 余额不足，请充值或更换 API Key。")
         : status === 429

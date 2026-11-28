@@ -100,7 +100,7 @@ The installers are not code-signed, so Windows SmartScreen may warn on first run
 
 ## Configuration
 
-Keys can be entered in the app under **Settings → Keys & services**, or in `.env`. A key entered in the app takes precedence. [`.env.example`](.env.example) lists every variable:
+Keys can be entered in the app under **Settings → AI services**, or in `.env`. A key entered in the app takes precedence. [`.env.example`](.env.example) lists every variable:
 
 | Variable | Purpose |
 |---|---|
@@ -111,9 +111,9 @@ Keys can be entered in the app under **Settings → Keys & services**, or in `.e
 | `PORT` | Port of the local server, default `3210` |
 | `GLOSS_DATA_DIR` | Data folder, default `./data` |
 
-**Custom OpenAI-compatible endpoint.** In **Settings → Keys & services**, enter the endpoint (for example `https://api.deepseek.com/v1`), its key, and optionally an embedding model. Its models then appear in the model picker as `custom/<model-id>`.
+**Custom OpenAI-compatible endpoint.** In **Settings → AI services**, enter the endpoint (for example `https://api.deepseek.com/v1`) and its key; the optional embedding model is under **Settings → Advanced → Endpoints**. Its models then appear in the model picker as `custom/<model-id>`.
 
-**Hugging Face mirror.** In privacy mode the Whisper speech models are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, set a mirror in **Settings → Privacy → Hugging Face mirror**, or click **Use hf-mirror.com**.
+**Hugging Face mirror.** In privacy mode the Whisper speech models are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, turn on **Slow downloads? Use a mirror** under **Settings → Advanced → Endpoints** (it fills in hf-mirror.com; the address can be changed).
 
 **Privacy mode.** Install [Ollama](https://ollama.com) (or LM Studio), pull a model such as `ollama pull qwen3:8b`, then in **Settings → Privacy** turn on privacy mode, detect the server, pick the model and load a Whisper model. The server then refuses every cloud model call.
 

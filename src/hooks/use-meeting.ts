@@ -72,8 +72,9 @@ const settingsFix = (section: string, zh: string, en: string) => ({
   label: tr(`打开设置 → ${zh}`, `Open Settings → ${en}`),
 });
 const FIXES: Record<string, () => PreflightItem["fix"]> = {
-  keys: () => settingsFix("keys", "密钥与服务", "Keys & services"),
-  models: () => settingsFix("models", "模型", "Models"),
+  keys: () => settingsFix("ai", "AI 服务", "AI services"),
+  models: () => settingsFix("ai", "AI 服务", "AI services"),
+  engine: () => settingsFix("advanced", "高级", "Advanced"),
   privacy: () => settingsFix("privacy", "隐私", "Privacy"),
 };
 /**
@@ -103,7 +104,7 @@ async function speechReady(config: AiConfig | null, browser: boolean) {
           "这个浏览器没有内置语音识别。请用 Chrome 或 Edge，或把麦克风识别方式改成云端。",
           "This browser has no built-in speech recognition. Use Chrome or Edge, or switch the microphone to cloud recognition.",
         ),
-        FIXES.models(),
+        FIXES.engine(),
       );
     return;
   }

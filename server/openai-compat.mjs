@@ -61,7 +61,7 @@ export async function customChatStream({
   const url = base();
   const key = customKey();
   if (!url || !key)
-    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。");
+    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → AI 服务中填写。");
   const started = performance.now();
   const content = parts
     ? parts.map((p) =>
@@ -164,7 +164,7 @@ export async function customTranscribe(audioBase64, model, signal, language, hin
   const url = base();
   const key = customKey();
   if (!url || !key)
-    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → 密钥与服务中填写。");
+    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → AI 服务中填写。");
   const started = performance.now();
   const bytes = Buffer.from(audioBase64, "base64");
   const once = async () => {

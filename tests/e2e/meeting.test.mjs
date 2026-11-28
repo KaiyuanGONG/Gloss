@@ -319,3 +319,43 @@ test("No translation: the lines stay as they were said", { skip, timeout: 90_000
     assert.equal(await page.getByRole("radiogroup", { name: "字幕显示" }).count(), 0);
   });
 });
+
+test("Settings: five basics, and everything else folded under Advanced", { skip, timeout: 60_000 }, async () => {
+  await meeting({}, async ({ gloss, page }) => {
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    const nav = dialog.locator("aside");
+    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "隐私", "称呼与提醒", "外观", "高级"]);
+
+    // AI services: the keys, then the four jobs; the deep model only on request.
+    await nav.getByRole("button", { name: "AI 服务" }).click();
+    for (const job of ["听写", "翻译", "回答", "读屏"]) await dialog.getByRole("heading", { name: job, exact: true }).waitFor();
+    // The defaults use a stronger model for deep answers; without the tick, the answer model does both.
+    const separate = dialog.getByRole("checkbox", { name: /深度思考时用另一个模型/ });
+    assert.ok(await separate.isChecked());
+    await dialog.getByText("深度模型", { exact: true }).waitFor();
+    await separate.uncheck();
+    assert.equal(await dialog.getByText("深度模型", { exact: true }).count(), 0);
+
+    // Privacy: three things it needs, each with a way to look again.
+    await nav.getByRole("button", { name: "隐私" }).click();
+    for (const what of ["语音识别", "翻译和回答", "读屏"]) await dialog.getByRole("button", { name: `检测${what}` }).waitFor();
+
+    // Advanced: every group starts folded.
+    await nav.getByRole("button", { name: "高级" }).click();
+    const folds = dialog.locator("[data-fold] > button");
+    assert.ok((await folds.count()) >= 7);
+    for (const state of await folds.evaluateAll((list) => list.map((b) => b.getAttribute("aria-expanded")))) assert.equal(state, "false");
+    await dialog.locator("[data-fold='screen'] > button").click();
+    await dialog.getByRole("radio", { name: "只在翻页时" }).click();
+    await dialog.locator("[data-fold='endpoints'] > button").click();
+    await dialog.getByRole("switch", { name: "下载慢？用国内镜像" }).click();
+    assert.equal(await dialog.getByRole("textbox", { name: "镜像地址" }).inputValue(), "https://hf-mirror.com");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const saved = await gloss.api("/api/config");
+    assert.equal(saved.hfMirror, "https://hf-mirror.com");
+    assert.equal(saved.screenSensitivity, "low");
+    assert.equal(saved.deepModel, saved.qaModel);
+  });
+});
