@@ -1,5 +1,5 @@
-import { chat, isCustomModel, isDirectModel } from "./llm.mjs";
-import { apiKey } from "./config.mjs";
+import { chat, kindOf } from "./llm.mjs";
+import { makeRef, parseRef } from "../src/lib/providers.mjs";
 import { translationPromptFor } from "./prompts.mjs";
 import {
   isRunawayTranslation,
@@ -18,16 +18,12 @@ export async function translateStream({
   send,
 }) {
   const began = performance.now();
-  // Local, custom, direct-Anthropic, or no-OpenRouter setups retry themselves.
+  // OpenRouter has another model to retry with; other services retry themselves.
+  const parsed = parseRef(model);
   const fallback =
-    model.startsWith("local/") ||
-    isCustomModel(model) ||
-    isDirectModel(model) ||
-    !apiKey()
+    kindOf(model) !== "openrouter"
       ? model
-      : model === "openai/gpt-4.1-mini"
-        ? "google/gemini-2.5-flash-lite"
-        : "openai/gpt-4.1-mini";
+      : makeRef(parsed.id, parsed.model === "openai/gpt-4.1-mini" ? "google/gemini-2.5-flash-lite" : "openai/gpt-4.1-mini");
   for (const candidate of [model, fallback]) {
     signal?.throwIfAborted();
     let content = "";

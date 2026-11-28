@@ -80,7 +80,7 @@ test("Disconnecting the browser aborts the upstream model; HTTP errors are expli
     assert.match(data, /余额不足/);
     assert.doesNotMatch(data, /"type":"done"/);
     const conf = await (await nativeFetch(`${local}/api/config`)).json();
-    assert.equal(conf.sttModel, "nvidia/parakeet-tdt-0.6b-v3");
+    assert.equal(conf.resolved.stt.model, "nvidia/parakeet-tdt-0.6b-v3");
     assert.equal(JSON.stringify(conf).includes("sk-or-"), false);
   } finally {
     server.closeAllConnections();

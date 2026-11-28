@@ -8,7 +8,6 @@ const EXACT = new Map([
   // Keys and providers
   ["尚未配置 OpenRouter API Key。", "No OpenRouter API key yet. Add one in Settings → AI services."],
   ["尚未配置 Anthropic API Key，请在设置 → AI 服务中填写。", "No Anthropic API key yet. Add one in Settings → AI services."],
-  ["尚未配置自定义接口地址或 API Key，请在设置 → AI 服务中填写。", "The custom endpoint or its API key is missing. Add them in Settings → AI services."],
   ["OpenRouter API Key 无效，请在设置 → AI 服务中更新。", "The OpenRouter API key is not valid. Update it in Settings → AI services."],
   ["Anthropic API Key 无效，请在设置 → AI 服务中更新。", "The Anthropic API key is not valid. Update it in Settings → AI services."],
   ["OpenRouter 余额不足，请充值或更换 API Key。", "Your OpenRouter credit has run out. Top up or use another API key."],
@@ -16,8 +15,17 @@ const EXACT = new Map([
   ["Anthropic 没有这个模型 ID，请在模型设置中重新选择。", "Anthropic has no model with this ID. Choose another one in the model settings."],
   ["Anthropic 暂时限流，请稍后重试或换一个模型。", "Anthropic is rate-limiting requests. Try again shortly or choose another model."],
   ["无法连接 Anthropic，请检查网络或代理。", "Cannot reach Anthropic. Check your network or proxy."],
-  ["无法连接 OpenRouter，请检查网络或代理后重试。", "Cannot reach OpenRouter. Check your network or proxy and try again."],
+  ["无法连接模型服务，请检查网络或代理后重试。", "Cannot reach the model service. Check your network or proxy and try again."],
   ["API Key 格式不正确。", "This API key does not look right."],
+  ["还没有能做这件事的 AI 服务。请在 设置 → AI 服务 里添加一个，或给已有的服务选一个模型。", "No AI service can do this yet. Add one in Settings → AI services, or choose a model for one you have."],
+  ["已连接的 AI 服务都不能听写。请在 设置 → AI 服务 里添加一个能听写的服务，或把听写方式改成「本机 Whisper」。", "None of your AI services can transcribe speech. Add one that can in Settings → AI services, or switch listening to On-device Whisper."],
+  ["请填写接口地址。", "Enter the service's address."],
+  ["接口地址格式不正确，请以 http:// 或 https:// 开头。", "The address must start with http:// or https://."],
+  ["请给这个服务起个名字。", "Give this service a name."],
+  ["最多添加 12 个服务，请先删除不用的。", "At most 12 services can be added. Remove one you no longer use first."],
+  ["不认识这种服务。", "Unknown kind of service."],
+  ["这个服务不存在。", "This service no longer exists."],
+  ["请先填写密钥。", "Enter the key first."],
   // Model output
   ["模型响应超时，请重试或在模型设置中切换。", "The model took too long to respond. Try again or choose another model in Settings."],
   ["模型拒绝生成此内容。", "The model declined to produce this."],
@@ -34,8 +42,6 @@ const EXACT = new Map([
   ["错误", "error"],
   ["Gloss 内部出错了，已记录。", "Something went wrong inside Gloss. It has been logged."],
   // Custom endpoint and local models
-  ["自定义接口没有返回数据流。", "The custom endpoint did not stream a response."],
-  ["自定义接口数据流中断。", "The custom endpoint's response was interrupted."],
   ["请求参数不被支持", "unsupported request parameters"],
   ["语义索引不可用", "Semantic search is unavailable"],
   ["本机模型地址必须是本机或局域网地址。", "The local model server must be on this computer or your local network."],
@@ -45,8 +51,8 @@ const EXACT = new Map([
   ["连接不上", "Not reachable"],
   // Settings
   ["请输入有效的模型 ID。", "Enter a valid model ID."],
-  ["请输入有效的向量模型 ID。", "Enter a valid embedding model ID."],
   ["请选择本机模型。", "Choose a local model."],
+  ["请输入有效的向量模型 ID。", "Enter a valid embedding model ID."],
   ["本机模型地址格式不正确，例如 http://127.0.0.1:11434/v1", "The local model address is not valid; for example http://127.0.0.1:11434/v1"],
   // Requests
   ["接口不存在。", "No such endpoint."],
@@ -61,8 +67,6 @@ const EXACT = new Map([
   ["会议记录格式不正确。", "The meeting record is not in the expected format."],
   ["请写下这场会议的主题。", "Describe what the meeting is about."],
   ["无效的音频数据。", "The audio data is not valid."],
-  ["语音识别用的是自定义接口，但它的地址或密钥还没填。", "Speech recognition uses the custom endpoint, but its address or key is missing."],
-  ["语音识别走 OpenRouter，但还没有填它的密钥。", "Speech recognition goes through OpenRouter, but its key is missing."],
   ["本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。", "In privacy mode speech is recognized in the browser and never uploaded. Reload the page and try again."],
   // Screens
   ["无效的画面编号。", "Invalid screen number."],
@@ -104,19 +108,23 @@ const PATTERNS = [
   [/^Anthropic 拒绝了请求：([\s\S]*)$/, (m) => `Anthropic rejected the request: ${m}`],
   [/^Anthropic 返回 (\S+)：([\s\S]*)$/, (s, m) => `Anthropic returned ${s}: ${m}`],
   [/^模型服务返回 (\d+)：([\s\S]*)$/, (s, m) => `The model service returned ${s}: ${m}`],
-  [/^自定义接口返回 (\d+)：([\s\S]*)$/, (s, m) => `The custom endpoint returned ${s}: ${m}`],
-  [/^自定义接口返回 (\d+)$/, (s) => `The custom endpoint returned ${s}.`],
-  [/^自定义语音识别返回 (\d+)：([\s\S]*)$/, (s, m) => `Custom speech recognition returned ${s}: ${m}`],
   [/^本机模型服务返回 (\d+)：([\s\S]*)$/, (s, m) => `The local model server returned ${s}: ${m}`],
   [/^本机模型服务返回 (\d+)$/, (s) => `The local model server returned ${s}.`],
+  [/^「(.+)」还没有填接口地址，请在设置 → AI 服务中填写。$/, (name) => `“${name}” has no address yet. Add it in Settings → AI services.`],
+  [/^「(.+)」还没有填密钥，请在设置 → AI 服务中填写。$/, (name) => `“${name}” has no key yet. Add it in Settings → AI services.`],
+  [/^「(.+)」的密钥无效，请在设置 → AI 服务中更新。$/, (name) => `The key of “${name}” is not valid. Update it in Settings → AI services.`],
+  [/^「(.+)」不提供语音识别。请在 设置 → AI 服务 里给「听写」换一个服务。$/, (name) => `“${name}” has no speech recognition. Choose another service for Listening in Settings → AI services.`],
+  [/^听写用的是「(.+)」，但它的密钥或地址还没填。$/, (name) => `Listening uses “${name}”, but its key or address is missing.`],
+  [/^模型 (\S+) 所属的 AI 服务已经不在了，请在 设置 → AI 服务 里重新选择。$/, (model) => `The AI service of model ${model} is gone. Choose again in Settings → AI services.`],
+  // Any other service, by the name the user gave it.
+  [/^(\S.*?) 返回 (\d+)：([\s\S]*)$/, (name, s, m) => `${name} returned ${s}: ${m}`],
   [/^连不上本机模型服务（(.*)）。请先启动 Ollama 或 LM Studio。$/, (url) => `Cannot reach the local model server (${url}). Start Ollama or LM Studio first.`],
   [/^文字识别失败：([\s\S]*)$/, (m) => `Text recognition failed: ${m}`],
   [/^无法启动本机文字识别：([\s\S]*)$/, (m) => `Could not start on-device text recognition: ${m}`],
   [/^本机文字识别已退出（(.*?)）(?:：([\s\S]*))?$/, (code, m) => `On-device text recognition stopped (${code})${m ? `: ${m}` : "."}`],
   [/^这是扫描版 PDF，本机文字识别也没有读出文字(?:（([\s\S]*)）)?。请粘贴文字。$/, (m) =>
     `This is a scanned PDF, and on-device text recognition found no text in it${m ? ` (${m})` : ""}. Paste the text instead.`],
-  [/^(OpenRouter 接口地址|自定义接口地址|Hugging Face 镜像地址)格式不正确，请以 http:\/\/ 或 https:\/\/ 开头。$/, (label) =>
-    `The ${{ "OpenRouter 接口地址": "OpenRouter address", "自定义接口地址": "custom endpoint address", "Hugging Face 镜像地址": "Hugging Face mirror address" }[label]} must start with http:// or https://.`],
+  [/^Hugging Face 镜像地址格式不正确，请以 http:\/\/ 或 https:\/\/ 开头。$/, () => "The Hugging Face mirror address must start with http:// or https://."],
   [/^语音识别模型 (\S+) 不在可用的模型里，请重新选择。$/, (model) => `The speech model ${model} is not among the available ones. Choose another.`],
   [/^(\S+) 无法读取：([\s\S]*)$/, (name, m) => `${name} could not be read: ${m}`],
   [/^术语表里已经有「(.*)」。$/, (term) => `The glossary already has “${term}”.`],
@@ -143,7 +151,7 @@ export function toEnglish(message) {
 }
 
 // Fields of a response or stream event that carry a message for people.
-const FIELDS = ["error", "warning", "notice", "indexWarning", "ocrError", "reason", "model", "customError", "localError", "cloudError"];
+const FIELDS = ["error", "warning", "notice", "indexWarning", "ocrError", "reason", "model", "message"];
 
 /**
  * The same response with its messages in English.
@@ -159,6 +167,11 @@ export function englishBody(body) {
     if (typeof value !== "string" || !CJK.test(value)) continue;
     copy ??= { ...body };
     copy[key] = toEnglish(value);
+  }
+  // The model catalog reports each service's failure in a list.
+  if (Array.isArray(body.services) && body.services.some((service) => CJK.test(service?.error ?? ""))) {
+    copy ??= { ...body };
+    copy.services = body.services.map((service) => englishBody(service));
   }
   return copy ?? body;
 }

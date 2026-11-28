@@ -9,7 +9,9 @@ import { saveConfig } from "@/lib/config-client";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, langLabel } from "@/lib/languages.mjs";
 import { isElectron } from "@/lib/platform";
+import { pickSttEngine } from "@/lib/providers.mjs";
 import { SCENES } from "@/lib/scenes.mjs";
+import { speechSupported } from "@/lib/speech";
 import { openSettings, useGlossStore, type CaptureSource } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -53,9 +55,17 @@ function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
       "一场预设的英文销售会议和 5 页幻灯片。翻译、读屏和问答都是真实请求（一次约 1 美分）。",
       "A scripted English sales call with 5 slides. Translation, screen reading and answers are real requests (about 1 cent).",
     );
-  if (config.privacy) return t("在浏览器里用 Whisper 本机识别，不上传音频。", "Recognized in the browser with Whisper; no audio leaves this computer.");
-  if (config.meetingLang === "auto" || isElectron || config.micEngine === "cloud")
-    return t("麦克风音频发到云端识别。", "Microphone audio is recognized in the cloud.");
+  const { mic } = pickSttEngine({
+    setting: config.sttEngine,
+    privacy: config.privacy,
+    cloud: !!config.resolved.stt,
+    browser: speechSupported(),
+    desktop: isElectron,
+    source,
+    lang: config.meetingLang,
+  });
+  if (mic === "local") return t("在浏览器里用 Whisper 本机识别，不上传音频。", "Recognized in the browser with Whisper; no audio leaves this computer.");
+  if (mic === "cloud") return t("麦克风音频发到云端识别。", "Microphone audio is recognized in the cloud.");
   return t("用浏览器的实时语音识别，有临时字幕。", "Uses the browser's live speech recognition, with interim captions.");
 }
 

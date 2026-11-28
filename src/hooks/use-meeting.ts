@@ -22,6 +22,7 @@ import {
   showAnswers,
   watchGlossStore,
   type AnswerMode,
+  type CaptureSource,
   type Crop,
   type Minutes,
   type Origin,
@@ -52,6 +53,7 @@ import {
   wavSamples,
 } from "@/lib/voiceprint.mjs";
 import { isElectron } from "@/lib/platform";
+import { pickSttEngine } from "@/lib/providers.mjs";
 import {
   translateOnDeviceIfReady,
   warmOnDeviceTranslator,
@@ -77,15 +79,28 @@ const FIXES: Record<string, () => PreflightItem["fix"]> = {
   engine: () => settingsFix("advanced", "高级", "Advanced"),
   privacy: () => settingsFix("privacy", "隐私", "Privacy"),
 };
+type Engine = "cloud" | "browser" | "local";
+/** How each audio stream of this meeting is recognized (see pickSttEngine). */
+function sttEngines(config: AiConfig | null, source: CaptureSource) {
+  return pickSttEngine({
+    setting: config?.sttEngine,
+    privacy: config?.privacy,
+    cloud: !!config?.resolved.stt,
+    browser: speechSupported(),
+    desktop: isElectron,
+    source,
+    lang: config?.meetingLang ?? "en",
+  });
+}
 /**
  * Whether speech recognition can work for this meeting, without sending any
- * audio: the browser's recognizer exists, the local model loads, or the
- * cloud service has its key and a model for the language.
+ * audio: the local model loads (downloading it the first time), or a
+ * service has its key and a model for the language.
  */
-async function speechReady(config: AiConfig | null, browser: boolean) {
-  if (config?.privacy) {
+async function speechReady(config: AiConfig | null, engines: Engine[]) {
+  if (engines.includes("local")) {
     try {
-      await loadLocalStt(config.localStt, config.hfMirror);
+      await loadLocalStt(config?.localStt ?? "onnx-community/whisper-base", config?.hfMirror);
     } catch (error) {
       throw new PreflightFailure(
         tr(
@@ -95,25 +110,32 @@ async function speechReady(config: AiConfig | null, browser: boolean) {
         FIXES.privacy(),
       );
     }
-    return;
   }
-  if (browser) {
-    if (!speechSupported())
-      throw new PreflightFailure(
-        tr(
-          "这个浏览器没有内置语音识别。请用 Chrome 或 Edge，或把麦克风识别方式改成云端。",
-          "This browser has no built-in speech recognition. Use Chrome or Edge, or switch the microphone to cloud recognition.",
-        ),
-        FIXES.engine(),
-      );
-    return;
-  }
+  if (!engines.includes("cloud")) return;
   const ready = await api<{ ok: boolean; reason?: string; fix?: string }>("/api/preflight");
   if (!ready.ok)
     throw new PreflightFailure(
       ready.reason || tr("语音识别还没有准备好。", "Speech recognition is not ready."),
       FIXES[ready.fix ?? ""]?.(),
     );
+}
+/** Whether what is said can be translated the way this meeting asks for. */
+function translationReady(config: AiConfig | null) {
+  if (!config || config.translateMode === "off" || config.resolved.translate || config.localTranslate) return;
+  // A meeting in the user's own language needs no translation.
+  if (config.meetingLang === config.targetLang) return;
+  throw new PreflightFailure(
+    config.privacy
+      ? tr(
+          "本地隐私模式还没有选本机模型，没法翻译。选一个本机模型，或在新会议页把翻译改成「不翻译」。",
+          "Privacy mode has no local model yet, so nothing can be translated. Choose one, or set Translation to Off on the New meeting page.",
+        )
+      : tr(
+          "还没有能翻译的 AI 服务。添加一个 AI 服务，或在新会议页把翻译改成「不翻译」。",
+          "No AI service can translate yet. Add an AI service, or set Translation to Off on the New meeting page.",
+        ),
+    config.privacy ? FIXES.privacy() : FIXES.keys(),
+  );
 }
 
 /** Why listening stopped after failed transcriptions, by what to do next. */
@@ -818,8 +840,8 @@ export function useMeeting() {
       if (!rec)
         throw new Error(
           tr(
-            "浏览器不支持内置识别。请用 Chrome / Edge，或在设置中选择云端麦克风识别。",
-            "Browser speech recognition is unavailable. Use Chrome/Edge or switch Mic Engine to Cloud in Settings.",
+            "浏览器不支持内置识别。请用 Chrome / Edge，或在 设置 → 高级 里换一种听写方式。",
+            "Browser speech recognition is unavailable. Use Chrome/Edge, or choose another way to listen under Settings → Advanced.",
           ),
         );
       recognition.current = rec;
@@ -894,14 +916,15 @@ export function useMeeting() {
     },
     [ingestFinal, stop, updateInterim],
   );
-  // Cloud transcription of one audio stream. Segments are transcribed in
-  // parallel and published in their original order.
+  // Transcription of one audio stream, by a service or by Whisper in this
+  // browser. Segments are transcribed in parallel and published in order.
   const transcribeStream = useCallback(
     async (
       stream: MediaStream,
       origin: Origin | undefined,
       attempt: number,
       currentEpoch: number,
+      engine: Engine = "cloud",
     ) => {
       const store = useGlossStore.getState();
       if (!media.current.includes(stream)) media.current.push(stream);
@@ -925,8 +948,8 @@ export function useMeeting() {
           active++;
           audioRequests.current.add(controller);
           const config = useGlossStore.getState().config;
-          // Privacy mode: recognized in this browser, never uploaded.
-          const recognized = config?.privacy
+          // On-device Whisper (always in privacy mode): recognized in this browser, never uploaded.
+          const recognized = config && (engine === "local" || config.privacy)
             ? transcribeLocally(job.wav, config.localStt, sttLanguage(config.meetingLang), config.hfMirror)
             : api<{ text: string }>("/api/transcribe", {
                 method: "POST",
@@ -1043,10 +1066,9 @@ export function useMeeting() {
     const demo = store.source === "demo";
     const both = store.source === "both";
     const usesMic = store.source === "mic" || both;
-    // Electron has no Google speech service, "auto" needs a model that
-    // detects the language, and privacy mode keeps audio on this computer.
-    const micInBrowser =
-      usesMic && config?.micEngine !== "cloud" && lang !== "auto" && !isElectron && !config?.privacy;
+    const engines = sttEngines(config, store.source);
+    const used = [engines.mic, engines.system].filter((e): e is Engine => !!e);
+    const micInBrowser = engines.mic === "browser";
     // The demo needs neither a microphone nor speech recognition.
     const check = (id: PreflightItem["id"], patch: Partial<PreflightItem>) =>
       useGlossStore.setState((s) => ({
@@ -1068,12 +1090,13 @@ export function useMeeting() {
                   : tr("电脑声音", "Computer audio"),
             },
             { id: "stt", status: "waiting", label: tr("语音识别", "Speech recognition") },
+            { id: "ai", status: "waiting", label: tr("翻译", "Translation") },
           ],
     });
     if (config?.localTranslate && lang !== "auto")
       void warmOnDeviceTranslator(lang, config.targetLang);
     // The local speech model loads while the share picker is open.
-    if (config?.privacy) void loadLocalStt(config.localStt, config.hfMirror).catch(() => {});
+    if (config && used.includes("local")) void loadLocalStt(config.localStt, config.hfMirror).catch(() => {});
     let step: PreflightItem["id"] = "audio";
     try {
       if (demo) playDemo();
@@ -1123,17 +1146,22 @@ export function useMeeting() {
         // 2. Speech recognition: keys and model, or the local model. No paid request.
         step = "stt";
         check("stt", { status: "checking" });
-        await speechReady(config, micInBrowser && !shared);
+        await speechReady(config, used);
         if (attempt !== startAttempt.current) return;
         check("stt", { status: "ok" });
+        // 3. A service (or the browser) that can translate, when this meeting is translated.
+        step = "ai";
+        check("ai", { status: "checking" });
+        translationReady(config);
+        check("ai", { status: "ok" });
         // Computer audio is the other side, with or without the microphone.
         if (shared)
-          await transcribeStream(shared, { channel: "system", speaker: "them" }, attempt, currentEpoch);
+          await transcribeStream(shared, { channel: "system", speaker: "them" }, attempt, currentEpoch, engines.system ?? "cloud");
         if (attempt !== startAttempt.current) return;
         if (usesMic) {
           const origin: Origin | undefined = both ? { channel: "mic", speaker: "me" } : undefined;
           if (micInBrowser) listenInBrowser(origin, attempt);
-          else await transcribeStream(mic!, origin, attempt, currentEpoch);
+          else await transcribeStream(mic!, origin, attempt, currentEpoch, engines.mic ?? "cloud");
         }
       }
       if (attempt === startAttempt.current) {

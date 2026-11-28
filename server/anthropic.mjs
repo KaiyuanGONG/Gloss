@@ -1,25 +1,20 @@
-// Claude through the Anthropic API directly (official SDK). Used when a model
-// ID has no provider prefix, e.g. "claude-sonnet-5-5"; everything else goes
-// through OpenRouter. Needs an Anthropic API key (settings or .env).
+// Claude through the Anthropic API (official SDK). Every call takes the
+// service it goes to ({ key, baseUrl? }); an empty address is the SDK's own.
 import Anthropic from "@anthropic-ai/sdk";
-import { anthropicKey } from "./config.mjs";
 import { fail } from "./errors.mjs";
 
 let client = null,
-  clientKey = "";
-function sdk() {
-  const key = anthropicKey();
-  if (!key)
+  clientOf = "";
+function sdk(provider) {
+  if (!provider.key)
     throw fail("config", "尚未配置 Anthropic API Key，请在设置 → AI 服务中填写。");
-  if (!client || clientKey !== key) {
-    client = new Anthropic({ apiKey: key, maxRetries: 1 });
-    clientKey = key;
+  const signature = `${provider.key}\n${provider.baseUrl ?? ""}`;
+  if (!client || clientOf !== signature) {
+    client = new Anthropic({ apiKey: provider.key, maxRetries: 1, ...(provider.baseUrl ? { baseURL: provider.baseUrl } : {}) });
+    clientOf = signature;
   }
   return client;
 }
-
-/** Anthropic API model IDs have no provider prefix. */
-export const isDirectModel = (id) => /^claude-[a-z0-9-]+$/.test(id);
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const HEADROOM = { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 };
@@ -36,10 +31,10 @@ function readCaps(model) {
     maxTokens: model.max_tokens ?? 32_000,
   };
 }
-async function capsFor(model) {
+async function capsFor(provider, model) {
   if (!caps.has(model))
     try {
-      caps.set(model, readCaps(await sdk().models.retrieve(model)));
+      caps.set(model, readCaps(await sdk(provider).models.retrieve(model)));
     } catch (error) {
       throw friendly(error);
     }
@@ -48,22 +43,21 @@ async function capsFor(model) {
 export const directVision = (model) => caps.get(model)?.vision;
 
 /** Claude models available to this key, for the model picker. */
-export async function anthropicModels() {
-  if (!anthropicKey()) return [];
+export async function anthropicModels(provider) {
+  if (!provider.key) return [];
   const out = [];
   try {
-    for await (const model of sdk().models.list()) {
+    for await (const model of sdk(provider).models.list()) {
       if (model.lifecycle === "retired") continue;
       const c = readCaps(model);
       caps.set(model.id, c);
       out.push({
         id: model.id,
-        name: `${model.display_name} · Anthropic 官方接口`,
+        name: model.display_name,
         created: Math.round(Date.parse(model.created_at) / 1000) || undefined,
         context: model.max_input_tokens ?? undefined,
         vision: c.vision,
         reasoning: c.adaptive ? "optional" : "none",
-        provider: "anthropic",
       });
     }
   } catch (error) {
@@ -95,6 +89,7 @@ const toBlock = (p) =>
 
 /** Same contract as chatStream in openrouter.mjs. */
 export async function anthropicStream({
+  provider,
   model,
   system,
   user,
@@ -106,7 +101,7 @@ export async function anthropicStream({
   onDelta,
 }) {
   const started = performance.now();
-  const c = await capsFor(model);
+  const c = await capsFor(provider, model);
   // Effort "none" asks for the lowest effort: on models whose thinking cannot
   // be switched off it stays short, elsewhere it is not requested at all.
   const level = c.efforts.length
@@ -131,7 +126,7 @@ export async function anthropicStream({
       : {}),
   };
   try {
-    const stream = sdk().messages.stream(params, {
+    const stream = sdk(provider).messages.stream(params, {
       signal,
       timeout: timeoutMs ?? (effort === "none" ? 30_000 : 120_000),
     });

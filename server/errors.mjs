@@ -61,7 +61,7 @@ export function withKind(error, fallback) {
 
 function message(error) {
   if (error.name === "TimeoutError") return "模型响应超时，请重试或在模型设置中切换。";
-  if (error.message === "fetch failed") return "无法连接 OpenRouter，请检查网络或代理后重试。";
+  if (error.message === "fetch failed") return "无法连接模型服务，请检查网络或代理后重试。";
   return error.message || "请求失败";
 }
 

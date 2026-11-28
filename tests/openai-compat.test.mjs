@@ -1,22 +1,19 @@
-// The custom OpenAI-compatible provider: requests carry only standard OpenAI
-// fields, endpoints that reject stream_options still work, speech goes as
+// OpenAI-compatible services: requests carry only standard OpenAI fields,
+// endpoints that reject stream_options still work, speech goes as
 // multipart/form-data, and only text-embedding-3 models get `dimensions`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-compat-test-"));
 process.env.GLOSS_DATA_DIR = dir;
-// A trailing slash, as people paste it; the key as entered in the app, which
-// wins over any key in this computer's .env.
-writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ customBaseUrl: "https://compat.example/v1/" }));
-writeFileSync(path.join(dir, "secrets.json"), JSON.stringify({ custom: "sk-compat-test-0000000000000000" }));
-const { compatEmbed, customChatStream, customModels, customTranscribe, isCustomModel, stripCustomPrefix } =
-  await import("../server/openai-compat.mjs");
+const { compatChatStream, compatEmbed, compatModels, compatTranscribe } = await import("../server/openai-compat.mjs");
 test.after(() => rmSync(dir, { recursive: true, force: true }));
 
+// A trailing slash, as people paste it.
+const service = { id: "relay", name: "Relay", kind: "openai", baseUrl: "https://compat.example/v1/", key: "sk-compat-test-0000000000000000" };
 const BASE = "https://compat.example/v1";
 
 /** A streamed chat completion as an OpenAI-compatible endpoint sends it. */
@@ -42,18 +39,27 @@ function mockFetch(t, reply) {
   return calls;
 }
 
-test("Model IDs with the custom/ prefix are recognized and sent without it", () => {
-  assert.equal(isCustomModel("custom/deepseek-chat"), true);
-  assert.equal(isCustomModel("deepseek/deepseek-chat"), false);
-  assert.equal(isCustomModel(undefined), false);
-  assert.equal(stripCustomPrefix("custom/qwen/qwen3-32b"), "qwen/qwen3-32b");
+test("A service needs an address, and a key unless it is a local one", async (t) => {
+  const calls = mockFetch(t, () => sse(["ok"]));
+  await assert.rejects(compatChatStream({ provider: { ...service, key: "" }, model: "m", system: "s", user: "u" }), (error) => error.kind === "config" && /「Relay」还没有填密钥/.test(error.message));
+  await assert.rejects(compatChatStream({ provider: { ...service, baseUrl: "" }, model: "m", system: "s", user: "u" }), (error) => error.kind === "config" && /还没有填接口地址/.test(error.message));
+  assert.equal(calls.length, 0);
+  await compatChatStream({ provider: { ...service, kind: "local", key: "" }, model: "m", system: "s", user: "u" });
+  assert.equal("Authorization" in calls[0].init.headers, false);
+});
+
+test("The address is used as it was written, with or without /v1", async (t) => {
+  const calls = mockFetch(t, () => sse(["ok"]));
+  await compatChatStream({ provider: { ...service, baseUrl: "https://api.deepseek.com" }, model: "deepseek-chat", system: "s", user: "u" });
+  await compatChatStream({ provider: { ...service, baseUrl: "https://ark.cn-beijing.volces.com/api/v3" }, model: "m", system: "s", user: "u" });
+  assert.deepEqual(calls.map((c) => c.url), ["https://api.deepseek.com/chat/completions", "https://ark.cn-beijing.volces.com/api/v3/chat/completions"]);
 });
 
 test("Chat requests carry only standard OpenAI fields, never OpenRouter's", async (t) => {
   const calls = mockFetch(t, () => sse(["Hel", "lo"]));
   const deltas = [];
-  const result = await customChatStream({
-    model: "custom/deepseek-chat",
+  const result = await compatChatStream({ provider: service,
+    model: "deepseek-chat",
     system: "Be brief.",
     user: "Say hello.",
     maxTokens: 64,
@@ -93,14 +99,14 @@ test("Chat requests carry only standard OpenAI fields, never OpenRouter's", asyn
   ]);
   assert.deepEqual(deltas, ["Hel", "lo"]);
   assert.equal(result.text, "Hello");
-  assert.equal(result.model, "custom/deepseek-chat");
+  assert.equal(result.model, "deepseek-chat");
   assert.deepEqual(result.usage, { prompt_tokens: 12, completion_tokens: 3 });
 });
 
 test("Images go as image_url data URLs", async (t) => {
   const calls = mockFetch(t, () => sse(["A slide."]));
-  await customChatStream({
-    model: "custom/qwen-vl-max",
+  await compatChatStream({ provider: service,
+    model: "qwen-vl-max",
     system: "Describe.",
     parts: [
       { type: "text", text: "What is on this screen?" },
@@ -119,7 +125,7 @@ test("A 400 about stream_options is retried once without it", async (t) => {
       ? Response.json({ error: { message: "Unrecognized request argument supplied: stream_options" } }, { status: 400 })
       : sse(["Bonjour"], { usage: null }),
   );
-  const result = await customChatStream({ model: "custom/old-server", system: "s", user: "u" });
+  const result = await compatChatStream({ provider: service, model: "old-server", system: "s", user: "u" });
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0].body.stream_options, { include_usage: true });
   assert.equal("stream_options" in calls[1].body, false);
@@ -133,24 +139,24 @@ test("Other 400s are reported, not retried", async (t) => {
     Response.json({ error: { message: "max_tokens is too large" } }, { status: 400 }),
   );
   await assert.rejects(
-    customChatStream({ model: "custom/m", system: "s", user: "u" }),
-    (error) => error.status === 400 && /自定义接口返回 400：.*max_tokens is too large/.test(error.message),
+    compatChatStream({ provider: service, model: "m", system: "s", user: "u" }),
+    (error) => error.status === 400 && /^Relay 返回 400：.*max_tokens is too large/.test(error.message),
   );
   assert.equal(calls.length, 1);
 });
 
 test("Errors in the stream and cut-off streams are reported", async (t) => {
   mockFetch(t, () => new Response('data: {"error":{"message":"overloaded"}}\n\n'));
-  await assert.rejects(customChatStream({ model: "custom/m", system: "s", user: "u" }), /overloaded/);
+  await assert.rejects(compatChatStream({ provider: service, model: "m", system: "s", user: "u" }), /overloaded/);
   t.mock.restoreAll();
   mockFetch(t, () => new Response('data: {"choices":[{"delta":{"content":"Half"}}]}\n\n'));
-  await assert.rejects(customChatStream({ model: "custom/m", system: "s", user: "u" }), /连接提前断开/);
+  await assert.rejects(compatChatStream({ provider: service, model: "m", system: "s", user: "u" }), /连接提前断开/);
 });
 
 test("Transcription is sent as multipart/form-data to /audio/transcriptions", async (t) => {
   const calls = mockFetch(t, () => Response.json({ text: "  Bonjour à tous.  " }));
   const wav = Buffer.from("RIFF....WAVEfmt ").toString("base64");
-  const result = await customTranscribe(wav, "custom/whisper-large-v3", undefined, "fr", "Kubernetes, Gloss");
+  const result = await compatTranscribe(service, wav, "whisper-large-v3", undefined, "fr", "Kubernetes, Gloss");
   assert.equal(calls.length, 1);
   const [{ url, init, body }] = calls;
   assert.equal(url, `${BASE}/audio/transcriptions`);
@@ -170,14 +176,14 @@ test("Transcription is sent as multipart/form-data to /audio/transcriptions", as
   assert.equal(body.get("prompt"), "Kubernetes, Gloss");
   assert.equal(body.get("temperature"), "0");
   assert.equal(result.text, "Bonjour à tous.");
-  assert.equal(result.model, "custom/whisper-large-v3");
+  assert.equal(result.model, "whisper-large-v3");
 });
 
 test("Transcription leaves out what it was not given and retries once when the service is busy", async (t) => {
   const calls = mockFetch(t, (_, n) =>
     n === 1 ? Response.json({ error: { message: "busy" } }, { status: 503 }) : Response.json({ text: "Hello." }),
   );
-  const result = await customTranscribe(Buffer.from("wav").toString("base64"), "custom/sensevoice");
+  const result = await compatTranscribe(service, Buffer.from("wav").toString("base64"), "FunAudioLLM/SenseVoiceSmall");
   assert.equal(calls.length, 2);
   assert.equal(calls[1].body.has("language"), false);
   assert.equal(calls[1].body.has("prompt"), false);
@@ -185,7 +191,7 @@ test("Transcription leaves out what it was not given and retries once when the s
 
   t.mock.restoreAll();
   const once = mockFetch(t, () => Response.json({ error: { message: "bad audio" } }, { status: 400 }));
-  await assert.rejects(customTranscribe("AAAA", "custom/whisper-1"), /自定义语音识别返回 400：bad audio/);
+  await assert.rejects(compatTranscribe(service, "AAAA", "whisper-1"), /Relay 返回 400：bad audio/);
   assert.equal(once.length, 1, "a client error is not retried");
 });
 
@@ -223,13 +229,23 @@ test("Embedding errors are reported", async (t) => {
   );
 });
 
-test("The endpoint's model list becomes custom/ models; speech models are picked out", async (t) => {
+test("The model list says what each model looks able to do; a rejected key and a missing list are told apart", async (t) => {
   const calls = mockFetch(t, () =>
-    Response.json({ data: [{ id: "deepseek-chat" }, { id: "qwen-vl-max" }, { id: "whisper-large-v3" }] }),
+    Response.json({ data: [{ id: "deepseek-chat" }, { id: "qwen-vl-max" }, { id: "FunAudioLLM/SenseVoiceSmall" }, { id: "BAAI/bge-m3" }, { id: "BAAI/bge-reranker-v2-m3" }] }),
   );
-  const { chat, stt } = await customModels();
+  const models = await compatModels(service);
   assert.equal(calls[0].url, `${BASE}/models`);
-  assert.deepEqual(chat.map((m) => m.id), ["custom/deepseek-chat", "custom/qwen-vl-max", "custom/whisper-large-v3"]);
-  assert.deepEqual(chat.map((m) => m.vision), [false, true, false]);
-  assert.deepEqual(stt.map((m) => m.id), ["custom/whisper-large-v3"]);
+  assert.equal(calls[0].init.headers.Authorization, "Bearer sk-compat-test-0000000000000000");
+  const ids = (flag) => models.filter((m) => m[flag]).map((m) => m.id);
+  assert.deepEqual(ids("chat"), ["deepseek-chat", "qwen-vl-max"]);
+  assert.deepEqual(ids("vision"), ["qwen-vl-max"]);
+  assert.deepEqual(ids("stt"), ["FunAudioLLM/SenseVoiceSmall"]);
+  assert.deepEqual(ids("embed"), ["BAAI/bge-m3"]);
+
+  t.mock.restoreAll();
+  mockFetch(t, () => Response.json({ error: { message: "Incorrect API key" } }, { status: 401 }));
+  await assert.rejects(compatModels(service), (error) => error.status === 401 && /「Relay」的密钥无效/.test(error.message));
+  t.mock.restoreAll();
+  mockFetch(t, () => new Response("Not Found", { status: 404 }));
+  await assert.rejects(compatModels(service), (error) => error.status === 404);
 });

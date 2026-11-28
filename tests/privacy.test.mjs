@@ -64,17 +64,25 @@ const stream = async (url, body) => {
 };
 
 test("the local server's models are listed", async () => {
-  await put({ localBaseUrl: localUrl });
+  const config = await put({ localBaseUrl: localUrl });
+  assert.deepEqual(
+    config.providers.filter((p) => p.kind === "local").map((p) => [p.id, p.baseUrl]),
+    [["local", localUrl]],
+    "setting the address creates the local service",
+  );
   const status = await (await nativeFetch(`${base}/api/local`)).json();
   assert.equal(status.reachable, true);
-  assert.deepEqual(status.models.map((m) => m.id), ["local/qwen3:8b", "local/gemma3:12b"]);
+  assert.deepEqual(status.models.map((m) => m.id), ["qwen3:8b", "gemma3:12b"]);
   assert.equal(status.models[1].vision, true, "gemma3 reads images");
 });
 
 test("privacy mode sends translations and answers to the local model only", async () => {
-  const config = await put({ privacy: true, localModel: "local/qwen3:8b" });
+  await put({ roles: { translate: "openrouter::google/gemini-2.5-flash-lite" } });
+  const config = await put({ privacy: true, localModel: "qwen3:8b" });
   assert.equal(config.privacy, true);
-  assert.equal(config.translateModel, "google/gemini-2.5-flash-lite", "the user's cloud choices are kept for later");
+  assert.equal(config.roles.translate, "openrouter::google/gemini-2.5-flash-lite", "the user's cloud choices are kept for later");
+  assert.deepEqual([config.resolved.translate.provider, config.resolved.translate.model], ["local", "qwen3:8b"]);
+  assert.equal(config.resolved.stt, null, "speech is recognized in the browser");
   const translated = await stream("/api/translate", { text: "We can start next week.", source: "en", target: "zh" });
   assert.equal(translated.filter((p) => p.type === "delta").map((p) => p.delta).join(""), "我们可以下周开始。");
   const answer = await stream("/api/ask", { question: "When can we start?", mode: "reply", memory: [] });
@@ -90,7 +98,7 @@ test("privacy mode refuses cloud speech recognition and cloud model tests", asyn
     body: JSON.stringify({ audioBase64: "UklGRg==" }),
   });
   assert.match((await res.json()).error, /本地隐私模式/);
-  const test = await stream("/api/model-test", { model: "google/gemini-2.5-flash-lite", kind: "qa" });
+  const test = await stream("/api/model-test", { model: "openrouter::google/gemini-2.5-flash-lite", kind: "qa" });
   assert.match(test.at(-1).error, /不会调用云端模型/);
   assert.deepEqual(cloud, []);
 });

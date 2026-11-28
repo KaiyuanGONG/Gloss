@@ -12,7 +12,7 @@ The window has two columns. On the left is what happens in the meeting: before i
 The toolbar, from left to right: the status (listening or not started, with a mark in on-device mode); **Session** (the arrow next to the title, for changes in the middle of a meeting: input, language, translation, meeting type, reading the shared screen and answering automatically); **Share screen**; **Minutes** (once there is something to write up); the **More** menu (this meeting's usage, Floating window, All screens, Documents, Glossary, History & brief, Meeting memory, Export Markdown, End and save, light or dark appearance, interface language, Keyboard shortcuts); **Settings**; and **Start** / **Stop** on the far right. Above 1280 pixels every button has its text; narrower windows keep the icons, with a tooltip. If the local service stops responding, a notice appears under the toolbar.
 
 ### Input
-- **Microphone:** by default the browser's live speech recognition, with interim captions. Chrome and Edge send this audio to Google's or Microsoft's speech service. To use your configured provider instead, choose **Cloud** under **Settings → Advanced → Recognition & translation → Microphone recognition**. Allow microphone access the first time.
+- **Microphone:** recognized by the service set for listening when one of your AI services can transcribe. Without one, the web app uses the browser's live speech recognition for a microphone-only meeting (interim captions; Chrome and Edge send this audio to Google's or Microsoft's speech service), and Whisper on your computer otherwise. To fix one way, choose it under **Settings → Advanced → Recognition & translation → How speech is recognized**: Automatic, Cloud model, Built into the browser, or On-device Whisper (its model is downloaded the first time, with progress shown in the checks before listening). Allow microphone access the first time.
 - **Computer audio** (what plays through your speakers or headphones): in the web app, when you share, choose **Entire screen** with system audio for the Zoom or Teams desktop apps; for a meeting in the browser, sharing just that tab is enough. On Windows, sharing a single window usually carries no sound (the desktop app does not have this limitation). If no sound arrives, Gloss tells you what to change for the kind of share you picked.
 - **Microphone + computer audio:** both are transcribed. Computer audio is labeled **Other** and the microphone **Me**, and only the other side's questions are answered automatically. Without headphones, the same sentence picked up twice is merged; headphones work best.
 - **Demo** (choose **Demo** as the input): a scripted English sales meeting with five client slides. Turn on **Read the shared screen** and press **Start** to see transcription, translation, screen reading and automatic answers end to end. These are real model calls (about one US cent per run). When the document library is empty, a sample Northline brief is added.
@@ -92,7 +92,7 @@ The headphones button at the top of the transcript reads each of the other side'
 **More → Floating window**, or **P**, opens a small window that stays on top: live captions, the latest note, the current screen, the latest answer and a question box, for when the meeting app is full screen. The web app uses the Picture-in-Picture window of Chrome or Edge, which does show up when you share the entire screen; the desktop app's floating window does not, and it also has adjustable opacity and **click-through** (clicks reach the meeting window below; Ctrl+Alt+Shift+T turns it off).
 
 ### Privacy mode
-With privacy mode on under **Settings → Privacy**, **nothing goes to the cloud**. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`; only local or LAN addresses are accepted). Screens use only local text recognition or a local vision model, and documents use keyword search unless a local embedding model is set under **Settings → Advanced → Endpoints**. The server refuses every cloud model call. The toolbar shows **On-device**, and so does **Settings → AI services**. **Settings → Privacy** has three status lines (speech, translation and answers, screens), each saying **Ready** or what is missing, with a **Check** button.
+With privacy mode on under **Settings → Privacy**, **nothing goes to the cloud**. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`; only local or LAN addresses are accepted). Screens use only local text recognition or a local vision model, and documents use keyword search unless the local service has an embedding model (under its **Edit** in **Settings → AI services**). The server refuses every cloud model call. The toolbar shows **On-device**, and so does **Settings → AI services**. **Settings → Privacy** has three status lines (speech, translation and answers, screens), each saying **Ready** or what is missing, with a **Check** button.
 
 To set it up, install [Ollama](https://ollama.com) and run, for example, `ollama pull qwen3:8b` (`gemma3:12b` can also read charts). Then under **Settings → Privacy**, click **Check**, pick the model, and **Download and load** a speech model. Quality and speed depend on your computer and the model; without a local model, Gloss only transcribes and reads screen text.
 
@@ -109,7 +109,7 @@ To set it up, install [Ollama](https://ollama.com) and run, for example, `ollama
 ### Export
 **More → Export Markdown** exports the minutes, notes, screen summaries, the bilingual transcript (with speaker names) and the answers.
 
-Gloss runs on your computer. Outside privacy mode, recognition, translation, answers and semantic search need the internet (OpenRouter, Anthropic or the endpoint you configure).
+Gloss runs on your computer. Outside privacy mode, translation, answers and semantic search need the internet (the AI services you connect), and so does recognition unless it is set to On-device Whisper.
 
 ## Desktop app
 
@@ -145,15 +145,18 @@ Data on your computer:
 - `data/session.json`: the current meeting: up to 3,000 transcript lines, 400 screens and 100 answers, plus notes, minutes, speaker names and the brief.
 - `data/meetings/`: meeting history (one file per meeting, text only).
 - `data/screens/`: screenshots of screens that were read (the latest 400, deleted when the meeting ends).
-- `data/settings.json`: models, languages, alerts, scenes and privacy settings.
-- `data/secrets.json`: API keys entered in the app (the interface only ever shows the last 4 characters).
+- `data/settings.json`: AI services, which model does each job, languages, alerts, scenes and privacy settings.
+- `data/secrets.json`: the keys of the services, by service id (the interface only ever shows the last 4 characters).
+- `data/settings.v1.json`, `data/secrets.v1.json`: the files of an earlier version, kept untouched when they were converted.
 - `data/server.log`, `data/server-error.log`: logs.
 
 Appearance (theme, interface language, caption size, column widths) and the interpretation voice are kept in the browser. Everything is restored after a refresh or restart; a sudden power cut may lose the last few unsaved moments. Back up the whole `data` folder to keep everything.
 
 ## Models
 
-| Use | Default model |
+The defaults below are those of an OpenRouter service. Any other service uses the models you chose when adding it: one text model for translation, answers and notes, and optionally a vision, a speech and an embedding model.
+
+| Use | Default model (OpenRouter) |
 |---|---|
 | Translation | `google/gemini-2.5-flash-lite` |
 | Answers (automatic and normal questions) | `google/gemini-3.5-flash-lite`, fastest effort |
@@ -162,15 +165,23 @@ Appearance (theme, interface language, caption size, column widths) and the inte
 | Notes (glossary, running notes) | `google/gemini-3.5-flash-lite` |
 | Minutes, briefs | The deep-thinking model at low effort |
 | Word glosses | The translation model |
-| Computer audio / cloud microphone | `nvidia/parakeet-tdt-0.6b-v3` (`qwen/qwen3-asr-0.6b` for Chinese, Japanese, Korean or auto-detect) |
+| Listening (cloud) | `nvidia/parakeet-tdt-0.6b-v3` (`qwen/qwen3-asr-0.6b` for Chinese, Japanese, Korean or auto-detect) |
 | Semantic index for long documents | `openai/text-embedding-3-small` (512 dimensions) |
-| Privacy mode | The local models you choose (`local/…`), and Whisper in the browser for speech |
+| Privacy mode | The local service's models, and Whisper in the browser for speech |
 
-Under **Settings → AI services**, the keys come first and then the model for each of four jobs (listening, translation, answers, screen reading; the notes model is under **Advanced → Notes**). Open any model to search every OpenRouter model (and the models of your custom endpoint and local server, in their own groups; a group that cannot be reached says why). Sort by price or release date; each model in the list shows its price ("Input $0.10 · Output $0.40 / M tokens"), image input, forced reasoning and context length, while the chosen model's closed row leaves out price and context; or type a model ID directly. Each model can be tried once (screen reading uses a sample slide). Deep answers use the answer model unless you tick **Use another model for deep answers**; the effort of each (fastest, low, medium, high) is under **Advanced → Answers**. Request parameters follow the capabilities OpenRouter reports for each model, and when a provider is rate-limited or busy, the request is retried once before any output.
+**Settings → AI services** has two parts.
 
-**Custom endpoint (optional):** under **Settings → AI services** you can connect any OpenAI-compatible service (DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and others): the endpoint and its key. A relay address for OpenRouter and the embedding model (**Better document search**, used for the semantic index when there is no OpenRouter key) are under **Settings → Advanced → Endpoints**. Its models appear in the model picker as `custom/…`.
+**Connected services.** Each row is a service: its name, whether it is connected, what it can do (Text, Vision, Speech, Embeddings), **Check**, and a ⋯ menu to edit or delete it. **Add a service** takes three steps:
 
-**Anthropic's own API (optional):** with an Anthropic API key under **Settings → AI services**, the model list shows Claude models marked **Official API** (for example `claude-sonnet-5-5`). They are called through the official Anthropic SDK, with adaptive thinking, effort and prompt caching, so you can compare their speed and price with the same models through OpenRouter.
+1. Choose it: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Google Gemini, Zhipu, Moonshot, Groq, Ollama, LM Studio, or **Other (OpenAI-compatible)**.
+2. Paste the key and press **Check**. Only the service's model list is read, so nothing is charged. It answers with the number of models and what the service can do, or with what is wrong: the key is not valid, the service cannot be reached, or the service has no model list (then model IDs are typed in). The address is filled in for you and can be changed under **Advanced**; it is used as written, with or without `/v1`.
+3. Choose its default models: a text model (required), and a vision, speech and embedding model where the service has them (suggested from its list).
+
+Keys stay on your computer. Several services of the same kind can be connected at once.
+
+**Jobs.** Four rows (listening, translation, answers, screen reading), each showing the service and model it really uses. **Change** opens the model list, grouped by service, with only the models that can do that job; the first choice is **Automatic**, which takes the first connected service, in order, that has a model for the job. A job no service can do says **Not ready** and what to add. Where a service reports them, each model in the list shows its price ("Input $0.10 · Output $0.40 / M tokens"), image input, forced reasoning and context length; a model ID can also be typed in. **Test** sends one real request (screen reading uses a sample slide). Deep answers use the answer model unless you tick **Use another model for deep answers**. The listening row also says how speech is recognized now: a cloud model, the browser's own recognition, or on-device Whisper. The notes model, the embedding model and the effort of answers (fastest, low, medium, high) are under **Advanced**.
+
+Requests to OpenRouter follow the capabilities it reports for each model; requests to the Anthropic API go through the official SDK, with adaptive thinking, effort and prompt caching, and their cost is estimated from list prices. When a service is rate-limited or busy, the request is retried once before any output.
 
 Translation keeps short and unfinished sentences as they were recognized. When a translation runs far longer than the original or is cut off, it is discarded and retried once with another model.
 
@@ -182,7 +193,7 @@ To find out which model reads your screens and which answers your questions best
 2. `npm run bench:screen` shows the test plan and the number of requests first (free).
 3. `npm run bench:screen -- --yes` runs it. Options:
    - `--recognizers google/gemini-3.1-flash-lite,anthropic/claude-haiku-5.5`
-   - `--answerers google/gemini-3.5-flash-lite@none,anthropic/claude-sonnet-5.5@medium,claude-sonnet-5-5@low` (the effort follows `@`; IDs without `/` are direct Anthropic models)
+   - `--answerers google/gemini-3.5-flash-lite@none,anthropic/claude-sonnet-5.5@medium,claude-sonnet-5-5@low` (the effort follows `@`; write a model as `<service id>::<model id>`, or as a bare ID, which goes to OpenRouter, or to Anthropic when it has no `/`)
    - `--image both|on|off`: whether answers get the screenshot
    - `--rounds 2`: repeat each item to smooth out network noise
 4. Reports (Markdown and full JSON) are saved in `output/screen-bench/`, with time to first token, total time, cost and accuracy (the share of answers containing the expected facts) for each recognizer and each recognizer → answerer pair.

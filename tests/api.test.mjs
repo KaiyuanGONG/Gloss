@@ -137,7 +137,7 @@ test("Quick answers read the memory and the screen text; no cache markers outsid
 });
 
 test("Deep answers via OpenRouter Claude attach the screenshot, think, and mark cache breakpoints", async () => {
-  await put("/api/config", { deepModel: "anthropic/claude-sonnet-5.5", deepEffort: "medium" });
+  await put("/api/config", { roles: { deep: "openrouter::anthropic/claude-sonnet-5.5" }, deepEffort: "medium" });
   await post("/api/ask", {
     question: "这页的预算够吗？",
     mode: "explain",
@@ -158,7 +158,7 @@ test("Deep answers via OpenRouter Claude attach the screenshot, think, and mark 
 });
 
 test("Claude through the Anthropic API uses the official SDK with adaptive thinking and effort", async () => {
-  await put("/api/config", { deepModel: "claude-sonnet-5-5", deepEffort: "high" });
+  await put("/api/config", { roles: { deep: "anthropic::claude-sonnet-5-5" }, deepEffort: "high" });
   reply = "- 要点\n---REPLY---\nWe can start next week.";
   const packets = await post("/api/ask", {
     question: "When can we start?",
@@ -184,16 +184,17 @@ test("Claude through the Anthropic API uses the official SDK with adaptive think
 });
 
 test("Keys are stored by the app and only their last four characters are shown", async () => {
+  const service = (config, id) => config.providers.find((p) => p.id === id);
   const before = await (await nativeFetch(`${local}/api/config`)).json();
-  assert.equal(before.keys.openrouterSource, "env");
-  assert.equal(before.keys.openrouter, "…abcd");
-  const saved = await (await put("/api/keys", { anthropic: "sk-ant-api03-ZZZZZZZZZZZZZZZZZZZZ1234" })).json();
-  assert.equal(saved.keys.anthropic, "…1234");
-  assert.equal(saved.keys.anthropicSource, "app");
+  assert.equal(service(before, "openrouter").keySource, "env");
+  assert.equal(service(before, "openrouter").key, "…abcd");
+  const saved = await (await put("/api/providers/anthropic", { key: "sk-ant-api03-ZZZZZZZZZZZZZZZZZZZZ1234" })).json();
+  assert.equal(service(saved, "anthropic").key, "…1234");
+  assert.equal(service(saved, "anthropic").keySource, "app");
   assert.equal(JSON.stringify(saved).includes("sk-ant"), false);
-  const removed = await (await put("/api/keys", { anthropic: "" })).json();
-  assert.equal(removed.keys.anthropicSource, "env");
-  assert.equal((await put("/api/keys", { openrouter: "short" })).status, 400);
+  const removed = await (await put("/api/providers/anthropic", { key: "" })).json();
+  assert.equal(service(removed, "anthropic").keySource, "env");
+  assert.equal((await put("/api/providers/openrouter", { key: "short" })).status, 400);
 });
 
 test("Settings accept known languages and efforts and reject bad model IDs", async () => {
@@ -204,7 +205,8 @@ test("Settings accept known languages and efforts and reject bad model IDs", asy
   const ignored = await (await put("/api/config", { meetingLang: "xx", qaEffort: "turbo" })).json();
   assert.equal(ignored.meetingLang, "fr");
   assert.equal(ignored.qaEffort, "low");
-  assert.equal((await put("/api/config", { qaModel: "not a model" })).status, 400);
+  assert.equal((await put("/api/config", { roles: { answer: "not a model" } })).status, 400);
+  assert.equal((await put("/api/config", { roles: { answer: "openrouter::bad model id" } })).status, 400);
 });
 
 test("Translation follows the meeting and target languages", async () => {

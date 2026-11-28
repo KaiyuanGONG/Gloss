@@ -1,7 +1,8 @@
 // Background jobs for chat models (glossary, summaries, minutes): the whole
 // reply at once instead of a stream to the browser.
-import { chat, isCustomModel, isDirectModel } from "./llm.mjs";
+import { chat, kindOf } from "./llm.mjs";
 import { modelInfo } from "./openrouter.mjs";
+import { parseRef } from "../src/lib/providers.mjs";
 
 /** The first JSON object in a model's reply, tolerating code fences and stray text. */
 export function parseJsonLoose(text) {
@@ -30,9 +31,8 @@ export function parseJsonLoose(text) {
 export async function complete({ json = false, ...options }) {
   const jsonMode =
     json &&
-    !isDirectModel(options.model) &&
-    !isCustomModel(options.model) &&
-    modelInfo(options.model)?.params?.includes("response_format");
+    kindOf(options.model) === "openrouter" &&
+    modelInfo(parseRef(options.model).model)?.params?.includes("response_format");
   return chat({
     ...options,
     ...(jsonMode ? { extra: { response_format: { type: "json_object" } } } : {}),

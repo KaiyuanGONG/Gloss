@@ -1,23 +1,24 @@
 import express from "express";
 import multer from "multer";
 import {
-  apiKey,
-  customKey,
+  providerKey,
+  providerUsable,
   settings,
   publicConfig,
   updateSettings,
-  saveKeys,
   saveJson,
   readJson,
 } from "./config.mjs";
 import {
   chat,
   invalidateCatalog,
-  isCustomModel,
   modelCatalog,
+  sttTarget,
   supportsVision,
   transcribeAudio,
 } from "./llm.mjs";
+import { checkProvider, createProvider, deleteProvider, updateProvider } from "./providers.mjs";
+import { roleDefault } from "../src/lib/providers.mjs";
 import {
   askParts,
   askSystem,
@@ -84,18 +85,16 @@ import {
 } from "./glossary.mjs";
 import { glossaryInstructions } from "../src/lib/glossary.mjs";
 import { memoryChunks, memoryLine } from "../src/lib/memory.mjs";
-import {
-  isLang,
-  isMeetingLang,
-  sttLanguage,
-  sttModelFor,
-} from "../src/lib/languages.mjs";
+import { isLang, isMeetingLang, sttLanguage } from "../src/lib/languages.mjs";
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024, files: 1 },
 });
 const translations = new Map();
+const LOCAL_URL = "http://127.0.0.1:11434/v1";
+const NO_STT_MESSAGE =
+  "已连接的 AI 服务都不能听写。请在 设置 → AI 服务 里添加一个能听写的服务，或把听写方式改成「本机 Whisper」。";
 const text = (value, max) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 function requestSignal(res) {
@@ -241,8 +240,20 @@ export function createApp() {
     updateSettings(req.body ?? {});
     res.json(publicConfig());
   });
-  app.put("/api/keys", (req, res) => {
-    saveKeys(req.body ?? {});
+  // AI services: check one (its model list only), add, change, remove.
+  app.post("/api/providers/check", async (req, res) => res.json(await checkProvider(req.body ?? {})));
+  app.post("/api/providers", (req, res) => {
+    const created = createProvider(req.body ?? {});
+    invalidateCatalog();
+    res.json({ ...publicConfig(), created: created.id });
+  });
+  app.put("/api/providers/:id", (req, res) => {
+    updateProvider(req.params.id, req.body ?? {});
+    invalidateCatalog();
+    res.json(publicConfig());
+  });
+  app.delete("/api/providers/:id", (req, res) => {
+    deleteProvider(req.params.id);
     invalidateCatalog();
     res.json(publicConfig());
   });
@@ -544,7 +555,7 @@ export function createApp() {
       // Privacy mode: a screenshot only goes to a local model that reads images.
       if (route === "image" && config.privacy && !supportsVision(config.screenModel)) {
         if (!ocr) throw fail("config", "本地隐私模式需要本机文字识别（Windows OCR）。");
-        route = rows.length && config.localModel ? "text" : "local";
+        route = rows.length && config.screenModel ? "text" : "local";
         reason = "本地隐私模式：只用识别出的文字";
       }
       send({
@@ -598,12 +609,15 @@ export function createApp() {
   );
   // The local model server (privacy mode): reachable, and which models it has.
   app.get("/api/local", async (_, res) => {
-    const { localBaseUrl } = settings({ raw: true });
+    const raw = settings({ raw: true });
+    const local = raw.providers.find((p) => p.kind === "local");
+    const baseUrl = local?.baseUrl ?? LOCAL_URL;
     try {
-      res.json({ baseUrl: localBaseUrl, reachable: true, models: await localModels() });
+      const models = await localModels({ ...local, baseUrl, key: local ? providerKey(local.id) : "" });
+      res.json({ baseUrl, reachable: true, models });
     } catch (error) {
       res.json({
-        baseUrl: localBaseUrl,
+        baseUrl,
         reachable: false,
         models: [],
         error: error.name === "TimeoutError" || error.message === "fetch failed" ? "连接不上" : error.message,
@@ -638,39 +652,46 @@ export function createApp() {
     const { meetingLang, sttModel, myNames, privacy } = settings();
     if (privacy)
       throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
+    if (!sttModel) throw fail("config", NO_STT_MESSAGE);
     res.json(
       await transcribeAudio(
         audio,
-        sttModelFor(meetingLang, sttModel),
+        sttModel,
         requestSignal(res),
         sttLanguage(meetingLang),
         sttHint(myNames),
+        meetingLang,
       ),
     );
   });
 
-  // Before listening starts: can cloud speech recognition work at all? Looks
-  // at keys and the model list only, so it costs nothing.
+  // Before listening starts: can a service recognize speech at all? Looks at
+  // keys and the model list only, so it costs nothing.
   app.get("/api/preflight", async (_, res) => {
-    const raw = settings({ raw: true });
-    if (raw.privacy) return res.json({ ok: true, engine: "local" });
-    const model = sttModelFor(raw.meetingLang, raw.sttModel);
-    const no = (reason, fix) => res.json({ ok: false, engine: "cloud", model, reason, fix });
-    if (isCustomModel(model)) {
-      if (!customKey() || !raw.customBaseUrl)
-        return no("语音识别用的是自定义接口，但它的地址或密钥还没填。", "keys");
-    } else {
-      if (!apiKey()) return no("语音识别走 OpenRouter，但还没有填它的密钥。", "keys");
+    const config = settings();
+    if (config.privacy) return res.json({ ok: true, engine: "local" });
+    const no = (reason, fix, model) => res.json({ ok: false, engine: "cloud", model, reason, fix });
+    if (!config.sttModel) {
+      // A service that would transcribe, were its key or address filled in.
+      const waiting = config.providers.find((p) => !providerUsable(p) && roleDefault(p, "stt"));
+      return no(waiting ? `听写用的是「${waiting.name}」，但它的密钥或地址还没填。` : NO_STT_MESSAGE, "keys");
+    }
+    const { provider, model } = sttTarget(config.sttModel, config.meetingLang);
+    if (!providerUsable(provider))
+      return no(`听写用的是「${provider.name}」，但它的密钥或地址还没填。`, "keys", model);
+    if (provider.kind === "anthropic")
+      return no(`「${provider.name}」不提供语音识别。请在 设置 → AI 服务 里给「听写」换一个服务。`, "models", model);
+    if (provider.kind === "openrouter") {
       // The catalog is cached; a slow or failed load does not hold up the meeting.
       const catalog = await Promise.race([
         modelCatalog().catch(() => null),
         new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
       ]);
-      const known = catalog?.stt ?? [];
-      if (known.length && !known.some((m) => m.id === model))
-        return no(`语音识别模型 ${model} 不在可用的模型里，请重新选择。`, "models");
+      const known = (catalog?.stt ?? []).filter((m) => m.service === provider.id);
+      if (known.length && !known.some((m) => m.id === `${provider.id}::${model}`))
+        return no(`语音识别模型 ${model} 不在可用的模型里，请重新选择。`, "models", model);
     }
-    res.json({ ok: true, engine: "cloud", model });
+    res.json({ ok: true, engine: "cloud", model, service: provider.name });
   });
 
   app.get("/api/glossary", (_, res) => res.json(glossary()));

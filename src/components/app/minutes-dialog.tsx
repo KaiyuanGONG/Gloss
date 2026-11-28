@@ -220,7 +220,7 @@ export function MinutesDialog() {
   const minutes = useGlossStore((s) => s.minutes);
   const lines = useGlossStore((s) => s.utterances.length);
   const listening = useGlossStore((s) => s.listening);
-  const deepModel = useGlossStore((s) => s.config?.deepModel);
+  const deepModel = useGlossStore((s) => s.config?.resolved.deep?.model);
   const pending = minutes?.status === "pending";
   const data = minutes?.data;
   return (

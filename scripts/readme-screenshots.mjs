@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { DEMO_SLIDES } from "../src/lib/demo-slides.ts";
+import { PRESETS } from "../src/lib/providers.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const images = path.join(root, "docs", "images");
@@ -50,10 +51,19 @@ function dataFolder(lang, withMeeting) {
   folders.push(dir);
   const fixture = path.join(root, "scripts", "fixtures", `readme-meeting.${lang}.json`);
   const { settings, session } = JSON.parse(readFileSync(fixture, "utf8"));
-  writeFileSync(path.join(dir, "settings.json"), JSON.stringify(settings));
+  const service = PRESETS.find((p) => p.id === "openrouter");
+  writeFileSync(
+    path.join(dir, "settings.json"),
+    JSON.stringify({
+      version: 2,
+      providers: [{ id: service.id, name: service.name, kind: service.kind, preset: service.id, baseUrl: service.baseUrl, defaults: service.defaults, caps: service.caps }],
+      onboarded: true,
+      ...settings,
+    }),
+  );
   if (withMeeting) writeFileSync(path.join(dir, "session.json"), JSON.stringify(session));
   // A key that is never valid, so the page does not ask for one.
-  writeFileSync(path.join(dir, "secrets.json"), JSON.stringify({ openrouter: `sk-or-v1-${"0".repeat(64)}` }));
+  writeFileSync(path.join(dir, "secrets.json"), JSON.stringify({ providers: { openrouter: `sk-or-v1-${"0".repeat(64)}` } }));
   return dir;
 }
 

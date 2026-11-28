@@ -9,7 +9,7 @@ const browser = await launchBrowser(speechWav());
 const skip = browser ? false : "no browser could be started";
 test.after(cleanup);
 
-const CLOUD_MIC = { micEngine: "cloud", checkpoints: false };
+const CLOUD_MIC = { sttEngine: "cloud", checkpoints: false };
 
 // Where things are on the page, in one place.
 const ui = (page) => ({
@@ -327,21 +327,25 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     const nav = dialog.locator("aside");
     assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "隐私", "称呼与提醒", "外观", "高级"]);
 
-    // AI services: the keys, then the four jobs; the deep model only on request.
+    // AI services: the connected services, then the four jobs; the deep model only on request.
     await nav.getByRole("button", { name: "AI 服务" }).click();
-    for (const job of ["听写", "翻译", "回答", "读屏"]) await dialog.getByRole("heading", { name: job, exact: true }).waitFor();
-    // A chosen model shows no price while its list is closed; the list spells the price out.
-    const chosen = dialog.getByRole("button", { name: /^翻译模型/ });
-    assert.ok(!/\$|上下文/.test(await chosen.innerText()), await chosen.innerText());
-    await chosen.click();
-    await dialog.getByRole("option").filter({ hasText: "输入 $0.10 · 输出 $0.40 / 百万 token" }).first().waitFor();
+    await dialog.locator('[data-service="openrouter"][data-service-ok="true"]').waitFor();
+    assert.deepEqual(await dialog.locator('[data-service="openrouter"] [data-cap]').allInnerTexts(), ["文字", "看图", "听写", "向量"]);
+    for (const job of ["stt", "translate", "answer", "screen"]) await dialog.locator(`[data-job="${job}"][data-ready="true"]`).waitFor();
+    // Each job says the service and the model it really uses; prices are in the list only.
+    const translate = dialog.locator('[data-job="translate"]');
+    assert.match(await translate.locator("[data-job-model]").innerText(), /^OpenRouter · google\/gemini-2\.5-flash-lite/);
+    assert.ok(!/\$|上下文/.test(await translate.innerText()), await translate.innerText());
+    assert.match(await dialog.locator('[data-job="stt"]').innerText(), /当前方式：云端模型/);
+    await translate.getByRole("button", { name: "更改翻译用的模型" }).click();
+    await translate.getByRole("option").filter({ hasText: "输入 $0.10 · 输出 $0.40 / 百万 token" }).first().waitFor();
     await page.keyboard.press("Escape");
     // The defaults use a stronger model for deep answers; without the tick, the answer model does both.
     const separate = dialog.getByRole("checkbox", { name: /深度思考时用另一个模型/ });
     assert.ok(await separate.isChecked());
-    await dialog.getByText("深度模型", { exact: true }).waitFor();
+    assert.match(await dialog.locator('[data-job="deep"] [data-job-model]').innerText(), /claude-sonnet-5\.5/);
     await separate.uncheck();
-    assert.equal(await dialog.getByText("深度模型", { exact: true }).count(), 0);
+    assert.equal(await dialog.locator('[data-job="deep"]').count(), 0);
 
     // Privacy: three things it needs, each with a way to look again.
     await nav.getByRole("button", { name: "隐私" }).click();
@@ -362,6 +366,7 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     const saved = await gloss.api("/api/config");
     assert.equal(saved.hfMirror, "https://hf-mirror.com");
     assert.equal(saved.screenSensitivity, "low");
-    assert.equal(saved.deepModel, saved.qaModel);
+    assert.equal(saved.roles.deep, undefined);
+    assert.equal(saved.resolved.deep.ref, saved.resolved.answer.ref);
   });
 });

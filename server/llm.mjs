@@ -1,9 +1,9 @@
-// One entry point for chat models: Anthropic API IDs ("claude-…") go to the
-// official SDK, "local/…" to the local model server, everything else to
-// OpenRouter.
-import { anthropicKey, apiKey, customKey, settings } from "./config.mjs";
+// One entry point for models. A model is "<service id>::<model id>"; the
+// service's kind picks the adapter: OpenRouter, any OpenAI-compatible API,
+// the Anthropic SDK, or a local model server.
+import { providerKey, providerUsable, settings } from "./config.mjs";
 import { fail, withKind } from "./errors.mjs";
-import { isLocalModel, localModels, localStream, localVision } from "./local.mjs";
+import { localModels, localStream, localVision } from "./local.mjs";
 import {
   chatStream,
   invalidateOpenrouterCatalog,
@@ -11,43 +11,56 @@ import {
   openrouterCatalog,
   transcribe,
 } from "./openrouter.mjs";
-import {
-  anthropicModels,
-  anthropicStream,
-  directVision,
-  isDirectModel,
-} from "./anthropic.mjs";
-import {
-  customChatStream,
-  customModels,
-  customTranscribe,
-  customVision,
-  isCustomModel,
-} from "./openai-compat.mjs";
+import { anthropicModels, anthropicStream, directVision } from "./anthropic.mjs";
+import { compatChatStream, compatModels, compatTranscribe } from "./openai-compat.mjs";
+import { sttModelFor } from "../src/lib/languages.mjs";
+import { OPENROUTER_MODELS, makeRef, namedVision, parseRef } from "../src/lib/providers.mjs";
 
-export { isCustomModel, isDirectModel };
+const NO_SERVICE_MESSAGE = "还没有能做这件事的 AI 服务。请在 设置 → AI 服务 里添加一个，或给已有的服务选一个模型。";
+const PRIVATE_MESSAGE = "本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。";
+
+/**
+ * The service (with its key) and the model a reference points to. Throws,
+ * saying what to do, when there is none or privacy mode forbids it.
+ */
+export function target(ref) {
+  const raw = settings({ raw: true });
+  const parsed = parseRef(ref);
+  const found = parsed && raw.providers.find((p) => p.id === parsed.id);
+  // Privacy mode: nothing may reach a cloud service, whatever asked for it.
+  if (raw.privacy && found?.kind !== "local") throw fail("config", PRIVATE_MESSAGE);
+  if (!parsed) throw fail("config", NO_SERVICE_MESSAGE);
+  if (!found)
+    throw fail("config", `模型 ${parsed.model} 所属的 AI 服务已经不在了，请在 设置 → AI 服务 里重新选择。`);
+  return { provider: { ...found, key: providerKey(found.id) }, model: parsed.model };
+}
+/** The kind of service a reference goes to, or undefined. */
+export function kindOf(ref) {
+  const parsed = parseRef(ref);
+  return parsed ? settings({ raw: true }).providers.find((p) => p.id === parsed.id)?.kind : undefined;
+}
 
 // "claude-sonnet-5-5" is listed on OpenRouter as "anthropic/claude-sonnet-5.5".
 const openrouterTwin = (id) =>
   `anthropic/${id.replace(/-\d{8}$/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2")}`;
 
-/** USD per million tokens, when known. */
-function priceOf(model) {
-  const info = modelInfo(isDirectModel(model) ? openrouterTwin(model) : model);
+/** USD per million tokens, when known (from an OpenRouter catalog). */
+function priceOf(kind, model) {
+  const info = modelInfo(kind === "anthropic" ? openrouterTwin(model) : model);
   return info ? { input: info.input, output: info.output } : null;
 }
 
 /**
- * Token counts and cost in one shape for both providers. OpenRouter reports
+ * Token counts and cost in one shape for every service. OpenRouter reports
  * the charged cost; for the Anthropic API it is estimated from list prices.
  */
-export function summarizeUsage(model, usage) {
+export function summarizeUsage(kind, model, usage) {
   if (!usage) return undefined;
-  if (isDirectModel(model)) {
+  if (kind === "anthropic") {
     const read = usage.cache_read_input_tokens ?? 0,
       write = usage.cache_creation_input_tokens ?? 0;
     const input = (usage.input_tokens ?? 0) + read + write;
-    const price = priceOf(model);
+    const price = priceOf(kind, model);
     const cost =
       price?.input != null && price?.output != null
         ? ((usage.input_tokens ?? 0) * price.input +
@@ -68,25 +81,21 @@ export function summarizeUsage(model, usage) {
 
 // Rate limits and overloaded providers are usually gone a moment later.
 const RETRY = new Set([429, 500, 502, 503, 529]);
+const STREAMS = { openrouter: chatStream, openai: compatChatStream, anthropic: anthropicStream, local: localStream };
 
 /**
- * Streams a chat completion; same options as chatStream in openrouter.mjs.
- * Retries once when the provider is busy and nothing has been streamed yet.
+ * Streams a chat completion; `model` is a reference, the other options are
+ * those of chatStream in openrouter.mjs. Retries once when the provider is
+ * busy and nothing has been streamed yet.
  */
 export async function chat(options) {
-  // Privacy mode: nothing may reach a cloud model, whatever asked for it.
-  if (settings({ raw: true }).privacy && !isLocalModel(options.model))
-    throw fail("config", "本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。");
-  const call = isLocalModel(options.model)
-    ? localStream
-    : isCustomModel(options.model)
-      ? customChatStream
-      : isDirectModel(options.model)
-        ? anthropicStream
-        : chatStream;
+  const { provider, model } = target(options.model);
+  const call = STREAMS[provider.kind];
   let streamed = false;
   const tracked = {
     ...options,
+    provider,
+    model,
     onDelta: (delta, info) => {
       streamed = true;
       return options.onDelta?.(delta, info);
@@ -106,14 +115,26 @@ export async function chat(options) {
     // Whatever a model call fails with and does not explain is the provider's.
     throw withKind(error, "provider");
   }
-  return { ...result, usage: summarizeUsage(options.model, result.usage) };
+  return { ...result, usage: summarizeUsage(provider.kind, model, result.usage) };
 }
 
-export async function transcribeAudio(audioBase64, model, signal, language, hint) {
+/**
+ * The speech model a meeting in `meetingLang` is heard by. On OpenRouter a
+ * model that only hears European languages gives way to one that hears all.
+ */
+export function sttTarget(ref, meetingLang) {
+  const { provider, model } = target(ref);
+  return { provider, model: provider.kind === "openrouter" ? sttModelFor(meetingLang, model) : model };
+}
+
+export async function transcribeAudio(audioBase64, ref, signal, language, hint, meetingLang = language) {
   try {
-    if (isCustomModel(model))
-      return await customTranscribe(audioBase64, model, signal, language, hint);
-    return await transcribe(audioBase64, model, signal, language, hint);
+    const { provider, model } = sttTarget(ref, meetingLang);
+    if (provider.kind === "anthropic")
+      throw fail("config", `「${provider.name}」不提供语音识别。请在 设置 → AI 服务 里给「听写」换一个服务。`);
+    if (provider.kind === "openrouter")
+      return await transcribe(provider, audioBase64, model, signal, language, hint);
+    return await compatTranscribe(provider, audioBase64, model, signal, language, hint);
   } catch (error) {
     throw withKind(error, "provider");
   }
@@ -122,78 +143,94 @@ export async function transcribeAudio(audioBase64, model, signal, language, hint
 const VISION_NAMES =
   /gemini|claude|gpt-4\.1|gpt-4o|gpt-5|qwen.*vl|llama-4|grok-4|pixtral|mistral-(small|medium|large)/i;
 /** Whether a screenshot can be sent to this model. */
-export function supportsVision(model) {
-  if (isLocalModel(model)) return localVision(model);
-  if (isCustomModel(model)) return customVision(model);
+export function supportsVision(ref) {
+  const parsed = parseRef(ref);
+  const provider = parsed && settings({ raw: true }).providers.find((p) => p.id === parsed.id);
+  if (!provider) return false;
+  const { model } = parsed;
+  // The model the user set for reading screens is taken at their word.
+  if (provider.defaults?.vision === model) return true;
+  if (provider.kind === "local") return localVision(model);
+  if (provider.kind === "openai") return namedVision(model);
   return (
-    (isDirectModel(model) ? directVision(model) : modelInfo(model)?.vision) ??
-    VISION_NAMES.test(model)
+    (provider.kind === "anthropic" ? directVision(model) : modelInfo(model)?.vision) ?? VISION_NAMES.test(model)
   );
 }
 
-let direct = null;
-let customCache = null;
-/** Drops cached provider catalogs after keys or URLs change. */
+// Model lists of services that have no cache of their own, by service id.
+const lists = new Map();
+/** Drops cached model lists after services, keys or addresses change. */
 export function invalidateCatalog() {
-  direct = null;
-  customCache = null;
+  lists.clear();
   invalidateOpenrouterCatalog();
 }
 
-export async function modelCatalog() {
-  const raw = settings({ raw: true });
-  const local = await Promise.allSettled([localModels()]);
-  const locals = local[0].status === "fulfilled" ? local[0].value : [];
-  const localError = local[0].status === "rejected" ? local[0].reason.message : undefined;
-  // Privacy mode stays offline: never touch cloud catalogs.
-  if (raw.privacy) {
+/** What one service offers: { chat, stt, embed } with bare model IDs. */
+async function serviceModels(provider) {
+  if (provider.kind === "openrouter") {
+    const catalog = await openrouterCatalog(provider);
     return {
-      at: Date.now(),
-      chat: locals,
-      stt: [],
-      anthropic: false,
-      custom: false,
-      privacy: true,
-      localError,
+      at: catalog.at,
+      chat: catalog.chat,
+      stt: catalog.stt,
+      embed: [{ id: OPENROUTER_MODELS.embed, name: OPENROUTER_MODELS.embed }],
     };
   }
-  const hasCustom = !!(customKey() && raw.customBaseUrl);
-  const wantOpenRouter = !!apiKey() || (!anthropicKey() && !hasCustom);
-  const [baseRes, customRes] = await Promise.allSettled([
-    wantOpenRouter ? openrouterCatalog() : Promise.resolve({ at: Date.now(), chat: [], stt: [] }),
-    hasCustom ? (customCache ?? customModels()) : Promise.resolve({ chat: [], stt: [] }),
-  ]);
-  if (hasCustom && customRes.status === "fulfilled") customCache = customRes.value;
-  let claude = [],
-    anthropicError;
-  if (anthropicKey()) {
-    try {
-      direct ??= await anthropicModels();
-      claude = direct.map((m) => ({ ...m, ...priceOf(m.id) }));
-    } catch (error) {
-      anthropicError = error.message;
-    }
+  if (provider.kind === "anthropic") {
+    if (!lists.has(provider.id)) lists.set(provider.id, await anthropicModels(provider));
+    const models = lists.get(provider.id).map((m) => ({ ...m, ...priceOf("anthropic", m.id) }));
+    return { chat: models, stt: [], embed: [] };
   }
-  const custom = customRes.status === "fulfilled" ? customRes.value : { chat: [], stt: [] };
-  const customError = customRes.status === "rejected" ? customRes.reason.message : undefined;
-  const cloud = baseRes.status === "fulfilled" ? baseRes.value : { at: Date.now(), chat: [], stt: [] };
-  const cloudError = baseRes.status === "rejected" ? baseRes.reason.message : undefined;
-  if (
-    baseRes.status === "rejected" &&
-    !locals.length &&
-    !claude.length &&
-    !custom.chat.length
-  )
-    throw baseRes.reason;
+  let models;
+  if (provider.kind === "local") models = await localModels(provider);
+  else {
+    if (!lists.has(provider.id)) lists.set(provider.id, await compatModels(provider));
+    models = lists.get(provider.id);
+  }
   return {
-    at: cloud.at,
-    chat: [...locals, ...custom.chat, ...claude, ...cloud.chat],
-    stt: [...custom.stt, ...cloud.stt],
-    anthropic: !!anthropicKey(),
-    custom: hasCustom,
-    anthropicError,
-    customError,
-    cloudError,
-    localError,
+    chat: models.filter((m) => m.chat),
+    stt: models.filter((m) => m.stt),
+    embed: models.filter((m) => m.embed),
   };
+}
+
+/**
+ * Every model the configured services offer, as references, with the service
+ * each belongs to. A service that cannot be reached is reported in
+ * `services` and still lists the models set as its defaults.
+ */
+export async function modelCatalog() {
+  const raw = settings({ raw: true });
+  // Privacy mode stays offline: never touch cloud catalogs.
+  const providers = raw.providers
+    .filter((p) => !raw.privacy || p.kind === "local")
+    .map((p) => ({ ...p, key: providerKey(p.id) }));
+  const loaded = await Promise.allSettled(
+    providers.map((p) => (providerUsable(p) ? serviceModels(p) : Promise.resolve({ chat: [], stt: [], embed: [] }))),
+  );
+  const out = { at: Date.now(), chat: [], stt: [], embed: [], services: [], privacy: raw.privacy };
+  providers.forEach((provider, i) => {
+    const result = loaded[i];
+    const models = result.status === "fulfilled" ? result.value : { chat: [], stt: [], embed: [] };
+    if (models.at) out.at = models.at;
+    const tag = (m) => ({ ...m, id: makeRef(provider.id, m.id), service: provider.id, serviceName: provider.name, kind: provider.kind });
+    const withDefault = (list, slot, extra = {}) => {
+      const id = provider.defaults?.[slot];
+      return id && !list.some((m) => m.id === id) ? [...list, { id, name: id, ...extra }] : list;
+    };
+    const chat = withDefault(withDefault(models.chat, "chat"), "vision", { vision: true });
+    out.chat.push(...chat.map(tag));
+    out.stt.push(...withDefault(models.stt, "stt").map(tag));
+    out.embed.push(...withDefault(models.embed, "embed").map(tag));
+    out.services.push({
+      id: provider.id,
+      name: provider.name,
+      kind: provider.kind,
+      usable: providerUsable(provider),
+      count: models.chat.length + models.stt.length,
+      // A service without a model list is not an error; its models are typed in.
+      ...(result.status === "rejected" && result.reason?.status !== 404 ? { error: result.reason.message } : {}),
+    });
+  });
+  return out;
 }

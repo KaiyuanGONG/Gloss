@@ -34,7 +34,7 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **Private when you need it.** Privacy mode keeps speech, models and screens on your computer: Whisper runs in the browser, and a local model server such as Ollama or LM Studio does the rest.
 
-**Your choice of provider.** OpenRouter, Anthropic directly, any OpenAI-compatible endpoint (DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and others) or local models. A Hugging Face mirror can be set for downloading speech models.
+**Your choice of provider.** Add one AI service or several: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Gemini, Zhipu, Moonshot, Groq, any other OpenAI-compatible endpoint, or local models (Ollama, LM Studio). Gloss knows what each can do and gives it the jobs it can take. A Hugging Face mirror can be set for downloading speech models.
 
 **JavaScript only.** Node.js, Express, React and Electron. Local speech recognition runs Whisper through Transformers.js in the browser. There is no Python to install.
 
@@ -60,7 +60,7 @@ The web app needs Chrome or Edge. The desktop app is built for Windows only.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 22.12 or newer and an [OpenRouter](https://openrouter.ai/keys) API key (or one of the other providers below).
+You need [Node.js](https://nodejs.org) 22.12 or newer and an API key for one AI service, for example [OpenRouter](https://openrouter.ai/keys) (or a local model server, which needs none).
 
 ```bash
 git clone https://github.com/KaiyuanGONG/Gloss.git
@@ -100,20 +100,22 @@ The installers are not code-signed, so Windows SmartScreen may warn on first run
 
 ## Configuration
 
-Keys can be entered in the app under **Settings → AI services**, or in `.env`. A key entered in the app takes precedence. [`.env.example`](.env.example) lists every variable:
+Services and their keys are added in the app under **Settings → AI services**. Three keys can also come from `.env`, each for the service with that id; a key entered in the app takes precedence. [`.env.example`](.env.example) lists every variable:
 
 | Variable | Purpose |
 |---|---|
-| `OPENROUTER_API_KEY` | Default provider for speech recognition, translation, answers, screens and document search |
-| `OPENROUTER_BASE_URL` | A proxy or relay in front of OpenRouter (overrides the address in Settings) |
-| `ANTHROPIC_API_KEY` | Optional: Claude models called directly through Anthropic |
-| `OPENAI_COMPAT_API_KEY` | Key for a custom OpenAI-compatible endpoint (`OPENAI_API_KEY` is used if this is empty) |
+| `OPENROUTER_API_KEY` | Key of the service `openrouter`: speech recognition, translation, answers, screens and document search |
+| `OPENROUTER_BASE_URL` | A proxy or relay in front of OpenRouter (overrides that service's address) |
+| `ANTHROPIC_API_KEY` | Key of the service `anthropic`: Claude through Anthropic's own API |
+| `OPENAI_COMPAT_API_KEY` | Key of the service `custom`, the OpenAI-compatible endpoint of older settings (`OPENAI_API_KEY` is used if this is empty) |
 | `PORT` | Port of the local server, default `3210` |
 | `GLOSS_DATA_DIR` | Data folder, default `./data` |
 
-**Custom OpenAI-compatible endpoint.** In **Settings → AI services**, enter the endpoint (for example `https://api.deepseek.com/v1`) and its key; the optional embedding model is under **Settings → Advanced → Endpoints**. Its models then appear in the model picker as `custom/<model-id>`.
+**AI services.** In **Settings → AI services**, choose **Add a service**, pick it from the list (or **Other (OpenAI-compatible)** and enter its address), paste the key and press **Check**: only the model list is read, nothing is charged. Then choose its default models. Under **Jobs** you see which service and model do the listening, translation, answers and screen reading, and can change each. Settings from earlier versions are converted on the first start; the old files are kept as `settings.v1.json` and `secrets.v1.json`.
 
-**Hugging Face mirror.** In privacy mode the Whisper speech models are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, turn on **Slow downloads? Use a mirror** under **Settings → Advanced → Endpoints** (it fills in hf-mirror.com; the address can be changed).
+**Speech recognition without a speech service.** Many services have no speech models. Gloss then recognizes speech on your computer with Whisper (downloaded on first use), or with the browser's own recognition for a microphone-only meeting in the browser. The way it listens can be fixed under **Settings → Advanced → Recognition & translation**.
+
+**Hugging Face mirror.** The Whisper speech models are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, turn on **Slow downloads? Use a mirror** under **Settings → Advanced → Document search & downloads** (it fills in hf-mirror.com; the address can be changed).
 
 **Privacy mode.** Install [Ollama](https://ollama.com) (or LM Studio), pull a model such as `ollama pull qwen3:8b`, then in **Settings → Privacy** turn on privacy mode, detect the server, pick the model and load a Whisper model. The server then refuses every cloud model call.
 
@@ -123,7 +125,7 @@ The [user guide](docs/guide.md) covers every feature and setting in detail.
 
 Gloss records, transcribes and analyzes speech and screen content. Recording or transcribing other people may require their consent, and the rules differ between countries, states and employers. **Before you use Gloss in a meeting, tell the other participants and get their consent where the law or your organization requires it.** You are responsible for using Gloss lawfully.
 
-Outside privacy mode, audio, transcripts, screen text or screenshots and excerpts of your documents are sent to the model providers you configure, under their terms. The default microphone recognition is the browser's own, which Chrome and Edge process on Google's or Microsoft's servers; choose cloud recognition in **Settings → Languages** to use your configured provider instead, or privacy mode to keep it on your computer. Meetings, documents, settings and keys entered in the app are stored unencrypted in the data folder on your computer. The local server listens only on 127.0.0.1 and answers only the pages it serves itself; requests from other websites are refused. Gloss has no telemetry and no account.
+Outside privacy mode, audio, transcripts, screen text or screenshots and excerpts of your documents are sent to the model providers you configure, under their terms. Speech goes to the service you chose for listening when one can transcribe. Without one, a microphone-only meeting in the browser uses the browser's own recognition, which Chrome and Edge process on Google's or Microsoft's servers; choose **On-device Whisper** under **Settings → Advanced → Recognition & translation**, or privacy mode, to keep speech on your computer. Meetings, documents, settings and keys entered in the app are stored unencrypted in the data folder on your computer. The local server listens only on 127.0.0.1 and answers only the pages it serves itself; requests from other websites are refused. Gloss has no telemetry and no account.
 
 ## License
 

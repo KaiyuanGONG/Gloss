@@ -1,18 +1,23 @@
+// OpenRouter, and relays that speak its API: the model catalog with prices and
+// capabilities, reasoning settings per model, JSON audio transcription.
+// Every call takes the service it goes to ({ id, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
-import { apiKey, settings } from "./config.mjs";
 import { fail } from "./errors.mjs";
 
-const base = () =>
+// OPENROUTER_BASE_URL redirects the service called "openrouter" (a proxy set in .env).
+export const openrouterBase = (provider) =>
   (
-    process.env.OPENROUTER_BASE_URL?.trim() ||
-    settings({ raw: true }).openrouterBaseUrl ||
+    (provider.id === "openrouter" && process.env.OPENROUTER_BASE_URL?.trim()) ||
+    provider.baseUrl ||
     "https://openrouter.ai/api/v1"
   ).replace(/\/+$/, "");
-const headers = () => ({
+const base = openrouterBase;
+const headers = (provider) => ({
   "Content-Type": "application/json",
-  Authorization: `Bearer ${apiKey()}`,
+  Authorization: `Bearer ${provider.key}`,
   "X-Title": "Gloss Local",
 });
+const NO_KEY_MESSAGE = "尚未配置 OpenRouter API Key。";
 export function apiError(status, detail) {
   const error =
     status === 401
@@ -118,6 +123,7 @@ export function parsePacket(line) {
 }
 
 export async function chatStream({
+  provider,
   model,
   system,
   user,
@@ -129,15 +135,15 @@ export async function chatStream({
   onDelta,
   extra = {},
 }) {
-  if (!apiKey()) throw fail("config", "尚未配置 OpenRouter API Key。");
+  if (!provider.key) throw fail("config", NO_KEY_MESSAGE);
   const started = performance.now();
   const timedSignal = AbortSignal.any([
     signal || new AbortController().signal,
     AbortSignal.timeout(timeoutMs ?? (effort === "none" ? 30_000 : 120_000)),
   ]);
-  const response = await fetch(`${base()}/chat/completions`, {
+  const response = await fetch(`${base(provider)}/chat/completions`, {
     method: "POST",
-    headers: headers(),
+    headers: headers(provider),
     signal: timedSignal,
     body: JSON.stringify({
       model,
@@ -205,13 +211,13 @@ export async function chatStream({
  * `hint` is a vocabulary prompt. OpenRouter forwards provider options only to
  * that provider, and only Groq's Whisper documents one, so others ignore it.
  */
-export async function transcribe(audioBase64, model, signal, language, hint) {
-  if (!apiKey()) throw fail("config", "尚未配置 OpenRouter API Key。");
+export async function transcribe(provider, audioBase64, model, signal, language, hint) {
+  if (!provider.key) throw fail("config", NO_KEY_MESSAGE);
   const started = performance.now();
   const once = async () => {
-    const response = await fetch(`${base()}/audio/transcriptions`, {
+    const response = await fetch(`${base(provider)}/audio/transcriptions`, {
       method: "POST",
-      headers: headers(),
+      headers: headers(provider),
       signal: AbortSignal.any([
         signal || new AbortController().signal,
         AbortSignal.timeout(20_000),
@@ -247,10 +253,14 @@ export async function transcribe(audioBase64, model, signal, language, hint) {
   };
 }
 
-export async function listModels(modality) {
+export async function listModels(provider, modality) {
   const response = await fetch(
-    `${base()}/models${modality ? `?output_modalities=${modality}` : ""}`,
-    { signal: AbortSignal.timeout(12_000) },
+    `${base(provider)}/models${modality ? `?output_modalities=${modality}` : ""}`,
+    {
+      // The list is public; the key only matters to relays that ask for it.
+      headers: provider.key ? { Authorization: `Bearer ${provider.key}` } : {},
+      signal: AbortSignal.timeout(12_000),
+    },
   );
   if (!response.ok) throw apiError(response.status);
   return (await response.json()).data;
@@ -264,26 +274,24 @@ const perMillion = (price) => {
   const n = Number(price);
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e9) / 1000 : null;
 };
-let catalog,
-  catalogBase = "";
+// One catalog per address, for an hour.
+const catalogs = new Map();
 export function invalidateOpenrouterCatalog() {
-  catalog = null;
+  catalogs.clear();
 }
-export async function openrouterCatalog() {
-  const currentBase = base();
-  if (catalog && catalogBase === currentBase && Date.now() - catalog.at < 3600_000)
-    return catalog;
-  catalogBase = currentBase;
+export async function openrouterCatalog(provider) {
+  const address = base(provider);
+  const cached = catalogs.get(address);
+  if (cached && Date.now() - cached.at < 3600_000) return cached;
   const [chat, stt] = await Promise.all([
-    listModels(),
-    listModels("transcription"),
+    listModels(provider),
+    listModels(provider, "transcription"),
   ]);
   const usable = chat.filter(
     (m) =>
       m.architecture?.output_modalities?.includes("text") &&
       !m.id.endsWith(":batch"),
   );
-  chatInfo.clear();
   for (const m of usable)
     chatInfo.set(m.id, {
       params: m.supported_parameters ?? [],
@@ -292,7 +300,7 @@ export async function openrouterCatalog() {
       input: perMillion(m.pricing?.prompt),
       output: perMillion(m.pricing?.completion),
     });
-  catalog = {
+  const catalog = {
     at: Date.now(),
     chat: usable.map((m) => ({
       id: m.id,
@@ -310,5 +318,6 @@ export async function openrouterCatalog() {
     })),
     stt: stt.map((m) => ({ id: m.id, name: m.name, created: m.created })),
   };
+  catalogs.set(address, catalog);
   return catalog;
 }

@@ -20,7 +20,8 @@ import { Callout, Group, Row, selectClass } from "@/components/ui/form-list";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { ModelPicker, modelName } from "./model-picker";
+import { Services } from "./ai-services";
+import { ModelPicker, type PickerService } from "./model-picker";
 import {
   api,
   streamRequest,
@@ -28,6 +29,10 @@ import {
   type AiConfig,
   type Effort,
   type ModelCatalog,
+  type ModelOption,
+  type ProviderCaps,
+  type Role,
+  type SttEngine,
 } from "@/lib/ai";
 import { CAPTION_SCALES, useAppearance, type ThemePref, type UiLangPref } from "@/lib/appearance";
 import { chime, flashTitle } from "@/lib/attention";
@@ -36,6 +41,8 @@ import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { bitmapFromSvg, blobToBase64, encodeJpeg } from "@/lib/image";
 import { useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
+import { makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
+import { speechSupported as browserSpeech } from "@/lib/speech";
 import { isElectron } from "@/lib/platform";
 import { saveConfig } from "@/lib/config-client";
 import { LOCAL_STT_MODELS, loadLocalStt, useLocalStt } from "@/lib/local-stt";
@@ -43,7 +50,7 @@ import { useGlossStore } from "@/lib/store";
 import { warmOnDeviceTranslator } from "@/lib/on-device-translate";
 import { cn } from "@/lib/utils";
 
-// Models measured in 测速与验收.md.
+// Models measured in 测速与验收.md, as OpenRouter lists them.
 const TESTED_CHAT = [
   "google/gemini-2.5-flash-lite",
   "google/gemini-3.5-flash-lite",
@@ -74,15 +81,6 @@ const TESTED_STT = [
   "openai/whisper-large-v3-turbo",
 ];
 const HF_MIRROR = "https://hf-mirror.com";
-const DEFAULT_OPENROUTER = "https://openrouter.ai/api/v1";
-// Common OpenAI-compatible endpoints; any other works the same way.
-const PRESETS: { zh: string; en: string; url: string }[] = [
-  { zh: "DeepSeek", en: "DeepSeek", url: "https://api.deepseek.com/v1" },
-  { zh: "硅基流动", en: "SiliconFlow", url: "https://api.siliconflow.cn/v1" },
-  { zh: "通义千问", en: "Qwen (DashScope)", url: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
-  { zh: "Groq", en: "Groq", url: "https://api.groq.com/openai/v1" },
-  { zh: "OneAPI", en: "OneAPI", url: "http://127.0.0.1:3000/v1" },
-];
 // A sentence to try the interpreter voice with, in the language it reads.
 const VOICE_SAMPLE: Record<string, string> = {
   zh: "这是同传朗读的试听：如果价格合适，我们可以先签两百个席位。",
@@ -98,7 +96,6 @@ const VOICE_SAMPLE: Record<string, string> = {
   ko: "미리 듣기입니다. 가격이 맞으면 먼저 이백 석으로 시작할 수 있습니다.",
 };
 
-type Role = "translateModel" | "qaModel" | "deepModel" | "screenModel" | "notesModel" | "sttModel";
 type TestKind = "translate" | "qa" | "deep" | "screen";
 type Section = "language" | "ai" | "privacy" | "me" | "look" | "advanced";
 type SetDraft = (patch: Partial<AiConfig>) => void;
@@ -162,10 +159,15 @@ export function SettingsDialog() {
   const { lang, tr: t } = useTr();
   const open = useGlossStore((s) => s.settingsOpen);
   const requested = useGlossStore((s) => s.settingsSection);
-  const onOpenChange = (v: boolean) => useGlossStore.setState({ settingsOpen: v, settingsSection: null });
+  const onOpenChange = (v: boolean) => useGlossStore.setState({ settingsOpen: v, settingsSection: null, settingsIntent: null });
   const config = useGlossStore((s) => s.config),
     [draft, setDraft] = useState<AiConfig | null>(config);
-  const [models, setModels] = useState<ModelCatalog>({ chat: [], stt: [] });
+  const [models, setModels] = useState<ModelCatalog>({ chat: [], stt: [], embed: [], services: [] });
+  // The services part of the AI page: the list, adding one, or editing one.
+  const [adding, setAdding] = useState(false);
+  const [serviceView, setServiceView] = useState<"list" | "edit">("list");
+  const intent = useGlossStore((s) => s.settingsIntent);
+  const source = useGlossStore((s) => s.source);
   const [catalogState, setCatalogState] = useState<"loading" | "ready" | string>("loading");
   const [picking, setPicking] = useState<Role | null>(null);
   const [testing, setTesting] = useState<TestKind | "">(""),
@@ -173,8 +175,6 @@ export function SettingsDialog() {
     [result, setResult] = useState(""),
     [saving, setSaving] = useState(false);
   const [section, setSection] = useState<Section>("language");
-  // Deep answers use the answer model unless another one is asked for.
-  const [deepSeparate, setDeepSeparate] = useState(false);
   const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
   const loadModels = useCallback(() => {
@@ -189,11 +189,12 @@ export function SettingsDialog() {
   useEffect(() => {
     if (open) {
       setDraft(config);
-      setDeepSeparate(!!config && config.deepModel !== config.qaModel);
       loadModels();
       if (isSection(requested)) setSection(requested);
       else if (config && !config.available) setSection("ai");
+      setAdding(intent === "add-service");
     } else {
+      setAdding(false);
       testAbort.current?.abort();
       setTesting("");
       setPicking(null);
@@ -201,19 +202,29 @@ export function SettingsDialog() {
     }
     // Only when the dialog opens; saving keys reloads the list itself.
   }, [open]);
-  // A local server that isn't running only matters to someone who uses it.
-  const usesLocal =
-    !!draft &&
-    (draft.privacy || (["translateModel", "qaModel", "deepModel", "screenModel", "notesModel"] as const).some((r) => draft[r].startsWith("local/")));
+  // Services are saved the moment they change; the draft follows them, and a
+  // job that pointed at a deleted service goes back to automatic.
+  useEffect(() => {
+    if (!config) return;
+    setDraft((d) => {
+      if (!d) return d;
+      const ids = new Set(config.providers.map((p) => p.id));
+      const roles = Object.fromEntries(
+        Object.entries(d.roles).flatMap(([role, ref]) => {
+          const parsed = parseRef(ref);
+          if (!parsed || ids.has(parsed.id)) return [[role, ref]];
+          return role === "deep" || role === "notes" || role === "embed" ? [] : [[role, "auto"]];
+        }),
+      );
+      return { ...d, providers: config.providers, roles };
+    });
+  }, [config?.providers]);
   const errors = useMemo(
     () =>
-      [
-        models.cloudError && { source: "OpenRouter", message: friendlyError(models.cloudError, t) },
-        models.customError && { source: t("自定义接口", "Custom endpoint"), message: friendlyError(models.customError, t) },
-        usesLocal && models.localError && { source: t("本机模型服务", "Local model server"), message: friendlyError(models.localError, t) },
-        models.anthropicError && { source: "Anthropic", message: friendlyError(models.anthropicError, t) },
-      ].filter(Boolean) as { source: string; message: string }[],
-    [models, t, usesLocal],
+      models.services
+        .filter((service) => service.error)
+        .map((service) => ({ source: service.name, message: friendlyError(service.error!, t) })),
+    [models, t],
   );
   if (!draft) return null;
   const set: SetDraft = (patch) => setDraft((d) => (d ? { ...d, ...patch } : d));
@@ -221,7 +232,9 @@ export function SettingsDialog() {
   async function save() {
     setSaving(true);
     try {
-      const next = await api<AiConfig>("/api/config", { method: "PUT", body: JSON.stringify(draft) });
+      // Services and the local server's fields are saved where they are edited.
+      const { providers: _, resolved: __, localBaseUrl: ___, localModel: ____, localEmbedModel: _____, ...body } = draft!;
+      const next = await api<AiConfig>("/api/config", { method: "PUT", body: JSON.stringify(body) });
       useGlossStore.setState({ config: next, aiAvailable: next.available });
       onOpenChange(false);
       toast.success(t("设置已保存，之后的请求立即使用", "Settings saved; new requests use them right away"));
@@ -248,7 +261,7 @@ export function SettingsDialog() {
         image = await blobToBase64(await encodeJpeg(bitmap, 1568, 0.82));
         bitmap.close();
       }
-      const model = { translate: draft.translateModel, qa: draft.qaModel, deep: draft.deepModel, screen: draft.screenModel }[kind];
+      const model = shown[({ translate: "translate", qa: "answer", deep: "deep", screen: "screen" } as const)[kind]]?.ref ?? "";
       await streamRequest(
         "/api/model-test",
         { model, kind, image },
@@ -274,32 +287,110 @@ export function SettingsDialog() {
       setTesting("");
     }
   }
+  // What each job would use with the choices in this dialog, saved or not.
+  const shown = resolveRoles({ providers: draft.providers, roles: draft.roles, privacy: draft.privacy });
+  const pool = draft.providers.filter((p) => !draft.privacy || p.kind === "local");
+  const servicesFor = (cap: keyof ProviderCaps): PickerService[] =>
+    pool.filter((p) => p.caps[cap]).map((p) => ({ id: p.id, name: p.name, kind: p.kind }));
+  // The benchmarks were run through OpenRouter; they are suggested on services of that kind.
+  const benchmarked = (ids: string[]) =>
+    pool.filter((p) => p.kind === "openrouter").flatMap((p) => ids.map((id) => makeRef(p.id, id)));
+  const setRole = (role: Role, ref: string) => {
+    const roles = { ...draft.roles };
+    // Optional jobs have no value of their own when they follow another.
+    if (ref === "auto" && (role === "deep" || role === "notes" || role === "embed")) delete roles[role];
+    else roles[role] = ref;
+    set({ roles });
+  };
   const chatNote = t(
-    "价格是美元。本机模型免费；「官方接口」走 Anthropic 自己的接口；「自定义」走你配置的 OpenAI 兼容接口；其余经 OpenRouter。强制推理的模型首字更慢。",
-    "Prices are in US dollars. Local models are free; Official API uses Anthropic's own API; Custom uses your OpenAI-compatible endpoint; the rest go through OpenRouter. Models that always reason are slower to start.",
+    "价格是美元，只有部分服务会给出。本机模型免费。强制推理的模型首字更慢。",
+    "Prices are in US dollars, where the service reports them. Local models are free. Models that always reason are slower to start.",
   );
   const sttNote = t(
     "语音识别的计价方式因服务商而异（按音频时长或按 token），以服务商的模型页为准。",
     "Speech recognition is billed per audio minute or per token depending on the provider; see its model page.",
   );
-  const picker = (role: Role, label: string, testedIds: string[], note: string, vision = false, tag?: string) => (
-    <ModelPicker
-      hideLabel
-      tag={tag}
-      label={label}
-      value={draft[role]}
-      onChange={(id) =>
-        // Without a deep model of its own, deep answers follow the answer model.
-        set(role === "qaModel" && !deepSeparate ? { qaModel: id, deepModel: id } : { [role]: id })
-      }
-      options={role === "sttModel" ? models.stt : vision ? models.chat.filter((m) => m.vision) : models.chat}
-      tested={testedIds}
-      note={note}
-      errors={errors}
-      open={picking === role}
-      onOpenChange={(next) => setPicking(next ? role : null)}
-    />
-  );
+  const engines = pickSttEngine({
+    setting: draft.sttEngine,
+    privacy: draft.privacy,
+    cloud: !!shown.stt,
+    browser: browserSpeech(),
+    desktop: isElectron,
+    source: source === "demo" ? "mic" : source,
+    lang: draft.meetingLang,
+  });
+  const engine = engines.system ?? engines.mic ?? "local";
+  const engineLabel = (e: string) =>
+    e === "cloud" ? t("云端模型", "Cloud model") : e === "browser" ? t("浏览器自带", "Built into the browser") : t("本机 Whisper", "On-device Whisper");
+  const JOBS: Record<Role, { cap: keyof ProviderCaps; options: ModelOption[]; tested: string[]; note: string; tag?: string }> = {
+    stt: { cap: "stt", options: models.stt, tested: benchmarked(TESTED_STT), note: sttNote },
+    translate: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
+    answer: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
+    deep: { cap: "text", options: models.chat, tested: benchmarked(DEEP_SUGGESTED), note: chatNote, tag: t("推荐", "Suggested") },
+    screen: { cap: "vision", options: models.chat.filter((m) => m.vision), tested: benchmarked(SCREEN_SUGGESTED), note: chatNote, tag: t("推荐", "Suggested") },
+    notes: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
+    embed: { cap: "embed", options: models.embed, tested: [], note: t("换向量模型后，之前加入的资料仍按关键词检索，重新加入才会用新模型。", "After changing it, documents added earlier are still found by keywords; add them again to use the new model.") },
+  };
+  /**
+   * One job: what it actually uses (service · model), Change, and the list of
+   * models that can do it. `follows` names what an optional job uses when unset.
+   */
+  const job = (role: Role, label: string, opts: { missing: string; test?: TestKind; extra?: ReactNode; follows?: string }) => {
+    const found = shown[role];
+    const value = draft.roles[role] ?? "auto";
+    const spec = JOBS[role];
+    return (
+      <div data-job={role} data-ready={String(!!found)} className="grid gap-2 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <span className="text-[15px] font-medium text-fg">{label}</span>
+            {found ? (
+              <span className="text-[13px] leading-[1.45] break-words text-muted" data-job-model>
+                {found.provider.name} · <span className="font-mono">{found.model}</span>
+                {value === "auto" && <span className="text-faint"> · {opts.follows ?? t("自动", "automatic")}</span>}
+              </span>
+            ) : (
+              <span className="text-[13px] leading-[1.45] text-warn" data-job-missing>
+                <span className="font-medium">{t("未就绪", "Not ready")}</span>
+                {t("：", ": ")}
+                {opts.missing}
+              </span>
+            )}
+            {opts.extra}
+          </div>
+          {opts.test && found && testButton(opts.test, t("测试", "Test"))}
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-expanded={picking === role}
+            aria-label={t(`更改${label}用的模型`, `Change the model for ${label}`)}
+            onClick={() => setPicking(picking === role ? null : role)}
+          >
+            {t("更改", "Change")}
+          </Button>
+        </div>
+        <ModelPicker
+          bare
+          label={label}
+          tag={spec.tag}
+          value={value}
+          onChange={(ref) => setRole(role, ref)}
+          options={spec.options}
+          services={servicesFor(spec.cap)}
+          tested={spec.tested}
+          note={spec.note}
+          errors={errors}
+          auto={{
+            label: opts.follows ?? t("自动", "Automatic"),
+            hint: opts.follows ? undefined : t("按服务的顺序，用第一个能做这件事的", "The first service, in order, that can do this"),
+          }}
+          open={picking === role}
+          onOpenChange={(next) => setPicking(next ? role : null)}
+        />
+        {opts.test && testResult(opts.test)}
+      </div>
+    );
+  };
   const testButton = (kind: TestKind, label: string) => (
     <Button variant="secondary" size="sm" disabled={!!testing} onClick={() => void test(kind)}>
       {testing === kind && <LoaderCircle className="animate-spin" />}
@@ -308,13 +399,16 @@ export function SettingsDialog() {
   );
   const testResult = (kind: TestKind) =>
     result && tested === kind ? (
-      <div className="px-3.5 pb-3">
+      <div>
         <pre role="status" className="swap-in max-h-56 overflow-y-auto rounded-lg bg-bg p-3 font-sans text-[13px] leading-6 break-words whitespace-pre-wrap text-muted">
           {result}
         </pre>
       </div>
     ) : null;
-  const effectiveStt = sttModelFor(draft.meetingLang, draft.sttModel);
+  const sttService = draft.providers.find((p) => p.id === shown.stt?.provider.id);
+  // OpenRouter swaps a model that cannot hear the meeting's language.
+  const effectiveStt = shown.stt ? (sttService?.kind === "openrouter" ? sttModelFor(draft.meetingLang, shown.stt.model) : shown.stt.model) : "";
+  const deepSeparate = !!draft.roles.deep;
   const mirrorOn = !!draft.hfMirror;
 
   const content: Record<Section, ReactNode> = {
@@ -356,111 +450,101 @@ export function SettingsDialog() {
     ai: (
       <>
         <Heading title={t("AI 服务", "AI services")}>
-          {t("Gloss 通过这些服务调用模型：先填一个密钥，再看每件事交给哪个模型。也可以在「隐私」里改用本机模型。", "Gloss reaches models through these services: add a key first, then see which model does each job. Or use local models under Privacy.")}
+          {t("Gloss 通过你连接的服务调用模型。连一个就能用；连了几个时，可以在「用途」里决定每件事交给谁。", "Gloss calls models through the services you connect. One is enough; with several, Jobs decides which does what.")}
         </Heading>
-        <Keys draft={draft} set={set} catalog={models} catalogReady={catalogState === "ready"} onSaved={loadModels} />
-        <div className="grid gap-1 pt-2">
-          <h3 className="text-[15px] font-semibold">{t("每件事交给哪个模型", "Which model does each job")}</h3>
-          <p className="text-[13px] leading-relaxed text-muted">
-            {t("「测试」会发起一次真实请求，显示首字时间和费用。", "Test sends one real request and shows the time to first token and the cost.")}
-          </p>
-        </div>
-        {(config?.privacy || draft.privacy) && (
-          <Callout tone="ok">
-            <ShieldCheck />
-            <span>
-              {t("本地隐私模式已开启：云端模型已停用，翻译、回答、读屏和笔记都使用本机模型", "Privacy mode is on: cloud models are off and every job uses the local model")}{" "}
-              <span className="font-mono">{draft.localModel ? modelName({ id: draft.localModel, name: draft.localModel }) : t("（还没选）", "(none chosen)")}</span>
-              {config?.privacy ? t("。", ".") : t("（保存后生效）。", " (after you save).")}
-              <button type="button" className="ml-1 font-medium underline underline-offset-2" onClick={() => setSection("privacy")}>
-                {t("去隐私设置", "Privacy settings")}
-              </button>
-            </span>
-          </Callout>
-        )}
-        {catalogState === "loading" ? (
-          <p className="flex items-center gap-2 text-[13px] text-muted">
-            <LoaderCircle className="size-3.5 animate-spin" />
-            {t("正在加载模型列表…", "Loading the model list…")}
-          </p>
-        ) : catalogState !== "ready" ? (
-          <Callout tone="warn">
-            <AlertCircle />
-            <span className="min-w-0 flex-1">
-              {t(`模型列表加载失败：${catalogState}。仍可在搜索框里直接输入完整的模型 ID。`, `Couldn't load the model list: ${catalogState}. You can still type a full model ID in the search box.`)}
-            </span>
-            <Button size="xs" variant="ghost" className="-my-1" onClick={loadModels}>
-              <RotateCcw />
-              {t("重试", "Retry")}
-            </Button>
-          </Callout>
-        ) : errors.length ? (
-          <Callout tone="warn">
-            <AlertCircle />
-            <span className="grid gap-0.5">
-              {errors.map((e) => (
-                <span key={e.source}>
-                  <span className="font-medium">{e.source}</span>
-                  {t("：", ": ")}
-                  {e.message}
+        <Services catalog={models} onChanged={loadModels} adding={adding} setAdding={setAdding} onView={setServiceView} />
+        {serviceView === "list" && !adding && (
+          <>
+            {(config?.privacy || draft.privacy) && (
+              <Callout tone="ok">
+                <ShieldCheck />
+                <span>
+                  {t("本地隐私模式已开启：只使用本机服务，翻译、回答、读屏和笔记都交给本机模型", "Privacy mode is on: only local services are used, and every job goes to the local model")}{" "}
+                  <span className="font-mono">{shown.answer?.model ?? t("（还没选）", "(none chosen)")}</span>
+                  {config?.privacy ? t("。", ".") : t("（保存后生效）。", " (after you save).")}
+                  <button type="button" className="ml-1 font-medium underline underline-offset-2" onClick={() => setSection("privacy")}>
+                    {t("去隐私设置", "Privacy settings")}
+                  </button>
                 </span>
-              ))}
-            </span>
-          </Callout>
-        ) : null}
-        <Group title={t("听写", "Listening")} footer={t("把会上的声音变成文字：电脑声音，以及用云端识别的麦克风。", "Turns what is said into text: computer audio, and the microphone when it uses cloud recognition.")}>
-          <Row stack label={t("语音识别模型", "Speech model")}>
-            {picker("sttModel", t("语音识别模型", "Speech model"), TESTED_STT, sttNote)}
-          </Row>
-        </Group>
-        <Group title={t("翻译", "Translation")}>
-          <Row stack label={t("翻译模型", "Translation model")}>
-            {picker("translateModel", t("翻译模型", "Translation model"), TESTED_CHAT, chatNote)}
-          </Row>
-          <Row label={t("用一句会议原文试一下", "Try it with one meeting line")}>{testButton("translate", t("测试", "Test"))}</Row>
-          {testResult("translate")}
-        </Group>
-        <Group title={t("回答", "Answers")} footer={t("自动作答和你的提问都用它。", "Used for automatic answers and your questions.")}>
-          <Row stack label={t("回答模型", "Answer model")}>
-            {picker("qaModel", t("回答模型", "Answer model"), TESTED_CHAT, chatNote)}
-          </Row>
-          <Row label={t("用一个问题试一下", "Try it with one question")}>{testButton("qa", t("测试", "Test"))}</Row>
-          {testResult("qa")}
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3.5 py-2.5">
-            <input
-              type="checkbox"
-              className="size-4 shrink-0 accent-[var(--brand)]"
-              checked={deepSeparate}
-              onChange={(e) => {
-                setDeepSeparate(e.target.checked);
-                // Back to one model: deep answers use the answer model again.
-                set({ deepModel: e.target.checked ? (config && config.deepModel !== draft.qaModel ? config.deepModel : DEEP_SUGGESTED[0]) : draft.qaModel });
-              }}
-            />
-            <span className="grid gap-0.5">
-              <span className="text-[15px] text-fg">{t("深度思考时用另一个模型", "Use another model for deep answers")}</span>
-              <span className="text-[13px] leading-[1.45] text-faint">
-                {t("提问框打开「深度」时，以及会后整理使用。不勾就用上面的回答模型。", "For Deep in the question box, and for minutes. Unticked: the answer model above.")}
-              </span>
-            </span>
-          </label>
-          {deepSeparate && (
-            <>
-              <Row stack label={t("深度模型", "Deep model")}>
-                {picker("deepModel", t("深度模型", "Deep model"), DEEP_SUGGESTED, chatNote, false, t("推荐", "Suggested"))}
-              </Row>
-              <Row label={t("用一个问题试一下深度模型", "Try the deep model with one question")}>{testButton("deep", t("测试", "Test"))}</Row>
-              {testResult("deep")}
-            </>
-          )}
-        </Group>
-        <Group title={t("读屏", "Screen reading")} footer={t("需要能看图的模型。", "Needs a model that can see images.")}>
-          <Row stack label={t("读屏模型", "Screen model")}>
-            {picker("screenModel", t("读屏模型", "Screen model"), SCREEN_SUGGESTED, chatNote, true, t("推荐", "Suggested"))}
-          </Row>
-          <Row label={t("用示例幻灯片试一下", "Try it with a sample slide")}>{testButton("screen", t("测试", "Test"))}</Row>
-          {testResult("screen")}
-        </Group>
+              </Callout>
+            )}
+            {catalogState === "loading" ? (
+              <p className="flex items-center gap-2 text-[13px] text-muted">
+                <LoaderCircle className="size-3.5 animate-spin" />
+                {t("正在加载模型列表…", "Loading the model list…")}
+              </p>
+            ) : catalogState !== "ready" ? (
+              <Callout tone="warn">
+                <AlertCircle />
+                <span className="min-w-0 flex-1">
+                  {t(`模型列表加载失败：${catalogState}。仍可在搜索框里直接输入完整的模型 ID。`, `Couldn't load the model list: ${catalogState}. You can still type a full model ID in the search box.`)}
+                </span>
+                <Button size="xs" variant="ghost" className="-my-1" onClick={loadModels}>
+                  <RotateCcw />
+                  {t("重试", "Retry")}
+                </Button>
+              </Callout>
+            ) : null}
+            <Group
+              title={t("用途", "Jobs")}
+              footer={t("每行是这件事实际会用的服务和模型。「测试」会发起一次真实请求，显示首字时间和费用。改动点「保存」后生效。", "Each row is the service and model that job really uses. Test sends one real request and shows the time to first token and the cost. Changes apply when you save.")}
+            >
+              {job("stt", t("听写", "Listening"), {
+                missing:
+                  engine === "cloud"
+                    ? t("已连接的服务都不能听写。添加一个能听写的服务，或在「高级」里把听写方式改成本机 Whisper。", "None of your services can transcribe. Add one that can, or switch listening to On-device Whisper under Advanced.")
+                    : t(
+                        `已连接的服务都不能听写，现在用${engineLabel(engine)}。想用云端听写：添加一个能听写的服务，或在服务的「编辑」里填上听写模型。`,
+                        `None of your services can transcribe, so ${engineLabel(engine)} is used. For cloud listening, add a service that can, or enter a speech model under the service's Edit.`,
+                      ),
+                extra: (
+                  <span className="text-[13px] leading-[1.45] text-faint" data-stt-engine={engine}>
+                    {t("当前方式：", "How it listens now: ")}
+                    {engines.mic && engines.system && engines.mic !== engines.system
+                      ? t(`麦克风用${engineLabel(engines.mic)}，电脑声音用${engineLabel(engines.system)}`, `microphone: ${engineLabel(engines.mic)}; computer audio: ${engineLabel(engines.system)}`)
+                      : engineLabel(engine)}
+                    {shown.stt && effectiveStt !== shown.stt.model ? t(`（这场会的语言改用 ${effectiveStt}）`, ` (${effectiveStt} for this meeting's language)`) : ""}
+                  </span>
+                ),
+              })}
+              {job("translate", t("翻译", "Translation"), {
+                test: "translate",
+                missing: t("还没有能输出文字的服务。添加一个 AI 服务，或在服务的「编辑」里填上文字模型。", "No service can write text yet. Add an AI service, or enter a text model under a service's Edit."),
+              })}
+              {job("answer", t("回答", "Answers"), {
+                test: "qa",
+                missing: t("还没有能输出文字的服务。添加一个 AI 服务，或在服务的「编辑」里填上文字模型。", "No service can write text yet. Add an AI service, or enter a text model under a service's Edit."),
+              })}
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3.5 py-2.5">
+                <input
+                  type="checkbox"
+                  className="size-4 shrink-0 accent-[var(--brand)]"
+                  checked={deepSeparate}
+                  disabled={!shown.answer}
+                  onChange={(e) =>
+                    // Back to one model: deep answers follow the answer model again.
+                    setRole("deep", e.target.checked ? (config?.roles.deep ?? shown.answer?.ref ?? "auto") : "auto")
+                  }
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-[15px] text-fg">{t("深度思考时用另一个模型", "Use another model for deep answers")}</span>
+                  <span className="text-[13px] leading-[1.45] text-faint">
+                    {t("提问框打开「深度」时，以及会后整理使用。不勾就用上面的回答模型。", "For Deep in the question box, and for minutes. Unticked: the answer model above.")}
+                  </span>
+                </span>
+              </label>
+              {deepSeparate &&
+                job("deep", t("深度回答", "Deep answers"), {
+                  test: "deep",
+                  missing: t("这个模型所属的服务不可用了，请重新选择。", "The service of this model is no longer usable. Choose again."),
+                })}
+              {job("screen", t("读屏", "Screen reading"), {
+                test: "screen",
+                missing: t("已连接的服务都不能看图。读屏会只用本机文字识别；想让模型看截图，添加一个能看图的服务，或在服务的「编辑」里填上看图模型。", "None of your services can read images, so screens are read by on-device text recognition only. To send screenshots, add a service that can, or enter a vision model under a service's Edit."),
+              })}
+            </Group>
+          </>
+        )}
       </>
     ),
     privacy: (
@@ -468,7 +552,7 @@ export function SettingsDialog() {
         <Heading title={t("隐私", "Privacy")}>
           {t("打开本地隐私模式后，语音、模型和读屏都留在这台电脑上。", "With privacy mode on, speech, models and screen reading stay on this computer.")}
         </Heading>
-        <PrivacySettings draft={draft} set={set} />
+        <PrivacySettings draft={draft} set={set} onChanged={loadModels} />
       </>
     ),
     me: (
@@ -494,22 +578,23 @@ export function SettingsDialog() {
           <Fold id="speech" title={t("识别与翻译", "Recognition & translation")} summary={t("麦克风怎么识别、本地翻译、难词标注", "How the microphone is heard, on-device translation, glosses")}>
             <Group>
               <Row
-                label={t("麦克风识别方式", "Microphone recognition")}
-                hint={
-                  isElectron
-                    ? t("桌面版的麦克风固定用云端识别。", "In the desktop app the microphone always uses cloud recognition.")
-                    : t("浏览器：话没说完就有临时字幕，但只听得懂一种语言。云端：一句说完才出字，更准，几种语言混着说也行。", "Browser: captions appear while someone is still speaking, in one language only. Cloud: a line appears once it is finished, more accurate, and mixed languages work.")
-                }
+                label={t("听写方式", "How speech is recognized")}
+                hint={t(
+                  "自动：有能听写的服务就用云端模型；没有时，只用麦克风的网页版用浏览器自带识别，其余用本机 Whisper。浏览器自带识别有临时字幕，但只听麦克风、只懂一种语言，部分地区连不上。本机 Whisper 第一次要下载模型。",
+                  "Automatic: a cloud model when a service can transcribe; otherwise the browser's own recognition for microphone-only meetings in the browser, and on-device Whisper for the rest. The browser's recognition shows captions as people speak, but hears only the microphone in one language and is unreachable in some regions. On-device Whisper downloads its model the first time.",
+                )}
               >
                 <select
-                  aria-label={t("麦克风识别方式", "Microphone recognition")}
+                  aria-label={t("听写方式", "How speech is recognized")}
                   className={cn(selectClass, "w-48")}
-                  value={draft.micEngine}
-                  disabled={isElectron}
-                  onChange={(e) => set({ micEngine: e.target.value as "browser" | "cloud" })}
+                  value={draft.privacy ? "local" : draft.sttEngine}
+                  disabled={draft.privacy}
+                  onChange={(e) => set({ sttEngine: e.target.value as SttEngine })}
                 >
-                  <option value="browser">{t("浏览器实时识别", "Browser, live")}</option>
-                  <option value="cloud">{t("云端识别", "Cloud")}</option>
+                  <option value="auto">{t("自动", "Automatic")}</option>
+                  <option value="cloud">{t("云端模型", "Cloud model")}</option>
+                  <option value="browser">{t("浏览器自带", "Built into the browser")}</option>
+                  <option value="local">{t("本机 Whisper", "On-device Whisper")}</option>
                 </select>
               </Row>
               <Row
@@ -571,14 +656,19 @@ export function SettingsDialog() {
                 </div>
               </Row>
               <Row
-                label={t("语音识别模型", "Speech model")}
+                label={t("现在怎么听写", "How it listens now")}
                 hint={
-                  effectiveStt !== draft.sttModel
-                    ? t("所选模型听不懂现在的会议语言，这场会自动换成它。", "The chosen model can't hear the current meeting language, so this one is used for it.")
-                    : t("云端听写实际用它。在「AI 服务 → 听写」里更改。", "What cloud listening actually uses. Change it under AI services → Listening.")
+                  engine !== "cloud"
+                    ? t("本机 Whisper 的模型在「隐私」里选。", "Choose the on-device Whisper model under Privacy.")
+                    : shown.stt && effectiveStt !== shown.stt.model
+                      ? t("所选模型听不懂现在的会议语言，这场会自动换成它。", "The chosen model can't hear the current meeting language, so this one is used for it.")
+                      : t("在「AI 服务 → 用途 → 听写」里更改模型。", "Change the model under AI services → Jobs → Listening.")
                 }
               >
-                <span className="max-w-56 truncate font-mono text-[13px] text-muted">{effectiveStt}</span>
+                <span className="max-w-56 truncate text-[13px] text-muted">
+                  {engineLabel(engine)}
+                  {engine === "cloud" && effectiveStt ? <span className="font-mono"> · {effectiveStt}</span> : null}
+                </span>
               </Row>
             </Group>
           </Fold>
@@ -640,9 +730,12 @@ export function SettingsDialog() {
               >
                 <Switch checked={draft.autoGlossary} onCheckedChange={(on) => set({ autoGlossary: on })} aria-label={t("加入资料后自动提取术语", "Build the glossary from new documents")} />
               </Row>
-              <Row stack label={t("笔记模型", "Notes model")} hint={t("小结和术语表的质量和费用由它决定。", "Decides how good and how costly the running notes and the glossary are.")}>
-                {picker("notesModel", t("笔记模型", "Notes model"), TESTED_CHAT, chatNote)}
-              </Row>
+            </Group>
+            <Group footer={t("小结和术语表的质量和费用由它决定。", "Decides how good and how costly the running notes and the glossary are.")}>
+              {job("notes", t("笔记模型", "Notes model"), {
+                follows: t("跟随回答模型", "same as the answer model"),
+                missing: t("还没有能输出文字的服务。", "No service can write text yet."),
+              })}
             </Group>
           </Fold>
           <Fold id="screen" title={t("画面", "Screens")} summary={t("怎么读、多久读一次、第三栏", "How they are read, how often, the third column")}>
@@ -682,44 +775,14 @@ export function SettingsDialog() {
               <InterpreterSettings targetLang={draft.targetLang} />
             </Fold>
           )}
-          <Fold id="endpoints" title={t("接口", "Endpoints")} summary={t("代理地址、资料搜索、下载镜像", "Proxy address, document search, download mirror")}>
-            <Group>
-              <Row
-                stack
-                label={t("OpenRouter 接口地址", "OpenRouter address")}
-                hint={t(`网络到不了 OpenRouter 时，换成你的代理或中转地址。留空用官方的 ${DEFAULT_OPENROUTER}。`, `If your network can't reach OpenRouter, use your proxy or relay instead. Empty: the official ${DEFAULT_OPENROUTER}.`)}
-              >
-                <Input
-                  aria-label={t("OpenRouter 接口地址", "OpenRouter address")}
-                  value={draft.openrouterBaseUrl === DEFAULT_OPENROUTER ? "" : draft.openrouterBaseUrl}
-                  placeholder={DEFAULT_OPENROUTER}
-                  spellCheck={false}
-                  onChange={(e) => set({ openrouterBaseUrl: e.target.value.trim() })}
-                />
-              </Row>
-            </Group>
+          <Fold id="endpoints" title={t("资料搜索与下载", "Document search & downloads")} summary={t("向量模型、下载镜像", "Embedding model, download mirror")}>
             <Group
               title={t("让资料搜索更准", "Better document search")}
-              footer={t("有了它，问法和资料里的写法不一样也能找到对应的段落。留空只按关键词找。有 OpenRouter 密钥时已经自动使用，不用填。", "With it, a passage is found even when the question is worded differently from the document. Empty: keyword search only. With an OpenRouter key this already happens and nothing is needed here.")}
+              footer={t("有了向量模型，问法和资料里的写法不一样也能找到对应的段落。没有时只按关键词找。各服务的接口地址在「AI 服务」里服务的「编辑」中修改。", "With an embedding model, a passage is found even when the question is worded differently from the document. Without one, search is by keywords only. A service's address is changed under its Edit in AI services.")}
             >
-              <Row stack label={t("自定义接口的向量模型", "Embedding model of the custom endpoint")} hint={t("例如 text-embedding-3-small、BAAI/bge-m3。", "e.g. text-embedding-3-small or BAAI/bge-m3.")}>
-                <Input
-                  aria-label={t("自定义接口的向量模型", "Embedding model of the custom endpoint")}
-                  value={draft.customEmbedModel}
-                  placeholder="text-embedding-3-small"
-                  spellCheck={false}
-                  onChange={(e) => set({ customEmbedModel: e.target.value.trim() })}
-                />
-              </Row>
-              <Row stack label={t("本机向量模型（隐私模式）", "Local embedding model (privacy mode)")} hint={t("例如 nomic-embed-text、bge-m3，需先在 Ollama 里拉取。", "e.g. nomic-embed-text or bge-m3; pull it in Ollama first.")}>
-                <Input
-                  aria-label={t("本机向量模型", "Local embedding model")}
-                  value={draft.localEmbedModel}
-                  placeholder="nomic-embed-text"
-                  spellCheck={false}
-                  onChange={(e) => set({ localEmbedModel: e.target.value.trim() })}
-                />
-              </Row>
+              {job("embed", t("向量模型", "Embedding model"), {
+                missing: t("已连接的服务都没有向量模型，资料只按关键词检索。可以在服务的「编辑」里填上向量模型。", "None of your services has an embedding model, so documents are searched by keywords. Enter one under a service's Edit."),
+              })}
             </Group>
             <Group>
               <Row
@@ -803,7 +866,7 @@ export function SettingsDialog() {
           <p className="hidden min-w-0 flex-1 truncate text-[13px] text-faint md:block">
             {section === "look"
               ? t("外观已经生效；其余改动点「保存」后生效。", "Appearance has applied; other changes take effect when you save.")
-              : t("改动点「保存」后生效；密钥在各自的分组里保存。", "Changes apply when you save; keys are saved in their own groups.")}
+              : t("改动点「保存」后生效；服务的增删改立即保存。", "Changes apply when you save; services are saved as you change them.")}
           </p>
           <div className="ml-auto flex gap-2">
             <Button variant="ghost" size="sm" className="h-9" onClick={() => onOpenChange(false)}>
@@ -813,7 +876,7 @@ export function SettingsDialog() {
               variant="brand"
               size="sm"
               className="h-9 px-4"
-              disabled={saving || !draft.translateModel.trim() || !draft.qaModel.trim()}
+              disabled={saving}
               onClick={() => void save()}
             >
               {saving && <LoaderCircle className="animate-spin" />}
@@ -878,23 +941,39 @@ function Readiness({
   );
 }
 
-/** Privacy mode: the switch, what it still needs, the local model server and the local speech model. */
-function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
+/**
+ * Privacy mode: the switch, what it still needs, the local model server and
+ * the local speech model. The server's address and model belong to the local
+ * service and are saved as they change, like every other service.
+ */
+function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetDraft; onChanged: () => void }) {
   const { tr: t } = useTr();
+  const saved = useGlossStore((s) => s.config);
   const [status, setStatus] = useState<LocalStatus | null>(null);
   const [ocr, setOcr] = useState<OcrInfo | null>(null);
   const [checking, setChecking] = useState<"" | "server" | "screen">("");
+  const [address, setAddress] = useState(saved?.localBaseUrl ?? "");
   const stt = useLocalStt();
+  const localModel = saved?.localModel ?? "";
   async function check(what: "server" | "screen" = "server") {
     setChecking(what);
     try {
-      await saveConfig({ localBaseUrl: draft.localBaseUrl });
+      if (address.trim() !== saved?.localBaseUrl) setAddress((await saveConfig({ localBaseUrl: address })).localBaseUrl);
       setStatus(await api<LocalStatus>("/api/local"));
       if (what === "screen") setOcr(await readOcr());
+      onChanged();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("检测失败", "Check failed"));
     } finally {
       setChecking("");
+    }
+  }
+  async function chooseModel(model: string) {
+    try {
+      await saveConfig({ localModel: model });
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("保存失败", "Failed to save"));
     }
   }
   useEffect(() => {
@@ -902,8 +981,8 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
     void readOcr().then(setOcr);
   }, []);
   const models = status?.models ?? [];
-  const local = (id: string) => id.replace(/^local\//, "");
-  const chosen = models.find((m) => m.id === draft.localModel);
+  const local = (id: string) => id;
+  const chosen = models.find((m) => m.id === localModel);
 
   // Speech: Whisper in the browser.
   const sttReady = stt.status === "ready" && stt.model === draft.localStt;
@@ -920,11 +999,11 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
     ? t("正在检查…", "Checking…")
     : !status.reachable
       ? t(`连不上本机模型服务（${status.baseUrl}）。请先启动 Ollama 或 LM Studio。`, `Cannot reach the local model server (${status.baseUrl}). Start Ollama or LM Studio first.`)
-      : !draft.localModel
+      : !localModel
         ? t("服务已连接，还没有选本机模型。", "The server is connected; no local model is chosen yet.")
         : !chosen
-          ? t(`服务里没有 ${local(draft.localModel)}，请重新选一个。`, `The server has no ${local(draft.localModel)}. Choose another.`)
-          : t(`已就绪 · ${local(draft.localModel)}`, `Ready · ${local(draft.localModel)}`);
+          ? t(`服务里没有 ${local(localModel)}，请重新选一个。`, `The server has no ${local(localModel)}. Choose another.`)
+          : t(`已就绪 · ${local(localModel)}`, `Ready · ${local(localModel)}`);
   // Screens: the system's text recognition, or a local model that reads images.
   const ocrReady = !!ocr?.supported && ocr.languages.length > 0;
   const screenReady = !ocr || !status ? null : ocrReady || !!chosen?.vision;
@@ -969,25 +1048,26 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
         <Row stack label={t("服务地址", "Address")}>
           <Input
             aria-label={t("本机模型服务地址", "Local model server address")}
-            value={draft.localBaseUrl}
-            onChange={(e) => set({ localBaseUrl: e.target.value })}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            onBlur={() => address.trim() !== saved?.localBaseUrl && void check("server")}
             spellCheck={false}
           />
         </Row>
         <Row
           label={t("本机模型", "Local model")}
-          hint={t("所有任务都用它。建议 7B–14B 的指令模型，如 qwen3:8b、gemma3:12b；能看图的模型也会用来读图表。", "Used for every job. A 7B–14B instruct model works well, e.g. qwen3:8b or gemma3:12b; a vision model also reads charts.")}
+          hint={t("所有任务都用它，选了就保存。建议 7B–14B 的指令模型，如 qwen3:8b、gemma3:12b；能看图的模型也会用来读图表。", "Used for every job, and saved when chosen. A 7B–14B instruct model works well, e.g. qwen3:8b or gemma3:12b; a vision model also reads charts.")}
         >
           <select
             aria-label={t("本机模型", "Local model")}
             className={cn(selectClass, "w-52")}
-            value={draft.localModel}
-            onChange={(e) => set({ localModel: e.target.value })}
+            value={localModel}
+            onChange={(e) => void chooseModel(e.target.value)}
           >
             <option value="">{models.length ? t("请选择", "Choose…") : t("（先检测服务）", "(check the server first)")}</option>
-            {draft.localModel && !chosen && (
-              <option value={draft.localModel}>
-                {local(draft.localModel)} {t("（未检测到）", "(not found)")}
+            {localModel && !chosen && (
+              <option value={localModel}>
+                {local(localModel)} {t("（未检测到）", "(not found)")}
               </option>
             )}
             {models.map((m) => (
@@ -1001,7 +1081,7 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
       </Group>
       <Group
         title={t("本机语音模型", "Local speech model")}
-        footer={t("第一次使用时下载并缓存在浏览器里，之后断网也能用。下载慢可以在「高级 → 接口」里打开镜像。", "Downloaded on first use and cached in the browser, so it works offline afterwards. If it is slow, turn on the mirror under Advanced → Endpoints.")}
+        footer={t("第一次使用时下载并缓存在浏览器里，之后断网也能用。隐私模式之外，没有能听写的服务时也用它。下载慢可以在「高级 → 资料搜索与下载」里打开镜像。", "Downloaded on first use and cached in the browser, so it works offline afterwards. Outside privacy mode it is also used when no service can transcribe. If it is slow, turn on the mirror under Advanced → Document search & downloads.")}
       >
         <Row stack label={t("模型", "Model")}>
           <div className="flex flex-wrap gap-2">
@@ -1321,225 +1401,5 @@ function Appearance() {
         />
       </Row>
     </Group>
-  );
-}
-
-type KeyName = "openrouter" | "anthropic" | "custom";
-
-/** Masked state of a saved key: "…abcd from .env", or not set. */
-function KeyState({ name }: { name: KeyName }) {
-  const { tr: t } = useTr();
-  const config = useGlossStore((s) => s.config);
-  if (!config) return null;
-  const current = config.keys[name],
-    source = config.keys[`${name}Source`];
-  return current ? (
-    <span className="inline-flex items-center gap-1.5 text-[13px] text-live">
-      <span className="size-1.5 rounded-full bg-live" />
-      <span className="font-mono">{current}</span>
-      <span className="text-faint">{source === "env" ? t("来自 .env", "from .env") : t("在应用里填写", "set here")}</span>
-    </span>
-  ) : (
-    <span className="text-[13px] text-faint">{t("未配置", "Not set")}</span>
-  );
-}
-
-/** Keys and endpoints. Each service saves on its own and reloads the model list. */
-function Keys({
-  draft,
-  set,
-  catalog,
-  catalogReady,
-  onSaved,
-}: {
-  draft: AiConfig;
-  set: SetDraft;
-  catalog: ModelCatalog;
-  catalogReady: boolean;
-  onSaved: () => void;
-}) {
-  const { lang, tr: t } = useTr();
-  const config = useGlossStore((s) => s.config);
-  const [values, setValues] = useState<Record<KeyName, string>>({ openrouter: "", anthropic: "", custom: "" });
-  const [busy, setBusy] = useState<KeyName | "">("");
-  if (!config) return null;
-  const customCount = catalog.chat.filter((m) => m.provider === "custom" || m.id.startsWith("custom/")).length;
-
-  /** Saves a key (when typed or cleared) and any endpoint fields, then reloads models. */
-  async function save(name: KeyName, opts: { key?: string; patch?: Partial<AiConfig> } = {}) {
-    setBusy(name);
-    try {
-      if (opts.patch && Object.keys(opts.patch).length) {
-        const next = await saveConfig(opts.patch);
-        // Keep the draft in step, so "Save" later doesn't write the old value back.
-        set(Object.fromEntries(Object.keys(opts.patch).map((k) => [k, next[k as keyof AiConfig]])) as Partial<AiConfig>);
-      }
-      if (opts.key !== undefined) {
-        const next = await api<AiConfig>("/api/keys", { method: "PUT", body: JSON.stringify({ [name]: opts.key }) });
-        useGlossStore.setState({ config: next, aiAvailable: next.available });
-        setValues((v) => ({ ...v, [name]: "" }));
-      }
-      toast.success(
-        opts.key === ""
-          ? t("密钥已移除", "Key removed")
-          : t("已保存，正在刷新模型列表", "Saved; refreshing the model list"),
-      );
-      onSaved();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("保存失败", "Failed to save"));
-    } finally {
-      setBusy("");
-    }
-  }
-  const keyInput = (name: KeyName, placeholder: string) => (
-    <Input
-      type="password"
-      autoComplete="off"
-      spellCheck={false}
-      placeholder={placeholder}
-      value={values[name]}
-      aria-label={t("新的 API Key", "New API key")}
-      onChange={(e) => setValues({ ...values, [name]: e.target.value })}
-    />
-  );
-  const removeButton = (name: KeyName) =>
-    config.keys[`${name}Source`] === "app" ? (
-      <Button variant="ghost" size="sm" className="text-danger hover:bg-danger/10 hover:text-danger" disabled={!!busy} onClick={() => void save(name, { key: "" })}>
-        {t("移除密钥", "Remove key")}
-      </Button>
-    ) : null;
-
-  const customChanged = draft.customBaseUrl !== config.customBaseUrl;
-
-  return (
-    <>
-      <Group
-        title="OpenRouter"
-        footer={t("翻译、语音识别和大多数模型默认经过 OpenRouter。网络到不了它时，可以在「高级 → 接口」里换地址。", "Translation, speech recognition and most models go through OpenRouter by default. If your network can't reach it, change its address under Advanced → Endpoints.")}
-      >
-        <Row label="API Key">
-          <KeyState name="openrouter" />
-        </Row>
-        <Row stack label={t("新的密钥", "New key")}>
-          {keyInput("openrouter", "sk-or-…")}
-        </Row>
-        {catalogReady && catalog.cloudError && config.openrouter && (
-          <p className="px-3.5 py-2.5 text-[13px] text-warn">
-            {t("连接出错：", "Connection error: ")}
-            {catalog.cloudError}
-          </p>
-        )}
-        <div className="flex justify-end gap-2 px-3.5 py-2.5">
-          {removeButton("openrouter")}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!!busy || !values.openrouter.trim()}
-            onClick={() => void save("openrouter", { key: values.openrouter.trim() })}
-          >
-            {busy === "openrouter" && <LoaderCircle className="animate-spin" />}
-            {t("保存", "Save")}
-          </Button>
-        </div>
-      </Group>
-
-      <Group
-        title={t("自定义 OpenAI 兼容接口", "Custom OpenAI-compatible endpoint")}
-        footer={t(
-          "DeepSeek、硅基流动、通义千问、Groq、OneAPI 等兼容 OpenAI 的服务都可以。保存后在下面的模型里选择，模型 ID 以 custom/ 开头，例如 custom/deepseek-chat。",
-          "Works with any OpenAI-compatible service: DeepSeek, SiliconFlow, Qwen, Groq, OneAPI and more. After saving, pick its models below; their IDs start with custom/, e.g. custom/deepseek-chat.",
-        )}
-      >
-        <Row stack label={t("接口地址", "Endpoint")}>
-          <div className="flex flex-wrap gap-1.5">
-            {PRESETS.map((p) => (
-              <button
-                key={p.url}
-                type="button"
-                aria-pressed={draft.customBaseUrl === p.url}
-                onClick={() => set({ customBaseUrl: p.url })}
-                className={cn(
-                  "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
-                  draft.customBaseUrl === p.url ? "bg-brand-fill text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
-                )}
-              >
-                {lang === "en" ? p.en : p.zh}
-              </button>
-            ))}
-          </div>
-          <Input
-            className="mt-2"
-            value={draft.customBaseUrl}
-            placeholder="https://api.example.com/v1"
-            spellCheck={false}
-            onChange={(e) => set({ customBaseUrl: e.target.value.trim() })}
-          />
-        </Row>
-        <Row label="API Key">
-          <KeyState name="custom" />
-        </Row>
-        <Row stack label={t("新的密钥", "New key")}>
-          {keyInput("custom", "sk-…")}
-        </Row>
-        <div className="flex flex-wrap items-center justify-end gap-2 px-3.5 py-2.5">
-          <span className="mr-auto min-w-0 text-[13px]">
-            {!catalogReady ? null : catalog.customError ? (
-              <span className="text-warn">
-                {t("连接出错：", "Connection error: ")}
-                {catalog.customError}
-              </span>
-            ) : config.custom ? (
-              <span className="text-live">{t(`已连接 · ${customCount} 个模型`, `Connected · ${customCount} models`)}</span>
-            ) : null}
-          </span>
-          {removeButton("custom")}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!!busy || (!values.custom.trim() && !customChanged)}
-            onClick={() =>
-              void save("custom", {
-                key: values.custom.trim() || undefined,
-                patch: customChanged ? { customBaseUrl: draft.customBaseUrl } : undefined,
-              })
-            }
-          >
-            {busy === "custom" && <LoaderCircle className="animate-spin" />}
-            {t("保存并连接", "Save and connect")}
-          </Button>
-        </div>
-      </Group>
-
-      <Group
-        title={t("Anthropic（可选）", "Anthropic (optional)")}
-        footer={t(
-          "填写后，模型列表里会多出标着「官方接口」的 Claude 模型，走 Anthropic 自己的接口，可以和经 OpenRouter 的同款模型比较速度和价格。",
-          "Adds Claude models marked Official API, called through Anthropic's own API, so you can compare speed and price with the same models via OpenRouter.",
-        )}
-      >
-        <Row label="API Key">
-          <KeyState name="anthropic" />
-        </Row>
-        <Row stack label={t("新的密钥", "New key")}>
-          {keyInput("anthropic", "sk-ant-…")}
-          {catalogReady && catalog.anthropicError && <p className="mt-1.5 text-[13px] text-warn">{catalog.anthropicError}</p>}
-        </Row>
-        <div className="flex justify-end gap-2 px-3.5 py-2.5">
-          {removeButton("anthropic")}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!!busy || !values.anthropic.trim()}
-            onClick={() => void save("anthropic", { key: values.anthropic.trim() })}
-          >
-            {busy === "anthropic" && <LoaderCircle className="animate-spin" />}
-            {t("保存", "Save")}
-          </Button>
-        </div>
-      </Group>
-      <p className="px-1 text-[13px] leading-5 text-faint">
-        {t("密钥只保存在本机的 data/secrets.json，界面只显示最后 4 位。", "Keys are stored only on this computer, in data/secrets.json; the app shows just the last 4 characters.")}
-      </p>
-    </>
   );
 }

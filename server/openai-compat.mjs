@@ -1,53 +1,63 @@
-// Standard OpenAI-compatible cloud endpoints (OpenAI, Groq, DeepSeek,
-// SiliconFlow, custom proxies, etc.). Model IDs look like "custom/gpt-4o-mini".
+// OpenAI-compatible services (OpenAI, DeepSeek, SiliconFlow, Groq, relays…):
+// only standard OpenAI fields, speech as multipart/form-data. Every call
+// takes the service it goes to ({ name, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
-import { customKey, settings } from "./config.mjs";
+import { namedChat, namedEmbed, namedStt, namedVision } from "../src/lib/providers.mjs";
 import { fail } from "./errors.mjs";
 import { parsePacket } from "./openrouter.mjs";
 
-export const isCustomModel = (model) =>
-  typeof model === "string" && model.startsWith("custom/");
-export const stripCustomPrefix = (model) => model.slice("custom/".length);
-const base = () => settings({ raw: true }).customBaseUrl.replace(/\/+$/, "");
+// The address is used as the user wrote it, with or without /v1.
+const base = (provider) => String(provider.baseUrl ?? "").replace(/\/+$/, "");
+const auth = (provider) => (provider.key ? { Authorization: `Bearer ${provider.key}` } : {});
+/** A service of this kind needs an address, and a key unless it is a local one. */
+function ready(provider) {
+  if (!base(provider)) throw fail("config", `「${provider.name}」还没有填接口地址，请在设置 → AI 服务中填写。`);
+  if (!provider.key && provider.kind !== "local")
+    throw fail("config", `「${provider.name}」还没有填密钥，请在设置 → AI 服务中填写。`);
+}
+/** An error for a reply the service refused, by its HTTP status. */
+function refused(provider, status, detail) {
+  const error =
+    status === 401 || status === 403
+      ? new Error(`「${provider.name}」的密钥无效，请在设置 → AI 服务中更新。`)
+      : new Error(`${provider.name} 返回 ${status}：${String(detail || "请求失败").slice(0, 220)}`);
+  error.status = status;
+  return error;
+}
 
-const VISION =
-  /gpt-4o|gpt-4\.1|gpt-5|claude|gemini|vl|vision|pixtral|llava|minicpm-v|qwen.*vl|internvl|glm-4v/i;
-const STT_HINT = /whisper|transcribe|asr|sensevoice|parakeet|speech/i;
-export const customVision = (model) =>
-  VISION.test(isCustomModel(model) ? stripCustomPrefix(model) : model);
-
-/** Models offered by the configured custom OpenAI-compatible endpoint. */
-export async function customModels() {
-  const url = base();
-  const key = customKey();
-  if (!url || !key) return { chat: [], stt: [] };
-  const response = await fetch(`${url}/models`, {
-    headers: { Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(6000),
+/**
+ * The service's model list, with what each model looks able to do by its
+ * name. Throws with `status` 404 when the service has no list.
+ */
+export async function compatModels(provider) {
+  ready(provider);
+  const response = await fetch(`${base(provider)}/models`, {
+    headers: auth(provider),
+    signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new Error(`自定义接口返回 ${response.status}`);
-  const data = await response.json();
-  const list = (data.data ?? data.models ?? [])
-    .map((m) => m.id ?? m.name ?? m.model)
-    .filter(Boolean)
+  if (!response.ok) throw refused(provider, response.status);
+  const data = await response.json().catch(() => ({}));
+  const list = Array.isArray(data) ? data : (data.data ?? data.models ?? []);
+  return list
+    .map((m) => (typeof m === "string" ? m : (m.id ?? m.name ?? m.model)))
+    .filter((id) => typeof id === "string" && id)
     .map((id) => ({
-      id: `custom/${id}`,
-      name: `自定义 · ${id}`,
-      provider: "custom",
-      vision: customVision(id),
+      id,
+      name: id,
+      chat: namedChat(id),
+      vision: namedChat(id) && namedVision(id, provider.kind),
+      stt: namedStt(id),
+      embed: namedEmbed(id),
       reasoning: "none",
     }));
-  return {
-    chat: list,
-    stt: list.filter((m) => STT_HINT.test(m.id)),
-  };
 }
 
 /**
  * Streams a chat completion from a standard OpenAI-compatible endpoint.
  * Retries once without stream_options if the endpoint rejects it.
  */
-export async function customChatStream({
+export async function compatChatStream({
+  provider,
   model,
   system,
   user,
@@ -58,10 +68,8 @@ export async function customChatStream({
   onDelta,
   extra = {},
 }) {
-  const url = base();
-  const key = customKey();
-  if (!url || !key)
-    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → AI 服务中填写。");
+  ready(provider);
+  const url = base(provider);
   const started = performance.now();
   const content = parts
     ? parts.map((p) =>
@@ -77,16 +85,13 @@ export async function customChatStream({
   const call = async (withStreamOptions) =>
     fetch(`${url}/chat/completions`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${key}`,
-      },
+      headers: { "Content-Type": "application/json", ...auth(provider) },
       signal: AbortSignal.any([
         signal || new AbortController().signal,
         AbortSignal.timeout(timeoutMs ?? 60_000),
       ]),
       body: JSON.stringify({
-        model: stripCustomPrefix(model),
+        model,
         stream: true,
         ...(withStreamOptions ? { stream_options: { include_usage: true } } : {}),
         temperature: 0,
@@ -102,21 +107,14 @@ export async function customChatStream({
     if (/stream_options/i.test(errText)) {
       response = await call(false);
     } else {
-      const error = new Error(
-        `自定义接口返回 400：${errText.slice(0, 220) || "请求参数不被支持"}`,
-      );
-      error.status = 400;
-      throw error;
+      throw refused(provider, 400, errText || "请求参数不被支持");
     }
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const msg = body.error?.message ?? body.message ?? "请求失败";
-    const error = new Error(`自定义接口返回 ${response.status}：${String(msg).slice(0, 220)}`);
-    error.status = response.status;
-    throw error;
+    throw refused(provider, response.status, body.error?.message ?? body.message);
   }
-  if (!response.body) throw new Error("自定义接口没有返回数据流。");
+  if (!response.body) throw new Error("模型没有返回数据流。");
 
   let text = "",
     firstTokenMs = null,
@@ -129,7 +127,7 @@ export async function customChatStream({
       break;
     }
     const packet = parsePacket(line);
-    if (packet.error) throw new Error(packet.error.message || "自定义接口数据流中断。");
+    if (packet.error) throw new Error(packet.error.message || "模型数据流中断。");
     if (packet.usage) usage = packet.usage;
     const choice = packet.choices?.[0];
     if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -160,23 +158,21 @@ export async function customChatStream({
 }
 
 /** Transcribes WAV audio via standard multipart/form-data /audio/transcriptions. */
-export async function customTranscribe(audioBase64, model, signal, language, hint) {
-  const url = base();
-  const key = customKey();
-  if (!url || !key)
-    throw fail("config", "尚未配置自定义接口地址或 API Key，请在设置 → AI 服务中填写。");
+export async function compatTranscribe(provider, audioBase64, model, signal, language, hint) {
+  ready(provider);
+  const url = base(provider);
   const started = performance.now();
   const bytes = Buffer.from(audioBase64, "base64");
   const once = async () => {
     const form = new FormData();
     form.append("file", new Blob([bytes], { type: "audio/wav" }), "audio.wav");
-    form.append("model", stripCustomPrefix(model));
+    form.append("model", model);
     if (language) form.append("language", language);
     if (hint) form.append("prompt", hint.slice(0, 800));
     form.append("temperature", "0");
     const response = await fetch(`${url}/audio/transcriptions`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${key}` },
+      headers: auth(provider),
       signal: AbortSignal.any([
         signal || new AbortController().signal,
         AbortSignal.timeout(25_000),
@@ -184,13 +180,7 @@ export async function customTranscribe(audioBase64, model, signal, language, hin
       body: form,
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const err = new Error(
-        `自定义语音识别返回 ${response.status}：${String(data.error?.message || "请求失败").slice(0, 220)}`,
-      );
-      err.status = response.status;
-      throw err;
-    }
+    if (!response.ok) throw refused(provider, response.status, data.error?.message ?? data.message);
     if (data.error) throw new Error(data.error.message || "语音转写失败。");
     return data;
   };
@@ -211,7 +201,7 @@ export async function customTranscribe(audioBase64, model, signal, language, hin
   };
 }
 
-/** Standard /embeddings client for OpenRouter, custom OpenAI-compatible, or local Ollama. */
+/** Standard /embeddings client, for every kind of service that has one. */
 export async function compatEmbed({ baseUrl, key, model, inputs, signal }) {
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const headers = { "Content-Type": "application/json" };

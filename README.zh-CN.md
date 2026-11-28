@@ -34,7 +34,7 @@ Gloss 听会议，把你听不懂的语言翻译出来，听得懂的语言只�
 
 **需要时完全本机。** 隐私模式下语音、模型和屏幕都留在你的电脑上：Whisper 在浏览器里运行，其余交给 Ollama、LM Studio 等本机模型服务。
 
-**服务商由你选。** OpenRouter、Anthropic 直连、任何兼容 OpenAI 的接口（DeepSeek、硅基流动、通义千问、Groq、OneAPI 等）或本机模型。下载语音模型时可以设置 Hugging Face 镜像。
+**服务商由你选。** 添加一个或几个 AI 服务：OpenRouter、Anthropic、DeepSeek、硅基流动、阿里云百炼、火山方舟、OpenAI、Gemini、智谱、Moonshot、Groq、任何其他兼容 OpenAI 的接口，或本机模型（Ollama、LM Studio）。Gloss 知道每个服务能做什么，把它能做的事交给它。下载语音模型时可以设置 Hugging Face 镜像。
 
 **纯 JavaScript。** Node.js、Express、React 和 Electron。本机语音识别通过 Transformers.js 在浏览器里运行 Whisper。不需要安装 Python。
 
@@ -60,7 +60,7 @@ Gloss 听会议，把你听不懂的语言翻译出来，听得懂的语言只�
 
 ## 快速开始
 
-需要 [Node.js](https://nodejs.org) 22.12 或更新版本，以及一个 [OpenRouter](https://openrouter.ai/keys) API Key（或下面的其他服务商）。
+需要 [Node.js](https://nodejs.org) 22.12 或更新版本，以及任意一个 AI 服务的密钥，例如 [OpenRouter](https://openrouter.ai/keys)（用本机模型服务则不需要密钥）。
 
 ```bash
 git clone https://github.com/KaiyuanGONG/Gloss.git
@@ -100,20 +100,22 @@ npm run app:dist     # 在 release/ 里生成安装版和免安装版 .exe
 
 ## 配置
 
-Key 可以在应用的 **设置 → AI 服务** 里填写，也可以写在 `.env` 里；应用里填写的优先。[`.env.example`](.env.example) 列出了全部变量：
+服务和它们的密钥在应用的 **设置 → AI 服务** 里添加。有三把密钥也可以写在 `.env` 里，各自对应同名 id 的服务；应用里填写的优先。[`.env.example`](.env.example) 列出了全部变量：
 
 | 变量 | 用途 |
 |---|---|
-| `OPENROUTER_API_KEY` | 默认服务商：语音识别、翻译、问答、读屏和资料检索 |
-| `OPENROUTER_BASE_URL` | OpenRouter 前面的代理或中转地址（优先于设置里的地址） |
-| `ANTHROPIC_API_KEY` | 可选：通过 Anthropic 直连调用 Claude 模型 |
-| `OPENAI_COMPAT_API_KEY` | 自定义 OpenAI 兼容接口的 Key（为空时读取 `OPENAI_API_KEY`） |
+| `OPENROUTER_API_KEY` | 服务 `openrouter` 的密钥：语音识别、翻译、问答、读屏和资料检索 |
+| `OPENROUTER_BASE_URL` | OpenRouter 前面的代理或中转地址（优先于该服务自己的地址） |
+| `ANTHROPIC_API_KEY` | 服务 `anthropic` 的密钥：通过 Anthropic 官方接口调用 Claude |
+| `OPENAI_COMPAT_API_KEY` | 服务 `custom`（旧版设置里的 OpenAI 兼容接口）的密钥（为空时读取 `OPENAI_API_KEY`） |
 | `PORT` | 本机服务端口，默认 `3210` |
 | `GLOSS_DATA_DIR` | 数据文件夹，默认 `./data` |
 
-**自定义 OpenAI 兼容接口。** 在 **设置 → AI 服务** 里填接口地址（例如 `https://api.deepseek.com/v1`）和 Key；向量模型（可选）在 **设置 → 高级 → 接口**。之后它的模型会以 `custom/<模型 ID>` 出现在模型列表里。
+**AI 服务。** 在 **设置 → AI 服务** 点 **添加服务**，从列表里选（或选 **其他（OpenAI 兼容）** 自己填地址），粘贴密钥后点 **检测**：只读取模型列表，不产生费用。然后选它的默认模型。下面的 **用途** 写着听写、翻译、回答、读屏各自实际用哪个服务的哪个模型，都可以更改。旧版本的设置在第一次启动时自动转换，原文件保留为 `settings.v1.json` 和 `secrets.v1.json`。
 
-**Hugging Face 镜像。** 隐私模式第一次使用时会从 Hugging Face 下载 Whisper 语音模型。下载慢时（例如在中国大陆），在 **设置 → 高级 → 接口** 里打开 **下载慢？用国内镜像**（默认填 hf-mirror.com，地址可以改）。
+**没有能听写的服务时。** 很多服务不提供语音识别。这时 Gloss 用本机的 Whisper 识别（第一次使用时下载模型）；只用麦克风的网页版会用浏览器自带的识别。想固定用哪一种，在 **设置 → 高级 → 识别与翻译** 里选。
+
+**Hugging Face 镜像。** Whisper 语音模型在第一次使用时从 Hugging Face 下载。下载慢时（例如在中国大陆），在 **设置 → 高级 → 资料搜索与下载** 里打开 **下载慢？用国内镜像**（默认填 hf-mirror.com，地址可以改）。
 
 **隐私模式。** 安装 [Ollama](https://ollama.com)（或 LM Studio），拉取一个模型，例如 `ollama pull qwen3:8b`，然后在 **设置 → 隐私** 里打开隐私模式、检测服务、选择模型并加载 Whisper 模型。之后服务端会拒绝所有云端模型调用。
 
@@ -123,7 +125,7 @@ Key 可以在应用的 **设置 → AI 服务** 里填写，也可以写在 `.en
 
 Gloss 会录制、转写和分析语音与屏幕内容。录制或转写他人的发言可能需要对方同意，不同国家、地区和单位的规定各不相同。**在会议中使用 Gloss 之前，请告知其他参会者，并在法律或所在单位要求时取得他们的同意。** 合法使用 Gloss 是使用者自己的责任。
 
-隐私模式之外，音频、转写、屏幕文字或截图以及资料片段会发给你配置的模型服务商，适用它们的条款。默认的麦克风识别是浏览器自带的，Chrome 和 Edge 会在 Google 或微软的服务器上处理；想改用你配置的服务商，在 **设置 → 语言** 里选云端识别；想完全留在本机，用隐私模式。会议、资料、设置和在应用里填写的 Key 以未加密的形式保存在你电脑上的数据文件夹里。本机服务只监听 127.0.0.1，只响应它自己提供的页面，其他网站发来的请求一律拒绝。Gloss 没有遥测，也不需要账号。
+隐私模式之外，音频、转写、屏幕文字或截图以及资料片段会发给你配置的模型服务商，适用它们的条款。有能听写的服务时，语音发给你为听写选的服务。没有时，只用麦克风的网页版会用浏览器自带的识别，Chrome 和 Edge 会在 Google 或微软的服务器上处理；想让语音留在本机，在 **设置 → 高级 → 识别与翻译** 里选 **本机 Whisper**，或用隐私模式。会议、资料、设置和在应用里填写的 Key 以未加密的形式保存在你电脑上的数据文件夹里。本机服务只监听 127.0.0.1，只响应它自己提供的页面，其他网站发来的请求一律拒绝。Gloss 没有遥测，也不需要账号。
 
 ## 许可
 

@@ -96,7 +96,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const screens = useGlossStore((s) => s.screens);
   const pinnedId = useGlossStore((s) => s.pinnedScreenId);
-  const deepModel = useGlossStore((s) => s.config?.deepModel);
+  const deepModel = useGlossStore((s) => s.config?.resolved.deep?.model);
   // Quick questions are about what was just said or shown; typed ones are not.
   const started = useGlossStore(meetingStarted);
   const notYet = t("会议开始后可用", "Available once the meeting starts");

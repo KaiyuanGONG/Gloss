@@ -192,17 +192,113 @@ export async function fakeProvider() {
   };
 }
 
-/** A Gloss server on a fresh data folder whose models are the fake provider's. */
-export async function startGloss(provider, settings = {}, { key = true } = {}) {
+/**
+ * A stand-in for an OpenAI-compatible service (DeepSeek, SiliconFlow…) that
+ * accepts one key. `models` is what GET /models lists; null means the
+ * service has no model list (404).
+ */
+export async function fakeOpenAI({ key = "sk-fake-compat-000000000000", models = ["deepseek-chat"], text = "我们下周开始试点。" } = {}) {
+  const requests = [];
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const route = new URL(req.url, "http://localhost").pathname.replace(/^\/v1/, "");
+      const raw = Buffer.concat(chunks);
+      const type = req.headers["content-type"] ?? "";
+      const json = (status, value) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      // Form fields of a multipart body, enough to see what was asked for.
+      const field = (name) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(raw.toString("latin1"))?.[1];
+      requests.push({
+        route,
+        method: req.method,
+        type,
+        authorization: req.headers.authorization,
+        ...(type.startsWith("multipart/form-data") ? { model: field("model"), language: field("language"), hasFile: /name="file"; filename="audio\.wav"/.test(raw.toString("latin1")) } : {}),
+        ...(type.startsWith("application/json") ? { body: JSON.parse(raw.toString("utf8") || "null") } : {}),
+      });
+      if (req.headers.authorization !== `Bearer ${key}`) return json(401, { error: { message: "Incorrect API key provided" } });
+      if (req.method === "GET" && route === "/models")
+        return models ? json(200, { object: "list", data: models.map((id) => ({ id, object: "model" })) }) : json(404, { error: { message: "Not Found" } });
+      if (route === "/audio/transcriptions") return json(200, { text });
+      if (route === "/chat/completions") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: chatReply(JSON.parse(raw.toString("utf8"))) } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 20 } })}\n\n`);
+        return res.end("data: [DONE]\n\n");
+      }
+      json(404, { error: { message: `no such route: ${route}` } });
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onExit(
+    () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(resolve);
+      }),
+  );
+  return {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    key,
+    requests,
+    to: (route) => requests.filter((r) => r.route === route),
+  };
+}
+
+/** The fake provider as the service a new OpenRouter user has. */
+export const openrouterService = (provider) => ({
+  id: "openrouter",
+  name: "OpenRouter",
+  kind: "openrouter",
+  preset: "openrouter",
+  baseUrl: provider.url,
+  defaults: {
+    chat: "google/gemini-3.5-flash-lite",
+    vision: "google/gemini-3.1-flash-lite",
+    stt: "nvidia/parakeet-tdt-0.6b-v3",
+    embed: "openai/text-embedding-3-small",
+  },
+  caps: { text: true, vision: true, stt: true, embed: true },
+});
+
+/**
+ * A Gloss server on a fresh data folder whose models are the fake provider's.
+ * `settings.providers` replaces the services ([] for none); `keys` are the
+ * keys of other services by id; `files` are written into the data folder
+ * first (to start from older data).
+ */
+export async function startGloss(provider, settings = {}, { key = true, keys = {}, files, env: extraEnv = {} } = {}) {
   const dir = tempDir("data");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ openrouterBaseUrl: provider.url, ...settings }));
-  // Never a real key: the provider is on this computer.
-  writeFileSync(path.join(dir, "secrets.json"), JSON.stringify(key ? { openrouter: `sk-or-v1-${"0".repeat(64)}` } : {}));
+  if (files) for (const [name, value] of Object.entries(files)) writeFileSync(path.join(dir, name), JSON.stringify(value));
+  else {
+    writeFileSync(
+      path.join(dir, "settings.json"),
+      JSON.stringify({
+        version: 2,
+        providers: [openrouterService(provider)],
+        roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto", deep: "openrouter::anthropic/claude-sonnet-5.5" },
+        // The first-run guide has its own tests.
+        onboarded: true,
+        ...settings,
+      }),
+    );
+    // Never a real key: the provider is on this computer.
+    writeFileSync(
+      path.join(dir, "secrets.json"),
+      JSON.stringify({ providers: { ...(key ? { openrouter: `sk-or-v1-${"0".repeat(64)}` } : {}), ...keys } }),
+    );
+  }
   const port = await freePort();
-  const env = { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir };
+  // Saved meetings go to a folder of the test's own, never the real Documents.
+  const library = tempDir("library");
+  const env = { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir, GLOSS_LIBRARY_DIR: library, ...extraEnv };
   for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"])
-    delete env[name];
+    if (!(name in extraEnv)) delete env[name];
   const child = spawn(process.execPath, [path.join(root, "server", "index.mjs")], { cwd: root, env, stdio: "ignore" });
   const stop = () =>
     new Promise((resolve) => {
@@ -216,7 +312,7 @@ export async function startGloss(provider, settings = {}, { key = true } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     try {
       const health = await (await fetch(`${url}/api/health`)).json();
-      if (health.app === "gloss-local") return { url, dir, stop, api: (route) => fetch(url + route).then((r) => r.json()) };
+      if (health.app === "gloss-local") return { url, dir, library, stop, api: (route) => fetch(url + route).then((r) => r.json()) };
     } catch {
       /* not up yet */
     }

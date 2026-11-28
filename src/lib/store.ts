@@ -131,7 +131,7 @@ export type ScreenCard = Timing & {
 };
 /** One check made between the click on Start and listening. */
 export type PreflightItem = {
-  id: "audio" | "stt";
+  id: "audio" | "stt" | "ai";
   status: "waiting" | "checking" | "ok" | "failed";
   label: string;
   /** Why it failed. */
@@ -186,6 +186,8 @@ type State = Session & {
   settingsOpen: boolean;
   /** Settings section to show when the settings open. */
   settingsSection: string | null;
+  /** What the settings should start doing when they open. */
+  settingsIntent: "add-service" | null;
   memoryOpen: boolean;
   cropOpen: boolean;
   screenState: ScreenState;
@@ -257,6 +259,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   knowledgeOpen: false,
   settingsOpen: false,
   settingsSection: null,
+  settingsIntent: null,
   memoryOpen: false,
   cropOpen: false,
   screenState: "off",
@@ -562,7 +565,11 @@ export function showAnswers() {
   useGlossStore.setState({ answersOpen: true, screensOpen: false });
 }
 
-/** Opens the settings at one section ("keys", "privacy", …). */
+/** Opens the settings at one section ("ai", "privacy", …). */
 export function openSettings(section?: string) {
-  useGlossStore.setState({ settingsOpen: true, settingsSection: section ?? null });
+  useGlossStore.setState({ settingsOpen: true, settingsSection: section ?? null, settingsIntent: null });
+}
+/** Opens the settings on the first step of adding an AI service. */
+export function addService() {
+  useGlossStore.setState({ settingsOpen: true, settingsSection: "ai", settingsIntent: "add-service" });
 }

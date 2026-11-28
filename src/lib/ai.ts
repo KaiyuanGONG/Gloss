@@ -18,14 +18,35 @@ function tr(zh: string, en: string): string {
 const langHeader = () => ({ "X-Gloss-Lang": uiLang() });
 
 export type Effort = "none" | "low" | "medium" | "high";
+export type ProviderKind = "openrouter" | "openai" | "anthropic" | "local";
+export type ProviderDefaults = { chat?: string; vision?: string; stt?: string; embed?: string };
+export type ProviderCaps = { text: boolean; vision: boolean; stt: boolean; embed: boolean };
+/** An AI service as the browser sees it: never its key, only the last four characters. */
+export type Provider = {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  baseUrl: string;
+  preset?: string;
+  defaults: ProviderDefaults;
+  caps: ProviderCaps;
+  key: string | null;
+  keySource: "app" | "env" | null;
+  /** It has an address, and a key where one is needed. */
+  usable: boolean;
+};
+export type Role = "stt" | "translate" | "answer" | "deep" | "screen" | "notes" | "embed";
+/** "<service id>::<model id>" per job, or "auto". */
+export type Roles = Partial<Record<Role, string>>;
+/** What a job actually uses; null when no service can do it. */
+export type ResolvedRole = { ref: string; provider: string; name: string; model: string; auto: boolean } | null;
+export type SttEngine = "auto" | "cloud" | "browser" | "local";
 export type AiConfig = {
-  translateModel: string;
-  qaModel: string;
-  deepModel: string;
-  screenModel: string;
-  /** Glossary, running summaries and other background notes. */
-  notesModel: string;
-  sttModel: string;
+  providers: Provider[];
+  roles: Roles;
+  resolved: Record<Role, ResolvedRole>;
+  /** How speech is recognized; "auto" picks from what is connected. */
+  sttEngine: SttEngine;
   qaEffort: Effort;
   deepEffort: Effort;
   /** Spoken language of the meeting, or "auto". */
@@ -35,7 +56,6 @@ export type AiConfig = {
   /** Translate what is said, only gloss its hard words, or leave it as it is. */
   translateMode: "full" | "gloss" | "off";
   localTranslate: boolean;
-  micEngine: "browser" | "cloud";
   screenSensitivity: "high" | "normal" | "low";
   /** "smart": local OCR first; "image": always the screenshot; "local": nothing leaves. */
   screenMode: "smart" | "image" | "local";
@@ -63,29 +83,17 @@ export type AiConfig = {
   sceneNote: string;
   /** Privacy mode: local speech recognition, local models, local OCR only. */
   privacy: boolean;
+  /** The local service the privacy page edits: its address and models. */
   localBaseUrl: string;
   localModel: string;
   localEmbedModel: string;
   localStt: string;
   hfMirror: string;
-  openrouterBaseUrl: string;
-  customBaseUrl: string;
-  customEmbedModel: string;
+  /** Some service can be called (or privacy mode is on). */
   available: boolean;
-  openrouter: boolean;
-  /** An Anthropic API key is configured. */
-  anthropic: boolean;
-  custom: boolean;
-  keys: {
-    openrouter: string | null;
-    openrouterSource: "app" | "env" | null;
-    anthropic: string | null;
-    anthropicSource: "app" | "env" | null;
-    custom: string | null;
-    customSource: "app" | "env" | null;
-  };
 };
 export type ModelOption = {
+  /** "<service id>::<model id>". */
   id: string;
   name: string;
   created?: number;
@@ -95,19 +103,18 @@ export type ModelOption = {
   output?: number | null;
   vision?: boolean;
   reasoning?: "none" | "optional" | "mandatory";
-  /** "anthropic" for models called through the Anthropic API directly. */
-  provider?: string;
+  /** The service it belongs to. */
+  service?: string;
+  serviceName?: string;
+  kind?: ProviderKind;
 };
 export type ModelCatalog = {
   chat: ModelOption[];
   stt: ModelOption[];
-  anthropic?: boolean;
-  custom?: boolean;
+  embed: ModelOption[];
+  /** Each service, and why its model list could not be loaded, if it could not. */
+  services: { id: string; name: string; kind: ProviderKind; usable: boolean; count: number; error?: string }[];
   privacy?: boolean;
-  anthropicError?: string;
-  customError?: string;
-  cloudError?: string;
-  localError?: string;
 };
 export type Usage = {
   input: number;

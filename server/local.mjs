@@ -1,52 +1,34 @@
-// Models running on this computer (Ollama, LM Studio, llama.cpp server…)
-// through their OpenAI-compatible API. Model IDs look like "local/qwen3:8b".
+// Model servers on this computer or the local network (Ollama, LM Studio,
+// llama.cpp server…) through their OpenAI-compatible API. Every call takes
+// the service it goes to ({ baseUrl, key? }).
 import { readSSE } from "../src/lib/stream-events.mjs";
-import { settings } from "./config.mjs";
+import { isLocalUrl, namedChat, namedEmbed, namedStt, namedVision } from "../src/lib/providers.mjs";
 import { fail } from "./errors.mjs";
 import { parsePacket } from "./openrouter.mjs";
 
-export const isLocalModel = (model) => typeof model === "string" && model.startsWith("local/");
-const nameOf = (model) => model.slice("local/".length);
-const base = () => settings({ raw: true }).localBaseUrl.replace(/\/+$/, "");
+export { isLocalUrl };
+const base = (provider) => String(provider.baseUrl ?? "").replace(/\/+$/, "");
+const auth = (provider) => (provider.key ? { Authorization: `Bearer ${provider.key}` } : {});
+export const localVision = (model) => namedVision(model, "local");
 
-// Only addresses on this computer or the local network count as local.
-export function isLocalUrl(url) {
-  try {
-    const { hostname, protocol } = new URL(url);
-    return (
-      /^https?:$/.test(protocol) &&
-      (hostname === "localhost" ||
-        hostname === "[::1]" ||
-        /^127\./.test(hostname) ||
-        /^10\./.test(hostname) ||
-        /^192\.168\./.test(hostname) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(hostname))
-    );
-  } catch {
-    return false;
-  }
-}
-
-// Names of models that read images, by family.
-const VISION = /llava|vision|-vl|vl:|qwen2\.5vl|qwen3-vl|gemma3|minicpm-v|moondream|bakllava|pixtral|mistral-small3\.[12]|llama3\.2-vision|granite3\.2-vision/i;
-export const localVision = (model) => VISION.test(model);
-
-/** Models the local server offers, as catalog entries; [] when it is not running. */
-export async function localModels() {
-  if (!isLocalUrl(base())) return [];
-  const response = await fetch(`${base()}/models`, { signal: AbortSignal.timeout(1500) });
+/** Models the local server offers; [] when its address is not a local one. */
+export async function localModels(provider) {
+  if (!isLocalUrl(base(provider))) return [];
+  const response = await fetch(`${base(provider)}/models`, { headers: auth(provider), signal: AbortSignal.timeout(1500) });
   if (!response.ok) throw new Error(`本机模型服务返回 ${response.status}`);
   const data = await response.json();
   return (data.data ?? data.models ?? [])
     .map((m) => m.id ?? m.name ?? m.model)
     .filter(Boolean)
     .map((id) => ({
-      id: `local/${id}`,
-      name: `本机 · ${id}`,
-      provider: "local",
+      id,
+      name: id,
       input: 0,
       output: 0,
+      chat: namedChat(id),
       vision: localVision(id),
+      stt: namedStt(id),
+      embed: namedEmbed(id),
       reasoning: "none",
     }));
 }
@@ -56,6 +38,7 @@ export async function localModels() {
  * as chatStream in openrouter.mjs; usage is free.
  */
 export async function localStream({
+  provider,
   model,
   system,
   user,
@@ -66,7 +49,7 @@ export async function localStream({
   onDelta,
   extra = {},
 }) {
-  if (!isLocalUrl(base())) throw fail("config", "本机模型地址必须是本机或局域网地址。");
+  if (!isLocalUrl(base(provider))) throw fail("config", "本机模型地址必须是本机或局域网地址。");
   const started = performance.now();
   const content = parts
     ? parts.map((p) =>
@@ -77,16 +60,16 @@ export async function localStream({
     : user;
   let response;
   try {
-    response = await fetch(`${base()}/chat/completions`, {
+    response = await fetch(`${base(provider)}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...auth(provider) },
       signal: AbortSignal.any([
         signal || new AbortController().signal,
         // Local models load into memory on first use.
         AbortSignal.timeout(timeoutMs ?? 180_000),
       ]),
       body: JSON.stringify({
-        model: nameOf(model),
+        model,
         stream: true,
         temperature: 0,
         max_tokens: maxTokens,
@@ -99,7 +82,7 @@ export async function localStream({
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw fail("network", `连不上本机模型服务（${base()}）。请先启动 Ollama 或 LM Studio。`);
+    throw fail("network", `连不上本机模型服务（${base(provider)}）。请先启动 Ollama 或 LM Studio。`);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));

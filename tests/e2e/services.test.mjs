@@ -1,0 +1,142 @@
+// AI services in the browser: adding one (a wrong key, a right one, a service
+// without a model list), what the page says when no service can transcribe,
+// and a second service that hears Chinese through multipart uploads.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanup, fakeOpenAI, fakeProvider, launchBrowser, openApp, speechWav, startGloss } from "./helpers.mjs";
+
+const browser = await launchBrowser(speechWav());
+const skip = browser ? false : "no browser could be started";
+test.after(cleanup);
+
+/** An OpenAI-compatible service as settings.json holds it. */
+const compat = (id, name, fake, defaults) => ({ id, name, kind: "openai", baseUrl: fake.url, defaults });
+
+async function withApp(settings, options, run) {
+  const gloss = await startGloss(await fakeProvider(), settings, options);
+  const app = await openApp(browser, gloss.url);
+  try {
+    await run({ gloss, page: app.page, dialog: app.page.getByRole("dialog") });
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+}
+
+test("Adding a service: a wrong key is refused, the right one connects, and its models are chosen", { skip, timeout: 90_000 }, async () => {
+  const fake = await fakeOpenAI({ models: ["deepseek-chat", "deepseek-reasoner", "qwen-vl-max", "FunAudioLLM/SenseVoiceSmall"] });
+  await withApp({ providers: [] }, { key: false }, async ({ gloss, page, dialog }) => {
+    // With nothing connected, the banner leads straight to the first step.
+    await page.locator('[data-action="add-first-service"]').click();
+    const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="deepseek"]').waitFor();
+    assert.equal(await flow.getAttribute("data-add-service"), "1");
+    await flow.locator('[data-preset="other"]').click();
+    await flow.locator('[data-field="name"]').fill("My Relay");
+    await flow.locator('[data-field="baseUrl"]').fill(fake.url);
+    const next = flow.locator('[data-action="next"]');
+
+    await flow.locator('[data-field="key"]').fill("sk-wrong-key-000000000000");
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="auth"]').waitFor();
+    assert.equal(await flow.locator("[data-check-result]").innerText(), "密钥无效");
+    assert.ok(await next.isDisabled(), "a failed check does not let you go on");
+
+    await flow.locator('[data-field="key"]').fill(fake.key);
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="ok"]').waitFor();
+    assert.match(await flow.locator("[data-check-result]").innerText(), /连接成功 · 4 个模型 · 能做：文字、看图、听写/);
+    // Checking only ever asked for the model list.
+    assert.deepEqual([...new Set(fake.requests.map((r) => `${r.method} ${r.route}`))], ["GET /models"]);
+
+    await next.click();
+    assert.equal(await flow.getAttribute("data-add-service"), "3");
+    // Vision and speech models were guessed from the list; the text model is the user's to pick.
+    assert.equal(await flow.locator('[data-slot="vision"]').inputValue(), "qwen-vl-max");
+    assert.equal(await flow.locator('[data-slot="stt"]').inputValue(), "FunAudioLLM/SenseVoiceSmall");
+    const save = flow.locator('[data-action="save-service"]');
+    assert.ok(await save.isDisabled(), "a text model is required");
+    await flow.locator('[data-slot="chat"]').fill("deepseek-chat");
+    await save.click();
+
+    const row = dialog.locator('[data-service="my-relay"]');
+    await row.waitFor();
+    assert.deepEqual(await row.locator("[data-cap]").allInnerTexts(), ["文字", "看图", "听写"]);
+    for (const job of ["stt", "translate", "answer", "screen"]) await dialog.locator(`[data-job="${job}"][data-ready="true"]`).waitFor();
+    assert.match(await dialog.locator('[data-job="answer"] [data-job-model]').innerText(), /^My Relay · deepseek-chat/);
+    const config = await gloss.api("/api/config");
+    assert.deepEqual(config.providers.map((p) => [p.id, p.kind, p.baseUrl, p.usable]), [["my-relay", "openai", fake.url, true]]);
+    assert.equal(config.resolved.stt.ref, "my-relay::FunAudioLLM/SenseVoiceSmall");
+    assert.equal(JSON.stringify(config).includes(fake.key), false, "the key never comes back to the page");
+    assert.equal(await page.locator('[data-action="add-first-service"]').count(), 0, "the banner is gone");
+  });
+});
+
+test("A service without a model list can still be added, with model IDs typed in", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI({ models: null });
+  await withApp({ providers: [] }, { key: false }, async ({ gloss, page, dialog }) => {
+    await page.locator('[data-action="add-first-service"]').click();
+    const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="other"]').click();
+    await flow.locator('[data-field="name"]').fill("Ark");
+    await flow.locator('[data-field="baseUrl"]').fill(fake.url);
+    await flow.locator('[data-field="key"]').fill(fake.key);
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="nolist"]').waitFor();
+    assert.equal(await flow.locator("[data-check-result]").innerText(), "这个服务不提供模型列表，请手动填写模型 ID");
+    await flow.locator('[data-action="next"]').click();
+    await flow.locator('[data-slot="chat"]').fill("doubao-seed-1-6");
+    await flow.locator('[data-cap-toggle="embed"]').check();
+    await flow.locator('[data-slot="embed"]').fill("doubao-embedding");
+    await flow.locator('[data-action="save-service"]').click();
+    await dialog.locator('[data-service="ark"]').waitFor();
+    const config = await gloss.api("/api/config");
+    assert.deepEqual(config.providers[0].defaults, { chat: "doubao-seed-1-6", embed: "doubao-embedding" });
+    assert.equal(config.resolved.embed.ref, "ark::doubao-embedding");
+  });
+});
+
+test("Only a service that cannot transcribe: Listening is not ready and says the way out", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI();
+  await withApp({ providers: [compat("deepseek", "DeepSeek", fake, { chat: "deepseek-chat" })], roles: {} }, { key: false, keys: { deepseek: fake.key } }, async ({ page, dialog }) => {
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    await dialog.locator("aside").getByRole("button", { name: "AI 服务" }).click();
+    const listening = dialog.locator('[data-job="stt"]');
+    await listening.waitFor();
+    assert.equal(await listening.getAttribute("data-ready"), "false");
+    const text = await listening.innerText();
+    assert.match(text, /未就绪/);
+    assert.match(text, /已连接的服务都不能听写，现在用(浏览器自带|本机 Whisper)/);
+    assert.match(text, /添加一个能听写的服务，或在服务的「编辑」里填上听写模型/);
+    // The other jobs it can do are ready; reading screens is not, and says so too.
+    for (const job of ["translate", "answer"]) assert.equal(await dialog.locator(`[data-job="${job}"]`).getAttribute("data-ready"), "true");
+    assert.match(await dialog.locator('[data-job="screen"]').innerText(), /未就绪.*都不能看图/s);
+    assert.deepEqual(await dialog.locator('[data-service="deepseek"] [data-cap]').allInnerTexts(), ["文字"]);
+  });
+});
+
+test("A second service hears a Chinese meeting through multipart uploads", { skip, timeout: 90_000 }, async () => {
+  const textOnly = await fakeOpenAI({ key: "sk-fake-deepseek-0000000000" });
+  const speech = await fakeOpenAI({ key: "sk-fake-silicon-00000000000", models: ["Qwen/Qwen3-32B", "FunAudioLLM/SenseVoiceSmall"], text: "我们下周开始试点。" });
+  const providers = [
+    compat("deepseek", "DeepSeek", textOnly, { chat: "deepseek-chat" }),
+    compat("siliconflow", "硅基流动", speech, { chat: "Qwen/Qwen3-32B", stt: "FunAudioLLM/SenseVoiceSmall" }),
+  ];
+  await withApp(
+    { providers, roles: {}, meetingLang: "zh", targetLang: "zh", checkpoints: false },
+    { key: false, keys: { deepseek: textOnly.key, siliconflow: speech.key } },
+    async ({ page }) => {
+      await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
+      const lines = page.locator("[data-utterance]");
+      await lines.first().waitFor({ timeout: 40_000 });
+      assert.match(await lines.first().innerText(), /我们下周开始试点/);
+      await page.locator("header").getByRole("button", { name: "停止聆听" }).click();
+      const heard = speech.to("/audio/transcriptions");
+      assert.ok(heard.length >= 1);
+      assert.match(heard[0].type, /^multipart\/form-data; boundary=/);
+      assert.deepEqual([heard[0].model, heard[0].language, heard[0].hasFile], ["FunAudioLLM/SenseVoiceSmall", "zh", true]);
+      assert.equal(heard[0].authorization, `Bearer ${speech.key}`);
+      assert.equal(textOnly.to("/audio/transcriptions").length, 0, "the service that cannot transcribe was not asked");
+    },
+  );
+});

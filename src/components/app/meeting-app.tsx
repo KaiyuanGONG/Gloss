@@ -42,7 +42,7 @@ import { saveMeetingToHistory } from "@/lib/history";
 import { useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
-import { openSettings, useGlossStore } from "@/lib/store";
+import { addService, openSettings, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function MeetingApp() {
@@ -234,14 +234,10 @@ function Banners({ onStart }: { onStart: () => void }) {
       )}
       {config && !config.available && (
         <Banner tone="warn" icon={<AlertTriangle />}>
-          {t("还没有可用的模型服务。在", "No model service is set up yet. Add a key in")}
-          <button type="button" className={link} onClick={() => openSettings("ai")}>
-            {t("设置 → AI 服务", "Settings → AI services")}
+          {t("还没有连接 AI 服务，翻译和回答都用不了。", "No AI service is connected yet, so translation and answers cannot work.")}
+          <button type="button" data-action="add-first-service" className={cn(link, "ml-1.5")} onClick={addService}>
+            {t("添加一个 AI 服务", "Add an AI service")}
           </button>
-          {t(
-            "里填写 OpenRouter、Anthropic 或自定义接口，或在「隐私」里改用本机模型。",
-            "(OpenRouter, Anthropic or a custom endpoint), or switch to local models under Privacy.",
-          )}
         </Banner>
       )}
       {config?.privacy && !config.localModel && (

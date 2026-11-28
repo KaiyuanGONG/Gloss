@@ -5,13 +5,12 @@ import { openSettings, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 /**
- * The checks between the click on Start and listening: the audio, then speech
- * recognition. A failed one says why and where to fix it.
+ * The checks between the click on Start and listening: the audio, speech
+ * recognition, then translation. A failed one says why and where to fix it.
  */
 export function PreflightList({ className }: { className?: string }) {
   const { tr: t } = useTr();
   const items = useGlossStore((s) => s.preflight);
-  const privacy = useGlossStore((s) => !!s.config?.privacy);
   const loading = useLocalStt((s) => (s.status === "loading" ? s.progress : null));
   if (!items) return null;
   return (
@@ -36,7 +35,7 @@ export function PreflightList({ className }: { className?: string }) {
               {item.status === "checking" && (
                 <span className="text-muted">
                   {" · "}
-                  {item.id === "stt" && privacy && loading !== null
+                  {item.id === "stt" && loading !== null
                     ? t(`正在加载本机语音模型 ${loading}%`, `loading the local speech model ${loading}%`)
                     : t("正在检查", "checking")}
                 </span>

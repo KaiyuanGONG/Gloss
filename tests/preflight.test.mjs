@@ -35,23 +35,33 @@ test.after(async () => {
   if (path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep)) rmSync(dir, { recursive: true });
 });
 
-const put = (url, body) =>
-  nativeFetch(base + url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const send = (method) => (url, body) =>
+  nativeFetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const put = send("PUT"),
+  post = send("POST");
 const preflight = async (headers) => (await nativeFetch(`${base}/api/preflight`, { headers })).json();
 const KEY = "sk-or-test-0000000000000000abcd";
 
-test("No key: speech recognition is not ready, and the fix is the key", async () => {
+test("No service: speech recognition is not ready, and the fix is to add one", async () => {
   const result = await preflight();
-  assert.deepEqual([result.ok, result.fix, result.model], [false, "keys", "nvidia/parakeet-tdt-0.6b-v3"]);
-  assert.match(result.reason, /OpenRouter.*密钥/);
-  assert.match((await preflight({ "X-Gloss-Lang": "en" })).reason, /OpenRouter.*key is missing/);
+  assert.deepEqual([result.ok, result.fix], [false, "keys"]);
+  assert.match(result.reason, /都不能听写.*添加一个能听写的服务/);
+  assert.match((await preflight({ "X-Gloss-Lang": "en" })).reason, /None of your AI services can transcribe/);
   assert.equal(upstream.length, 0);
 });
 
-test("With a key and a listed model it is ready; only the model list was asked for", async () => {
-  await put("/api/keys", { openrouter: KEY });
+test("With a service that transcribes it is ready; only the model list was asked for", async () => {
+  const created = await post("/api/providers", {
+    preset: "openrouter",
+    kind: "openrouter",
+    name: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    key: KEY,
+    defaults: { chat: "google/gemini-3.5-flash-lite", stt: "nvidia/parakeet-tdt-0.6b-v3" },
+  });
+  assert.equal(created.status, 200, await created.clone().text());
   const result = await preflight();
-  assert.deepEqual([result.ok, result.engine, result.model], [true, "cloud", "nvidia/parakeet-tdt-0.6b-v3"]);
+  assert.deepEqual([result.ok, result.engine, result.model, result.service], [true, "cloud", "nvidia/parakeet-tdt-0.6b-v3", "OpenRouter"]);
   assert.ok(upstream.every((call) => call.method === "GET" && /\/models(\?|$)/.test(call.url)), JSON.stringify(upstream));
 });
 
@@ -62,18 +72,24 @@ test("A Chinese meeting is checked against the model that will actually hear it"
 });
 
 test("A model the service does not list fails with the model settings as the fix", async () => {
-  await put("/api/config", { sttModel: "openai/whisper-gone" });
+  await put("/api/config", { roles: { stt: "openrouter::openai/whisper-gone" } });
   const result = await preflight();
   assert.deepEqual([result.ok, result.fix], [false, "models"]);
   assert.match(result.reason, /openai\/whisper-gone/);
   assert.match((await preflight({ "X-Gloss-Lang": "en" })).reason, /The speech model openai\/whisper-gone is not among/);
 });
 
-test("A custom speech model needs the custom endpoint; privacy mode needs nothing from the cloud", async () => {
-  await put("/api/config", { sttModel: "custom/whisper-1" });
-  const custom = await preflight();
-  assert.deepEqual([custom.ok, custom.fix], [false, "keys"]);
-  assert.match(custom.reason, /自定义接口/);
+test("A service without its key is named; one that cannot transcribe too; privacy mode needs nothing from the cloud", async () => {
+  await post("/api/providers", { kind: "openai", name: "Relay", baseUrl: "https://relay.example/v1", defaults: { chat: "m", stt: "whisper-1" } });
+  await put("/api/config", { roles: { stt: "relay::whisper-1" } });
+  const missing = await preflight();
+  assert.deepEqual([missing.ok, missing.fix], [false, "keys"]);
+  assert.match(missing.reason, /听写用的是「Relay」，但它的密钥或地址还没填/);
+  await post("/api/providers", { preset: "anthropic", kind: "anthropic", name: "Anthropic", key: "sk-ant-test-000000000000000wxyz", defaults: { chat: "claude-sonnet-5-5" } });
+  await put("/api/config", { roles: { stt: "anthropic::claude-sonnet-5-5" } });
+  const silent = await preflight();
+  assert.deepEqual([silent.ok, silent.fix], [false, "models"]);
+  assert.match(silent.reason, /「Anthropic」不提供语音识别/);
   await put("/api/config", { privacy: true });
   assert.deepEqual(await preflight(), { ok: true, engine: "local" });
 });

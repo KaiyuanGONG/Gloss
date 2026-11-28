@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readJson, saveJson, apiKey, customKey, settings } from "./config.mjs";
+import { readJson, saveJson, providerKey, settings } from "./config.mjs";
 import { isLocalUrl } from "./local.mjs";
 import { compatEmbed } from "./openai-compat.mjs";
+import { openrouterBase } from "./openrouter.mjs";
 
 export const MAX_DOC_CHARS = 400_000;
 const stop = new Set(
@@ -56,27 +57,15 @@ export function publicDocs() {
   return documents().map(({ vectors, ...doc }) => doc);
 }
 
+// The service and model that turn text into vectors, if any: the one set
+// for it, else the first service that has an embedding model.
 function embedConfig() {
-  const raw = settings({ raw: true });
-  if (raw.privacy) {
-    if (raw.localEmbedModel && isLocalUrl(raw.localBaseUrl)) {
-      const model = raw.localEmbedModel.replace(/^local\//, "");
-      return { tag: `local:${raw.localBaseUrl}:${model}`, baseUrl: raw.localBaseUrl, key: "", model };
-    }
-    return null;
-  }
-  if (apiKey()) {
-    const baseUrl =
-      process.env.OPENROUTER_BASE_URL?.trim() ||
-      raw.openrouterBaseUrl ||
-      "https://openrouter.ai/api/v1";
-    return { tag: `or:${baseUrl}`, baseUrl, key: apiKey(), model: "openai/text-embedding-3-small" };
-  }
-  if (customKey() && raw.customBaseUrl && raw.customEmbedModel) {
-    const model = raw.customEmbedModel.replace(/^custom\//, "");
-    return { tag: `custom:${raw.customBaseUrl}:${model}`, baseUrl: raw.customBaseUrl, key: customKey(), model };
-  }
-  return null;
+  const found = settings().resolved.embed;
+  if (!found || found.provider.kind === "anthropic") return null;
+  const { provider, model } = found;
+  if (provider.kind === "local" && !isLocalUrl(provider.baseUrl)) return null;
+  const baseUrl = provider.kind === "openrouter" ? openrouterBase(provider) : provider.baseUrl;
+  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id), model };
 }
 
 async function embed(inputs, signal) {

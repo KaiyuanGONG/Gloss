@@ -56,7 +56,7 @@ test("Expansion aborts the first model, resets its prefix and streams exactly on
   });
   const result = await translateStream({
     input: "is the distance between what and what",
-    model: "google/gemini-2.5-flash-lite",
+    model: "openrouter::google/gemini-2.5-flash-lite",
     signal: new AbortController().signal,
     send: (p) => packets.push(p),
   });
@@ -85,7 +85,7 @@ test("Truncated translations are reset; two failed attempts leave no bogus text"
   await assert.rejects(
     translateStream({
       input: "what is the d",
-      model: "test/model",
+      model: "openrouter::test/model",
       signal: new AbortController().signal,
       send: (p) => {
         displayed = p.type === "reset" ? "" : displayed + p.delta;
@@ -106,7 +106,7 @@ test("Normal translations need one request and cancellation never starts a fallb
   });
   await translateStream({
     input: "Hello",
-    model: "test/model",
+    model: "openrouter::test/model",
     signal: abort.signal,
     send() {},
   });
@@ -115,7 +115,7 @@ test("Normal translations need one request and cancellation never starts a fallb
   await assert.rejects(
     translateStream({
       input: "Hello",
-      model: "test/model",
+      model: "openrouter::test/model",
       signal: abort.signal,
       send() {},
     }),

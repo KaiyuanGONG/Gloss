@@ -7,20 +7,23 @@
 //   npm run bench:screen -- --yes       run it (real API calls, real cost)
 //
 // Options (comma-separated lists):
-//   --recognizers google/gemini-3.1-flash-lite,anthropic/claude-haiku-5.5
+//   --recognizers google/gemini-3.1-flash-lite,siliconflow::Qwen/Qwen3-VL-32B
 //   --answerers google/gemini-3.5-flash-lite@none,anthropic/claude-sonnet-5.5@medium
 //   --image both|on|off    send the screenshot to the answer model too
 //   --rounds 1             repeat every request to smooth out latency
 //   --dir bench            screens/*.png|jpg and questions.json
 //
-// Anthropic API IDs (claude-sonnet-5-5) use the official SDK when
-// ANTHROPIC_API_KEY or an app key is set.
+// A model is "<service id>::<model id>" (the services are the ones set up in
+// the app). Without a service, an ID goes to OpenRouter, and an Anthropic
+// API ID (claude-sonnet-5-5) to the Anthropic service.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { root, settings } from "../server/config.mjs";
+import { providerKey, root, settings } from "../server/config.mjs";
 import { chat } from "../server/llm.mjs";
+import { convertModelId } from "../server/migrate.mjs";
 import { openrouterCatalog } from "../server/openrouter.mjs";
+import { makeRef, parseRef } from "../src/lib/providers.mjs";
 import { askParts, askSystem, screenSystem, screenUser } from "../server/prompts.mjs";
 import { memoryChunks } from "../src/lib/memory.mjs";
 import { parseScreen, screenMemoryText } from "../src/lib/screen-format.mjs";
@@ -36,20 +39,31 @@ const { values: opt } = parseArgs({
   },
 });
 const config = settings();
-const list = (s, fallback) => (s ? s.split(",").map((x) => x.trim()).filter(Boolean) : fallback);
+const openrouter = config.providers.find((p) => p.kind === "openrouter");
+const anthropic = config.providers.find((p) => p.kind === "anthropic");
+/** A reference as it is, a bare ID to the service its shape belongs to. */
+function toRef(id) {
+  if (parseRef(id)) return id;
+  const service = convertModelId(id)?.id === "anthropic" ? anthropic : openrouter;
+  if (!service) {
+    console.error(`No service for ${id}. Add one in Settings → AI services, or write it as <service id>::<model id>.`);
+    process.exit(1);
+  }
+  return makeRef(service.id, id);
+}
+const list = (s, fallback) => (s ? s.split(",").map((x) => x.trim()).filter(Boolean) : fallback.filter(Boolean));
 const recognizers = list(opt.recognizers, [
   config.screenModel,
-  "google/gemini-2.5-flash-lite",
-  "google/gemini-2.5-flash",
-  "anthropic/claude-haiku-5.5",
-]).filter((m, i, a) => a.indexOf(m) === i);
+  ...(openrouter ? ["google/gemini-2.5-flash-lite", "google/gemini-2.5-flash", "anthropic/claude-haiku-5.5"] : []),
+])
+  .map(toRef)
+  .filter((m, i, a) => a.indexOf(m) === i);
 const answerers = list(opt.answerers, [
-  `${config.qaModel}@${config.qaEffort}`,
-  "anthropic/claude-sonnet-5.5@low",
-  "anthropic/claude-sonnet-5.5@medium",
+  config.qaModel && `${config.qaModel}@${config.qaEffort}`,
+  ...(openrouter ? ["anthropic/claude-sonnet-5.5@low", "anthropic/claude-sonnet-5.5@medium"] : []),
 ]).map((spec) => {
-  const [model, effort = "none"] = spec.split("@");
-  return { model, effort };
+  const at = spec.lastIndexOf("@");
+  return at > 0 ? { model: toRef(spec.slice(0, at)), effort: spec.slice(at + 1) } : { model: toRef(spec), effort: "none" };
 });
 const imageModes = opt.image === "on" ? [true] : opt.image === "off" ? [false] : [false, true];
 const rounds = Math.max(1, Number(opt.rounds) || 1);
@@ -82,7 +96,8 @@ if (!opt.yes) {
   process.exit(0);
 }
 
-await openrouterCatalog().catch((e) => console.warn(`Model catalog unavailable: ${e.message}`));
+if (openrouter)
+  await openrouterCatalog({ ...openrouter, key: providerKey(openrouter.id) }).catch((e) => console.warn(`Model catalog unavailable: ${e.message}`));
 const mime = (f) => (/\.png$/i.test(f) ? "image/png" : "image/jpeg");
 const imageData = Object.fromEntries(
   images.map((f) => [f, readFileSync(path.join(screensDir, f)).toString("base64")]),

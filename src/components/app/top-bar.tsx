@@ -248,7 +248,7 @@ function UsageSummary() {
       </p>
       <p
         className="text-[15px] text-muted tabular-nums"
-        title={t("本场所有请求的费用合计（Anthropic 官方接口为估算）", "Total spend of this meeting (estimated for the Anthropic API)")}
+        title={t("本场所有请求的费用合计（服务不报费用时按标价估算，或不计入）", "Total spend of this meeting (estimated from list prices, or left out, where a service does not report it)")}
       >
         {t("记忆", "Memory")} ≈ {tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens
         {cost > 0 ? ` · ${formatCost(cost)}` : ""}
