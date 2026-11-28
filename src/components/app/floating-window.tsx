@@ -26,7 +26,7 @@ import {
 } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
 import { isElectron } from "@/lib/platform";
-import { currentScreen, useGlossStore } from "@/lib/store";
+import { currentScreen, meetingStarted, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
 
@@ -93,6 +93,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
     starting = useGlossStore((s) => s.starting);
   const screens = useGlossStore((s) => s.screens);
   const latest = useGlossStore((s) => s.answers[0]);
+  const started = useGlossStore(meetingStarted);
   const screen = currentScreen(screens.filter((s) => s.status === "ready"));
   const note = useGlossStore((s) =>
     [...s.checkpoints].reverse().find((c) => c.status === "ready"),
@@ -253,8 +254,13 @@ function FloatingView({ onStart }: { onStart: () => void }) {
             <button
               key={q.id}
               type="button"
-              onClick={() => ask({ question: q.question(), mode: q.mode, attach: q.attach, asker: "typed" })}
-              className="h-6 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-2.5 text-[11px] text-fg/80 shadow-[0_0_0_1px_var(--line)] transition-colors hover:text-fg"
+              aria-disabled={!started}
+              title={started ? undefined : t("会议开始后可用", "Available once the meeting starts")}
+              onClick={() => started && ask({ question: q.question(), mode: q.mode, attach: q.attach, asker: "typed" })}
+              className={cn(
+                "h-6 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-2.5 text-[11px] shadow-[0_0_0_1px_var(--line)] transition-colors",
+                started ? "text-fg/80 hover:text-fg" : "cursor-not-allowed text-faint",
+              )}
             >
               {q.label()}
             </button>

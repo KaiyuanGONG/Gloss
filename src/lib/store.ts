@@ -367,6 +367,13 @@ export const useGlossStore = create<State>()((set, get) => ({
   setGlossary: (state) => set({ glossary: state.entries }),
 }));
 
+/**
+ * Whether the meeting has begun: listening, or something was heard or shown.
+ * Answers do not count; a question can be typed before anything is said.
+ */
+export const meetingStarted = (s: State) =>
+  s.listening || s.starting || !!s.interim || s.utterances.length + s.screens.length > 0;
+
 /** The latest described screen (not a skipped one). */
 export function currentScreen(screens: ScreenCard[]) {
   for (let i = screens.length - 1; i >= 0; i--)

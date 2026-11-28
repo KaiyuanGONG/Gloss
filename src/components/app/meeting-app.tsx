@@ -41,7 +41,7 @@ import { useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { estimateTokens } from "@/lib/memory.mjs";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
-import { openSettings, useGlossStore, type MobileTab } from "@/lib/store";
+import { meetingStarted, openSettings, useGlossStore, type MobileTab } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function MeetingApp() {
@@ -249,13 +249,7 @@ function Resizer({ pref }: { pref: "inspectorWidth" | "screensWidth" }) {
 
 /** The transcript, or the start screen before anything has been said. */
 function Stage({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
-  const idle = useGlossStore(
-    (s) =>
-      !s.listening &&
-      !s.starting &&
-      !s.interim &&
-      s.utterances.length + s.screens.length + s.answers.length === 0,
-  );
+  const idle = useGlossStore((s) => !meetingStarted(s));
   // Stays on the start screen while starting up; its button shows the progress.
   return (
     <div key={idle ? "ready" : "live"} className="swap-in h-full min-h-0 min-w-0">

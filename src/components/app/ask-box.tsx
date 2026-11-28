@@ -5,7 +5,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
 import { useAppearance } from "@/lib/appearance";
 import { tr, useTr } from "@/lib/i18n";
-import { currentScreen, useGlossStore, type AnswerMode } from "@/lib/store";
+import { currentScreen, meetingStarted, useGlossStore, type AnswerMode } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 // Every mounted question box (main window and floating window), so the "/"
@@ -86,6 +86,8 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const screens = useGlossStore((s) => s.screens);
   const pinnedId = useGlossStore((s) => s.pinnedScreenId);
   const deepModel = useGlossStore((s) => s.config?.deepModel);
+  // Quick questions are about what was just said or shown; typed ones are not.
+  const started = useGlossStore(meetingStarted);
   const pinned = pinnedId ? screens.find((s) => s.id === pinnedId) : undefined;
   const target = pinned ?? currentScreen(screens.filter((s) => s.status === "ready"));
 
@@ -132,8 +134,15 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
             <button
               key={q.id}
               type="button"
-              onClick={() => send(q.question(), q)}
-              className="h-7 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-xs text-fg/80 shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]"
+              aria-disabled={!started}
+              title={started ? undefined : t("会议开始后可用", "Available once the meeting starts")}
+              onClick={() => started && send(q.question(), q)}
+              className={cn(
+                "h-7 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-xs shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150",
+                started
+                  ? "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]"
+                  : "cursor-not-allowed text-faint",
+              )}
             >
               {q.label()}
             </button>

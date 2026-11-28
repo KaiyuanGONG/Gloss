@@ -10,7 +10,7 @@ import {
 } from "@/lib/floating";
 import { tr, type UiLang } from "@/lib/i18n";
 import { isElectron, native } from "@/lib/platform";
-import { useGlossStore } from "@/lib/store";
+import { meetingStarted, useGlossStore } from "@/lib/store";
 import type { Meeting } from "./use-meeting";
 
 export function shortcutsList(lang: UiLang): [string, string][] {
@@ -41,6 +41,13 @@ export function globalShortcutsList(lang: UiLang): [string, string][] {
   ];
 }
 
+/** "What should I say?" about the meeting so far; nothing to go on before it starts. */
+function quickReply(meeting: Meeting) {
+  if (!meetingStarted(useGlossStore.getState()))
+    return void toast.message(tr("会议开始后可用", "Available once the meeting starts"));
+  meeting.ask({ question: QUICK[0].question(), mode: "reply", asker: "typed" });
+}
+
 const typing = (target: EventTarget | null) =>
   target instanceof Element &&
   !!target.closest("input, textarea, select, [contenteditable='true']");
@@ -56,7 +63,7 @@ export function useShortcuts(
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !typing(e.target)) {
         e.preventDefault();
-        meeting.ask({ question: QUICK[0].question(), mode: "reply", asker: "typed" });
+        quickReply(meeting);
         return;
       }
       if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -115,7 +122,7 @@ export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
         else if (name === "assist") {
           // Show the answer where the user is looking.
           void openFloating().catch(fail);
-          meeting.ask({ question: QUICK[0].question(), mode: "reply", asker: "typed" });
+          quickReply(meeting);
         } else if (name === "capture") void meeting.captureScreen();
         else if (name === "listen") onStart();
         else if (name === "clickthrough")

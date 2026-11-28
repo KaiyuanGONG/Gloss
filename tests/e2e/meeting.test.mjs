@@ -114,12 +114,20 @@ test("Speech recognition answers 401: the page says where to fix the key and sto
   });
 });
 
-// Fails until the start screen stops depending on the number of answers.
-test("A quick question before the meeting leaves the start screen in place", { skip, todo: true, timeout: 60_000 }, async () => {
+test("Questions before the meeting leave the start screen in place", { skip, timeout: 60_000 }, async () => {
   await meeting({}, async ({ page, at }) => {
     await at.newMeeting.waitFor();
-    await page.getByRole("button", { name: "我该怎么说？" }).click();
-    await at.answers.first().waitFor({ timeout: 20_000 });
+    // Quick questions are about the meeting so far: not yet.
+    const quick = page.getByRole("button", { name: "我该怎么说？" });
+    assert.equal(await quick.getAttribute("aria-disabled"), "true");
+    assert.equal(await quick.getAttribute("title"), "会议开始后可用");
+    await quick.click({ force: true });
+    await page.waitForTimeout(400);
+    assert.equal(await at.answers.count(), 0);
+    // A typed question is answered at any time.
+    await page.getByRole("textbox", { name: "向 Gloss 提问" }).fill("标准 SLA 是多少？");
+    await page.keyboard.press("Enter");
+    await at.answers.filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
     assert.ok(await at.newMeeting.isVisible());
   });
 });
