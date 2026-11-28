@@ -22,7 +22,7 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 ## Features
 
-**Live Gloss.** Mark the languages you understand. Sentences in those languages are not translated; only rare words, idioms and jargon get a short note above them. Sentences in other languages are translated as they are spoken.
+**Live Gloss.** For each meeting, choose one: translate into your language, only gloss hard words, or no translation. With **Only gloss hard words**, sentences are not translated; only rare words, idioms and jargon get a short note above them. In meetings that mix languages, mark the ones you understand and the others are translated as they are spoken.
 
 **Phonetic glossary.** Gloss builds a glossary from your documents: product names, acronyms, technical terms, each with a fixed translation. When speech recognition mishears a term, Gloss finds it by how it sounds: Latin-script terms by their consonants and one-letter spelling slips ("cuber netties" → Kubernetes), Chinese terms by their pinyin ("红蒙" → 鸿蒙; in terms of three or more characters, the easily confused zh/z, ch/c, sh/s, n/l and -ng/-n also count as the same sound). The translation uses the intended term, and the transcript underlines the suspect word with the likely term on hover.
 
@@ -40,7 +40,7 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 Also included: separating and naming the voices on the other side, meeting scenes (interview, client call, team sync, presentation), headphone interpretation with text-to-speech, and a floating window that stays on top of the meeting app.
 
-<img src="docs/images/start-light-en.webp" alt="The New meeting page: audio input, meeting and translation languages, scene, and the switches for watching the screen and answering automatically." width="720">
+<img src="docs/images/start-light-en.webp" alt="The New meeting page: what to listen to, the language spoken, translation, meeting type, documents, and the switches for reading the shared screen and answering automatically." width="720">
 
 ## Platform support
 

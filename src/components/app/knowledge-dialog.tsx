@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { BookA, ChevronRight, FileText, Plus, Trash2, Upload, LoaderCircle } from "lucide-react";
-import { toast } from "sonner";
-import { extractGlossary } from "./glossary-dialog";
+import { DOCUMENT_TYPES, addTextDocument, removeDocument, uploadDocument } from "./document-actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,60 +11,10 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { tr, useTr } from "@/lib/i18n";
+import { useTr } from "@/lib/i18n";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { useGlossStore, type KnowledgeDoc } from "@/lib/store";
-import { api } from "@/lib/ai";
 import { cn } from "@/lib/utils";
-
-/** What an uploaded PDF had to say about its scanned pages. */
-type Uploaded = KnowledgeDoc & {
-  scannedPages?: number[];
-  ocrPages?: number[];
-  ocrRan?: boolean;
-  ocrError?: string;
-};
-
-const OCR_PAGE_LIMIT = 40;
-const pages = (n: number) => tr(`${n} 页`, n === 1 ? "1 page" : `${n} pages`);
-
-/** Scanned pages: how many were read on this computer and how many stay empty. */
-function scanNotice(doc: Uploaded) {
-  const scanned = doc.scannedPages?.length ?? 0;
-  if (!scanned) return null;
-  const read = doc.ocrPages?.length ?? 0;
-  const over = doc.ocrRan ? Math.max(0, scanned - OCR_PAGE_LIMIT) : 0;
-  const missed = scanned - read - over;
-  const parts = [
-    read > 0 && tr(`${pages(read)}扫描页已在本机识别`, `Read ${pages(read)} of scans on this computer`),
-    missed > 0 &&
-      (!doc.ocrRan
-        ? tr(
-            `${pages(missed)}是扫描页，没有文字层，需要先做 OCR`,
-            `${pages(missed)} ${missed === 1 ? "is a scan" : "are scans"} with no text layer and need${missed === 1 ? "s" : ""} OCR first`,
-          )
-        : doc.ocrError
-          ? tr(`${pages(missed)}没有识别出来：${doc.ocrError}`, `${pages(missed)} could not be read: ${doc.ocrError}`)
-          : tr(`${pages(missed)}没有读出文字`, `No text found on ${pages(missed)}`)),
-    over > 0 &&
-      tr(`超过 ${OCR_PAGE_LIMIT} 页上限的 ${pages(over)}没有识别`, `${pages(over)} past the ${OCR_PAGE_LIMIT}-page limit were skipped`),
-  ].filter(Boolean);
-  return { text: parts.join(tr("；", ". ")), warn: missed > 0 || over > 0 };
-}
-
-// New documents feed the glossary in the background (setting: autoGlossary).
-function glossaryFrom(doc: KnowledgeDoc) {
-  if (!useGlossStore.getState().config?.autoGlossary) return;
-  toast.message(tr(`正在从「${doc.name}」提取术语…`, `Building glossary terms from "${doc.name}"…`));
-  void extractGlossary(doc.id, true).catch((e) =>
-    toast.error(
-      tr(
-        `术语提取失败：${e instanceof Error ? e.message : "请稍后在术语表里重试"}`,
-        `Glossary terms failed: ${e instanceof Error ? e.message : "try again later from the glossary"}`,
-      ),
-    ),
-  );
-}
 
 function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
   const { tr: t } = useTr();
@@ -103,16 +52,7 @@ function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
           className="opacity-60 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
           disabled={busy}
           aria-label={t(`删除 ${doc.name}`, `Delete ${doc.name}`)}
-          onClick={() => {
-            // Its extracted glossary terms go with it.
-            void api(`/api/documents/${doc.id}`, { method: "DELETE" })
-              .then(async () => {
-                const store = useGlossStore.getState();
-                await store.reloadDocs();
-                store.setGlossary(await api("/api/glossary"));
-              })
-              .catch((e) => toast.error(e.message));
-          }}
+          onClick={() => void removeDocument(doc.id)}
         >
           <Trash2 />
         </Button>
@@ -132,40 +72,17 @@ export function KnowledgeDialog() {
     [busy, setBusy] = useState("");
   async function save(name: string, text: string, builtin = false) {
     setBusy(t("正在保存并建立检索索引…", "Saving and indexing…"));
-    try {
-      const doc = await api<KnowledgeDoc>("/api/documents", {
-        method: "POST",
-        body: JSON.stringify({ name, text, builtin }),
-      });
-      await useGlossStore.getState().reloadDocs();
+    if (await addTextDocument(name, text, builtin)) {
       setText("");
       setName("");
-      if (doc.indexWarning) toast.message(doc.indexWarning);
-      else toast.success(t(`已加入 ${name}`, `Added ${name}`));
-      if (!builtin) glossaryFrom(doc);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("保存失败", "Failed to save"));
-    } finally {
-      setBusy("");
     }
+    setBusy("");
   }
   async function upload(files: FileList | null) {
     if (!files) return;
     for (const file of Array.from(files)) {
       setBusy(t(`正在读取并索引 ${file.name}…`, `Reading and indexing ${file.name}…`));
-      try {
-        const form = new FormData();
-        form.append("file", file);
-        const doc = await api<Uploaded>("/api/documents/upload", { method: "POST", body: form });
-        await useGlossStore.getState().reloadDocs();
-        const scan = scanNotice(doc);
-        if (doc.indexWarning) toast.message(doc.indexWarning);
-        else if (scan?.warn) toast.message(t(`已加入 ${doc.name}`, `Added ${doc.name}`), { description: scan.text });
-        else toast.success(t(`已加入 ${doc.name}`, `Added ${doc.name}`), scan ? { description: scan.text } : undefined);
-        glossaryFrom(doc);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : t("上传失败", "Upload failed"));
-      }
+      await uploadDocument(file);
     }
     setBusy("");
   }
@@ -220,7 +137,7 @@ export function KnowledgeDialog() {
               ref={fileRef}
               type="file"
               aria-label={t("上传资料", "Upload documents")}
-              accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log"
+              accept={DOCUMENT_TYPES}
               multiple
               className="hidden"
               onChange={(e) => {

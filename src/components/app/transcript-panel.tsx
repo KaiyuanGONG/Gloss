@@ -174,6 +174,7 @@ export function TranscriptPanel() {
 
   const source = config?.meetingLang ?? "en",
     target = config?.targetLang ?? "zh";
+  const mode = source === target ? "off" : (config?.translateMode ?? "full");
   const empty = rows.length === 0 && !interim;
 
   return (
@@ -182,7 +183,8 @@ export function TranscriptPanel() {
         <h2 className="text-[15px] font-semibold">{t("转写", "Transcript")}</h2>
         <span className="truncate text-[13px] text-faint">
           {langLabel(source, lang)}
-          {source !== target && ` → ${langLabel(target, lang)}`}
+          {mode === "full" && ` → ${langLabel(target, lang)}`}
+          {mode === "gloss" && ` · ${t("只标难词", "hard words glossed")}`}
         </span>
         <div className="ml-auto flex items-center gap-1">
           <InterpretButton />
@@ -200,7 +202,7 @@ export function TranscriptPanel() {
             <ListChecks />
           </IconButton>
           {/* Nothing is translated: there is only the original to show. */}
-          {source !== target && <Segmented
+          {mode !== "off" && <Segmented
             size="sm"
             className="mx-1 hidden sm:inline-flex"
             label={t("字幕显示", "Caption display")}

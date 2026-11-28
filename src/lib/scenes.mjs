@@ -3,7 +3,8 @@
 // and the prompts.
 
 /**
- * @typedef {{ label: string, hint: string, autoAnswer?: boolean, reply: string, email: string }} Scene
+ * @typedef {{ label: string, labelEn: string, brief: string, briefEn: string, hint: string, hintEn: string,
+ *   autoAnswer?: boolean, reply: string, email: string }} Scene
  */
 
 /** @type {Record<string, Scene>} */
@@ -11,6 +12,8 @@ export const SCENES = {
   general: {
     label: "通用",
     labelEn: "General",
+    brief: "不做特别假设，适合大多数会议。",
+    briefEn: "No special assumptions; fits most meetings.",
     hint: "不做特别假设。",
     hintEn: "No special assumptions.",
     reply: "",
@@ -19,6 +22,8 @@ export const SCENES = {
   interview: {
     label: "面试",
     labelEn: "Interview",
+    brief: "你是候选人，回答只用资料里的真实经历。",
+    briefEn: "You are the candidate; answers use only what your documents say.",
     hint: "你是候选人：回答用第一人称，具体、有例子（STAR），只用资料里的真实经历；所有问题自动作答。",
     hintEn: "You are the candidate: first-person STAR answers grounded strictly in your docs; auto-answers all questions.",
     autoAnswer: true,
@@ -29,6 +34,8 @@ export const SCENES = {
   client: {
     label: "客户电话",
     labelEn: "Client Call",
+    brief: "你代表公司，价格和承诺只按资料说。",
+    briefEn: "You represent your company; prices and promises only as documented.",
     hint: "你代表公司：价格、日期、承诺只按资料说，拿不准就说会后确认；对方的问题自动作答。",
     hintEn: "You represent your company: quote only documented prices/dates/commitments; auto-answers their questions.",
     autoAnswer: true,
@@ -39,6 +46,8 @@ export const SCENES = {
   internal: {
     label: "内部会议",
     labelEn: "Team Sync",
+    brief: "同事之间，回复简短，突出负责人和时间。",
+    briefEn: "With teammates: short replies, owners and dates.",
     hint: "同事之间：回复简短直接，突出负责人和时间；不自动作答，只在被点名时提醒。",
     hintEn: "With teammates: brief, action-focused replies; alerts when addressed without auto-answering.",
     autoAnswer: false,
@@ -49,6 +58,8 @@ export const SCENES = {
   presentation: {
     label: "演讲 / 汇报",
     labelEn: "Presentation",
+    brief: "你在讲、听众提问，结合当前幻灯片回答。",
+    briefEn: "You present, the audience asks; answers tie to the current slide.",
     hint: "你在讲，提问来自听众：结合当前幻灯片，说清楚、别太长；听众的问题自动作答。",
     hintEn: "You are presenting: concise Q&A tied to the current slide; auto-answers audience questions.",
     autoAnswer: true,
@@ -62,6 +73,9 @@ export const SCENE_IDS = Object.keys(SCENES);
 export const isScene = (id) => Object.hasOwn(SCENES, id);
 export const sceneLabel = (id, ui = "zh") =>
   ui === "en" ? (SCENES[id]?.labelEn ?? id) : (SCENES[id]?.label ?? id);
+/** One line for the card of a meeting type. */
+export const sceneBrief = (id, ui = "zh") =>
+  ui === "en" ? (SCENES[id]?.briefEn ?? "") : (SCENES[id]?.brief ?? "");
 export const sceneHint = (id, ui = "zh") =>
   ui === "en" ? (SCENES[id]?.hintEn ?? "") : (SCENES[id]?.hint ?? "");
 

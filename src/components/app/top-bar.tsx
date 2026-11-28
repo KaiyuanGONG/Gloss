@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Archive,
-  ArrowRight,
   BookA,
   BookOpen,
   Brain,
@@ -9,7 +8,6 @@ import {
   CircleHelp,
   Download,
   Ellipsis,
-  Headphones,
   History,
   Images,
   Info,
@@ -18,11 +16,9 @@ import {
   LoaderCircle,
   Mic,
   MonitorPlay,
-  MonitorUp,
   Moon,
   NotebookPen,
   PictureInPicture2,
-  Play,
   Settings,
   ShieldCheck,
   Square,
@@ -41,33 +37,29 @@ import { selectClass } from "@/components/ui/form-list";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Kbd, Segmented } from "@/components/ui/segmented";
 import { SmoothWidth } from "@/components/ui/smooth-width";
-import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useActions } from "@/hooks/meeting-context";
 import { resolvedTheme, useAppearance } from "@/lib/appearance";
-import { saveConfig } from "@/lib/config-client";
 import { formatCost } from "@/lib/ai";
 import { downloadText, meetingMarkdown } from "@/lib/export";
 import { floatingSupported, toggleFloating, useFloating } from "@/lib/floating";
-import { useTr, type UiLang } from "@/lib/i18n";
-import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
+import { useTr } from "@/lib/i18n";
+import { langLabel } from "@/lib/languages.mjs";
 import { estimateTokens } from "@/lib/memory.mjs";
 import { isElectron } from "@/lib/platform";
 import { SCENE_IDS, sceneHint, sceneLabel } from "@/lib/scenes.mjs";
-import { openSettings, showScreens, useGlossStore, type CaptureSource } from "@/lib/store";
+import { openSettings, showScreens, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
-
-const SOURCES: { value: CaptureSource; zh: string; en: string; icon: typeof Mic }[] = [
-  { value: "mic", zh: "麦克风", en: "Mic", icon: Mic },
-  { value: "tab", zh: "电脑声音", en: "System", icon: MonitorUp },
-  { value: "both", zh: "两路", en: "Both", icon: Headphones },
-  { value: "demo", zh: "演示", en: "Demo", icon: Play },
-];
-const sourceLabel = (value: CaptureSource, lang: UiLang) => {
-  const s = SOURCES.find((x) => x.value === value) ?? SOURCES[0];
-  return lang === "en" ? s.en : s.zh;
-};
+import {
+  MeetingLanguageSelect,
+  MyLanguage,
+  SessionSwitches,
+  SourceField,
+  TranslateSwitch,
+  sourceLabel,
+  useChangeScene,
+} from "./session-fields";
 
 /** Total spend of this meeting, from every request's usage. */
 export function useSessionCost() {
@@ -138,136 +130,42 @@ export function StatusPill({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** Hint under the audio source: what will be captured and how. */
-function sourceHint(t: (zh: string, en: string) => string, source: CaptureSource, config: ReturnType<typeof useGlossStore.getState>["config"]) {
-  if (source === "tab")
-    return t(
-      "共享时选「整个屏幕」并勾选共享系统音频；网页会议也可以只共享会议标签页。",
-      "When sharing, pick Entire Screen and turn on system audio, or share just the browser tab of a web meeting.",
-    );
-  if (source === "both")
-    return t(
-      "电脑声音记为「对方」，麦克风记为「我」，只自动回答对方的问题。戴耳机效果最好。",
-      "Computer audio is the other side, the microphone is you; only their questions are answered automatically. Works best with headphones.",
-    );
-  if (source === "demo")
-    return t(
-      "一场预设的英文销售会议和 5 页幻灯片。翻译、读屏和问答都是真实请求（一次约 1 美分）。",
-      "A scripted English sales call with 5 slides. Translation, screen reading and answers are real requests (about 1 cent).",
-    );
-  if (config?.privacy) return t("在浏览器里用 Whisper 本机识别，不上传音频。", "Recognized in the browser with Whisper; no audio leaves this computer.");
-  if (config?.meetingLang === "auto" || isElectron || config?.micEngine === "cloud")
-    return t("麦克风音频发到云端识别。", "Microphone audio is recognized in the cloud.");
-  return t("用浏览器的实时语音识别，有临时字幕。", "Uses the browser's live speech recognition, with interim captions.");
-}
-
 /**
- * What this meeting listens to and how it helps: audio source, languages,
- * scene, screen and auto-answer. Shown on the start screen and in the
- * toolbar's session popover.
+ * The session popover: what this meeting listens to and how it helps, for a
+ * change in the middle of a meeting. The start screen has the full version.
  */
-export function SessionForm({ preparing, compact = false }: { preparing: boolean; compact?: boolean }) {
-  const { startScreen, stopScreen, toggleQa } = useActions();
+function SessionForm({ preparing }: { preparing: boolean }) {
   const { lang, tr: t } = useTr();
-  const source = useGlossStore((s) => s.source),
-    listening = useGlossStore((s) => s.listening),
+  const listening = useGlossStore((s) => s.listening),
     starting = useGlossStore((s) => s.starting),
-    screenOn = useGlossStore((s) => s.screenOn),
-    screenState = useGlossStore((s) => s.screenState),
-    qaMode = useGlossStore((s) => s.qaMode),
     config = useGlossStore((s) => s.config);
+  const changeScene = useChangeScene();
   const busy = listening || starting || preparing;
   if (!config) return null;
-  const save = (patch: Parameters<typeof saveConfig>[0]) =>
-    saveConfig(patch).catch((e) => {
-      toast.error(e instanceof Error ? e.message : t("保存失败", "Failed to save"));
-      throw e;
-    });
-  const changeScene = (next: string) =>
-    void save({ scene: next })
-      .then(() => {
-        // Interviews, client calls and presentations answer on their own; internal syncs don't.
-        const auto =
-          next === "interview" || next === "client" || next === "presentation"
-            ? true
-            : next === "internal"
-              ? false
-              : undefined;
-        if (auto !== undefined && auto !== useGlossStore.getState().qaMode) toggleQa(auto);
-      })
-      .catch(() => {});
   const row = "grid gap-1.5 px-3.5 py-3";
   const label = "text-[13px] font-medium text-muted";
-  const hint = "text-[13px] leading-[1.5] text-faint";
   return (
-    <div className={cn("divide-y divide-line", !compact && "overflow-hidden rounded-2xl bg-surface dark:bg-white/[0.04] shadow-[0_0_0_1px_var(--line)]")}>
+    <div className="divide-y divide-line">
       <div className={row}>
         <div className="flex items-center justify-between gap-2">
-          <span className={label}>{t("收音", "Audio")}</span>
+          <span className={label}>{t("听什么", "What to listen to")}</span>
           {busy && <span className="text-[12px] text-faint">{t("停止后可改", "Stop to change")}</span>}
         </div>
-        <Segmented
-          stretch
-          label={t("收音方式", "Audio source")}
-          value={source}
-          disabled={busy}
-          onChange={(v) => useGlossStore.getState().setSource(v)}
-          options={SOURCES.map((s) => ({
-            value: s.value,
-            label: (
-              <>
-                <s.icon />
-                {lang === "en" ? s.en : s.zh}
-              </>
-            ),
-            title: s.value === "both" ? t("麦克风 + 电脑声音", "Microphone + computer audio") : undefined,
-          }))}
-        />
-        <p className={hint}>{sourceHint(t, source, config)}</p>
+        <SourceField busy={busy} />
       </div>
       <div className={row}>
-        <span className={label}>{t("语言", "Languages")}</span>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-          <select
-            aria-label={t("会议语言", "Meeting language")}
-            title={busy ? t("停止后可切换会议语言", "Stop listening to change the meeting language") : undefined}
-            disabled={busy}
-            className={selectClass}
-            value={config.meetingLang}
-            onChange={(e) => void save({ meetingLang: e.target.value }).catch(() => {})}
-          >
-            {MEETING_LANGS.map((code) => (
-              <option key={code} value={code}>
-                {code === "auto"
-                  ? t("自动识别", "Auto-detect")
-                  : LANGUAGES[code].native === langLabel(code, lang)
-                    ? LANGUAGES[code].native
-                    : `${LANGUAGES[code].native} · ${langLabel(code, lang)}`}
-              </option>
-            ))}
-          </select>
-          <ArrowRight className="size-3.5 text-faint" aria-hidden />
-          <select
-            aria-label={t("翻译成", "Translate to")}
-            className={selectClass}
-            value={config.targetLang}
-            onChange={(e) => void save({ targetLang: e.target.value }).catch(() => {})}
-          >
-            {TARGET_LANGS.map((code) => (
-              <option key={code} value={code}>
-                {langLabel(code, lang)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <p className={hint}>
-          {t("左边是会上说的语言，右边是译文、要点和解释用的语言。", "Left: the language spoken in the meeting. Right: the language for translations, notes and explanations.")}
-        </p>
+        <span className={label}>{t("会上说什么语言", "Language spoken in the meeting")}</span>
+        <MeetingLanguageSelect busy={busy} />
       </div>
       <div className={row}>
-        <span className={label}>{t("场景", "Scene")}</span>
+        <span className={label}>{t("翻译", "Translation")}</span>
+        <TranslateSwitch />
+        <MyLanguage />
+      </div>
+      <div className={row}>
+        <span className={label}>{t("会议类型", "Meeting type")}</span>
         <select
-          aria-label={t("会议场景", "Meeting scene")}
+          aria-label={t("会议类型", "Meeting type")}
           className={selectClass}
           value={config.scene}
           onChange={(e) => changeScene(e.target.value)}
@@ -278,35 +176,9 @@ export function SessionForm({ preparing, compact = false }: { preparing: boolean
             </option>
           ))}
         </select>
-        <p className={hint}>{sceneHint(config.scene, lang)}</p>
+        <p className="text-[13px] leading-[1.5] text-faint">{sceneHint(config.scene, lang)}</p>
       </div>
-      <label className="flex items-center gap-3 px-3.5 py-3">
-        <span className="grid flex-1 gap-0.5">
-          <span className="text-[15px] text-fg">{t("识别屏幕", "Watch the screen")}</span>
-          <span className={hint}>
-            {t("共享会议画面后，每页幻灯片和文档会被读出来，写进会议记忆。", "Share the meeting window and each slide or document is read into the meeting memory.")}
-          </span>
-        </span>
-        <Switch
-          checked={screenOn || screenState !== "off"}
-          disabled={screenState === "starting"}
-          aria-label={t("识别屏幕", "Watch the screen")}
-          onCheckedChange={(on) => {
-            if (!on) stopScreen();
-            else if (listening && source !== "demo") void startScreen();
-            else useGlossStore.setState({ screenOn: true });
-          }}
-        />
-      </label>
-      <label className="flex items-center gap-3 px-3.5 py-3">
-        <span className="grid flex-1 gap-0.5">
-          <span className="text-[15px] text-fg">{t("自动回答对方的问题", "Answer their questions automatically")}</span>
-          <span className={hint}>
-            {t("听到对方提问时，自动起草要点和一句可以直接说的回复。关掉后只在你点「生成回复」时作答。", "When the other side asks something, draft key points and a reply you can say. Off: answers only when you ask.")}
-          </span>
-        </span>
-        <Switch checked={qaMode} onCheckedChange={toggleQa} aria-label={t("自动回答对方的问题", "Answer their questions automatically")} />
-      </label>
+      <SessionSwitches />
     </div>
   );
 }
@@ -318,10 +190,14 @@ function SessionButton({ preparing }: { preparing: boolean }) {
   const config = useGlossStore((s) => s.config);
   const source = useGlossStore((s) => s.source);
   if (!config) return null;
+  const spoken = config.meetingLang === "auto" ? t("自动", "Auto") : langLabel(config.meetingLang, lang);
+  // "English → 中文" only when it is translated.
   const pair =
-    config.meetingLang === "auto"
-      ? `${t("自动", "Auto")} → ${langLabel(config.targetLang, lang)}`
-      : `${langLabel(config.meetingLang, lang)} → ${langLabel(config.targetLang, lang)}`;
+    config.meetingLang === config.targetLang || config.translateMode === "off"
+      ? spoken
+      : config.translateMode === "gloss"
+        ? `${spoken} · ${t("标难词", "glosses")}`
+        : `${spoken} → ${langLabel(config.targetLang, lang)}`;
   return (
     <Popover open={open} onOpenChange={setOpen} className="min-w-0">
       <PopoverTrigger>
@@ -338,8 +214,8 @@ function SessionButton({ preparing }: { preparing: boolean }) {
           <ChevronDown className="size-3.5 shrink-0 text-faint transition-transform duration-200 group-data-[open]:rotate-180" />
         </button>
       </PopoverTrigger>
-      <PopoverContent label={t("会话设置", "Session")} className="w-[400px] max-w-[calc(100vw-24px)]">
-        <SessionForm preparing={preparing} compact />
+      <PopoverContent label={t("会话设置", "Session")} className="max-h-[calc(100dvh-80px)] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto">
+        <SessionForm preparing={preparing} />
       </PopoverContent>
     </Popover>
   );

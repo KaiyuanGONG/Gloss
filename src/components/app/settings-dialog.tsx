@@ -303,7 +303,7 @@ export function SettingsDialog() {
     language: (
       <>
         <Heading title={t("语言", "Languages")}>
-          {t("会上说什么语言、翻成什么语言，以及哪些语言你听得懂。", "What is spoken in the meeting, what to translate into, and which languages you already follow.")}
+          {t("会上说什么语言、你的语言，以及哪些语言你听得懂。翻译、只标难词还是不翻译，在新会议页选。", "What is spoken in the meeting, your own language, and which languages you already follow. Whether to translate, gloss or neither is chosen on the New meeting page.")}
         </Heading>
         <Group>
           <Row
@@ -318,7 +318,7 @@ export function SettingsDialog() {
               ))}
             </select>
           </Row>
-          <Row label={t("翻译成", "Translate into")} hint={t("也是要点和解释使用的语言。", "Also the language of notes and explanations.")}>
+          <Row label={t("我的语言", "My language")} hint={t("译文、要点、解释和会后整理都用它。", "Translations, notes, explanations and minutes are written in it.")}>
             <select className={cn(selectClass, "w-48")} value={draft.targetLang} onChange={(e) => set({ targetLang: e.target.value })}>
               {TARGET_LANGS.map((code) => (
                 <option key={code} value={code}>
@@ -331,8 +331,8 @@ export function SettingsDialog() {
         <Group
           title={t("听得懂的语言", "Languages you follow")}
           footer={t(
-            "例如英语听得懂、法语跟不上：选英语后，英语句子只在少见词上方标一个小注释，法语照常整句翻译。每句旁边都可以点「翻译这句」。",
-            "Say you follow English but not French: pick English and English lines only get small glosses over rare words, while French is translated in full. Any line can still be translated on request.",
+            "用在会议语言是「自动识别」的时候。例如英语听得懂、法语跟不上：选英语后，英语句子只在少见词上方标一个小注释，法语照常整句翻译。只说一种语言的会议，在新会议页的「翻译」里选「只标难词」。每句旁边都可以点「翻译这句」。",
+            "Used when the meeting language is Auto-detect. Say you follow English but not French: pick English and English lines only get small glosses over rare words, while French is translated in full. For a meeting in one language, choose Only gloss hard words under Translation on the New meeting page. Any line can still be translated on request.",
           )}
         >
           <Row label={t("不整句翻译，只标难词", "Gloss hard words instead of translating")} stack>
@@ -362,7 +362,7 @@ export function SettingsDialog() {
             <Segmented
               label={t("难词标注多少", "How many words to gloss")}
               value={draft.annotateLevel}
-              disabled={!draft.understood.length}
+              disabled={!draft.understood.length && draft.translateMode !== "gloss"}
               onChange={(v) => set({ annotateLevel: v })}
               options={[
                 { value: "fewer", label: t("少：只标少见词", "Fewer: rare words") },
@@ -423,36 +423,8 @@ export function SettingsDialog() {
     meeting: (
       <>
         <Heading title={t("会议", "Meeting")}>
-          {t("场景决定回复的语气和是否自动作答；背景会交给回答和会后整理。", "The scene sets the tone of replies and whether questions are answered on their own; the background goes to answers and minutes.")}
+          {t("会议类型和背景在新会议页选。这里是对方说话人的区分。", "The meeting type and its background are chosen on the New meeting page. Here: telling the other side's voices apart.")}
         </Heading>
-        <Group>
-          <Row label={t("会议场景", "Scene")} hint={sceneHint(draft.scene, lang)}>
-            <select className={cn(selectClass, "w-44")} value={draft.scene} onChange={(e) => set({ scene: e.target.value })}>
-              {SCENE_IDS.map((id) => (
-                <option key={id} value={id}>
-                  {sceneLabel(id, lang)}
-                </option>
-              ))}
-            </select>
-          </Row>
-          <Row
-            stack
-            label={t("会议背景（可选）", "Background (optional)")}
-            hint={t("你的角色、对方是谁、想达成什么。", "Your role, who the others are, what you want out of it.")}
-          >
-            <Textarea
-              value={draft.sceneNote}
-              maxLength={1500}
-              rows={3}
-              className="min-h-20"
-              onChange={(e) => set({ sceneNote: e.target.value })}
-              placeholder={t(
-                "例如：我代表 Northline 和 Acme 谈 200 席位的企业版报价，底线是 19 万美元/年。",
-                "e.g. I represent Northline, negotiating a 200-seat enterprise deal with Acme; our floor is $190k a year.",
-              )}
-            />
-          </Row>
-        </Group>
         <Group
           title={t("说话人", "Speakers")}
           footer={t(

@@ -31,6 +31,11 @@ export const defaults = {
   deepEffort: "medium",
   meetingLang: "en",
   targetLang: "zh",
+  /**
+   * What is done with what is said: "full" translates it into the user's
+   * language, "gloss" only notes the hard words, "off" leaves it as it is.
+   */
+  translateMode: "full",
   localTranslate: false,
   micEngine: "browser",
   screenSensitivity: "normal",
@@ -116,7 +121,11 @@ export function saveJson(name, value) {
  * chose (for the settings screen).
  */
 export function settings({ raw = false } = {}) {
-  const saved = { ...defaults, ...readJson("settings.json", {}) };
+  const stored = readJson("settings.json", {});
+  const saved = { ...defaults, ...stored };
+  // Before there was a choice, "I follow the meeting's language" meant glosses.
+  if (stored.translateMode === undefined && saved.understood.includes(saved.meetingLang))
+    saved.translateMode = "gloss";
   if (raw || !saved.privacy) return saved;
   const local = saved.localModel;
   return {
@@ -148,6 +157,8 @@ export function updateSettings(body) {
     if (EFFORTS.includes(body[key])) next[key] = body[key];
   if (isMeetingLang(body.meetingLang)) next.meetingLang = body.meetingLang;
   if (isLang(body.targetLang)) next.targetLang = body.targetLang;
+  if (["full", "gloss", "off"].includes(body.translateMode))
+    next.translateMode = body.translateMode;
   if (typeof body.localTranslate === "boolean")
     next.localTranslate = body.localTranslate;
   if (["browser", "cloud"].includes(body.micEngine))

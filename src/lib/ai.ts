@@ -32,6 +32,8 @@ export type AiConfig = {
   meetingLang: string;
   /** The user's language: translations, notes and explanations. */
   targetLang: string;
+  /** Translate what is said, only gloss its hard words, or leave it as it is. */
+  translateMode: "full" | "gloss" | "off";
   localTranslate: boolean;
   micEngine: "browser" | "cloud";
   screenSensitivity: "high" | "normal" | "low";

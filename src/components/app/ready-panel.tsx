@@ -1,115 +1,375 @@
-import { BookA, BookOpen, FileText, LoaderCircle, Mic } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { BookA, Check, ClipboardPaste, FileText, LoaderCircle, Mic, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/segmented";
+import { Textarea } from "@/components/ui/textarea";
+import { DOCUMENT_TYPES, addTextDocument, removeDocument, uploadDocument } from "./document-actions";
+import { GlossMark } from "./gloss-mark";
 import { PreflightList } from "./preflight-list";
-import { SessionForm } from "./top-bar";
+import {
+  MeetingLanguageSelect,
+  MyLanguage,
+  SessionSwitches,
+  SourceField,
+  saveSetting,
+  translateOptions,
+  useChangeScene,
+  useSameLanguage,
+} from "./session-fields";
 import { useTr } from "@/lib/i18n";
+import { langLabel } from "@/lib/languages.mjs";
+import { SCENES, SCENE_IDS, sceneBrief, sceneLabel } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { GlossMark } from "./gloss-mark";
 
-/** One thing the answers will draw on, and whether it is there yet. */
-function Source({
-  icon: Icon,
-  label,
-  value,
-  ready,
-  onClick,
+const card = "rounded-2xl bg-surface dark:bg-white/[0.04] shadow-[0_0_0_1px_var(--line)]";
+
+function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="grid gap-2">
+      <div className="flex items-baseline justify-between gap-3 px-1">
+        <h2 className="text-[15px] font-semibold">{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** One of a few choices, as a card with a line of explanation. */
+function Choice({
+  selected,
+  disabled,
+  title,
+  hint,
+  tag,
+  onSelect,
 }: {
-  icon: typeof BookOpen;
-  label: string;
-  value: string;
-  ready: boolean;
-  onClick: () => void;
+  selected: boolean;
+  disabled?: boolean;
+  title: string;
+  hint: string;
+  tag?: ReactNode;
+  onSelect: () => void;
 }) {
   return (
     <button
       type="button"
-      onClick={onClick}
-      className="group grid min-w-0 gap-1 rounded-xl bg-surface dark:bg-white/[0.04] px-3 py-2.5 text-left shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,background-color] duration-200 hover:shadow-[0_0_0_1px_var(--line-strong)]"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      className={cn(
+        "relative grid min-w-0 content-start gap-1 rounded-xl px-3.5 py-3 text-left outline-none transition-[box-shadow,background-color] duration-150 focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50",
+        selected
+          ? "bg-brand/[0.07] shadow-[0_0_0_1.5px_var(--brand)]"
+          : "bg-surface shadow-[0_0_0_1px_var(--line)] hover:not-disabled:shadow-[0_0_0_1px_var(--line-strong)] dark:bg-white/[0.04]",
+      )}
     >
-      <span className="flex items-center gap-1.5 text-[12px] text-muted">
-        <Icon className="size-3.5" />
-        {label}
-      </span>
-      <span className={cn("truncate text-[15px]", ready ? "text-fg" : "text-faint")}>{value}</span>
+      <span className="flex items-center gap-1.5 pr-5 text-[15px] font-medium text-fg">{title}</span>
+      <span className="text-[13px] leading-[1.45] text-muted">{hint}</span>
+      {tag}
+      {selected && <Check className="absolute top-3 right-3 size-4 text-brand" />}
     </button>
   );
 }
 
+/** Translate into my language, only gloss hard words, or leave it. */
+function TranslateChoice() {
+  const { lang, tr: t } = useTr();
+  const config = useGlossStore((s) => s.config);
+  const same = useSameLanguage();
+  if (!config) return null;
+  return (
+    <Section title={t("翻译", "Translation")} aside={<MyLanguage />}>
+      <div role="radiogroup" aria-label={t("翻译", "Translation")} className="grid gap-2 sm:grid-cols-3">
+        {translateOptions(t, langLabel(config.targetLang, lang)).map((o) => (
+          <Choice
+            key={o.value}
+            selected={!same && config.translateMode === o.value}
+            disabled={same}
+            title={o.label}
+            hint={o.hint}
+            onSelect={() => void saveSetting({ translateMode: o.value }).catch(() => {})}
+          />
+        ))}
+      </div>
+      {same && (
+        <p className="px-1 text-[13px] text-muted">
+          {t("和你的语言相同，不需要翻译", "Same as your language; nothing to translate")}
+        </p>
+      )}
+    </Section>
+  );
+}
+
+/** The kind of meeting, and anything the answers should know about it. */
+function MeetingType() {
+  const { lang, tr: t } = useTr();
+  const scene = useGlossStore((s) => s.config?.scene ?? "general");
+  const saved = useGlossStore((s) => s.config?.sceneNote ?? "");
+  const changeScene = useChangeScene();
+  const [note, setNote] = useState(saved);
+  useEffect(() => setNote(saved), [saved]);
+  return (
+    <Section title={t("会议类型", "Meeting type")}>
+      <div role="radiogroup" aria-label={t("会议类型", "Meeting type")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {SCENE_IDS.map((id) => {
+          const auto = SCENES[id].autoAnswer;
+          return (
+            <Choice
+              key={id}
+              selected={scene === id}
+              title={sceneLabel(id, lang)}
+              hint={sceneBrief(id, lang)}
+              tag={
+                <span className={cn("text-[12px] font-medium", auto ? "text-brand" : "text-faint")}>
+                  {auto === true
+                    ? t("自动回答对方的问题", "Answers their questions automatically")
+                    : auto === false
+                      ? t("不自动回答", "Does not answer automatically")
+                      : t("自动回答由你决定", "Automatic answers are up to you")}
+                </span>
+              }
+              onSelect={() => changeScene(id)}
+            />
+          );
+        })}
+      </div>
+      <label className="mt-1 grid gap-1.5">
+        <span className="px-1 text-[13px] font-medium text-muted">{t("会议背景（可选）", "Background (optional)")}</span>
+        <Textarea
+          value={note}
+          maxLength={1500}
+          rows={2}
+          className="min-h-16"
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={() => {
+            if (note.trim() !== saved.trim()) void saveSetting({ sceneNote: note }).catch(() => {});
+          }}
+          placeholder={t(
+            "你的角色、对方是谁、想达成什么。例如：我代表 Northline 和 Acme 谈 200 席位的企业版报价。",
+            "Your role, who the others are, what you want. e.g. I represent Northline, negotiating a 200-seat enterprise deal with Acme.",
+          )}
+        />
+      </label>
+    </Section>
+  );
+}
+
+/** Documents the answers draw on: drop, choose or paste; listed below. */
+function Documents() {
+  const { tr: t } = useTr();
+  const docs = useGlossStore((s) => s.docs);
+  const terms = useGlossStore((s) => s.glossary.length);
+  const brief = useGlossStore((s) => s.brief);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState("");
+  const [over, setOver] = useState(false);
+
+  async function addFiles(files: File[]) {
+    for (const file of files) {
+      setBusy(t(`正在读取并索引 ${file.name}…`, `Reading and indexing ${file.name}…`));
+      await uploadDocument(file);
+    }
+    setBusy("");
+  }
+  async function addText(text: string) {
+    if (text.trim().length < 8)
+      return void toast.message(t("剪贴板里没有可以加入的文字。", "There is no text on the clipboard to add."));
+    setBusy(t("正在保存并建立检索索引…", "Saving and indexing…"));
+    const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    await addTextDocument(t(`粘贴的资料 ${stamp}`, `Pasted text ${stamp}`), text);
+    setBusy("");
+  }
+  const link = "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg";
+  return (
+    <Section title={t("资料", "Documents")}>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={t("添加资料：拖入文件、点击选择，或粘贴文字", "Add documents: drop files, click to choose, or paste text")}
+        onClick={() => fileRef.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            fileRef.current?.click();
+          }
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          void addFiles([...e.dataTransfer.files]);
+        }}
+        onPaste={(e) => {
+          const files = [...e.clipboardData.files].filter((f) => !f.type.startsWith("image/"));
+          if (files.length) {
+            e.preventDefault();
+            return void addFiles(files);
+          }
+          const text = e.clipboardData.getData("text/plain");
+          if (text) {
+            e.preventDefault();
+            void addText(text);
+          }
+        }}
+        className={cn(
+          "grid cursor-pointer justify-items-center gap-1 rounded-xl border border-dashed px-4 py-4 text-center outline-none transition-colors focus-visible:shadow-focus",
+          over ? "border-brand bg-brand/8" : "border-line-strong hover:bg-surface-2/50",
+        )}
+      >
+        {busy ? (
+          <p role="status" className="flex items-center gap-2 py-2.5 text-[15px] text-muted">
+            <LoaderCircle className="size-4 animate-spin" />
+            {busy}
+          </p>
+        ) : (
+          <>
+            <Upload className="size-5 text-muted" />
+            <p className="text-[15px] text-fg">
+              {t("把文件拖到这里，或点击选择", "Drop files here, or click to choose")}
+            </p>
+            <p className="text-[13px] text-faint">
+              {t(
+                "回答会以它们为依据。PDF、DOCX、TXT、Markdown、CSV、JSON；也可以点一下这里再粘贴文字。",
+                "Answers are grounded in them. PDF, DOCX, TXT, Markdown, CSV, JSON; or click here and paste text.",
+              )}
+            </p>
+          </>
+        )}
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        aria-label={t("上传资料", "Upload documents")}
+        accept={DOCUMENT_TYPES}
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          void addFiles([...(e.target.files ?? [])]);
+          e.target.value = "";
+        }}
+      />
+      {docs.length > 0 && (
+        <ul className={cn(card, "divide-y divide-line overflow-hidden")}>
+          {docs.map((doc) => (
+            <li key={doc.id} className="flex items-center gap-2.5 py-1 pr-1.5 pl-3.5">
+              <FileText className="size-4 shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate text-[15px]" title={doc.name}>
+                {doc.builtin ? t("示例 · ", "Sample · ") : ""}
+                {doc.name}
+              </span>
+              <span className="shrink-0 text-[12px] text-faint tabular-nums">
+                {t(`${doc.text.length.toLocaleString()} 字`, `${doc.text.length.toLocaleString()} chars`)}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={!!busy}
+                aria-label={t(`删除 ${doc.name}`, `Delete ${doc.name}`)}
+                onClick={() => void removeDocument(doc.id)}
+              >
+                <Trash2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="-mx-1 flex flex-wrap items-center gap-x-1">
+        <button
+          type="button"
+          className={link}
+          onClick={() =>
+            void navigator.clipboard
+              .readText()
+              .then(addText)
+              .catch(() => toast.message(t("读不到剪贴板。点一下上面的框，再按 Ctrl+V。", "The clipboard could not be read. Click the box above, then press Ctrl+V.")))
+          }
+        >
+          <ClipboardPaste className="size-4" />
+          {t("粘贴文字", "Paste text")}
+        </button>
+        <button type="button" className={link} onClick={() => useGlossStore.setState({ glossaryOpen: true })}>
+          <BookA className="size-4" />
+          {t("术语表", "Glossary")}
+          <span className="text-faint tabular-nums">{terms}</span>
+        </button>
+        <button type="button" className={link} onClick={() => useGlossStore.setState({ historyOpen: true })}>
+          <FileText className="size-4" />
+          {t("会前简报", "Brief")}
+          <span className="text-faint">
+            {brief?.status === "pending"
+              ? t("正在生成", "generating")
+              : brief?.status === "ready"
+                ? t("已准备", "ready")
+                : t("未生成", "not made")}
+          </span>
+        </button>
+      </div>
+    </Section>
+  );
+}
+
 /**
- * Before the meeting: what Gloss will listen to and what its answers will
- * draw on, then one clear way to begin.
+ * Before the meeting: everything that is decided per meeting, top to bottom,
+ * then one clear way to begin.
  */
 export function ReadyPanel({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
   const { tr: t } = useTr();
   const loaded = useGlossStore((s) => s.loaded);
   const starting = useGlossStore((s) => s.starting);
-  const docs = useGlossStore((s) => s.docs);
-  const terms = useGlossStore((s) => s.glossary.length);
-  const brief = useGlossStore((s) => s.brief);
-  const userDocs = docs.filter((d) => !d.builtin).length;
+  const busy = preparing || starting;
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="enter-rise mx-auto grid w-full max-w-[540px] gap-5 px-5 pt-8 md:pt-12">
-        <div className="grid gap-1.5">
-          <GlossMark variant="full" label="Gloss" className="mb-2 h-9 w-auto justify-self-start" />
-          <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em]">
-            {t("新会议", "New meeting")}
-          </h1>
-          <p className="text-[15px] leading-relaxed text-muted">
-            {t(
-              "确认收音和语言，然后开始。会上说的话会实时转写和翻译，被问到时右侧给出回复建议。",
-              "Check the audio and languages, then start. What is said is transcribed and translated as it happens; when someone asks you something, a suggested reply appears on the right.",
-            )}
-          </p>
-        </div>
-        <SessionForm preparing={preparing} />
-        <div className="grid gap-2">
-          <p className="px-1 text-[13px] font-semibold text-muted">{t("回答会参考", "Answers draw on")}</p>
-          <div className="grid grid-cols-3 gap-2">
-            <Source
-              icon={BookOpen}
-              label={t("资料", "Documents")}
-              value={docs.length ? t(`${docs.length} 份`, `${docs.length} added`) : t("还没有", "None yet")}
-              ready={userDocs > 0}
-              onClick={() => useGlossStore.getState().setKnowledgeOpen(true)}
-            />
-            <Source
-              icon={BookA}
-              label={t("术语表", "Glossary")}
-              value={terms ? t(`${terms} 个术语`, `${terms} terms`) : t("还没有", "None yet")}
-              ready={terms > 0}
-              onClick={() => useGlossStore.setState({ glossaryOpen: true })}
-            />
-            <Source
-              icon={FileText}
-              label={t("会前简报", "Brief")}
-              value={
-                brief?.status === "pending"
-                  ? t("正在生成", "Generating")
-                  : brief?.status === "ready"
-                    ? brief.topic || t("已准备", "Ready")
-                    : t("未生成", "Not made")
-              }
-              ready={brief?.status === "ready"}
-              onClick={() => useGlossStore.setState({ historyOpen: true })}
-            />
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="enter-rise mx-auto grid w-full max-w-[640px] gap-6 px-5 pt-8 pb-6 md:pt-10">
+          <div className="grid gap-1.5">
+            <GlossMark variant="full" label="Gloss" className="mb-2 h-9 w-auto justify-self-start" />
+            <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em]">
+              {t("新会议", "New meeting")}
+            </h1>
+            <p className="text-[15px] leading-relaxed text-muted">
+              {t(
+                "从上到下看一遍，然后开始。会上说的话会实时转写，被问到时右侧给出回复建议。",
+                "Go through it top to bottom, then start. What is said is transcribed as it happens; when someone asks you something, a suggested reply appears on the right.",
+              )}
+            </p>
           </div>
+          <Section title={t("听什么", "What to listen to")}>
+            <div className={cn(card, "px-3.5 py-3")}>
+              <SourceField busy={busy} />
+            </div>
+          </Section>
+          <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
+            <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
+          </Section>
+          <TranslateChoice />
+          <MeetingType />
+          <Documents />
+          <SessionSwitches className={cn(card, "overflow-hidden")} />
         </div>
-        <div className="sticky bottom-0 -mx-5 bg-gradient-to-t from-surface from-60% to-transparent px-5 pt-6 pb-6">
-        <Button
-          size="lg"
-          variant="brand"
-          className="w-full rounded-xl"
-          disabled={!loaded || preparing || starting}
-          onClick={onStart}
-        >
-          {preparing || starting ? <LoaderCircle className="animate-spin" /> : <Mic />}
-          {t("开始聆听", "Start listening")}
-          <Kbd className="ml-1 bg-white/15 text-brand-fg shadow-none">L</Kbd>
-        </Button>
-        <PreflightList className="mt-3 px-1" />
+      </div>
+      {/* Always in reach, with the checks that run before listening under it. */}
+      <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
+        <div className="mx-auto w-full max-w-[600px]">
+          <Button
+            size="lg"
+            variant="brand"
+            className="w-full rounded-xl"
+            disabled={!loaded || busy}
+            onClick={onStart}
+          >
+            {busy ? <LoaderCircle className="animate-spin" /> : <Mic />}
+            {t("开始聆听", "Start listening")}
+            <Kbd className="ml-1 bg-white/15 text-brand-fg shadow-none">L</Kbd>
+          </Button>
+          <PreflightList className="mt-3 px-1" />
         </div>
       </div>
     </div>

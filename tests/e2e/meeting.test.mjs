@@ -46,7 +46,7 @@ async function meeting(settings, run, options) {
 }
 
 test("Microphone with cloud recognition, Chinese to Chinese: lines appear, nothing is translated", { skip, timeout: 90_000 }, async () => {
-  await meeting({ ...CLOUD_MIC, meetingLang: "zh", targetLang: "zh" }, async ({ provider, at }) => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "zh", targetLang: "zh" }, async ({ provider, page, at }) => {
     provider.transcribe = (n) => ({ json: { text: `第 ${n} 句：我们下周开始试点。` } });
     await at.startStop.click();
     await at.lines.first().waitFor({ timeout: 30_000 });
@@ -57,6 +57,8 @@ test("Microphone with cloud recognition, Chinese to Chinese: lines appear, nothi
     await until(async () => (await at.lines.count()) >= 2, "a second line never appeared");
     await at.startStop.click();
     assert.equal(provider.to("/chat/completions").length, 0, "no translation request for a same-language meeting");
+    // Nothing is translated, so there is nothing to choose between.
+    assert.equal(await page.getByRole("radiogroup", { name: "字幕显示" }).count(), 0);
   });
 });
 
@@ -76,7 +78,7 @@ test("English to Chinese: the original and its translation appear", { skip, time
 test("The demo meeting: screens, an automatic answer, minutes, saved to history", { skip, timeout: 180_000 }, async () => {
   await meeting({ checkpoints: false }, async ({ gloss, page, at }) => {
     await page.getByRole("radio", { name: "演示" }).click();
-    await page.getByRole("switch", { name: "识别屏幕" }).first().click();
+    await page.getByRole("switch", { name: "读共享画面" }).first().click();
     await page.getByRole("switch", { name: "自动回答对方的问题" }).first().click();
     await at.startStop.click();
     await until(async () => (await at.screenMarkers.count()) === 5, "the five slides were not all read", 90_000);
@@ -246,5 +248,74 @@ test("A line the recognition missed can be typed in at any time during the meeti
     await page.getByRole("menuitem", { name: "到目前为止" }).click();
     await at.answers.filter({ hasText: "总结到目前为止的会议" }).first().waitFor({ timeout: 20_000 });
     await at.startStop.click();
+  });
+});
+
+test("The new meeting page: translation, meeting type, background and documents are set there", { skip, timeout: 90_000 }, async () => {
+  await meeting({ meetingLang: "en", targetLang: "zh" }, async ({ gloss, page, at }) => {
+    await at.newMeeting.waitFor();
+    const config = () => gloss.api("/api/config");
+    // Translation: three choices, with the user's language named in the first.
+    const translate = page.getByRole("radiogroup", { name: "翻译" });
+    assert.equal(await translate.getByRole("radio", { name: /翻译成中文/ }).getAttribute("aria-checked"), "true");
+    await translate.getByRole("radio", { name: /不翻译/ }).click();
+    await until(async () => (await config()).translateMode === "off", "the translation choice was not saved");
+    await translate.getByRole("radio", { name: /只标难词/ }).click();
+    await until(async () => (await config()).translateMode === "gloss", "the gloss choice was not saved");
+
+    // Meeting type: five cards; a client call answers on its own.
+    const types = page.getByRole("radiogroup", { name: "会议类型" });
+    assert.equal(await types.getByRole("radio").count(), 5);
+    const auto = page.getByRole("switch", { name: "自动回答对方的问题" }).first();
+    assert.equal(await auto.getAttribute("aria-checked"), "false");
+    await types.getByRole("radio", { name: /客户电话/ }).click();
+    await until(async () => (await config()).scene === "client", "the meeting type was not saved");
+    await until(async () => (await auto.getAttribute("aria-checked")) === "true", "a client call did not turn automatic answers on");
+    const background = page.getByRole("textbox", { name: "会议背景（可选）" });
+    await background.fill("我代表 Northline 和 Acme 谈企业版报价。");
+    await background.blur();
+    await until(async () => (await config()).sceneNote.includes("Northline"), "the background was not saved");
+
+    // Documents: a file is added through the drop zone's picker, listed, and removed.
+    await page.getByLabel("上传资料").setInputFiles({
+      name: "pricing.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Enterprise tier: 79 dollars per seat per month, 99.9 percent uptime."),
+    });
+    const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "删除 pricing.txt" }) });
+    await row.waitFor({ timeout: 20_000 });
+    assert.equal((await gloss.api("/api/documents")).length, 1);
+    await row.getByRole("button", { name: "删除 pricing.txt" }).click();
+    await row.waitFor({ state: "detached" });
+    assert.equal((await gloss.api("/api/documents")).length, 0);
+
+    // The meeting in the user's own language: nothing to translate.
+    await page.getByRole("combobox", { name: "会议语言" }).selectOption("zh");
+    await page.getByText("和你的语言相同，不需要翻译").waitFor();
+    assert.ok(await translate.getByRole("radio", { name: /翻译成中文/ }).isDisabled());
+  });
+});
+
+test("Only glossing hard words asks for glosses and never for a translation", { skip, timeout: 90_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "en", targetLang: "zh", translateMode: "gloss" }, async ({ provider, page, at }) => {
+    provider.transcribe = (n) => ({ json: { text: `The indemnification clause is onerous, part ${n}.` } });
+    await at.startStop.click();
+    await at.lines.first().waitFor({ timeout: 30_000 });
+    await until(() => provider.to("/chat/completions").length >= 1, "no gloss request was made");
+    await at.startStop.click();
+    const systems = provider.to("/chat/completions").map((r) => r.body.messages[0].content);
+    assert.ok(systems.every((system) => /Output only JSON: \{"words"/.test(system)), "only gloss requests");
+    assert.match(await page.locator("section[aria-label='实时转写'] header").innerText(), /只标难词/);
+  });
+});
+
+test("No translation: the lines stay as they were said", { skip, timeout: 90_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "en", targetLang: "zh", translateMode: "off" }, async ({ provider, page, at }) => {
+    provider.transcribe = (n) => ({ json: { text: `We can start the pilot next week, part ${n}.` } });
+    await at.startStop.click();
+    await until(async () => (await at.lines.count()) >= 2, "lines did not appear", 30_000);
+    await at.startStop.click();
+    assert.equal(provider.to("/chat/completions").length, 0);
+    assert.equal(await page.getByRole("radiogroup", { name: "字幕显示" }).count(), 0);
   });
 });

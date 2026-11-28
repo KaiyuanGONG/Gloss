@@ -276,12 +276,14 @@ export function useMeeting() {
       if (!row || translationRequests.current.has(id)) continue;
       const source = row.lang ?? "en",
         target = row.tl ?? "zh";
-      // A Chinese meeting translated into Chinese needs no translation, and
-      // privacy mode without a local model (or the browser's translator) has
-      // nothing to translate with.
+      // A Chinese meeting translated into Chinese needs no translation, nor
+      // does one the user chose not to translate, and privacy mode without a
+      // local model (or the browser's translator) has nothing to translate with.
       const config = state.config;
+      const mode = config?.translateMode ?? "full";
       if (
         source === target ||
+        mode === "off" ||
         (config?.privacy && !config.localModel && !config.localTranslate)
       ) {
         state.updateUtterance(id, { status: "final", zh: undefined });
@@ -289,12 +291,13 @@ export function useMeeting() {
       }
       const controller = new AbortController();
       translationRequests.current.set(id, controller);
-      // A language the user follows: glosses for the hard words only, unless
-      // they asked for this sentence's translation.
+      // Glosses for the hard words only: the user chose that for this
+      // meeting, or (when the language is detected per sentence) follows this
+      // one. Not when they asked for this sentence's translation.
       if (
         row.glossed !== false &&
         isLang(source) &&
-        state.config?.understood.includes(source)
+        (mode === "gloss" || (config?.meetingLang === "auto" && config.understood.includes(source)))
       ) {
         state.updateUtterance(id, { glossed: true, status: "translating", error: undefined });
         void api<{ words: HardWord[] } & Timing>("/api/annotate", {
@@ -675,14 +678,9 @@ export function useMeeting() {
     if (store.interim === text) return;
     store.setInterim(text);
     clearTimeout(previewTimer.current);
-    const { meetingLang = "en", targetLang = "zh", understood = [] } = store.config ?? {};
-    // No live translation for a language the user follows.
-    if (
-      meetingLang === targetLang ||
-      understood.includes(meetingLang) ||
-      text.trim().length < 12
-    )
-      return;
+    const { meetingLang = "en", targetLang = "zh", translateMode = "full" } = store.config ?? {};
+    // A live translation only when sentences are translated in full.
+    if (meetingLang === targetLang || translateMode !== "full" || text.trim().length < 12) return;
     // Wait for a short pause; final subtitles never wait for this speculative request.
     previewTimer.current = setTimeout(() => {
       previewRequest.current?.abort();
