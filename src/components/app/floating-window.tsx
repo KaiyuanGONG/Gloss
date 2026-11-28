@@ -53,7 +53,7 @@ function Captions() {
   }, [recent.length, interim, interimZh, utterances]);
   if (!recent.length && !interim)
     return (
-      <p className="px-4 py-8 text-center text-xs leading-6 text-faint">
+      <p className="px-4 py-8 text-center text-[13px] leading-6 text-faint">
         {t("开始后，原文和译文会出现在这里。", "Once you start, the original and its translation appear here.")}
       </p>
     );
@@ -61,10 +61,10 @@ function Captions() {
     <ol className="flex flex-col gap-1 px-2 py-2">
       {recent.map((u) => (
         <li key={u.id} className={cn("rounded-xl px-2.5 py-1.5", u.isQuestion && "bg-warn/[0.07]", u.addressed && "bg-brand/[0.08]")}>
-          <p className="caption-source text-[13px] text-muted">
+          <p className="caption-source text-[15px] text-muted">
             {(u.speaker || u.spk) && (
               <span
-                className="mr-1.5 text-[11px] font-semibold"
+                className="mr-1.5 text-[12px] font-semibold"
                 style={{ color: u.speaker === "me" ? "var(--muted)" : voiceColor(u.spk) }}
               >
                 {voiceLabel(u, speakers)}
@@ -129,7 +129,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
       >
         <span className="flex items-center gap-1.5 select-none">
           <GlossMark className="size-5" />
-          <span className="font-display text-[14px] font-semibold tracking-[-0.02em]">Gloss</span>
+          <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>
         </span>
         <StatusPill compact />
         <div className="no-drag ml-auto flex items-center gap-0.5">
@@ -140,7 +140,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
                 onClick={cycleOpacity}
                 aria-label={t(`透明度 ${Math.round(opacity * 100)}%`, `Opacity ${Math.round(opacity * 100)}%`)}
                 title={t(`透明度 ${Math.round(opacity * 100)}%（点击切换）`, `Opacity ${Math.round(opacity * 100)}% (click to cycle)`)}
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
               >
                 <Contrast className="size-4" />
               </button>
@@ -152,7 +152,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
                   "鼠标穿透：点击会落到下面的会议窗口。按 Ctrl+Alt+Shift+T 恢复",
                   "Click-through: clicks pass to the window below. Press Ctrl+Alt+Shift+T to restore",
                 )}
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
               >
                 <MousePointerClick className="size-4" />
               </button>
@@ -164,7 +164,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
             aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
             title={busy ? t("停止", "Stop") : t("开始", "Start")}
             className={cn(
-              "inline-flex size-7 items-center justify-center rounded-md transition-colors",
+              "inline-flex size-8 items-center justify-center rounded-md transition-colors",
               busy ? "bg-rec/12 text-rec" : "text-muted hover:bg-surface-2 hover:text-fg",
             )}
           >
@@ -175,7 +175,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
             aria-label={t("回到主窗口", "Focus main window")}
             title={t("回到主窗口", "Focus main window")}
             onClick={() => window.focus()}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <Maximize2 className="size-4" />
           </button>
@@ -184,14 +184,14 @@ function FloatingView({ onStart }: { onStart: () => void }) {
             aria-label={t("关闭悬浮窗", "Close floating window")}
             title={t("关闭悬浮窗", "Close floating window")}
             onClick={closeFloating}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <X className="size-4" />
           </button>
         </div>
       </header>
       {clickThrough && (
-        <p className="shrink-0 bg-brand/10 px-3 py-1 text-center text-[11px] text-brand">
+        <p className="shrink-0 bg-brand/10 px-3 py-1 text-center text-[13px] text-brand">
           {t("鼠标穿透中 · 按 Ctrl+Alt+Shift+T 恢复点击", "Clicks pass through · Ctrl+Alt+Shift+T to restore")}
         </p>
       )}
@@ -202,12 +202,12 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           aria-expanded={screenOpen}
           className="shrink-0 border-b border-line px-3 py-1.5 text-left transition-colors hover:bg-surface-2/60"
         >
-          <p className="flex items-center gap-1.5 truncate text-xs text-screen">
+          <p className="flex items-center gap-1.5 truncate text-[13px] text-screen">
             <MonitorPlay className="size-3.5 shrink-0" />
             {t(`画面 ${screen.n}`, `Screen ${screen.n}`)} · <span className="truncate font-medium text-fg">{screen.title}</span>
           </p>
           {screenOpen && (
-            <div className="mt-1 text-xs leading-5 text-muted">
+            <div className="mt-1 text-[13px] leading-5 text-muted">
               <p>{screen.summary}</p>
               <ul className="mt-1 list-disc pl-4">
                 {screen.points.slice(0, 5).map((p, i) => (
@@ -225,12 +225,12 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           aria-expanded={noteOpen}
           className="shrink-0 border-b border-line px-3 py-1.5 text-left transition-colors hover:bg-surface-2/60"
         >
-          <p className="flex items-center gap-1.5 truncate text-xs text-muted">
+          <p className="flex items-center gap-1.5 truncate text-[13px] text-muted">
             <ListChecks className="size-3.5 shrink-0" />
             {t("刚才在说", "Just now")} · <span className="truncate font-medium text-fg">{note.title}</span>
           </p>
           {noteOpen && (
-            <ul className="mt-1 list-disc pl-4 text-xs leading-5 text-muted">
+            <ul className="mt-1 list-disc pl-4 text-[13px] leading-5 text-muted">
               {note.points.map((p, i) => (
                 <li key={i}>{p}</li>
               ))}
@@ -258,7 +258,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
               title={started ? undefined : t("会议开始后可用", "Available once the meeting starts")}
               onClick={() => started && ask({ question: q.question(), mode: q.mode, attach: q.attach, asker: "typed" })}
               className={cn(
-                "h-6 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-2.5 text-[11px] shadow-[0_0_0_1px_var(--line)] transition-colors",
+                "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-colors",
                 started ? "text-fg/80 hover:text-fg" : "cursor-not-allowed text-faint",
               )}
             >
@@ -275,7 +275,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
             <AnswerCard card={latest} compact />
           </div>
         ) : (
-          <p className="px-4 py-8 text-center text-xs leading-6 text-faint">
+          <p className="px-4 py-8 text-center text-[13px] leading-6 text-faint">
             {t("还没有回答。在下面提问，或在主窗口打开「自动回答」。", "No answers yet. Ask below, or turn on Auto-answer in the main window.")}
           </p>
         )}

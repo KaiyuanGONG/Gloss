@@ -88,7 +88,7 @@ function Elapsed({ since }: { since: number }) {
     mm = Math.floor((s % 3600) / 60),
     ss = s % 60;
   return (
-    <span className="font-mono text-[11.5px] tabular-nums">
+    <span className="font-mono text-[12px] tabular-nums">
       {hh ? `${hh}:` : ""}
       {String(mm).padStart(2, "0")}:{String(ss).padStart(2, "0")}
     </span>
@@ -107,7 +107,7 @@ export function StatusPill({ compact = false }: { compact?: boolean }) {
     <span
       role="status"
       className={cn(
-        "inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs font-medium transition-colors duration-300",
+        "inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-[13px] font-medium transition-colors duration-300",
         state === "live" ? "bg-rec/10 text-rec" : "bg-surface-2 text-muted",
       )}
     >
@@ -195,14 +195,14 @@ export function SessionForm({ preparing, compact = false }: { preparing: boolean
       })
       .catch(() => {});
   const row = "grid gap-1.5 px-3.5 py-3";
-  const label = "text-[12px] font-medium text-muted";
-  const hint = "text-[11.5px] leading-[1.5] text-faint";
+  const label = "text-[13px] font-medium text-muted";
+  const hint = "text-[13px] leading-[1.5] text-faint";
   return (
     <div className={cn("divide-y divide-line", !compact && "overflow-hidden rounded-2xl bg-surface dark:bg-white/[0.04] shadow-[0_0_0_1px_var(--line)]")}>
       <div className={row}>
         <div className="flex items-center justify-between gap-2">
           <span className={label}>{t("收音", "Audio")}</span>
-          {busy && <span className="text-[11px] text-faint">{t("停止后可改", "Stop to change")}</span>}
+          {busy && <span className="text-[12px] text-faint">{t("停止后可改", "Stop to change")}</span>}
         </div>
         <Segmented
           stretch
@@ -280,7 +280,7 @@ export function SessionForm({ preparing, compact = false }: { preparing: boolean
       </div>
       <label className="flex items-center gap-3 px-3.5 py-3">
         <span className="grid flex-1 gap-0.5">
-          <span className="text-[13px] text-fg">{t("识别屏幕", "Watch the screen")}</span>
+          <span className="text-[15px] text-fg">{t("识别屏幕", "Watch the screen")}</span>
           <span className={hint}>
             {t("共享会议画面后，每页幻灯片和文档会被读出来，写进会议记忆。", "Share the meeting window and each slide or document is read into the meeting memory.")}
           </span>
@@ -298,7 +298,7 @@ export function SessionForm({ preparing, compact = false }: { preparing: boolean
       </label>
       <label className="flex items-center gap-3 px-3.5 py-3">
         <span className="grid flex-1 gap-0.5">
-          <span className="text-[13px] text-fg">{t("自动回答对方的问题", "Answer their questions automatically")}</span>
+          <span className="text-[15px] text-fg">{t("自动回答对方的问题", "Answer their questions automatically")}</span>
           <span className={hint}>
             {t("听到对方提问时，自动起草要点和一句可以直接说的回复。关掉后只在你点「生成回复」时作答。", "When the other side asks something, draft key points and a reply you can say. Off: answers only when you ask.")}
           </span>
@@ -325,7 +325,7 @@ function SessionButton({ preparing }: { preparing: boolean }) {
       <PopoverTrigger>
         <button
           type="button"
-          className="group inline-flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-[13px] text-fg transition-colors hover:bg-surface-2 data-[open]:bg-surface-2"
+          className="group inline-flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-[15px] text-fg transition-colors hover:bg-surface-2 data-[open]:bg-surface-2"
         >
           <Languages className="size-4 shrink-0 text-muted" />
           <span className="truncate">
@@ -361,15 +361,15 @@ function UsageSummary() {
   );
   return (
     <div className="px-2.5 pt-1.5 pb-2" data-usage>
-      <p className="text-[12px] font-medium text-faint">{t("本场用量", "This meeting")}</p>
-      <p className="mt-0.5 text-[13px] text-fg tabular-nums">
+      <p className="text-[13px] font-medium text-faint">{t("本场用量", "This meeting")}</p>
+      <p className="mt-0.5 text-[15px] text-fg tabular-nums">
         {t(
           `${utterances.length} 句 · ${described} 个画面 · ${answers} 次回答`,
           `${utterances.length} lines · ${described} screens · ${answers} answers`,
         )}
       </p>
       <p
-        className="text-[13px] text-muted tabular-nums"
+        className="text-[15px] text-muted tabular-nums"
         title={t("本场所有请求的费用合计（Anthropic 官方接口为估算）", "Total spend of this meeting (estimated for the Anthropic API)")}
       >
         {t("记忆", "Memory")} ≈ {tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens
@@ -442,7 +442,7 @@ export function TopBar({
       meetingMarkdown(useGlossStore.getState()),
     );
   }
-  const hint = "menu-hint ml-auto text-[12px] tabular-nums";
+  const hint = "menu-hint ml-auto text-[13px] tabular-nums";
   return (
     <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line px-3 min-[860px]:gap-2 min-[860px]:px-4">
       <span className="flex items-center gap-1.5 select-none">
@@ -450,7 +450,7 @@ export function TopBar({
         <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>
       </span>
       {title && (
-        <span className="hidden max-w-48 truncate text-[13px] text-muted lg:inline" title={title}>
+        <span className="hidden max-w-48 truncate text-[15px] text-muted lg:inline" title={title}>
           {title}
         </span>
       )}
@@ -461,7 +461,7 @@ export function TopBar({
             <button
               type="button"
               onClick={() => openSettings("privacy")}
-              className="hidden h-8 items-center gap-1 rounded-full bg-live/10 px-2.5 text-[12px] font-medium text-live sm:inline-flex"
+              className="hidden h-8 items-center gap-1 rounded-full bg-live/10 px-2.5 text-[13px] font-medium text-live sm:inline-flex"
             >
               <ShieldCheck className="size-3.5" />
               {t("本机模式", "On-device")}

@@ -43,7 +43,7 @@ const DialogContent = React.forwardRef<
       >
         {children}
         {!hideClose && (
-          <DialogPrimitive.Close className="absolute top-4 right-4 flex size-7 items-center justify-center rounded-full bg-surface-2 text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:shadow-focus focus-visible:outline-none">
+          <DialogPrimitive.Close className="absolute top-3.5 right-3.5 flex size-8 items-center justify-center rounded-full bg-surface-2 text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:shadow-focus focus-visible:outline-none">
             <X className="size-3.5" strokeWidth={2.4} />
             <span className="sr-only">{t("关闭", "Close")}</span>
           </DialogPrimitive.Close>
@@ -82,7 +82,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       className={cn(
-        "font-display text-[19px] leading-tight font-semibold tracking-[-0.015em] text-fg",
+        "font-display text-[20px] leading-tight font-semibold tracking-[-0.015em] text-fg",
         className,
       )}
       {...props}
@@ -96,7 +96,7 @@ function DialogDescription({
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
   return (
     <DialogPrimitive.Description
-      className={cn("text-[13px] leading-relaxed text-muted", className)}
+      className={cn("text-[15px] leading-relaxed text-muted", className)}
       {...props}
     />
   );

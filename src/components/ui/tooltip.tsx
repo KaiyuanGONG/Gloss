@@ -32,7 +32,7 @@ const TooltipContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "pop z-50 origin-[var(--radix-tooltip-content-transform-origin)] rounded-lg bg-elevated px-2.5 py-1.5 text-xs text-fg shadow-elev-2",
+        "pop z-50 origin-[var(--radix-tooltip-content-transform-origin)] rounded-lg bg-elevated px-2.5 py-1.5 text-[13px] text-fg shadow-elev-2",
         className,
       )}
       {...props}

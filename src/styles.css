@@ -161,7 +161,7 @@
 
   body {
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.5;
     letter-spacing: -0.003em;
     transition:
@@ -250,11 +250,11 @@
 
 /* Captions scale with the user's size setting. */
 .caption-source {
-  font-size: calc(14px * var(--caption-scale));
+  font-size: calc(15px * var(--caption-scale));
   line-height: 1.6;
 }
 .caption-target {
-  font-size: calc(17px * var(--caption-scale));
+  font-size: calc(18px * var(--caption-scale));
   line-height: 1.62;
   letter-spacing: -0.01em;
 }
@@ -536,7 +536,8 @@
 }
 .hard-word rt {
   ruby-align: center;
-  font-size: 0.66em;
+  /* Small next to its word, but never too small to read. */
+  font-size: max(12px, 0.66em);
   line-height: 1.1;
   color: var(--brand);
   letter-spacing: 0;
@@ -637,7 +638,7 @@
 }
 .answer-markdown code {
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: max(12px, 0.88em);
   padding: 0.1em 0.35em;
   border-radius: 5px;
   background: var(--surface-2);

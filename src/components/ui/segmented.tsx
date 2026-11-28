@@ -116,7 +116,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o.value)}
             className={cn(
               "relative inline-flex items-center justify-center gap-1.5 rounded-[7px] font-medium whitespace-nowrap outline-none transition-[color,opacity] duration-200 focus-visible:shadow-focus disabled:cursor-not-allowed [&_svg]:size-3.5 [&_svg]:shrink-0",
-              size === "sm" ? "h-6 px-2 text-[11px]" : "h-7 px-3 text-xs",
+              size === "sm" ? "h-7 px-2.5 text-[13px]" : "h-8 px-3 text-[13px]",
               stretch && "flex-1",
               on ? "text-fg" : "text-muted hover:text-fg",
               o.disabled && !on && "opacity-45 hover:text-muted",
@@ -134,7 +134,7 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
   return (
     <kbd
       className={cn(
-        "inline-flex h-5 min-w-5 items-center justify-center rounded-[5px] bg-surface px-1.5 font-sans text-[10.5px] font-medium text-muted shadow-[0_0_0_1px_var(--line-strong),0_1px_0_var(--line-strong)]",
+        "inline-flex h-5 min-w-5 items-center justify-center rounded-[5px] bg-surface px-1.5 font-sans text-[12px] font-medium text-muted shadow-[0_0_0_1px_var(--line-strong),0_1px_0_var(--line-strong)]",
         className,
       )}
     >

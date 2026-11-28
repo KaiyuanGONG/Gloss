@@ -142,7 +142,7 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="grid gap-1 pb-1">
       <h2 className="font-display text-[20px] leading-tight font-semibold tracking-[-0.015em]">{title}</h2>
-      {children && <p className="text-[13px] leading-relaxed text-muted">{children}</p>}
+      {children && <p className="text-[15px] leading-relaxed text-muted">{children}</p>}
     </div>
   );
 }
@@ -291,7 +291,7 @@ export function SettingsDialog() {
   const testResult = (kind: TestKind) =>
     result && tested === kind ? (
       <div className="px-3.5 pb-3">
-        <pre role="status" className="swap-in max-h-56 overflow-y-auto rounded-lg bg-bg p-3 font-sans text-xs leading-6 break-words whitespace-pre-wrap text-muted">
+        <pre role="status" className="swap-in max-h-56 overflow-y-auto rounded-lg bg-bg p-3 font-sans text-[13px] leading-6 break-words whitespace-pre-wrap text-muted">
           {result}
         </pre>
       </div>
@@ -348,7 +348,7 @@ export function SettingsDialog() {
                       set({ understood: on ? draft.understood.filter((c) => c !== code) : [...draft.understood, code] })
                     }
                     className={cn(
-                      "h-7 rounded-full px-3 text-xs font-medium transition-colors duration-200",
+                      "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
                       on ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
                     )}
                   >
@@ -394,7 +394,7 @@ export function SettingsDialog() {
             label={t("云端识别实际使用", "Cloud recognition uses")}
             hint={effectiveStt !== draft.sttModel ? t("所选模型听不懂这种语言，已自动替换。", "The chosen model can't hear this language, so another is used.") : undefined}
           >
-            <span className="max-w-56 truncate font-mono text-xs text-muted">{effectiveStt}</span>
+            <span className="max-w-56 truncate font-mono text-[13px] text-muted">{effectiveStt}</span>
           </Row>
           <Row
             label={t("优先用浏览器本地翻译", "Prefer on-device translation")}
@@ -560,7 +560,7 @@ export function SettingsDialog() {
           </Row>
         </Group>
         <Group title={t("怎么共享最合适", "How to share")}>
-          <div className="grid gap-2 px-3.5 py-3 text-[12.5px] leading-relaxed text-muted">
+          <div className="grid gap-2 px-3.5 py-3 text-[13px] leading-relaxed text-muted">
             <p>{t("只需要画面：共享会议软件的窗口，或网页会议的标签页。Gloss 自己不会被拍进去。", "Picture only: share the meeting app's window or the web meeting's tab. Gloss itself stays out of the picture.")}</p>
             <p>{t("还要电脑声音：Windows 上要选「整个屏幕」才能带系统音频。这时 Gloss 的窗口也在画面里，建议用悬浮窗，或框选只看幻灯片的区域。", "With computer audio: on Windows only Entire Screen carries system audio, so Gloss is in the picture too. Use the floating window, or choose just the slide area.")}</p>
             <p>{t("画面停稳约 1 秒后识别；连续变化的视频和摄像头画面会被忽略，只有 Gloss 自己的界面时会自动跳过。", "A screen is read after it holds still for about a second; video and camera feeds are ignored, and a screen showing only Gloss is skipped.")}</p>
@@ -593,7 +593,7 @@ export function SettingsDialog() {
           </Callout>
         )}
         {catalogState === "loading" ? (
-          <p className="flex items-center gap-2 text-xs text-muted">
+          <p className="flex items-center gap-2 text-[13px] text-muted">
             <LoaderCircle className="size-3.5 animate-spin" />
             {t("正在加载模型列表…", "Loading the model list…")}
           </p>
@@ -711,7 +711,7 @@ export function SettingsDialog() {
           </DialogDescription>
           {[0, 1, 2].map((g) => (
             <div key={g} className="flex gap-1 sm:mb-3 sm:grid sm:gap-0.5">
-              <p className="hidden px-2.5 pb-1 text-[11px] font-semibold text-faint sm:block">{groups[g]}</p>
+              <p className="hidden px-2.5 pb-1 text-[12px] font-semibold text-faint sm:block">{groups[g]}</p>
               {SECTIONS.filter((s) => s.group === g).map((s) => (
                 <button
                   key={s.id}
@@ -722,7 +722,7 @@ export function SettingsDialog() {
                     setPicking(null);
                   }}
                   className={cn(
-                    "flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-[13px] whitespace-nowrap transition-colors duration-150",
+                    "flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-[15px] whitespace-nowrap transition-colors duration-150",
                     section === s.id ? "bg-brand text-brand-fg" : "text-fg hover:bg-surface-2",
                   )}
                 >
@@ -742,7 +742,7 @@ export function SettingsDialog() {
           </div>
         </div>
         <footer className="flex items-center gap-2 border-t border-line bg-elevated px-5 py-3 sm:col-start-2">
-          <p className="hidden min-w-0 flex-1 truncate text-[11.5px] text-faint md:block">
+          <p className="hidden min-w-0 flex-1 truncate text-[13px] text-faint md:block">
             {section === "look"
               ? t("外观已经生效；其余改动点「保存」后生效。", "Appearance has applied; other changes take effect when you save.")
               : t("改动点「保存」后生效，密钥和接口地址在各自的分组里保存。", "Changes apply when you save; keys and endpoints are saved in their own groups.")}
@@ -837,7 +837,7 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
             </Button>
           </div>
           {status && (
-            <p className={cn("mt-1.5 text-xs", status.reachable ? "text-live" : "text-warn")}>
+            <p className={cn("mt-1.5 text-[13px]", status.reachable ? "text-live" : "text-warn")}>
               {status.reachable
                 ? t(`已连接，有 ${models.length} 个模型`, `Connected, ${models.length} model${models.length === 1 ? "" : "s"}`)
                 : t(
@@ -915,11 +915,11 @@ function PrivacySettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
             </div>
           )}
           {stt.status === "ready" && stt.model === draft.localStt && (
-            <p className="mt-1.5 text-xs text-live">
+            <p className="mt-1.5 text-[13px] text-live">
               {t("已加载", "Loaded")} · {stt.device === "webgpu" ? t("WebGPU（显卡）", "WebGPU (graphics card)") : "CPU"}
             </p>
           )}
-          {stt.status === "error" && <p className="mt-1.5 text-xs text-danger">{stt.error}</p>}
+          {stt.status === "error" && <p className="mt-1.5 text-[13px] text-danger">{stt.error}</p>}
         </Row>
         <Row
           stack
@@ -1053,7 +1053,7 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
       </Row>
       <div className="px-3.5 pb-3">
         {ocr === null ? (
-          <p className="flex items-center gap-1.5 text-xs text-faint">
+          <p className="flex items-center gap-1.5 text-[13px] text-faint">
             <LoaderCircle className="size-3.5 animate-spin" />
             {t("正在检查本机文字识别…", "Checking on-device text recognition…")}
           </p>
@@ -1073,14 +1073,14 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
             </span>
           </Callout>
         ) : ocr.languages.length ? (
-          <p className="text-xs leading-5 text-live">
+          <p className="text-[13px] leading-5 text-live">
             {t(
               `本机文字识别可用：${ocr.languages.join("、")}。缺少的语言可在 Windows 设置 → 时间和语言 → 语言里添加（勾选“光学字符识别”）。`,
               `On-device text recognition is ready: ${ocr.languages.join(", ")}. Add languages in Windows Settings → Time & language → Language (tick Optical character recognition).`,
             )}
           </p>
         ) : (
-          <p className="text-xs leading-5 text-warn">
+          <p className="text-[13px] leading-5 text-warn">
             {t("本机文字识别不可用（需要 Windows 10/11 和已安装的 OCR 语言），「智能」会改为发截图。", "On-device text recognition isn't available (it needs Windows 10/11 with an OCR language installed); Smart sends screenshots instead.")}
           </p>
         )}
@@ -1232,13 +1232,13 @@ function KeyState({ name }: { name: KeyName }) {
   const current = config.keys[name],
     source = config.keys[`${name}Source`];
   return current ? (
-    <span className="inline-flex items-center gap-1.5 text-xs text-live">
+    <span className="inline-flex items-center gap-1.5 text-[13px] text-live">
       <span className="size-1.5 rounded-full bg-live" />
       <span className="font-mono">{current}</span>
       <span className="text-faint">{source === "env" ? t("来自 .env", "from .env") : t("在应用里填写", "set here")}</span>
     </span>
   ) : (
-    <span className="text-xs text-faint">{t("未配置", "Not set")}</span>
+    <span className="text-[13px] text-faint">{t("未配置", "Not set")}</span>
   );
 }
 
@@ -1336,7 +1336,7 @@ function Keys({
             onChange={(e) => set({ openrouterBaseUrl: e.target.value.trim() })}
           />
           {catalogReady && catalog.cloudError && config.openrouter && (
-            <p className="mt-1.5 text-xs text-warn">
+            <p className="mt-1.5 text-[13px] text-warn">
               {t("连接出错：", "Connection error: ")}
               {catalog.cloudError}
             </p>
@@ -1377,7 +1377,7 @@ function Keys({
                 aria-pressed={draft.customBaseUrl === p.url}
                 onClick={() => set({ customBaseUrl: p.url })}
                 className={cn(
-                  "h-6 rounded-full px-2.5 text-[11.5px] font-medium transition-colors duration-200",
+                  "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
                   draft.customBaseUrl === p.url ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
                 )}
               >
@@ -1415,7 +1415,7 @@ function Keys({
           />
         </Row>
         <div className="flex flex-wrap items-center justify-end gap-2 px-3.5 py-2.5">
-          <span className="mr-auto min-w-0 text-xs">
+          <span className="mr-auto min-w-0 text-[13px]">
             {!catalogReady ? null : catalog.customError ? (
               <span className="text-warn">
                 {t("连接出错：", "Connection error: ")}
@@ -1455,7 +1455,7 @@ function Keys({
         </Row>
         <Row stack label={t("新的密钥", "New key")}>
           {keyInput("anthropic", "sk-ant-…")}
-          {catalogReady && catalog.anthropicError && <p className="mt-1.5 text-xs text-warn">{catalog.anthropicError}</p>}
+          {catalogReady && catalog.anthropicError && <p className="mt-1.5 text-[13px] text-warn">{catalog.anthropicError}</p>}
         </Row>
         <div className="flex justify-end gap-2 px-3.5 py-2.5">
           {removeButton("anthropic")}
@@ -1470,7 +1470,7 @@ function Keys({
           </Button>
         </div>
       </Group>
-      <p className="px-1 text-[11.5px] leading-5 text-faint">
+      <p className="px-1 text-[13px] leading-5 text-faint">
         {t("密钥只保存在本机的 data/secrets.json，界面只显示最后 4 位。", "Keys are stored only on this computer, in data/secrets.json; the app shows just the last 4 characters.")}
       </p>
     </>

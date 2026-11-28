@@ -62,7 +62,7 @@ function EntryForm({
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
   const field = (key: keyof Draft, label: string, placeholder: string) => (
-    <label className="grid gap-1 text-[11.5px] text-muted">
+    <label className="grid gap-1 text-[12px] text-muted">
       {label}
       <Input
         value={draft[key]}
@@ -202,7 +202,7 @@ export function GlossaryDialog() {
             </div>
           )}
           {!shown.length && editing !== "new" ? (
-            <p className="px-2 py-8 text-center text-sm leading-7 text-muted">
+            <p className="px-2 py-8 text-center text-[15px] leading-7 text-muted">
               {entries.length
                 ? t("没有匹配的术语。", "No matching terms.")
                 : docs.length
@@ -219,17 +219,17 @@ export function GlossaryDialog() {
                 ) : (
                   <li key={e.id} className="group flex items-start gap-3 px-1 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm">
+                      <p className="text-[15px]">
                         <span className="font-medium">{e.term}</span>
                         {e.translation && e.translation !== e.term && (
                           <span className="text-muted"> → {e.translation}</span>
                         )}
                       </p>
                       {!!e.aliases?.length && (
-                        <p className="mt-0.5 text-[11px] text-faint">{t("也说：", "Also: ")}{e.aliases.join(" · ")}</p>
+                        <p className="mt-0.5 text-[12px] text-faint">{t("也说：", "Also: ")}{e.aliases.join(" · ")}</p>
                       )}
                       {e.definition && (
-                        <p className="mt-1 text-xs leading-5 text-muted">{e.definition}</p>
+                        <p className="mt-1 text-[13px] leading-5 text-muted">{e.definition}</p>
                       )}
                     </div>
                     <Badge className="mt-0.5 shrink-0">
@@ -254,7 +254,7 @@ export function GlossaryDialog() {
             </ul>
           )}
         </div>
-        <div className="flex items-center gap-2 border-t border-line pt-3 text-xs text-faint">
+        <div className="flex items-center gap-2 border-t border-line pt-3 text-[13px] text-faint">
           <span>
             {t(
               `共 ${entries.length} 个 · 自动提取 ${auto} 个 · 手动 ${entries.length - auto} 个`,

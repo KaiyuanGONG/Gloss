@@ -97,7 +97,7 @@ export function CropDialog() {
           {frame ? (
             <img src={frame} alt={t("当前共享画面", "The shared screen")} draggable={false} className="block w-full" />
           ) : (
-            <div className="flex aspect-video items-center justify-center text-sm text-muted">
+            <div className="flex aspect-video items-center justify-center text-[15px] text-muted">
               {stream ? t("正在获取画面…", "Getting the picture…") : t("请先共享屏幕", "Share a screen first")}
             </div>
           )}

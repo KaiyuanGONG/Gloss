@@ -9,7 +9,7 @@ export function Toaster() {
       position="bottom-center"
       toastOptions={{
         classNames: {
-          toast: "!rounded-[14px] !bg-elevated !text-fg !border-0 !shadow-elev-3 !text-[13px]",
+          toast: "!rounded-[14px] !bg-elevated !text-fg !border-0 !shadow-elev-3 !text-[15px]",
           description: "!text-muted",
         },
       }}

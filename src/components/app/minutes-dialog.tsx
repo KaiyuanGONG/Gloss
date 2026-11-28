@@ -79,7 +79,7 @@ function Elapsed({ since }: { since: number }) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="grid gap-2">
-      <h3 className="text-[12px] font-semibold text-muted">{title}</h3>
+      <h3 className="text-[13px] font-semibold text-muted">{title}</h3>
       {children}
     </section>
   );
@@ -126,8 +126,8 @@ function Email({ data }: { data: MinutesData }) {
           </Button>
         </div>
       </div>
-      <p className="mt-2.5 text-sm font-medium">{mail.subject}</p>
-      <p className="mt-1.5 text-sm leading-7 whitespace-pre-wrap text-fg/90">{mail.body}</p>
+      <p className="mt-2.5 text-[15px] font-medium">{mail.subject}</p>
+      <p className="mt-1.5 text-[15px] leading-7 whitespace-pre-wrap text-fg/90">{mail.body}</p>
     </div>
   );
 }
@@ -138,7 +138,7 @@ function MinutesBody({ data }: { data: MinutesData }) {
     <div className="grid gap-5">
       {data.summary.length > 0 && (
         <Section title={t("概要", "Summary")}>
-          <ul className="grid gap-1.5 text-sm leading-6">
+          <ul className="grid gap-1.5 text-[15px] leading-6">
             {data.summary.map((s, i) => (
               <li key={i} className="flex gap-2">
                 <span className="text-faint">·</span>
@@ -150,7 +150,7 @@ function MinutesBody({ data }: { data: MinutesData }) {
       )}
       {data.decisions.length > 0 && (
         <Section title={t("决定", "Decisions")}>
-          <ul className="grid gap-1.5 text-sm leading-6">
+          <ul className="grid gap-1.5 text-[15px] leading-6">
             {data.decisions.map((s, i) => (
               <li key={i} className="flex gap-2">
                 <Check className="mt-1 size-3.5 shrink-0 text-live" />
@@ -164,13 +164,13 @@ function MinutesBody({ data }: { data: MinutesData }) {
         {data.actions.length ? (
           <ul className="grid gap-1.5">
             {data.actions.map((a, i) => (
-              <li key={i} className="flex flex-wrap items-start gap-2 rounded-xl bg-surface dark:bg-white/[0.04] px-3 py-2 text-sm leading-6 shadow-[0_0_0_1px_var(--line)]">
+              <li key={i} className="flex flex-wrap items-start gap-2 rounded-xl bg-surface dark:bg-white/[0.04] px-3 py-2 text-[15px] leading-6 shadow-[0_0_0_1px_var(--line)]">
                 <Badge variant={/^me$/i.test(a.owner) ? "brand" : "default"} className="mt-0.5">
                   {ownerLabel(a.owner, lang)}
                 </Badge>
                 <span className="min-w-0 flex-1">{a.task}</span>
                 {(a.due || a.dueText) && (
-                  <span className="inline-flex items-center gap-1 text-xs text-warn" title={a.dueText}>
+                  <span className="inline-flex items-center gap-1 text-[13px] text-warn" title={a.dueText}>
                     <CalendarClock className="size-3.5" />
                     {a.due || a.dueText}
                   </span>
@@ -180,7 +180,7 @@ function MinutesBody({ data }: { data: MinutesData }) {
                     type="button"
                     title={t("在转写里找到这一句", "Find this line in the transcript")}
                     onClick={() => focusLine(a.at)}
-                    className="font-mono text-[11px] text-faint underline-offset-2 hover:text-fg hover:underline"
+                    className="font-mono text-[12px] text-faint underline-offset-2 hover:text-fg hover:underline"
                   >
                     {a.at}
                   </button>
@@ -189,12 +189,12 @@ function MinutesBody({ data }: { data: MinutesData }) {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted">{t("没有明确的待办。", "No clear action items.")}</p>
+          <p className="text-[15px] text-muted">{t("没有明确的待办。", "No clear action items.")}</p>
         )}
       </Section>
       {data.open.length > 0 && (
         <Section title={t("待解决的问题", "Open questions")}>
-          <ul className="grid gap-1.5 text-sm leading-6">
+          <ul className="grid gap-1.5 text-[15px] leading-6">
             {data.open.map((s, i) => (
               <li key={i} className="flex gap-2">
                 <CircleHelp className="mt-1 size-3.5 shrink-0 text-faint" />
@@ -237,7 +237,7 @@ export function MinutesDialog() {
         </DialogHeader>
         <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-1">
           {pending && (
-            <p className="swap-in mb-4 flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-sm text-muted">
+            <p className="swap-in mb-4 flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-[15px] text-muted">
               <LoaderCircle className="size-4 animate-spin" />
               {data ? t("正在更新会后整理", "Updating the minutes") : t("正在整理整场会议", "Writing up the whole meeting")}
               {t("，通常 15–40 秒 · ", ", usually 15–40 s · ")}
@@ -245,14 +245,14 @@ export function MinutesDialog() {
             </p>
           )}
           {minutes?.status === "error" && (
-            <p className="mb-4 rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">{minutes.error}</p>
+            <p className="mb-4 rounded-xl bg-danger/10 px-3 py-2 text-[15px] text-danger">{minutes.error}</p>
           )}
           {data ? (
             <MinutesBody data={data} />
           ) : (
             !pending && (
               <div className="grid justify-items-start gap-3 py-6">
-                <p className="text-sm leading-7 text-muted">
+                <p className="text-[15px] leading-7 text-muted">
                   {lines >= 2
                     ? t(
                         `会用深度模型（${deepModel ?? "未设置"}）读完整场会议的转写、画面和小结，一次请求。`,
@@ -266,7 +266,7 @@ export function MinutesDialog() {
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
           {minutes?.status === "ready" && (
-            <span className="truncate font-mono text-[10px] text-faint" title={minutes.model}>
+            <span className="truncate font-mono text-[12px] text-faint" title={minutes.model}>
               {formatClock(minutes.at).slice(0, 5)} · {((minutes.totalMs ?? 0) / 1000).toFixed(1)}s
               {minutes.usage?.cost !== undefined ? ` · ${formatCost(minutes.usage.cost)}` : ""}
               {minutes.model ? ` · ${minutes.model}` : ""}

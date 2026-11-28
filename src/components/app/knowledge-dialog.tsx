@@ -75,8 +75,8 @@ function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
       <div className="flex items-start gap-3 px-3.5 py-3">
         <FileText className="mt-0.5 size-4 shrink-0 text-muted" />
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-medium break-words">{doc.name}</p>
-          <p className="mt-0.5 flex items-center gap-2 text-[11.5px] text-faint">
+          <p className="text-[15px] font-medium break-words">{doc.name}</p>
+          <p className="mt-0.5 flex items-center gap-2 text-[12px] text-faint">
             {doc.builtin ? t("示例 · ", "Sample · ") : ""}
             {t(`${doc.text.length.toLocaleString()} 字`, `${doc.text.length.toLocaleString()} characters`)}
             <button
@@ -91,7 +91,7 @@ function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
           </p>
           <div className="disclosure" data-open={open}>
             <div>
-              <p className="mt-2 max-h-36 overflow-y-auto rounded-lg bg-bg px-3 py-2 text-xs leading-6 whitespace-pre-wrap text-muted">
+              <p className="mt-2 max-h-36 overflow-y-auto rounded-lg bg-bg px-3 py-2 text-[13px] leading-6 whitespace-pre-wrap text-muted">
                 {doc.text.slice(0, 2500)}
               </p>
             </div>
@@ -184,7 +184,7 @@ export function KnowledgeDialog() {
         <div className="-mx-1 grid min-h-0 gap-5 overflow-y-auto px-1 pb-1 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-2.5">
             <div className="flex items-center gap-1">
-              <p className="mr-auto text-[12px] font-semibold text-muted">
+              <p className="mr-auto text-[13px] font-semibold text-muted">
                 {t(`已收录 ${docs.length} 份`, `${docs.length} document${docs.length === 1 ? "" : "s"}`)}
               </p>
               <Button size="xs" variant="ghost" onClick={() => useGlossStore.setState({ knowledgeOpen: false, glossaryOpen: true })}>
@@ -202,7 +202,7 @@ export function KnowledgeDialog() {
             </div>
             <div className="min-h-40 overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] shadow-[0_0_0_1px_var(--line)]">
               {!docs.length ? (
-                <p className="px-4 py-6 text-[13px] leading-relaxed text-muted">
+                <p className="px-4 py-6 text-[15px] leading-relaxed text-muted">
                   {t(
                     "上传产品说明、个人经历、报价或会议材料。开会时的回答会引用它们，并标出出处。",
                     "Upload product notes, your background, pricing or meeting papers. Answers in the meeting quote them and show where from.",
@@ -232,7 +232,7 @@ export function KnowledgeDialog() {
               <Upload />
               {t("上传文件", "Upload files")}
             </Button>
-            <p className="text-[11px] leading-5 text-faint">
+            <p className="text-[13px] leading-5 text-faint">
               {t(
                 "每份最多 20 MB / 40 万字。PDF 里的扫描页在 Windows 上用系统自带的文字识别在本机读取（每份最多 40 页），其他系统需要先做 OCR。",
                 "Up to 20 MB or 400,000 characters each. Scanned PDF pages are read on this computer with the text recognition built into Windows (up to 40 pages each); elsewhere they need OCR first.",
@@ -240,7 +240,7 @@ export function KnowledgeDialog() {
             </p>
           </div>
           <div className="flex min-w-0 flex-col gap-2.5">
-            <p className="text-[12px] font-semibold text-muted">{t("或者粘贴文字", "Or paste text")}</p>
+            <p className="text-[13px] font-semibold text-muted">{t("或者粘贴文字", "Or paste text")}</p>
             <Input
               value={name}
               placeholder={t("资料名称", "Name")}
@@ -266,7 +266,7 @@ export function KnowledgeDialog() {
           </div>
         </div>
         {busy && (
-          <p role="status" className="swap-in flex items-center gap-2 text-[13px] text-muted">
+          <p role="status" className="swap-in flex items-center gap-2 text-[15px] text-muted">
             <LoaderCircle className="size-4 animate-spin" />
             {busy}
           </p>

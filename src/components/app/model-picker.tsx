@@ -47,7 +47,7 @@ function Tag({ tone, children }: { tone?: "live" | "warn" | "brand" | "screen"; 
   return (
     <span
       className={cn(
-        "rounded-[5px] px-1.5 py-px text-[10px] leading-4 font-medium",
+        "rounded-[5px] px-1.5 py-px text-[12px] leading-4 font-medium",
         tone === "live"
           ? "bg-live/12 text-live"
           : tone === "warn"
@@ -70,7 +70,7 @@ function ModelFacts({ m, tested, tag }: { m: ModelOption; tested: boolean; tag: 
   const source = modelSource(m);
   return (
     <span className="flex shrink-0 flex-col items-end gap-1">
-      {price && <span className="font-mono text-[11px] text-fg/80 tabular-nums">{price}</span>}
+      {price && <span className="font-mono text-[12px] text-fg/80 tabular-nums">{price}</span>}
       <span className="flex flex-wrap justify-end gap-1">
         {source === "local" && <Tag tone="live">{t("本机", "Local")}</Tag>}
         {source === "custom" && <Tag tone="screen">{t("自定义", "Custom")}</Tag>}
@@ -192,7 +192,7 @@ export function ModelPicker({
 
   return (
     <div className="grid gap-1.5">
-      {!hideLabel && <span className="text-[13px] text-fg">{label}</span>}
+      {!hideLabel && <span className="text-[15px] text-fg">{label}</span>}
       <button
         type="button"
         aria-expanded={open}
@@ -204,9 +204,9 @@ export function ModelPicker({
         )}
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-fg">{current ? modelName(current) : value}</span>
+          <span className="block truncate text-[15px] font-medium text-fg">{current ? modelName(current) : value}</span>
           {current && modelName(current) !== value && (
-            <span className="block truncate font-mono text-[11px] text-faint">{value}</span>
+            <span className="block truncate font-mono text-[12px] text-faint">{value}</span>
           )}
         </span>
         {current && <ModelFacts m={current} tested={tested.includes(value)} tag={testedTag} />}
@@ -219,7 +219,7 @@ export function ModelPicker({
               {errors.length > 0 && (
                 <ul className="mb-2 grid gap-1">
                   {errors.map((e) => (
-                    <li key={e.source} className="flex items-start gap-1.5 rounded-lg bg-warn/8 px-2.5 py-1.5 text-[11.5px] leading-5 text-warn">
+                    <li key={e.source} className="flex items-start gap-1.5 rounded-lg bg-warn/8 px-2.5 py-1.5 text-[13px] leading-5 text-warn">
                       <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                       <span>
                         <span className="font-medium">{e.source}</span>
@@ -260,14 +260,14 @@ export function ModelPicker({
                       }
                     }}
                     placeholder={t("搜索名称或 ID，如 gemini、claude、deepseek", "Search a name or ID: gemini, claude, deepseek")}
-                    className="h-8 w-full rounded-lg bg-surface-2 pr-2 pl-8 text-[13px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
+                    className="h-8 w-full rounded-lg bg-surface-2 pr-2 pl-8 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
                   />
                 </label>
                 <select
                   aria-label={t("排序", "Sort")}
                   value={sort}
                   onChange={(e) => setSort(e.target.value as Sort)}
-                  className="h-8 shrink-0 rounded-lg bg-surface-2 px-2.5 text-xs text-fg outline-none"
+                  className="h-8 shrink-0 rounded-lg bg-surface-2 px-2.5 text-[13px] text-fg outline-none"
                 >
                   <option value="recommended">{t("按来源", "By source")}</option>
                   <option value="price">{t("价格最低", "Cheapest")}</option>
@@ -278,7 +278,7 @@ export function ModelPicker({
                 {rows.map((m, i) => (
                   <Fragment key={m.id}>
                     {grouped && !m.typed && (i === 0 || rows[i - 1].group !== m.group || rows[i - 1].typed) && (
-                      <li role="presentation" className="px-2.5 pt-2 pb-1 text-[11px] font-semibold text-faint">
+                      <li role="presentation" className="px-2.5 pt-2 pb-1 text-[12px] font-semibold text-faint">
                         {groupLabel[m.group]}
                       </li>
                     )}
@@ -295,11 +295,11 @@ export function ModelPicker({
                       )}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] text-fg">
+                        <span className="block truncate text-[15px] text-fg">
                           {m.typed ? t(`使用模型 ID：${m.id}`, `Use model ID: ${m.id}`) : modelName(m)}
                         </span>
                         {!m.typed && modelName(m) !== m.id && (
-                          <span className="block truncate font-mono text-[11px] text-faint">{m.id}</span>
+                          <span className="block truncate font-mono text-[12px] text-faint">{m.id}</span>
                         )}
                       </span>
                       {!m.typed && <ModelFacts m={m} tested={tested.includes(m.id)} tag={testedTag} />}
@@ -308,7 +308,7 @@ export function ModelPicker({
                   </Fragment>
                 ))}
                 {!rows.length && (
-                  <li className="px-2.5 py-3 text-xs leading-5 text-muted">
+                  <li className="px-2.5 py-3 text-[13px] leading-5 text-muted">
                     {t(
                       "没有匹配的模型。也可以直接输入完整的模型 ID，例如 google/gemini-2.5-flash-lite、custom/deepseek-chat 或 local/qwen3:8b。",
                       "No match. You can also type a full model ID, e.g. google/gemini-2.5-flash-lite, custom/deepseek-chat or local/qwen3:8b.",
@@ -316,7 +316,7 @@ export function ModelPicker({
                   </li>
                 )}
               </ul>
-              <p className="mt-2 px-1 text-[11px] leading-5 text-faint">{note}</p>
+              <p className="mt-2 px-1 text-[13px] leading-5 text-faint">{note}</p>
             </div>
           )}
         </div>

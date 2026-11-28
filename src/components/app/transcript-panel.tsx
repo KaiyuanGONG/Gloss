@@ -56,24 +56,24 @@ function CaptionSize() {
         ],
     });
   return (
-    <div className="flex items-center rounded-[9px] bg-surface-2 p-[2px]">
+    <div role="group" aria-label={t("字幕字号", "Caption size")} className="flex items-center rounded-[9px] bg-surface-2 p-[2px]">
       <IconButton
         label={t("字幕小一号", "Smaller captions")}
         size="icon-xs"
-        className="h-6 w-7 rounded-[7px]"
+        className="h-7 w-8 rounded-[7px]"
         disabled={at === 0}
         onClick={() => step(-1)}
       >
-        <span className="text-[10px] font-semibold">A</span>
+        <span className="text-[12px] font-semibold">A</span>
       </IconButton>
       <IconButton
         label={t("字幕大一号", "Larger captions")}
         size="icon-xs"
-        className="h-6 w-7 rounded-[7px]"
+        className="h-7 w-8 rounded-[7px]"
         disabled={at === CAPTION_SCALES.length - 1}
         onClick={() => step(1)}
       >
-        <span className="text-[13px] font-semibold">A</span>
+        <span className="text-[15px] font-semibold">A</span>
       </IconButton>
     </div>
   );
@@ -178,8 +178,8 @@ export function TranscriptPanel() {
   return (
     <section className="flex h-full min-h-0 flex-col bg-surface" aria-label={t("实时转写", "Live transcript")}>
       <header className="flex h-11 shrink-0 items-center gap-2 px-4 md:px-6">
-        <h2 className="text-[13px] font-semibold">{t("转写", "Transcript")}</h2>
-        <span className="truncate text-xs text-faint">
+        <h2 className="text-[15px] font-semibold">{t("转写", "Transcript")}</h2>
+        <span className="truncate text-[13px] text-faint">
           {langLabel(source, lang)}
           {source !== target && ` → ${langLabel(target, lang)}`}
         </span>
@@ -236,7 +236,7 @@ export function TranscriptPanel() {
                 )}
                 {interim ? (
                   <li className="arrive -mx-3 mt-3 rounded-xl px-3 py-2" aria-live="polite">
-                    <p className="flex h-6 items-center gap-1.5 text-[12px] font-medium text-rec">
+                    <p className="flex h-6 items-center gap-1.5 text-[13px] font-medium text-rec">
                       <span className="live-dot size-[7px] rounded-full bg-rec" />
                       {t("正在听", "Listening")}
                     </p>
@@ -336,7 +336,7 @@ function Composer({ source }: { source: string }) {
           `输入一句${langLabel(source, lang)}原文，会翻译，是问题的话也会作答`,
           `Type a line in ${langLabel(source, lang)}; it is translated, and answered if it is a question`,
         )}
-        className="h-9 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-[13px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
+        className="h-9 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
       />
       <Button
         type="submit"
@@ -357,7 +357,7 @@ function EmptyTranscript({ listening }: { listening: boolean }) {
   const starting = useGlossStore((s) => s.starting);
   if (starting && !listening)
     return (
-      <div className="flex min-h-[50vh] items-center justify-center text-[13px] text-muted">
+      <div className="flex min-h-[50vh] items-center justify-center text-[15px] text-muted">
         <span className="shimmer-text">{t("正在连接麦克风和识别服务", "Connecting the microphone and recognition")}</span>
       </div>
     );
@@ -367,7 +367,7 @@ function EmptyTranscript({ listening }: { listening: boolean }) {
         {listening && <span className="live-dot size-2 rounded-full bg-rec" />}
         {listening ? t("正在听", "Listening") : t("还没有内容", "Nothing yet")}
       </p>
-      <p className="max-w-sm text-[13px] leading-relaxed text-muted">
+      <p className="max-w-sm text-[15px] leading-relaxed text-muted">
         {listening
           ? t(
               "有人说话后，几秒内这里会出现原文和译文。问句会被标出来，可以一键生成回复。",
@@ -385,23 +385,23 @@ const NoteRow = memo(function NoteRow({ c, fresh }: { c: Checkpoint; fresh: bool
   const pending = c.status === "pending";
   return (
     <li className={cn("my-3 rounded-xl bg-bg px-4 py-3", fresh && "arrive")}>
-      <p className="flex items-center gap-1.5 text-[11.5px] text-muted">
+      <p className="flex items-center gap-1.5 text-[12px] text-muted">
         <ListChecks className="size-3.5" />
         <span className="font-medium">{t(`小结 ${c.n}`, `Notes ${c.n}`)}</span>
         <span className="font-mono text-faint tabular-nums">
           {formatClock(c.from).slice(0, 5)}–{formatClock(c.to).slice(0, 5)}
         </span>
         {c.usage?.cost ? (
-          <span className="ml-auto font-mono text-[10px] text-faint">{formatCost(c.usage.cost)}</span>
+          <span className="ml-auto font-mono text-[12px] text-faint">{formatCost(c.usage.cost)}</span>
         ) : null}
       </p>
       {c.title ? (
-        <p className="mt-1 text-[14px] font-semibold tracking-[-0.01em]">{c.title}</p>
+        <p className="mt-1 text-[15px] font-semibold tracking-[-0.01em]">{c.title}</p>
       ) : (
-        pending && <p className="shimmer-text mt-1 text-[13px]">{t("正在小结最近的讨论", "Summarizing the recent discussion")}</p>
+        pending && <p className="shimmer-text mt-1 text-[15px]">{t("正在小结最近的讨论", "Summarizing the recent discussion")}</p>
       )}
       {c.points.length > 0 && (
-        <ul className="mt-1.5 grid gap-1 text-[13px] leading-6 text-fg/85">
+        <ul className="mt-1.5 grid gap-1 text-[15px] leading-6 text-fg/85">
           {c.points.map((p, i) => (
             <li key={i} className="flex gap-2">
               <span className="mt-[9px] size-1 shrink-0 rounded-full bg-faint" />
@@ -431,7 +431,7 @@ const ScreenMarker = memo(function ScreenMarker({
       <button
         type="button"
         onClick={() => focusScreen(s.id)}
-        className="group inline-flex max-w-[80%] items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs text-screen transition-colors hover:bg-screen/8"
+        className="group inline-flex h-8 max-w-[80%] items-center gap-2 rounded-full pr-3 pl-1.5 text-[13px] text-screen transition-colors hover:bg-screen/8"
       >
         {thumb ? (
           <img src={thumb} alt="" className="h-5 w-9 shrink-0 rounded-[4px] object-cover shadow-[0_0_0_1px_var(--line)]" />
@@ -480,7 +480,7 @@ const UtteranceRow = memo(function UtteranceRow({
         <button
           type="button"
           onClick={() => translateAnyway(u.id)}
-          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
+          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
         >
           <Languages className="size-3.5" />
           {t("翻译这句", "Translate")}
@@ -490,7 +490,7 @@ const UtteranceRow = memo(function UtteranceRow({
         type="button"
         onClick={() => answerNow(u.id)}
         className={cn(
-          "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] transition-[opacity,background-color,color] focus-visible:opacity-100",
+          "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] transition-[opacity,background-color,color] focus-visible:opacity-100",
           u.isQuestion && !u.answered
             ? "font-medium text-brand hover:bg-brand/10"
             : "text-muted opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
@@ -517,18 +517,18 @@ const UtteranceRow = memo(function UtteranceRow({
       {follows ? (
         <div className="absolute top-1 right-3 flex">{action}</div>
       ) : (
-        <div className="flex min-h-6 items-center gap-2 text-[11px]">
+        <div className="flex min-h-6 items-center gap-2 text-[12px]">
           <SpeakerChip u={u} />
           <time className="font-mono text-faint tabular-nums" dateTime={new Date(u.at).toISOString()}>
             {formatClock(u.at)}
           </time>
           {u.addressed && (
-            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[11px] font-medium text-brand">
+            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium text-brand">
               {t("叫到你", "To you")}
             </span>
           )}
           {u.isQuestion && (
-            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[11px] font-medium text-warn">
+            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium text-warn">
               {t("问题", "Question")}
             </span>
           )}
@@ -554,11 +554,11 @@ const UtteranceRow = memo(function UtteranceRow({
             {translation}
           </p>
         ) : (
-          <p className="shimmer-text mt-0.5 text-[13px]">{t("正在翻译", "Translating")}</p>
+          <p className="shimmer-text mt-0.5 text-[15px]">{t("正在翻译", "Translating")}</p>
         ))}
       {(u.status === "error" || invalid) && (
         <div className="mt-1 flex items-center gap-2">
-          <p className="text-xs text-danger">
+          <p className="text-[13px] text-danger">
             {invalid ? t(invalidTranslationMessage, "The translation ran away and was discarded. Try again.") : u.error}
           </p>
           <Button size="xs" variant="ghost" onClick={() => retryTranslation(u.id)}>
@@ -570,7 +570,7 @@ const UtteranceRow = memo(function UtteranceRow({
       {u.firstTokenMs !== undefined && (
         <p
           title={u.model}
-          className="h-0 overflow-hidden font-mono text-[10px] text-faint opacity-0 transition-[height,opacity] duration-200 group-hover:h-4 group-hover:opacity-100"
+          className="h-0 overflow-hidden font-mono text-[12px] text-faint opacity-0 transition-[height,opacity] duration-200 group-hover:h-4 group-hover:opacity-100"
         >
           {u.cached ? t("已缓存", "Cached") : `${t("首字", "First token")} ${(u.firstTokenMs / 1000).toFixed(2)}s`}
           {u.totalMs !== undefined && !u.cached ? ` · ${t("完整", "Total")} ${(u.totalMs / 1000).toFixed(2)}s` : ""}

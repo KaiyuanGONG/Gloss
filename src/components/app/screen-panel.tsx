@@ -64,7 +64,7 @@ function LivePreview({ stream }: { stream: MediaStream }) {
           }}
         />
       )}
-      <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur">
+      <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[12px] font-medium text-white backdrop-blur">
         <span className="live-dot size-1.5 rounded-full bg-[#ff453a]" />
         {t("正在共享", "Sharing")}
       </span>
@@ -137,7 +137,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
     >
       <header className="flex h-11 shrink-0 items-center gap-2 px-3 md:px-4">
         <h2 className="text-[15px] font-semibold">{t("全部画面", "All screens")}</h2>
-        <span className={cn("inline-flex items-center gap-1.5 text-[12px]", state === "on" ? "text-screen" : "text-faint")}>
+        <span className={cn("inline-flex items-center gap-1.5 text-[13px]", state === "on" ? "text-screen" : "text-faint")}>
           {state === "on" && <span className="live-dot size-1.5 rounded-full bg-screen" />}
           {state === "on" ? t("识别中", "Watching") : state === "starting" ? t("连接中", "Connecting") : t("未共享", "Not sharing")}
         </span>
@@ -191,7 +191,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           <div className="mb-3">
             <button
               type="button"
-              className="mb-1.5 inline-flex items-center gap-1 rounded-md px-1 text-[11.5px] text-faint transition-colors hover:text-muted"
+              className="mb-1.5 inline-flex items-center gap-1 rounded-md px-1 text-[12px] text-faint transition-colors hover:text-muted"
               onClick={() => setPreview(!preview)}
               aria-expanded={preview}
             >
@@ -222,7 +222,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           </ol>
         )}
         {skipped > 0 && (
-          <p className="mt-3 text-center text-[11px] text-faint">
+          <p className="mt-3 text-center text-[13px] text-faint">
             {t(
               `跳过了 ${skipped} 个没有内容的画面（桌面、空白页或 Gloss 自己）`,
               `Skipped ${skipped} screen${skipped > 1 ? "s" : ""} with nothing to read (desktop, blank page or Gloss itself)`,
@@ -231,7 +231,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
         )}
       </div>
       {dragging && (
-        <div className="enter-pop pointer-events-none absolute inset-2 flex items-center justify-center rounded-2xl border-2 border-dashed border-brand/60 bg-brand/8 text-sm font-medium text-brand">
+        <div className="enter-pop pointer-events-none absolute inset-2 flex items-center justify-center rounded-2xl border-2 border-dashed border-brand/60 bg-brand/8 text-[15px] font-medium text-brand">
           {t("松手即可识别这张截图", "Drop to read this screenshot")}
         </div>
       )}
@@ -247,7 +247,7 @@ function EmptyScreens({ sharing, onStart }: { sharing: boolean; onStart: () => v
       <p className="text-[15px] font-semibold tracking-[-0.01em]">
         {sharing ? t("等待画面", "Waiting for a screen") : t("还没有画面", "No screens yet")}
       </p>
-      <p className="max-w-sm text-[13px] leading-relaxed text-muted">
+      <p className="max-w-sm text-[15px] leading-relaxed text-muted">
         {sharing
           ? t("画面变化并停稳约一秒后会自动识别。想马上读，按相机按钮或 S。", "A screen is read once it changes and holds still for about a second. To read it now, press the camera button or S.")
           : t("共享会议画面后，每页幻灯片、表格或文档会被读出来，回答问题时一起参考。", "Share the meeting window and every slide, table or document is read and used when answering.")}
@@ -258,7 +258,7 @@ function EmptyScreens({ sharing, onStart }: { sharing: boolean; onStart: () => v
           {t("共享屏幕", "Share a screen")}
         </Button>
       )}
-      <p className="mt-1 text-xs leading-6 text-faint">
+      <p className="mt-1 text-[13px] leading-6 text-faint">
         {t("也可以按 Ctrl+V 粘贴截图，或把图片拖到这里。", "You can also paste a screenshot with Ctrl+V or drop an image here.")}
       </p>
     </div>
@@ -293,13 +293,13 @@ const ScreenItem = memo(function ScreenItem({
           type="button"
           onClick={() => useGlossStore.setState({ focusScreenId: shown.id })}
           className={cn(
-            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-surface-2",
+            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-muted transition-colors hover:bg-surface-2",
             focused && "bg-screen/10",
           )}
         >
           <Undo2 className="size-3.5 shrink-0 text-screen" />
           <span className="truncate">{t(`回到画面 ${shown.n}「${shown.title}」`, `Back to screen ${shown.n}, "${shown.title}"`)}</span>
-          <time className="ml-auto shrink-0 font-mono text-[10px] text-faint">{formatClock(card.at)}</time>
+          <time className="ml-auto shrink-0 font-mono text-[12px] text-faint">{formatClock(card.at)}</time>
         </button>
       </li>
     );
@@ -307,7 +307,7 @@ const ScreenItem = memo(function ScreenItem({
   const pending = card.status === "pending";
   const big = latest || pending;
   const label = (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] whitespace-nowrap text-faint">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] whitespace-nowrap text-faint">
       <span className="font-semibold text-screen">{t(`画面 ${card.n}`, `Screen ${card.n}`)}</span>
       <time className="font-mono tabular-nums">{formatClock(card.at).slice(0, 5)}</time>
       {big && card.source !== "screen" && <span>· {card.source === "demo" ? t("演示", "Demo") : t("截图", "Screenshot")}</span>}
@@ -351,7 +351,7 @@ const ScreenItem = memo(function ScreenItem({
         <div className={cn("min-w-0", big ? "px-3.5 pt-2.5" : "flex-1")}>
           {label}
           {card.title ? (
-            <h3 className={cn("mt-0.5 leading-snug font-semibold tracking-[-0.01em]", big ? "text-[14.5px]" : "line-clamp-1 text-[13px]")}>
+            <h3 className={cn("mt-0.5 leading-snug font-semibold tracking-[-0.01em]", big ? "text-[15px]" : "line-clamp-1 text-[15px]")}>
               {card.title}
             </h3>
           ) : pending ? (
@@ -361,11 +361,11 @@ const ScreenItem = memo(function ScreenItem({
             </div>
           ) : null}
           {card.summary && (
-            <p className={cn("mt-0.5 text-[12.5px] leading-relaxed text-muted", big ? "line-clamp-3" : "line-clamp-2")}>
+            <p className={cn("mt-0.5 text-[13px] leading-relaxed text-muted", big ? "line-clamp-3" : "line-clamp-2")}>
               {card.summary}
             </p>
           )}
-          {pending && !card.title && <p className="shimmer-text mt-1.5 text-xs">{t("正在读这一页", "Reading this screen")}</p>}
+          {pending && !card.title && <p className="shimmer-text mt-1.5 text-[13px]">{t("正在读这一页", "Reading this screen")}</p>}
         </div>
       </div>
       <div className={cn(big ? "px-3.5 pb-3" : "px-2.5 pb-2.5")}>
@@ -375,14 +375,14 @@ const ScreenItem = memo(function ScreenItem({
               type="button"
               onClick={() => setOpen(!open)}
               aria-expanded={open}
-              className="-ml-1 inline-flex items-center gap-1 rounded-md px-1 text-[11.5px] text-faint transition-colors hover:text-muted"
+              className="-ml-1 inline-flex items-center gap-1 rounded-md px-1 text-[12px] text-faint transition-colors hover:text-muted"
             >
               <ChevronRight className={cn("size-3 transition-transform duration-300", open && "rotate-90")} />
               {t(`要点 ${card.points.length}`, `${card.points.length} key point${card.points.length > 1 ? "s" : ""}`)}
             </button>
             <div className="disclosure" data-open={open}>
               <div>
-                <ul className="mt-1 grid gap-1 pl-1 text-[13px] leading-relaxed text-fg/90">
+                <ul className="mt-1 grid gap-1 pl-1 text-[15px] leading-relaxed text-fg/90">
                   {card.points.map((p, i) => (
                     <li key={i} className="flex gap-2">
                       <span className="mt-[9px] size-1 shrink-0 rounded-full bg-screen/70" />
@@ -395,7 +395,7 @@ const ScreenItem = memo(function ScreenItem({
           </div>
         )}
         {card.ocr && (
-          <details className="mt-1.5 text-[11px] text-faint">
+          <details className="mt-1.5 text-[12px] text-faint">
             <summary className="cursor-pointer hover:text-muted">{t("本机识别出的文字", "Text read on this computer")}</summary>
             <p className="mt-1 max-h-40 overflow-y-auto rounded-md bg-surface-2 px-2 py-1.5 font-mono leading-5 whitespace-pre-wrap text-muted">
               {card.ocr}
@@ -404,7 +404,7 @@ const ScreenItem = memo(function ScreenItem({
         )}
         {card.status === "error" && (
           <div className="mt-2 flex items-center gap-2">
-            <p className="min-w-0 flex-1 text-xs text-danger">{card.error}</p>
+            <p className="min-w-0 flex-1 text-[13px] text-danger">{card.error}</p>
             {canRetryScreen(card.id) && (
               <Button size="xs" variant="ghost" onClick={() => retryScreen(card.id)}>
                 <RotateCcw />
@@ -419,7 +419,7 @@ const ScreenItem = memo(function ScreenItem({
               <MessageCircleQuestion />
               {t("就这页提问", "Ask about this")}
             </Button>
-            <span className="ml-auto truncate font-mono text-[10px] text-faint" title={card.model}>
+            <span className="ml-auto truncate font-mono text-[12px] text-faint" title={card.model}>
               {card.totalMs !== undefined && `${(card.totalMs / 1000).toFixed(1)}s`}
               {card.usage?.cost ? ` · ${formatCost(card.usage.cost)}` : ""}
             </span>

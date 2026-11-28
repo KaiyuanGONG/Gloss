@@ -30,7 +30,7 @@ const DropdownMenuItem = React.forwardRef<
   <Menu.Item
     ref={ref}
     className={cn(
-      "flex h-8 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-brand data-[highlighted]:text-brand-fg [&_svg]:size-4 [&_svg]:text-muted data-[highlighted]:[&_svg]:text-brand-fg [&_.menu-hint]:text-faint data-[highlighted]:[&_.menu-hint]:text-brand-fg/80",
+      "flex h-8 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[15px] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-brand data-[highlighted]:text-brand-fg [&_svg]:size-4 [&_svg]:text-muted data-[highlighted]:[&_svg]:text-brand-fg [&_.menu-hint]:text-faint data-[highlighted]:[&_.menu-hint]:text-brand-fg/80",
       className,
     )}
     {...props}
@@ -44,7 +44,7 @@ const DropdownMenuLabel = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <Menu.Label
     ref={ref}
-    className={cn("px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint", className)}
+    className={cn("px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint", className)}
     {...props}
   />
 ));

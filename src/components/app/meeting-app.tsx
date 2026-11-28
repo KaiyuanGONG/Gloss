@@ -147,18 +147,18 @@ function Banner({
     <div
       role={tone === "danger" ? "alert" : "status"}
       className={cn(
-        "arrive flex shrink-0 items-center gap-2.5 overflow-hidden border-b px-4 text-[12.5px] [&>svg]:size-4 [&>svg]:shrink-0",
+        "arrive flex shrink-0 items-center gap-2.5 overflow-hidden border-b px-4 text-[13px] [&>svg]:size-4 [&>svg]:shrink-0",
         tone === "danger" ? "border-danger/15 bg-danger/8 text-danger" : "border-warn/15 bg-warn/8 text-warn",
       )}
     >
       {icon}
-      <div className="min-w-0 flex-1 py-2">{children}</div>
+      <div className="min-w-0 flex-1 py-1.5">{children}</div>
       {onDismiss && (
         <button
           type="button"
           aria-label={t("关闭提示", "Dismiss")}
           onClick={onDismiss}
-          className="flex size-6 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100"
         >
           <X className="size-3.5" />
         </button>
@@ -223,7 +223,7 @@ function Banners({ onStart }: { onStart: () => void }) {
               <button
                 type="button"
                 onClick={action.run}
-                className="shrink-0 rounded-md bg-danger/12 px-2 py-0.5 font-medium transition-colors hover:bg-danger/20"
+                className="h-8 shrink-0 rounded-md bg-danger/12 px-2.5 font-medium transition-colors hover:bg-danger/20"
               >
                 {action.label}
               </button>
@@ -398,7 +398,7 @@ function AnswerSheet() {
             type="button"
             aria-expanded={false}
             onClick={() => useGlossStore.setState({ answersOpen: true })}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-[13px] font-medium text-fg transition-colors hover:bg-surface-2"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-[15px] font-medium text-fg transition-colors hover:bg-surface-2"
           >
             <ChevronUp className="size-4 text-muted" />
             {t("回答", "Answers")}
@@ -490,7 +490,7 @@ function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
             {t("焦点不在输入框时可用，在悬浮窗里也有效。", "Work when you are not typing in a field, in the floating window too.")}
           </DialogDescription>
         </DialogHeader>
-        <dl className="divide-y divide-line overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] text-[13px] shadow-[0_0_0_1px_var(--line)]">
+        <dl className="divide-y divide-line overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] text-[15px] shadow-[0_0_0_1px_var(--line)]">
           {[...shortcutsList(lang), ...globalShortcutsList(lang)].map(([key, label]) => (
             <div key={key} className="flex items-center gap-4 px-3.5 py-2">
               <dt className="order-2 flex shrink-0 gap-1">

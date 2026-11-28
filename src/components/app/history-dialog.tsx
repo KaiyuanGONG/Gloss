@@ -101,7 +101,7 @@ function MeetingView({ target, onBack }: { target: Target; onBack: () => void })
         </Button>
         {meeting && (
           <>
-            <p className="min-w-0 flex-1 truncate text-sm font-medium">{meeting.title}</p>
+            <p className="min-w-0 flex-1 truncate text-[15px] font-medium">{meeting.title}</p>
             <Button
               size="xs"
               variant="quiet"
@@ -127,16 +127,16 @@ function MeetingView({ target, onBack }: { target: Target; onBack: () => void })
           </>
         )}
       </div>
-      {error && <p className="py-6 text-center text-sm text-muted">{error}</p>}
+      {error && <p className="py-6 text-center text-[15px] text-muted">{error}</p>}
       {!meeting && !error && (
-        <p className="flex items-center gap-2 py-6 text-sm text-muted">
+        <p className="flex items-center gap-2 py-6 text-[15px] text-muted">
           <LoaderCircle className="size-4 animate-spin" />
           {t("正在读取…", "Opening…")}
         </p>
       )}
       {meeting && (
         <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-          <p className="text-xs text-faint">
+          <p className="text-[13px] text-faint">
             {day(meeting.startedAt, lang)} {formatClock(meeting.startedAt).slice(0, 5)} ·{" "}
             {t(
               `${minutesLong(meeting)} 分钟 · ${meeting.utterances.length} 句 · ${meeting.screens.length} 个画面`,
@@ -145,18 +145,18 @@ function MeetingView({ target, onBack }: { target: Target; onBack: () => void })
             {meeting.scene && SCENES[meeting.scene] ? ` · ${sceneLabel(meeting.scene, lang)}` : ""}
           </p>
           {meeting.minutes && (
-            <section className="mt-3 rounded-xl bg-surface dark:bg-white/[0.04] p-3.5 text-sm leading-6 shadow-[0_0_0_1px_var(--line)]">
+            <section className="mt-3 rounded-xl bg-surface dark:bg-white/[0.04] p-3.5 text-[15px] leading-6 shadow-[0_0_0_1px_var(--line)]">
               {meeting.minutes.summary.map((s, i) => (
                 <p key={i}>· {s}</p>
               ))}
               {meeting.minutes.actions.length > 0 && (
                 <ul className="mt-2 grid gap-1">
                   {meeting.minutes.actions.map((a, i) => (
-                    <li key={i} className="flex flex-wrap items-center gap-1.5 text-[13px]">
+                    <li key={i} className="flex flex-wrap items-center gap-1.5 text-[15px]">
                       <Badge>{ownerLabel(a.owner, lang)}</Badge>
                       {a.task}
                       {(a.due || a.dueText) && (
-                        <span className="inline-flex items-center gap-1 text-xs text-warn">
+                        <span className="inline-flex items-center gap-1 text-[13px] text-warn">
                           <CalendarClock className="size-3" />
                           {a.due || a.dueText}
                         </span>
@@ -177,12 +177,12 @@ function MeetingView({ target, onBack }: { target: Target; onBack: () => void })
                   i === nearest && "bg-brand/10 shadow-[inset_3px_0_0_0_var(--brand)]",
                 )}
               >
-                <p className="text-[11px] text-faint">
+                <p className="text-[12px] text-faint">
                   <span className="font-mono">{formatClock(u.at)}</span>
                   {who(u) && <span className="ml-2">{who(u)}</span>}
                 </p>
-                <p className="mt-0.5 text-sm text-fg/85">{u.en}</p>
-                {u.zh && <p className="text-sm text-fg">{u.zh}</p>}
+                <p className="mt-0.5 text-[15px] text-fg/85">{u.en}</p>
+                {u.zh && <p className="text-[15px] text-fg">{u.zh}</p>}
               </li>
             ))}
           </ol>
@@ -196,7 +196,7 @@ function Sources({ sources, onOpen }: { sources: HistorySource[]; onOpen: (t: Ta
   const { tr: t } = useTr();
   if (!sources.length) return null;
   return (
-    <details className="mt-3 text-xs text-faint" open={sources.length <= 6}>
+    <details className="mt-3 text-[13px] text-faint" open={sources.length <= 6}>
       <summary className="cursor-pointer">{t(`出处 ${sources.length} 条`, `${sources.length} source${sources.length === 1 ? "" : "s"}`)}</summary>
       <ol className="mt-2 grid gap-1.5">
         {sources.map((s, i) => (
@@ -288,13 +288,13 @@ function SearchAndAsk({ onOpen }: { onOpen: (t: Target) => void }) {
         {answer && (
           <article className="swap-in rounded-xl bg-surface dark:bg-white/[0.04] p-3.5 shadow-[0_0_0_1px_var(--line)]">
             {answer.raw ? (
-              <AnswerMarkdown text={answer.raw} pending={answer.pending} className="text-sm leading-7" />
+              <AnswerMarkdown text={answer.raw} pending={answer.pending} className="text-[15px] leading-7" />
             ) : (
-              <p className="shimmer-text text-sm">{t("正在翻找历史会议", "Looking through past meetings")}</p>
+              <p className="shimmer-text text-[15px]">{t("正在翻找历史会议", "Looking through past meetings")}</p>
             )}
             <Sources sources={answer.sources} onOpen={onOpen} />
             {answer.totalMs !== undefined && (
-              <p className="mt-2 font-mono text-[10px] text-faint">
+              <p className="mt-2 font-mono text-[12px] text-faint">
                 {(answer.totalMs / 1000).toFixed(1)}s
                 {answer.usage?.cost !== undefined ? ` · ${formatCost(answer.usage.cost)}` : ""}
                 {answer.model ? ` · ${answer.model}` : ""}
@@ -304,7 +304,7 @@ function SearchAndAsk({ onOpen }: { onOpen: (t: Target) => void }) {
         )}
         {hits && (
           <ul className="grid gap-1">
-            {!hits.length && <p className="py-6 text-center text-sm text-muted">{t("没有找到。换个词试试，或者直接「提问」。", "Nothing found. Try other words, or Ask.")}</p>}
+            {!hits.length && <p className="py-6 text-center text-[15px] text-muted">{t("没有找到。换个词试试，或者直接「提问」。", "Nothing found. Try other words, or Ask.")}</p>}
             {hits.map((h, i) => (
               <li key={i}>
                 <button
@@ -312,18 +312,18 @@ function SearchAndAsk({ onOpen }: { onOpen: (t: Target) => void }) {
                   onClick={() => onOpen({ meetingId: h.meetingId, at: h.at })}
                   className="w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-surface-2"
                 >
-                  <p className="text-[11px] text-faint">
+                  <p className="text-[12px] text-faint">
                     {h.meetingTitle} · {day(h.startedAt, lang)} {h.time.slice(0, 5)} · {h.who}
                   </p>
-                  <p className="mt-0.5 text-sm">{h.text}</p>
-                  {h.translation && <p className="text-sm text-muted">{h.translation}</p>}
+                  <p className="mt-0.5 text-[15px]">{h.text}</p>
+                  {h.translation && <p className="text-[15px] text-muted">{h.translation}</p>}
                 </button>
               </li>
             ))}
           </ul>
         )}
         {!answer && !hits && (
-          <p className="px-2 py-8 text-center text-sm leading-7 text-muted">
+          <p className="px-2 py-8 text-center text-[15px] leading-7 text-muted">
             {t("结束一场会议时选「保存并开始新会议」，它就会出现在这里。", "End a meeting with Save and start new and it appears here.")}
             <br />
             {t(
@@ -347,26 +347,26 @@ function MeetingList({ onOpen }: { onOpen: (t: Target) => void }) {
   useEffect(() => void load(), []);
   if (!list)
     return (
-      <p className="flex items-center gap-2 py-6 text-sm text-muted">
+      <p className="flex items-center gap-2 py-6 text-[15px] text-muted">
         <LoaderCircle className="size-4 animate-spin" />
         {t("正在读取…", "Loading…")}
       </p>
     );
   if (!list.length)
-    return <p className="py-8 text-center text-sm text-muted">{t("还没有保存过会议。", "No saved meetings yet.")}</p>;
+    return <p className="py-8 text-center text-[15px] text-muted">{t("还没有保存过会议。", "No saved meetings yet.")}</p>;
   return (
     <ul className="-mx-1 grid min-h-0 flex-1 content-start gap-1 overflow-y-auto px-1">
       {list.map((m) => (
         <li key={m.id} className="group flex items-start gap-2 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2">
           <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpen({ meetingId: m.id })}>
-            <p className="truncate text-sm font-medium">{m.title}</p>
-            <p className="mt-0.5 text-[11px] text-faint">
+            <p className="truncate text-[15px] font-medium">{m.title}</p>
+            <p className="mt-0.5 text-[12px] text-faint">
               {day(m.startedAt, lang)} {formatClock(m.startedAt).slice(0, 5)} ·{" "}
               {t(`${minutesLong(m)} 分钟 · ${m.lines} 句`, `${minutesLong(m)} min · ${m.lines} lines`)}
               {m.participants.length ? ` · ${m.participants.join(t("、", ", "))}` : ""}
               {m.hasMinutes ? t(" · 有会后整理", " · has minutes") : ""}
             </p>
-            {m.summary && <p className="mt-1 line-clamp-1 text-xs text-muted">{m.summary}</p>}
+            {m.summary && <p className="mt-1 line-clamp-1 text-[13px] text-muted">{m.summary}</p>}
           </button>
           <Button
             size="icon-xs"
@@ -406,7 +406,7 @@ function BriefTab({ onOpen }: { onOpen: (t: Target) => void }) {
             "What is this meeting about? e.g. Second pricing round with Acme, 200-seat enterprise, they want a 3-year discount",
           )}
           aria-label={t("会议主题", "Meeting topic")}
-          className="w-full resize-y rounded-[8px] bg-surface px-3 py-2 text-[13px] leading-6 text-fg shadow-[0_0_0_1px_var(--line-strong)] outline-none placeholder:text-faint focus-visible:shadow-focus"
+          className="w-full resize-y rounded-[8px] bg-surface px-3 py-2 text-[15px] leading-6 text-fg shadow-[0_0_0_1px_var(--line-strong)] outline-none placeholder:text-faint focus-visible:shadow-focus"
         />
         <div className="flex flex-wrap gap-2">
           <Input
@@ -421,7 +421,7 @@ function BriefTab({ onOpen }: { onOpen: (t: Target) => void }) {
             {brief?.text ? t("重新生成", "Make again") : t("生成会前简报", "Make the brief")}
           </Button>
         </div>
-        <p className="text-[11px] leading-5 text-faint">
+        <p className="text-[13px] leading-5 text-faint">
           {t(
             "从历史会议里找相关的讨论、没做完的行动项和资料里的关键数字，写成一页简报。简报跟这场会议保存在一起，开会时的每次回答都会参考它。",
             "Gathers related discussion from past meetings, open action items and key figures from your documents into a one-page brief. It is kept with this meeting and every answer in it reads it.",
@@ -429,13 +429,13 @@ function BriefTab({ onOpen }: { onOpen: (t: Target) => void }) {
         </p>
       </div>
       <div className="-mx-1 min-h-40 flex-1 overflow-y-auto px-1">
-        {brief?.status === "error" && <p className="text-sm text-danger">{brief.error}</p>}
+        {brief?.status === "error" && <p className="text-[15px] text-danger">{brief.error}</p>}
         {brief?.text ? (
           <article className="rounded-xl bg-surface dark:bg-white/[0.04] p-3.5 shadow-[0_0_0_1px_var(--line)]">
-            <AnswerMarkdown text={brief.text} pending={pending} className="text-sm leading-7" />
+            <AnswerMarkdown text={brief.text} pending={pending} className="text-[15px] leading-7" />
             <Sources sources={(brief.sources ?? []) as HistorySource[]} onOpen={onOpen} />
             {brief.totalMs !== undefined && (
-              <p className="mt-2 font-mono text-[10px] text-faint">
+              <p className="mt-2 font-mono text-[12px] text-faint">
                 {(brief.totalMs / 1000).toFixed(1)}s
                 {brief.usage?.cost !== undefined ? ` · ${formatCost(brief.usage.cost)}` : ""}
                 {brief.model ? ` · ${brief.model}` : ""}
@@ -443,7 +443,7 @@ function BriefTab({ onOpen }: { onOpen: (t: Target) => void }) {
             )}
           </article>
         ) : (
-          pending && <p className="shimmer-text px-1 text-sm">{t("正在翻找历史会议和资料", "Looking through past meetings and documents")}</p>
+          pending && <p className="shimmer-text px-1 text-[15px]">{t("正在翻找历史会议和资料", "Looking through past meetings and documents")}</p>
         )}
       </div>
     </div>

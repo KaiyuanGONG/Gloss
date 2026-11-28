@@ -138,7 +138,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
               title={started ? undefined : t("会议开始后可用", "Available once the meeting starts")}
               onClick={() => started && send(q.question(), q)}
               className={cn(
-                "h-7 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-xs shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150",
+                "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150",
                 started
                   ? "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]"
                   : "cursor-not-allowed text-faint",
@@ -168,7 +168,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
               ? t("想怎么回答？例如：他们问的预算能不能谈？", "What do you want to say? e.g. Is their budget negotiable?")
               : t("哪里没跟上？例如：这张表的结论是什么？", "What did you miss? e.g. What does this table conclude?")
           }
-          className="block max-h-33 w-full resize-none bg-transparent px-2.5 py-1.5 text-[13.5px] leading-6 text-fg outline-none placeholder:text-faint"
+          className="block max-h-33 w-full resize-none bg-transparent px-2.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:text-faint"
         />
         <div className="flex items-center gap-1 pt-0.5">
           <Segmented
@@ -190,7 +190,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
             )}
             onClick={() => setDeep(!deep)}
             className={cn(
-              "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-200",
+              "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-200",
               deep ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
             )}
           >
@@ -199,7 +199,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
           {target && (
             <span
               className={cn(
-                "inline-flex h-6 min-w-0 items-center rounded-full text-[11px] font-medium transition-colors duration-200",
+                "inline-flex h-8 min-w-0 items-center rounded-full text-[13px] font-medium transition-colors duration-200",
                 attach ? "bg-screen/12 text-screen" : "text-muted hover:bg-surface-2",
               )}
             >
@@ -208,7 +208,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
                 aria-pressed={attach}
                 title={attach ? t("会把这页截图一起发给模型", "The screenshot is sent with the question") : t("只用画面的文字摘要，不发截图", "Only the screen summary is used, no screenshot")}
                 onClick={() => setAttach(!attach)}
-                className="inline-flex h-6 min-w-0 items-center gap-1 px-2"
+                className="inline-flex h-8 min-w-0 items-center gap-1 px-2.5"
               >
                 <Image className="size-3 shrink-0" />
                 <span className="truncate">{t(`画面 ${target.n}`, `Screen ${target.n}`)}</span>
@@ -219,7 +219,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
                   aria-label={t("改回最新画面", "Back to the latest screen")}
                   title={t("改回最新画面", "Back to the latest screen")}
                   onClick={() => useGlossStore.setState({ pinnedScreenId: null })}
-                  className="-ml-1 inline-flex h-6 items-center pr-1.5"
+                  className="-ml-1 inline-flex h-8 items-center pr-2"
                 >
                   <X className="size-3" />
                 </button>
@@ -229,7 +229,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
           <Button
             size="icon-xs"
             variant="brand"
-            className="ml-auto size-7 rounded-full"
+            className="ml-auto size-9 rounded-full [&_svg]:size-4"
             aria-label={t("发送", "Send")}
             title={t("发送（Enter）", "Send (Enter)")}
             disabled={!text.trim()}

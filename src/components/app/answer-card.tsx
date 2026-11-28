@@ -30,9 +30,9 @@ function Thinking({ since, label }: { since: number; label: string }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <p className="mt-3 flex items-center gap-2 text-[13px]">
+    <p className="mt-3 flex items-center gap-2 text-[15px]">
       <span className="shimmer-text">{label}</span>
-      <span className="font-mono text-[11px] text-faint tabular-nums">{((now - since) / 1000).toFixed(1)}s</span>
+      <span className="font-mono text-[12px] text-faint tabular-nums">{((now - since) / 1000).toFixed(1)}s</span>
     </p>
   );
 }
@@ -54,7 +54,7 @@ function ReplyBox({ text, lang, pending }: { text: string; lang: string; pending
   return (
     <div className="mt-3 rounded-xl bg-brand/[0.06] px-3.5 pt-2.5 pb-3 dark:bg-brand/[0.1]">
       <div className="flex items-center gap-0.5">
-        <p className="text-[11.5px] font-semibold text-brand">
+        <p className="text-[12px] font-semibold text-brand">
           {t("可以这样说", "You could say")}
           {lang !== "auto" ? <span className="font-normal opacity-75"> · {langLabel(lang, ui)}</span> : ""}
         </p>
@@ -89,7 +89,7 @@ function ReplyBox({ text, lang, pending }: { text: string; lang: string; pending
           </span>
         </Button>
       </div>
-      <AnswerMarkdown text={text} pending={pending} className="caption-target mt-1 leading-[1.6] text-fg" />
+      <AnswerMarkdown text={text} pending={pending} className="mt-1 text-[17px] leading-[1.6] tracking-[-0.01em] text-fg" />
     </div>
   );
 }
@@ -160,19 +160,19 @@ export const AnswerCard = memo(function AnswerCard({
         alerted && "attention-ring",
       )}
     >
-      <header className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+      <header className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
         <span className={cn("inline-flex items-center gap-1 font-semibold", kind.tone)}>
           <kind.icon className="size-3.5" />
           {kind.label}
         </span>
         {card.deep && (
-          <span className="rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-medium text-muted">{t("深度", "Deep")}</span>
+          <span className="rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium text-muted">{t("深度", "Deep")}</span>
         )}
         {card.screenN ? (
           <button
             type="button"
             onClick={() => card.screenId && focusScreen(card.screenId)}
-            className="inline-flex items-center gap-1 rounded-full bg-screen/10 px-1.5 py-px text-[11px] font-medium text-screen transition-colors hover:bg-screen/15"
+            className="-my-1 inline-flex h-8 items-center gap-1 rounded-full bg-screen/10 px-2.5 text-[12px] font-medium text-screen transition-colors hover:bg-screen/15"
             title={card.imageAttached ? t("发送了截图", "The screenshot was sent") : t("只用了画面文字", "Used the screen text only")}
           >
             {card.imageAttached && <Image className="size-3" />}
@@ -183,13 +183,13 @@ export const AnswerCard = memo(function AnswerCard({
           {who} · <span className="tabular-nums">{formatClock(card.at).slice(0, 5)}</span>
         </span>
         {pending && (
-          <Button size="xs" variant="ghost" className="ml-auto -mr-1.5 h-6" onClick={() => stopAnswer(card.id)}>
+          <Button size="xs" variant="ghost" className="-my-1 ml-auto -mr-1.5" onClick={() => stopAnswer(card.id)}>
             <Square className="size-2.5 fill-current" />
             {t("停止", "Stop")}
           </Button>
         )}
       </header>
-      <p className={cn("mt-1.5 leading-snug font-semibold tracking-[-0.01em] break-words", compact ? "text-[13.5px]" : "text-[15px]")}>
+      <p className={cn("mt-1.5 leading-snug font-semibold tracking-[-0.01em] break-words", compact ? "text-[15px]" : "text-[15px]")}>
         {card.question}
       </p>
       {pending && !card.raw && (
@@ -204,18 +204,18 @@ export const AnswerCard = memo(function AnswerCard({
           }
         />
       )}
-      {card.notice && <p className="mt-2 text-xs text-warn">{card.notice}</p>}
+      {card.notice && <p className="mt-2 text-[13px] text-warn">{card.notice}</p>}
       {chineseText && (
         <AnswerMarkdown
           text={chineseText}
           pending={pending}
-          className={cn("mt-2.5 text-[14px] leading-[1.65] text-fg/90", !explain && "answer-points")}
+          className={cn("mt-2.5 text-[15px] leading-[1.65] text-fg/90", !explain && "answer-points")}
         />
       )}
       {englishReply && <ReplyBox text={englishReply} lang={meetingLang} pending={pending} />}
       {(card.status === "error" || card.status === "cancelled") && (
         <div className="mt-3 flex items-center gap-2">
-          <p className={cn("min-w-0 flex-1 text-xs", card.status === "error" ? "text-danger" : "text-muted")}>
+          <p className={cn("min-w-0 flex-1 text-[13px]", card.status === "error" ? "text-danger" : "text-muted")}>
             {card.error || t("已停止，保留了已收到的内容。", "Stopped. What arrived is kept.")}
           </p>
           <Button
@@ -239,7 +239,7 @@ export const AnswerCard = memo(function AnswerCard({
         </div>
       )}
       {!compact && (card.status === "ready" || (pending && card.raw)) && (
-        <footer className="mt-3 flex items-center gap-2 text-[11px] text-faint">
+        <footer className="mt-3 flex items-center gap-2 text-[12px] text-faint">
           {pending ? (
             <span className="inline-flex items-center gap-1.5 text-brand">
               <span className="live-dot size-1.5 rounded-full bg-brand" />
@@ -250,7 +250,7 @@ export const AnswerCard = memo(function AnswerCard({
               type="button"
               aria-expanded={sourcesOpen}
               onClick={() => setSourcesOpen(!sourcesOpen)}
-              className="-ml-1 inline-flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-surface-2 hover:text-muted"
+              className="-my-1.5 -ml-1.5 inline-flex h-8 items-center gap-1 rounded-md px-1.5 transition-colors hover:bg-surface-2 hover:text-muted"
             >
               <ChevronRight className={cn("size-3 transition-transform duration-300", sourcesOpen && "rotate-90")} />
               {t("依据：", "Based on ")}
@@ -272,7 +272,7 @@ export const AnswerCard = memo(function AnswerCard({
       {!compact && card.sources.length > 0 && (
         <div className="disclosure" data-open={sourcesOpen}>
           <div>
-            <ol className="mt-2 grid gap-2 border-t border-line pt-2.5 text-xs">
+            <ol className="mt-2 grid gap-2 border-t border-line pt-2.5 text-[13px]">
               {card.sources.map((s, i) => (
                 <li key={i} className="grid gap-0.5">
                   <p className="font-medium text-muted">

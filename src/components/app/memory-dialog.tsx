@@ -40,7 +40,7 @@ export function MemoryDialog() {
             )}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted tabular-nums">
           <span>{t(`${lines} 句话`, `${lines} lines`)}</span>
           <span>{t(`${screenCount} 个画面`, `${screenCount} screens`)}</span>
           <span>{t(`约 ${estimateTokens(text).toLocaleString()} tokens`, `about ${estimateTokens(text).toLocaleString()} tokens`)}</span>
@@ -63,7 +63,7 @@ export function MemoryDialog() {
             {copied ? t("已复制", "Copied") : t("复制全部", "Copy all")}
           </Button>
         </div>
-        <pre className="min-h-40 overflow-auto rounded-xl bg-bg p-3.5 font-mono text-[12px] leading-6 whitespace-pre-wrap text-fg/90 shadow-[0_0_0_1px_var(--line)]">
+        <pre className="min-h-40 overflow-auto rounded-xl bg-bg p-3.5 font-mono text-[13px] leading-6 whitespace-pre-wrap text-fg/90 shadow-[0_0_0_1px_var(--line)]">
           {text || t("还没有内容。开始聆听或识别屏幕后，这里会实时累积。", "Nothing yet. Once you start listening or watching the screen, it builds up here.")}
         </pre>
       </DialogContent>

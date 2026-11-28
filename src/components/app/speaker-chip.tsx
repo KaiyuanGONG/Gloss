@@ -30,10 +30,10 @@ export function SpeakerChip({ u }: { u: Utterance }) {
   const speakers = useGlossStore((s) => s.speakers);
   const [open, setOpen] = useState(false);
   if (u.speaker === "me")
-    return <span className="text-[12px] font-semibold text-muted">{t("我", "Me")}</span>;
+    return <span className="text-[13px] font-semibold text-muted">{t("我", "Me")}</span>;
   if (!u.spk)
     return u.speaker === "them" ? (
-      <span className="text-[12px] font-semibold" style={{ color: voiceColor("A") }}>
+      <span className="text-[13px] font-semibold" style={{ color: voiceColor("A") }}>
         {t("对方", "Them")}
       </span>
     ) : null;
@@ -43,7 +43,7 @@ export function SpeakerChip({ u }: { u: Utterance }) {
         type="button"
         title={t("给这个声音起名字，或改正说话人", "Name this voice or correct the speaker")}
         onClick={() => setOpen(true)}
-        className="-mx-1 inline-flex h-6 items-center gap-1.5 rounded-md px-1 text-[12px] font-semibold transition-colors hover:bg-surface-2"
+        className="-mx-1 -my-1 inline-flex h-8 items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold transition-colors hover:bg-surface-2"
         style={{ color: voiceColor(u.spk) }}
       >
         <span className="size-[7px] rounded-full bg-current" />
@@ -103,7 +103,7 @@ function SpeakerDialog({ u, onClose }: { u: Utterance; onClose: () => void }) {
         </form>
         {others.length > 0 && (
           <div className="grid gap-2 border-t border-line pt-4">
-            <p className="text-xs text-muted">
+            <p className="text-[13px] text-muted">
               {t("同一个人被分成了两个声音？合并后所有句子归到另一个名下：", "One person heard as two voices? Merge, and every line moves to the other:")}
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -122,7 +122,7 @@ function SpeakerDialog({ u, onClose }: { u: Utterance; onClose: () => void }) {
                 </Button>
               ))}
             </div>
-            <p className={cn("mt-1 text-xs text-muted")}>{t("只有这一句认错了人？改成：", "Only this line is wrong? Change it to:")}</p>
+            <p className={cn("mt-1 text-[13px] text-muted")}>{t("只有这一句认错了人？改成：", "Only this line is wrong? Change it to:")}</p>
             <div className="flex flex-wrap gap-1.5">
               {others.map((k) => (
                 <Button

@@ -28,11 +28,11 @@ function Source({
       onClick={onClick}
       className="group grid min-w-0 gap-1 rounded-xl bg-surface dark:bg-white/[0.04] px-3 py-2.5 text-left shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,background-color] duration-200 hover:shadow-[0_0_0_1px_var(--line-strong)]"
     >
-      <span className="flex items-center gap-1.5 text-[11.5px] text-muted">
+      <span className="flex items-center gap-1.5 text-[12px] text-muted">
         <Icon className="size-3.5" />
         {label}
       </span>
-      <span className={cn("truncate text-[13px]", ready ? "text-fg" : "text-faint")}>{value}</span>
+      <span className={cn("truncate text-[15px]", ready ? "text-fg" : "text-faint")}>{value}</span>
     </button>
   );
 }
@@ -57,7 +57,7 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
           <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em]">
             {t("新会议", "New meeting")}
           </h1>
-          <p className="text-[13.5px] leading-relaxed text-muted">
+          <p className="text-[15px] leading-relaxed text-muted">
             {t(
               "确认收音和语言，然后开始。会上说的话会实时转写和翻译，被问到时右侧给出回复建议。",
               "Check the audio and languages, then start. What is said is transcribed and translated as it happens; when someone asks you something, a suggested reply appears on the right.",
@@ -66,7 +66,7 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
         </div>
         <SessionForm preparing={preparing} />
         <div className="grid gap-2">
-          <p className="px-1 text-[12px] font-semibold text-muted">{t("回答会参考", "Answers draw on")}</p>
+          <p className="px-1 text-[13px] font-semibold text-muted">{t("回答会参考", "Answers draw on")}</p>
           <div className="grid grid-cols-3 gap-2">
             <Source
               icon={BookOpen}

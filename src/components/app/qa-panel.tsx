@@ -27,8 +27,8 @@ function BriefCard() {
         className="flex w-full items-center gap-2 text-left"
       >
         <FileText className="size-3.5 shrink-0 text-muted" />
-        <span className="text-[12px] font-semibold">{t("会前简报", "Brief")}</span>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{brief.topic}</span>
+        <span className="text-[13px] font-semibold">{t("会前简报", "Brief")}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-muted">{brief.topic}</span>
         {brief.status === "pending" ? (
           <LoaderCircle className="size-3.5 animate-spin text-faint" />
         ) : (
@@ -38,7 +38,7 @@ function BriefCard() {
       <div className="disclosure" data-open={open && !!brief.text}>
         <div>
           {brief.text && (
-            <AnswerMarkdown text={brief.text} pending={brief.status === "pending"} className="pt-2.5 text-[13px] leading-6" />
+            <AnswerMarkdown text={brief.text} pending={brief.status === "pending"} className="pt-2.5 text-[15px] leading-6" />
           )}
         </div>
       </div>
@@ -54,13 +54,13 @@ function EmptyAnswers() {
     <div className="grid gap-4 px-1 py-4">
       <div className="grid gap-1">
         <p className="text-[15px] font-semibold tracking-[-0.01em]">{t("还没有回答", "No answers yet")}</p>
-        <p className="text-[13px] leading-relaxed text-muted">
+        <p className="text-[15px] leading-relaxed text-muted">
           {qaMode
             ? t("自动回答已打开：对方提问时，这里会自动出现要点和一句可以直接说的回复。", "Auto-answer is on: when the other side asks a question, key points and a reply you can say appear here.")
             : t("自动回答已关闭：点转写里问句旁的「生成回复」，或在下面直接问。", "Auto-answer is off: click Draft a reply next to a question in the transcript, or ask below.")}
         </p>
       </div>
-      <dl className="divide-y divide-line overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] text-[12.5px] shadow-[0_0_0_1px_var(--line)]">
+      <dl className="divide-y divide-line overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] text-[13px] shadow-[0_0_0_1px_var(--line)]">
         <div className="grid gap-0.5 px-3.5 py-2.5">
           <dt className="font-medium">{t("帮我回答", "Help me reply")}</dt>
           <dd className="text-muted">{t("几条要点，加一段用会议语言写好、可以直接说出口的回复。", "A few key points and a reply in the meeting language, ready to say.")}</dd>
@@ -77,10 +77,10 @@ function EmptyAnswers() {
       >
         <BookOpen className="size-4 shrink-0 text-muted" />
         <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="text-[12.5px] font-medium">
+          <span className="text-[13px] font-medium">
             {docs.length ? t(`回答会参考 ${docs.length} 份资料`, `Answers draw on ${docs.length} document${docs.length > 1 ? "s" : ""}`) : t("还没有资料", "No documents yet")}
           </span>
-          <span className="truncate text-[11.5px] text-faint">
+          <span className="truncate text-[13px] text-faint">
             {docs.length
               ? docs.map((d) => `${d.builtin ? t("示例 · ", "Sample · ") : ""}${d.name}`).join(" / ")
               : t("加入产品说明、报价、简历或会议材料，回答会以它们为依据。", "Add product notes, pricing, a CV or meeting papers to ground the answers.")}
@@ -115,7 +115,7 @@ export function QaPanel({ onCollapse }: { onCollapse?: () => void }) {
         <Tooltip>
           <TooltipTrigger asChild>
             <label className="ml-auto flex h-8 cursor-pointer items-center gap-2 rounded-lg px-1.5">
-              <span className="text-xs text-muted">{t("自动回答", "Auto-answer")}</span>
+              <span className="text-[13px] text-muted">{t("自动回答", "Auto-answer")}</span>
               <Switch size="sm" checked={qaMode} onCheckedChange={toggleQa} aria-label={t("自动回答对方的问题", "Answer their questions automatically")} />
             </label>
           </TooltipTrigger>

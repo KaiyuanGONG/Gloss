@@ -99,7 +99,7 @@ function Term({ match, children }: { match: TermMatch; children: string }) {
         </p>
         {entry.definition && <p className="mt-1 text-muted">{entry.definition}</p>}
         {entry.docName && (
-          <p className="mt-1 text-[11px] text-faint">{t(`来自 ${entry.docName}`, `From ${entry.docName}`)}</p>
+          <p className="mt-1 text-[12px] text-faint">{t(`来自 ${entry.docName}`, `From ${entry.docName}`)}</p>
         )}
       </TooltipContent>
     </Tooltip>

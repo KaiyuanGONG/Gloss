@@ -49,7 +49,7 @@ export function SourcePicker() {
             alt=""
             className="aspect-video w-full rounded-lg bg-black object-contain shadow-[0_0_0_1px_var(--line)] transition-shadow duration-200 group-hover:shadow-[0_0_0_2px_var(--brand)]"
           />
-          <span className="mt-1.5 block truncate px-0.5 text-xs text-muted group-hover:text-fg">{s.name}</span>
+          <span className="mt-1.5 block truncate px-0.5 text-[13px] text-muted group-hover:text-fg">{s.name}</span>
         </button>
       ))}
     </div>
@@ -73,7 +73,7 @@ export function SourcePicker() {
         </DialogHeader>
         {group("screen").length > 0 && (
           <section className="grid gap-2">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted">
+            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-muted">
               <Monitor className="size-3.5" />
               {t("整个屏幕", "Entire screen")}
             </h3>
@@ -82,7 +82,7 @@ export function SourcePicker() {
         )}
         {group("window").length > 0 && (
           <section className="grid gap-2">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted">
+            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-muted">
               <AppWindow className="size-3.5" />
               {t("窗口", "Windows")}
             </h3>

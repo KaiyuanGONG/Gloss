@@ -15,7 +15,7 @@ export function PreflightList({ className }: { className?: string }) {
   const loading = useLocalStt((s) => (s.status === "loading" ? s.progress : null));
   if (!items) return null;
   return (
-    <ul aria-label={t("开始前检查", "Checks before starting")} className={cn("grid gap-1.5 text-[13px]", className)}>
+    <ul aria-label={t("开始前检查", "Checks before starting")} className={cn("grid gap-1.5 text-[15px]", className)}>
       {items.map((item) => (
         <li key={item.id} data-check={item.id} data-status={item.status} className="flex items-start gap-2">
           <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
