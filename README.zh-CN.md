@@ -15,7 +15,7 @@ Gloss 听会议，把你听不懂的语言翻译出来，听得懂的语言只�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/meeting-dark-zh.webp">
-  <img src="docs/images/meeting-light-zh.webp" alt="一场英文会议中的 Gloss：左边是转写和中文翻译，中间是共享的幻灯片，右边是建议的回复。">
+  <img src="docs/images/meeting-light-zh.webp" alt="一场英文会议中的 Gloss：左边是转写和中文翻译，上方固定着正在共享的那一页，右边是建议的回复。">
 </picture>
 
 应用运行在你的电脑上：一个本机服务、一个浏览器或桌面窗口，数据存在本机文件夹里。语音识别、翻译和问答使用你选择的云端模型；打开隐私模式后改用这台电脑上的模型。

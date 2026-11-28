@@ -15,7 +15,7 @@ Gloss listens to the meeting, translates the languages you don't follow and only
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/meeting-dark-en.webp">
-  <img src="docs/images/meeting-light-en.webp" alt="Gloss during a meeting held in French: the transcript with English translations on the left, the shared slides in the middle, and suggested replies on the right.">
+  <img src="docs/images/meeting-light-en.webp" alt="Gloss during a meeting held in French: the transcript with English translations on the left, the slide being shared pinned above it, and suggested replies on the right.">
 </picture>
 
 The app runs on your computer: a local server, a browser or desktop window, and your data in a local folder. Speech recognition, translation and answers use the cloud models you choose. In privacy mode they use models on your computer instead.
