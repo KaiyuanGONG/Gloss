@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
-import { ConfirmDialog } from "./confirm-dialog";
 import { CropDialog } from "./crop-dialog";
+import { EndMeetingDialog } from "./end-meeting-dialog";
 import { FloatingWindow } from "./floating-window";
 import { GlossaryDialog } from "./glossary-dialog";
 import { HistoryDialog } from "./history-dialog";
@@ -109,20 +109,11 @@ export function MeetingApp() {
           <MemoryDialog />
           <CropDialog />
           <ShortcutsDialog open={help} onOpenChange={setHelp} />
-          <ConfirmDialog
+          <EndMeetingDialog
             open={confirmClear}
             onOpenChange={setConfirmClear}
-            title={t("结束这场会议？", "End this meeting?")}
-            description={t(
-              "转写、画面文字、小结和会后整理会存入「历史会议」（截图不保存），之后可以搜索原话、跨会议提问。资料库、术语表和设置都会保留。",
-              "The transcript, screen text, notes and minutes go to History (screenshots are not kept), where you can search them and ask across meetings. Documents, glossary and settings stay as they are.",
-            )}
-            confirm={t("保存并开始新会议", "Save and start new")}
-            tone="brand"
-            onConfirm={() =>
-              void saveMeetingToHistory().then((saved) => saved && meeting.clear())
-            }
-            secondary={{ label: t("不保存，直接清空", "Discard"), onClick: meeting.clear }}
+            onSave={(saveScreens) => void saveMeetingToHistory({ saveScreens }).then((saved) => saved && meeting.clear())}
+            onDiscard={meeting.clear}
           />
           <HistoryDialog />
           <Welcome />

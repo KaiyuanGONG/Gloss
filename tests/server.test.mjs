@@ -7,6 +7,7 @@ import path from "node:path";
 test("Disconnecting the browser aborts the upstream model; HTTP errors are explicit SSE errors", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "gloss-api-test-"));
   process.env.GLOSS_DATA_DIR = dir;
+  process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
   // Independent of this computer's .env: upstream calls are mocked below.
   process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
   const { createApp } = await import("../server/app.mjs");

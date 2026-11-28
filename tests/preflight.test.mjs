@@ -7,6 +7,7 @@ import path from "node:path";
 // The check before listening starts: keys and the model list, nothing paid.
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-preflight-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 for (const name of ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) delete process.env[name];
 
 const { createApp } = await import("../server/app.mjs");

@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import path from "node:path";
 import express from "express";
 import multer from "multer";
 import {
@@ -32,13 +34,18 @@ import {
 } from "./prompts.mjs";
 import { completeJson } from "./tasks.mjs";
 import {
+  allMeetings,
   archiveMeeting,
   currentMeeting,
   deleteMeeting,
   getMeeting,
   listMeetings,
+  meetingFolder,
   searchMeetings,
 } from "./history.mjs";
+import { libraryInfo, openFolder, setLibraryDir } from "./library.mjs";
+import { screensDocument } from "../src/lib/meeting-markdown.mjs";
+import { screensToKeep } from "../src/lib/screen-keep.mjs";
 import { checkpointLine } from "../src/lib/checkpoints.mjs";
 import { cleanMinutes } from "../src/lib/minutes.mjs";
 import { cleanNotes } from "../src/lib/hard-words.mjs";
@@ -775,7 +782,7 @@ export function createApp() {
   });
   // Past meetings: list, search, read, delete, keep the current one.
   const withCurrent = () => {
-    const saved = listMeetings().map((s) => getMeeting(s.id)).filter(Boolean);
+    const saved = allMeetings();
     const current = currentMeeting();
     return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
   };
@@ -793,17 +800,67 @@ export function createApp() {
     deleteMeeting(req.params.id);
     res.json({ ok: true });
   });
-  // Keeps the meeting that is ending (the browser sends its latest state).
+  // Keeps the meeting that is ending (the browser sends its latest state),
+  // with its screenshots when asked to.
   app.post("/api/meetings", (req, res) =>
-    res.json(archiveMeeting(req.body?.session ?? {}, text(req.body?.id, 64))),
+    res.json(
+      archiveMeeting(req.body?.session ?? {}, text(req.body?.id, 64), {
+        saveScreens: req.body?.saveScreens === true,
+        ui: res.locals.english ? "en" : "zh",
+      }),
+    ),
   );
+  // A screenshot kept with a saved meeting.
+  app.get("/api/meetings/:id/screens/:file", (req, res) => {
+    const folder = meetingFolder(req.params.id);
+    if (!folder || !/^\d{3}\.jpg$/.test(req.params.file)) return res.status(404).json({ error: "画面不存在。" });
+    res.sendFile(req.params.file, { root: path.join(folder, "screens") }, (error) => {
+      if (error && !res.headersSent) res.status(404).json({ error: "画面不存在。" });
+    });
+  });
+  // What was on the screens of a saved meeting, as a document for later meetings.
+  app.post("/api/meetings/:id/documents", async (req, res) => {
+    const meeting = getMeeting(req.params.id);
+    if (!meeting) return res.status(404).json({ error: "这场会议不存在。" });
+    if (!meeting.screens.length) throw new Error("这场会议没有画面。");
+    const ui = res.locals.english ? "en" : "zh";
+    res.json(await addDocument(`${meeting.title} · ${ui === "en" ? "Screens" : "画面"}`, screensDocument(meeting, ui)));
+  });
+
+  // Where saved meetings are kept, and showing it in the file manager.
+  app.get("/api/library", (_, res) => res.json(libraryInfo()));
+  app.put("/api/library", (req, res) => res.json(setLibraryDir(req.body?.dir)));
+  app.post("/api/library/open", async (req, res) => {
+    const id = text(req.body?.id, 64);
+    const folder = id ? meetingFolder(id) : undefined;
+    if (id && !folder) return res.status(404).json({ error: "这场会议不存在。" });
+    res.json({ opened: await openFolder(folder) });
+  });
+  // How many screenshots saving this meeting would keep, and how large they are.
+  app.post("/api/screens/sizes", (req, res) => {
+    const cards = Array.isArray(req.body?.screens) ? req.body.screens.slice(-400).filter((s) => validScreenId(s?.id)) : [];
+    let count = 0,
+      bytes = 0;
+    for (const id of screensToKeep(cards).keep) {
+      try {
+        bytes += statSync(screenFile(id)).size;
+        count++;
+      } catch {
+        /* no file for this one */
+      }
+    }
+    res.json({ count, bytes });
+  });
   app.post(
     "/api/meetings/ask",
     streamRoute(async (body, send, signal) => {
       const question = text(body.question, 1000);
       if (!question) throw new Error("请输入问题。");
       const started = performance.now();
-      const hits = searchMeetings(question, { limit: 14, meetings: withCurrent() });
+      // A question about one meeting only reads that meeting.
+      const only = body.meetingId ? getMeeting(text(body.meetingId, 64)) : null;
+      if (body.meetingId && !only) throw new Error("这场会议不存在。");
+      const hits = searchMeetings(question, { limit: 14, meetings: only ? [only] : withCurrent() });
       send({
         type: "sources",
         sources: hits.map((h) => ({

@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld("glossNative", {
   setFloatingOpacity(value) {
     ipcRenderer.send("floating-opacity", Number(value));
   },
+  // The system's folder dialog; resolves with the chosen path, or null.
+  pickFolder(current) {
+    return ipcRenderer.invoke("pick-folder", current);
+  },
   // The app shows its own screen/window picker; the choice goes back here.
   onPickSource(handler) {
     const listener = async (_, { id, sources, audio }) => {

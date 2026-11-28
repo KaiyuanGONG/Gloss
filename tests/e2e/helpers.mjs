@@ -20,7 +20,7 @@ export async function cleanup() {
   for (const fn of cleanups.splice(0).reverse()) await fn().catch(() => {});
 }
 
-function tempDir(name) {
+export function tempDir(name) {
   const dir = mkdtempSync(path.join(tmpdir(), `gloss-e2e-${name}-`));
   onExit(async () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return dir;

@@ -29,10 +29,11 @@ export type SearchHit = {
 export type HistorySource = SourceHit & { meetingId?: string; at?: number };
 
 /**
- * Keeps the meeting in the history (text only), waiting for minutes that are
- * still being written. Returns whether it was saved (or had nothing to save).
+ * Saves the meeting to the library (its screenshots too when asked), waiting
+ * for minutes that are still being written. Returns whether it was saved (or
+ * had nothing to save).
  */
-export async function saveMeetingToHistory() {
+export async function saveMeetingToHistory({ saveScreens = false }: { saveScreens?: boolean } = {}) {
   const read = () => useGlossStore.getState();
   if (read().minutes?.status === "pending") {
     toast.message(tr("会后整理还在生成，等它完成再保存…", "Waiting for minutes to finish before saving…"));
@@ -46,6 +47,7 @@ export async function saveMeetingToHistory() {
       method: "POST",
       body: JSON.stringify({
         id: s.meetingId,
+        saveScreens,
         session: {
           utterances: s.utterances,
           screens: s.screens,
@@ -59,12 +61,12 @@ export async function saveMeetingToHistory() {
         },
       }),
     });
-    toast.success(tr("这场会议已存入「历史会议」，可以随时搜索和提问。", "Saved to Meeting History for search and Q&A."));
+    toast.success(tr("这场会议已存入会议库，可以随时回放、搜索和提问。", "Saved to the meeting library, to replay, search and ask about."));
     return true;
   } catch (error) {
     toast.error(
       tr(
-        `保存到历史失败：${error instanceof Error ? error.message : "请重试"}`,
+        `保存到会议库失败：${error instanceof Error ? error.message : "请重试"}`,
         `Failed to save meeting: ${error instanceof Error ? error.message : "Please retry"}`,
       ),
     );

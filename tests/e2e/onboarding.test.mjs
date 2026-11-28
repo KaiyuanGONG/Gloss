@@ -38,6 +38,10 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     await page.locator('[data-welcome="2"] [data-add-service="1"]').waitFor();
     assert.equal((await gloss.api("/api/config")).meetingLang, "fr");
     await page.locator('[data-action="see-example"]').click();
+    // Step 3: where saved meetings go, shown as it is and open to change.
+    await page.locator('[data-welcome="3"] [data-library-location]').waitFor();
+    assert.equal(await page.locator("[data-library-dir]").innerText(), gloss.library);
+    await page.locator('[data-action="welcome-done"]').click();
     await guide.waitFor({ state: "detached" });
 
     // The tour: the Start button, then the example plays under the captions.
@@ -112,6 +116,7 @@ test("The guide connects a service, then goes on to the tour", { skip, timeout: 
     // The only model the service lists is taken as its text model.
     assert.equal(await flow.locator('[data-slot="chat"]').inputValue(), "deepseek-chat");
     await flow.locator('[data-action="save-service"]').click();
+    await page.locator('[data-action="welcome-done"]').click();
     await page.locator("[data-welcome]").waitFor({ state: "detached" });
     await stop(page, "从这里开始");
     await tour(page).skip.click();

@@ -10,6 +10,7 @@ import path from "node:path";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-services-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) delete process.env[name];
 process.env.ANTHROPIC_API_KEY = "sk-ant-env-0000000000000wxyz";
 const file = (name) => path.join(dir, name);

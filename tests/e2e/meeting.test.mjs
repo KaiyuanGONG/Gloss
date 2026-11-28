@@ -3,6 +3,8 @@
 // plays a generated WAV. Run with `npm run test:e2e`.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss } from "./helpers.mjs";
 
 const browser = await launchBrowser(speechWav());
@@ -109,7 +111,11 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
 
     await at.more.click();
     await page.getByRole("menuitem", { name: /结束并保存/ }).click();
-    await page.getByRole("button", { name: "保存并开始新会议" }).click();
+    // Screenshots are offered with their number and size, and are not kept unless ticked.
+    const end = page.locator("[data-end-meeting]");
+    await end.getByText(/保存本场画面截图（\d+ 张，约 [\d.]+ (KB|MB)）/).waitFor();
+    assert.equal(await end.locator("[data-save-screens]").isChecked(), false);
+    await end.locator('[data-action="save-meeting"]').click();
     await at.newMeeting.waitFor({ timeout: 30_000 });
     const saved = await until(async () => {
       const meetings = await gloss.api("/api/meetings");
@@ -117,6 +123,13 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     }, "the meeting was not saved to the history");
     assert.equal(saved[0].screens, 5);
     assert.ok(saved[0].hasMinutes);
+    // One folder in the library, with the meeting and the files to read; no pictures.
+    assert.deepEqual(readdirSync(gloss.library), [saved[0].folder]);
+    assert.match(saved[0].folder, /^\d{4}-\d\d-\d\d \d{4} Northline 企业版洽谈$/);
+    const folder = path.join(gloss.library, saved[0].folder);
+    assert.deepEqual(readdirSync(folder).sort(), ["answers.md", "meeting.json", "minutes.md", "screens.md", "transcript.md"]);
+    assert.equal(existsSync(path.join(folder, "screens")), false);
+    assert.equal(saved[0].images, 0);
   });
 });
 
@@ -325,7 +338,7 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     await page.locator("header").getByRole("button", { name: "设置" }).click();
     const dialog = page.getByRole("dialog");
     const nav = dialog.locator("aside");
-    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "隐私", "称呼与提醒", "外观", "高级"]);
+    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "保存位置", "隐私", "称呼与提醒", "外观", "高级"]);
 
     // AI services: the connected services, then the four jobs; the deep model only on request.
     await nav.getByRole("button", { name: "AI 服务" }).click();
@@ -361,7 +374,7 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     await dialog.locator("[data-fold='endpoints'] > button").click();
     await dialog.getByRole("switch", { name: "下载慢？用国内镜像" }).click();
     assert.equal(await dialog.getByRole("textbox", { name: "镜像地址" }).inputValue(), "https://hf-mirror.com");
-    await dialog.getByRole("button", { name: "保存" }).click();
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     const saved = await gloss.api("/api/config");
     assert.equal(saved.hfMirror, "https://hf-mirror.com");

@@ -1,19 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-history-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
+const library = path.join(dir, "library");
 const {
   archiveMeeting,
   compactMeeting,
   deleteMeeting,
+  folderName,
   getMeeting,
   listMeetings,
   searchMeetings,
 } = await import("../server/history.mjs");
+const { screensToKeep, supersedes } = await import("../src/lib/screen-keep.mjs");
 test.after(() => {
   if (path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep))
     rmSync(dir, { recursive: true });
@@ -82,4 +86,187 @@ test("a deleted meeting is gone", () => {
   deleteMeeting("mtg_security_1");
   assert.equal(getMeeting("mtg_security_1"), null);
   assert.equal(listMeetings().length, 1);
+});
+
+test("a saved meeting is a folder with meeting.json and Markdown files to read", () => {
+  const summary = archiveMeeting({ ...pricing, answers: [{ status: "ready", at: T + 130_000, question: "Can we discount?", raw: "- 可以谈\n---REPLY---\nWe can discuss it.", mode: "reply" }] }, "mtg_files_1");
+  // The first meeting of this file has the plain name; this one starts in the same minute.
+  assert.equal(listMeetings().find((m) => m.id === "mtg_pricing_1").folder, folderName({ startedAt: T, title: "Acme 定价沟通" }));
+  assert.match(summary.folder, /^2026-11-10 \d{4} Acme 定价沟通 \(2\)$/);
+  const folder = path.join(library, summary.folder);
+  assert.deepEqual(readdirSync(folder).sort(), ["answers.md", "meeting.json", "minutes.md", "screens.md", "transcript.md"]);
+  const saved = JSON.parse(readFileSync(path.join(folder, "meeting.json"), "utf8"));
+  assert.equal(saved.format, 2);
+  assert.equal(saved.id, "mtg_files_1");
+  assert.equal(saved.screens[0].image, undefined, "no pictures unless asked for");
+  const transcript = readFileSync(path.join(folder, "transcript.md"), "utf8");
+  assert.match(transcript, /^# Acme 定价沟通 · 转写/);
+  assert.match(transcript, /\*\*\d\d:\d\d:\d\d · Marc\*\*  \nWe have about two hundred seats/);
+  assert.match(transcript, /## 小结\n\n### \d\d:\d\d–\d\d:\d\d · 价格讨论/);
+  assert.match(readFileSync(path.join(folder, "minutes.md"), "utf8"), /\*\*决定\*\*\n\n- 先做 50 席位试点/);
+  assert.match(readFileSync(path.join(folder, "answers.md"), "utf8"), /### Can we discount\?[\s\S]*\*\*可以这样说：\*\*\n\nWe can discuss it\./);
+  const screens = readFileSync(path.join(folder, "screens.md"), "utf8");
+  assert.match(screens, /## 画面 1 · Budget\n\n\d\d:\d\d:\d\d\n\nCap of \$190k a year\n\n- Current spend \$142k/);
+  assert.match(screens, /<details>\n<summary>识别出的文字<\/summary>\n\n```text\nBudget cap, year 1 \| \$190k\n```/);
+  assert.doesNotMatch(screens, /!\[/, "no picture links without pictures");
+  // English files when the English interface saved it.
+  archiveMeeting(pricing, "mtg_files_en", { ui: "en" });
+  const english = path.join(library, listMeetings().find((m) => m.id === "mtg_files_en").folder);
+  assert.match(readFileSync(path.join(english, "transcript.md"), "utf8"), /· Transcript[\s\S]*## Notes[\s\S]*## Transcript/);
+  // No temporary files are left behind.
+  assert.deepEqual(readdirSync(folder).filter((f) => f.endsWith(".tmp")), []);
+});
+
+test("folder names are valid on Windows, at most 80 characters, and unique", () => {
+  const at = new Date(2026, 10, 28, 9, 5).getTime();
+  assert.equal(folderName({ startedAt: at, title: 'Q4: pricing / "draft" <v2>? *final*|' }), "2026-11-28 0905 Q4 pricing draft v2 final");
+  assert.equal(folderName({ startedAt: at, title: "ends with dots... " }), "2026-11-28 0905 ends with dots");
+  assert.equal(folderName({ startedAt: at, title: "CON" }), "2026-11-28 0905");
+  assert.equal(folderName({ startedAt: at, title: "" }), "2026-11-28 0905");
+  const long = folderName({ startedAt: at, title: "很长的标题".repeat(40) });
+  assert.equal(long.length, 80);
+  assert.doesNotMatch(long, /[. ]$/);
+  // Two meetings that start in the same minute with the same title.
+  const first = archiveMeeting({ ...security, title: "Same" }, "mtg_same_1").folder;
+  const second = archiveMeeting({ ...security, title: "Same" }, "mtg_same_2").folder;
+  assert.equal(second, `${first} (2)`);
+  assert.equal(archiveMeeting({ ...security, title: "Same" }, "mtg_same_3").folder, `${first} (3)`);
+  for (const id of ["mtg_same_1", "mtg_same_2", "mtg_same_3"]) deleteMeeting(id);
+});
+
+test("saving again keeps the folder; its name does not follow the title", () => {
+  const before = archiveMeeting({ ...security, title: "First title" }, "mtg_again_1").folder;
+  const after = archiveMeeting({ ...security, title: "A better title" }, "mtg_again_1");
+  assert.equal(after.folder, before);
+  assert.equal(after.title, "A better title");
+  assert.equal(listMeetings().filter((m) => m.id === "mtg_again_1").length, 1);
+  assert.equal(getMeeting("mtg_again_1").title, "A better title");
+});
+
+test("folders the user renames, deletes or adds do not break the library", () => {
+  const folder = listMeetings().find((m) => m.id === "mtg_again_1").folder;
+  renameSync(path.join(library, folder), path.join(library, "Renamed by hand"));
+  assert.equal(listMeetings().find((m) => m.id === "mtg_again_1").folder, "Renamed by hand");
+  assert.equal(getMeeting("mtg_again_1").title, "A better title");
+  assert.ok(searchMeetings("GDPR DPA").some((h) => h.meetingId === "mtg_again_1"));
+  // Saving it again writes into the renamed folder, not a new one.
+  assert.equal(archiveMeeting({ ...security, title: "A better title" }, "mtg_again_1").folder, "Renamed by hand");
+  // Things that are not meetings: an empty folder, a broken file, a stray file.
+  mkdirSync(path.join(library, "Holiday photos"));
+  mkdirSync(path.join(library, "Broken"));
+  writeFileSync(path.join(library, "Broken", "meeting.json"), "{ not json");
+  mkdirSync(path.join(library, "Wrong shape"));
+  writeFileSync(path.join(library, "Wrong shape", "meeting.json"), JSON.stringify({ id: "../evil", utterances: "none" }));
+  writeFileSync(path.join(library, "notes.txt"), "mine");
+  const ids = listMeetings().map((m) => m.id);
+  assert.ok(ids.includes("mtg_again_1") && ids.includes("mtg_pricing_1"));
+  assert.equal(ids.length, new Set(ids).size);
+  // A hand-written meeting.json with only the essentials is still a meeting.
+  mkdirSync(path.join(library, "By hand"));
+  writeFileSync(path.join(library, "By hand", "meeting.json"), JSON.stringify({ id: "mtg_by_hand", utterances: [{ at: T, en: "Hello." }] }));
+  const sparse = listMeetings().find((m) => m.id === "mtg_by_hand");
+  assert.deepEqual([sparse.title, sparse.lines, sparse.screens, sparse.hasMinutes], ["会议", 1, 0, false]);
+  assert.deepEqual(searchMeetings("hello").map((h) => h.meetingId), ["mtg_by_hand"]);
+  // A folder deleted in the file manager is simply gone.
+  rmSync(path.join(library, "Renamed by hand"), { recursive: true });
+  assert.equal(getMeeting("mtg_again_1"), null);
+  assert.equal(listMeetings().some((m) => m.id === "mtg_again_1"), false);
+});
+
+test("deleting a meeting deletes its whole folder, and only that", () => {
+  const folder = path.join(library, listMeetings().find((m) => m.id === "mtg_files_1").folder);
+  writeFileSync(path.join(folder, "my-notes.md"), "kept beside the meeting");
+  deleteMeeting("mtg_files_1");
+  assert.equal(existsSync(folder), false);
+  assert.equal(existsSync(path.join(library, "Holiday photos")), true);
+  assert.equal(existsSync(path.join(library, "notes.txt")), true);
+  assert.throws(() => deleteMeeting("../Holiday photos"), /无效/);
+});
+
+test("screenshots are kept only when asked for, and a page that filled in step by step once", () => {
+  mkdirSync(path.join(dir, "screens"), { recursive: true });
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  for (const id of ["scr_step_1", "scr_step_2", "scr_step_3", "scr_other_4", "scr_back_5"]) writeFileSync(path.join(dir, "screens", `${id}.jpg`), Buffer.concat([jpeg, Buffer.from(id)]));
+  const card = (id, n, ocr, extra = {}) => ({ id, n, status: "ready", at: T + n * 10_000, title: `Slide ${n}`, summary: "", points: [], ocr, ...extra });
+  const session = {
+    ...security,
+    title: "Build-up",
+    screens: [
+      card("scr_step_1", 1, "Agenda\nPricing"),
+      card("scr_step_2", 2, "Agenda\nPricing\nSecurity"),
+      card("scr_step_3", 3, "Agenda\nPricing\nSecurity\nNext steps"),
+      card("scr_other_4", 4, "Budget\n$190k"),
+      card("scr_back_5", 5, "", { repeatOf: "scr_step_3", title: "" }),
+      card("scr_lost_6", 6, "A chart", { title: "No file for this one" }),
+      card("scr_fail_7", 7, "", { status: "error" }),
+    ],
+  };
+  const without = archiveMeeting(session, "mtg_shots_1");
+  const folder = path.join(library, without.folder);
+  assert.equal(existsSync(path.join(folder, "screens")), false);
+  assert.equal(without.images, 0);
+  const saved = archiveMeeting(session, "mtg_shots_1", { saveScreens: true });
+  assert.deepEqual(readdirSync(path.join(folder, "screens")).sort(), ["003.jpg", "004.jpg"]);
+  assert.equal(saved.images, 2);
+  // The picture is the file made at capture, byte for byte.
+  assert.deepEqual(readFileSync(path.join(folder, "screens", "003.jpg")), readFileSync(path.join(dir, "screens", "scr_step_3.jpg")));
+  const meeting = getMeeting("mtg_shots_1");
+  assert.deepEqual(
+    meeting.screens.map((s) => [s.n, s.image, s.imageOf]),
+    [
+      [1, undefined, 3],
+      [2, undefined, 3],
+      [3, "screens/003.jpg", undefined],
+      [4, "screens/004.jpg", undefined],
+      [6, undefined, undefined],
+    ],
+  );
+  assert.deepEqual(meeting.returns, [{ at: T + 50_000, n: 3 }], "going back to a screen is remembered without a picture");
+  const text = readFileSync(path.join(folder, "screens.md"), "utf8");
+  assert.match(text, /## 画面 3 · Slide 3[\s\S]*!\[画面 3\]\(screens\/003\.jpg\)/);
+  assert.match(text, /## 画面 1 · Slide 1[\s\S]*!\[画面 1\]\(screens\/003\.jpg\)/, "a superseded step shows the page's last state");
+  assert.doesNotMatch(text.split("## 画面 6")[1], /!\[/);
+  // Saving once more without the pictures keeps the ones already there.
+  archiveMeeting(session, "mtg_shots_1");
+  assert.equal(getMeeting("mtg_shots_1").screens[2].image, "screens/003.jpg");
+  assert.equal(existsSync(path.join(folder, "screens", "003.jpg")), true);
+});
+
+test("which screenshots to keep", () => {
+  const card = (id, ocr, extra = {}) => ({ id, status: "ready", ocr, ...extra });
+  const ten = Array.from({ length: 10 }, (_, i) => `line ${i}`);
+  // 9 of 10 lines are still there and there are more lines: superseded.
+  assert.equal(supersedes(card("a", ten.join("\n")), card("b", [...ten.slice(1), "new 1", "new 2"].join("\n"))), true);
+  // 8 of 10 is not enough; the same number of lines is not "more".
+  assert.equal(supersedes(card("a", ten.join("\n")), card("b", [...ten.slice(2), "x", "y", "z"].join("\n"))), false);
+  assert.equal(supersedes(card("a", ten.join("\n")), card("b", ten.join("\n"))), false);
+  // Blank lines do not count; a screen without recognized text is never superseded.
+  assert.equal(supersedes(card("a", "A\n\n  \nB"), card("b", "A\nB\nC")), true);
+  assert.equal(supersedes(card("a", ""), card("b", "A\nB")), false);
+  assert.equal(supersedes(card("a", "A"), card("b", undefined)), false);
+  const kept = screensToKeep([
+    card("s1", "A"),
+    card("s2", "A\nB"),
+    // Something else was shown in between: s3 is not next to s5.
+    card("s3", "X"),
+    card("s4", "", { status: "skipped" }),
+    card("s5", "X\nY"),
+    card("s6", "", { repeatOf: "s1" }),
+    card("s7", undefined),
+    card("s8", "pending", { status: "pending" }),
+  ]);
+  assert.deepEqual(kept.keep, ["s2", "s3", "s5", "s7"]);
+  assert.deepEqual(kept.replacedBy, { s1: "s2" });
+  assert.deepEqual(screensToKeep([card("a", "1"), card("b", "1\n2"), card("c", "1\n2\n3")]), { keep: ["c"], replacedBy: { a: "c", b: "c" } });
+  assert.deepEqual(screensToKeep(), { keep: [], replacedBy: {} });
+});
+
+test("Every test that starts the server keeps saved meetings out of the real Documents folder", () => {
+  const tests = path.join(import.meta.dirname);
+  for (const file of readdirSync(tests).filter((f) => f.endsWith(".test.mjs"))) {
+    const source = readFileSync(path.join(tests, file), "utf8");
+    if (/GLOSS_DATA_DIR\s*=/.test(source) && /server\/(app|history|library)\.mjs/.test(source))
+      assert.match(source, /GLOSS_LIBRARY_DIR\s*=/, `${file} sets GLOSS_DATA_DIR but not GLOSS_LIBRARY_DIR`);
+  }
+  assert.match(readFileSync(path.join(tests, "e2e", "helpers.mjs"), "utf8"), /GLOSS_LIBRARY_DIR: library/);
 });

@@ -84,7 +84,8 @@ When you add a document, the notes model picks up to 40 technical terms, product
 
 ### Minutes and meeting history
 - **Minutes:** after you stop listening (a meeting of at least 2 minutes and 8 sentences), the deep model reads the whole meeting and writes a summary, decisions, **action items (owner and due date; "next Friday" becomes a date)**, open questions and a **bilingual follow-up email** (in the meeting language with a version in your language). Copy it or open it in your mail app; the time on an action item jumps to where it was said. **Minutes** in the toolbar writes them at any time.
-- **Ending a meeting:** **More → End and save** saves the meeting to the **history** (transcript, screen text, notes, minutes, speaker names; no screenshots) and starts a new one. You can also delete it instead.
+- **Ending a meeting:** **More → End and save** saves the meeting to the **history** as a folder of its own (transcript, screen text, notes, answers, minutes, speaker names) and starts a new one. Tick **Keep this meeting's screenshots** to save the pictures too; the box says how many there are and how large, and **Remember my choice** makes it the default. A page that filled in step by step is kept once, in its last state. You can also delete the meeting instead.
+- **Where meetings are saved:** **Settings → Save location** shows the folder, opens it, and changes it (meetings already saved stay where they are). The default is `Gloss` in your Documents folder; the `GLOSS_LIBRARY_DIR` environment variable overrides it. Each meeting is a folder named by date, time and title, with `transcript.md`, `minutes.md`, `answers.md` and `screens.md` to read in any editor, `meeting.json` for Gloss, and `screens/` when screenshots were kept. Renaming or deleting these folders by hand is fine.
 - **History** (**More → History & brief**): search everything said, every screen, decision and action item across meetings (Chinese works too). A result opens that meeting at that sentence. **Ask** has the model read the passages found and answer with sources.
 - **Brief:** describe the next meeting's topic and participants, and Gloss writes a one-page brief from past meetings, open action items and your documents (where things stand, to-dos, key numbers, likely questions with suggested answers, useful phrases). The brief is saved with the new meeting, shown at the top of **Answers** and on the New meeting page, and used by every answer that follows.
 
@@ -146,14 +147,14 @@ Data on your computer:
 - `data/documents.json`: document text and semantic vectors.
 - `data/glossary.json`: the glossary.
 - `data/session.json`: the current meeting: up to 3,000 transcript lines, 400 screens and 100 answers, plus notes, minutes, speaker names and the brief.
-- `data/meetings/`: meeting history (one file per meeting, text only).
+- `data/meetings.migrated/`: meetings saved by an earlier version, one file each. They were converted to folders in the save location on the first start, and the files are kept here untouched.
 - `data/screens/`: screenshots of screens that were read (the latest 400, deleted when the meeting ends).
 - `data/settings.json`: AI services, which model does each job, languages, alerts, scenes and privacy settings.
 - `data/secrets.json`: the keys of the services, by service id (the interface only ever shows the last 4 characters).
 - `data/settings.v1.json`, `data/secrets.v1.json`: the files of an earlier version, kept untouched when they were converted.
 - `data/server.log`, `data/server-error.log`: logs.
 
-Appearance (theme, interface language, caption size, column widths) and the interpretation voice are kept in the browser. Everything is restored after a refresh or restart; a sudden power cut may lose the last few unsaved moments. Back up the whole `data` folder to keep everything.
+Appearance (theme, interface language, caption size, column widths) and the interpretation voice are kept in the browser. Everything is restored after a refresh or restart; a sudden power cut may lose the last few unsaved moments. Saved meetings are not in `data`: they are in the save location (see above). Back up the `data` folder and that folder to keep everything.
 
 ## Models
 

@@ -21,6 +21,8 @@ export type NativeBridge = {
   /** Floating window: let clicks through to the app below; window opacity. */
   setClickThrough?: (on: boolean) => void;
   setFloatingOpacity?: (value: number) => void;
+  /** The system's folder dialog; null when it was cancelled. */
+  pickFolder?: (current?: string) => Promise<string | null>;
 };
 export const native = (globalThis as { glossNative?: NativeBridge })
   .glossNative;

@@ -8,6 +8,7 @@ import path from "node:path";
 // from before it existed read the way they behaved.
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-translate-mode-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 const { settings, updateSettings } = await import("../server/config.mjs");
 const write = (value) => writeFileSync(path.join(dir, "settings.json"), JSON.stringify(value));
 test.after(() => {

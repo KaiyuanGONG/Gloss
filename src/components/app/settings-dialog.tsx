@@ -4,6 +4,7 @@ import {
   BellRing,
   ChevronRight,
   Cpu,
+  FolderOpen,
   Info,
   Languages,
   LoaderCircle,
@@ -21,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { Services } from "./ai-services";
+import { LibraryLocation } from "./library-location";
 import { ModelPicker, type PickerService } from "./model-picker";
 import {
   api,
@@ -97,7 +99,7 @@ const VOICE_SAMPLE: Record<string, string> = {
 };
 
 type TestKind = "translate" | "qa" | "deep" | "screen";
-type Section = "language" | "ai" | "privacy" | "me" | "look" | "advanced";
+type Section = "language" | "ai" | "library" | "privacy" | "me" | "look" | "advanced";
 type SetDraft = (patch: Partial<AiConfig>) => void;
 type T = (zh: string, en: string) => string;
 
@@ -105,6 +107,7 @@ type T = (zh: string, en: string) => string;
 const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; basic: boolean }[] = [
   { id: "language", icon: Languages, zh: "语言", en: "Languages", basic: true },
   { id: "ai", icon: Cpu, zh: "AI 服务", en: "AI services", basic: true },
+  { id: "library", icon: FolderOpen, zh: "保存位置", en: "Save location", basic: true },
   { id: "privacy", icon: ShieldCheck, zh: "隐私", en: "Privacy", basic: true },
   { id: "me", icon: BellRing, zh: "称呼与提醒", en: "Name & alerts", basic: true },
   { id: "look", icon: Palette, zh: "外观", en: "Appearance", basic: true },
@@ -547,6 +550,22 @@ export function SettingsDialog() {
         )}
       </>
     ),
+    library: (
+      <>
+        <Heading title={t("保存位置", "Save location")}>
+          {t("结束并保存的会议放在哪个文件夹。设置、密钥、资料库和术语表不在这里，仍在 Gloss 自己的数据文件夹里。", "The folder that meetings go to when you end and save them. Settings, keys, documents and the glossary are not here; they stay in Gloss's own data folder.")}
+        </Heading>
+        <LibraryLocation />
+        <Group>
+          <Row
+            label={t("保存会议时也保存画面截图", "Keep the screenshots when saving a meeting")}
+            hint={t("默认不保存：会议里只留画面的标题、摘要、要点和识别出的文字。结束会议时还可以单独为那一场决定。", "Off by default: a meeting keeps only each screen's title, summary, key points and recognized text. You can still decide for one meeting when you end it.")}
+          >
+            <Switch checked={draft.saveScreens} onCheckedChange={(on) => set({ saveScreens: on })} aria-label={t("保存会议时也保存画面截图", "Keep the screenshots when saving a meeting")} />
+          </Row>
+        </Group>
+      </>
+    ),
     privacy: (
       <>
         <Heading title={t("隐私", "Privacy")}>
@@ -828,7 +847,7 @@ export function SettingsDialog() {
         <aside className="flex gap-1 overflow-x-auto border-b border-line bg-bg px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-b-0 sm:px-3 sm:pt-5 sm:pb-3">
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
-            {t("基础：语言、AI 服务、隐私、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, privacy, name and alerts, appearance. Everything else is under Advanced.")}
+            {t("基础：语言、AI 服务、保存位置、隐私、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, save location, privacy, name and alerts, appearance. Everything else is under Advanced.")}
           </DialogDescription>
           {[true, false].map((basic) => (
             <div key={String(basic)} className={cn("flex gap-1 sm:grid sm:gap-0.5", !basic && "sm:mt-3 sm:border-t sm:border-line sm:pt-3")}>

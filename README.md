@@ -110,6 +110,7 @@ Services and their keys are added in the app under **Settings → AI services**.
 | `OPENAI_COMPAT_API_KEY` | Key of the service `custom`, the OpenAI-compatible endpoint of older settings (`OPENAI_API_KEY` is used if this is empty) |
 | `PORT` | Port of the local server, default `3210` |
 | `GLOSS_DATA_DIR` | Data folder, default `./data` |
+| `GLOSS_LIBRARY_DIR` | Where saved meetings go, default `Gloss` in your Documents folder |
 
 **AI services.** In **Settings → AI services**, choose **Add a service**, pick it from the list (or **Other (OpenAI-compatible)** and enter its address), paste the key and press **Check**: only the model list is read, nothing is charged. Then choose its default models. Under **Jobs** you see which service and model do the listening, translation, answers and screen reading, and can change each. Settings from earlier versions are converted on the first start; the old files are kept as `settings.v1.json` and `secrets.v1.json`.
 

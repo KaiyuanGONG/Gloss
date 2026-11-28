@@ -9,6 +9,7 @@ import path from "node:path";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-compat-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 const { compatChatStream, compatEmbed, compatModels, compatTranscribe } = await import("../server/openai-compat.mjs");
 test.after(() => rmSync(dir, { recursive: true, force: true }));
 

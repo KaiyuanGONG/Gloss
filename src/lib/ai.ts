@@ -49,6 +49,8 @@ export type AiConfig = {
   sttEngine: SttEngine;
   /** The first-run guide was finished or skipped. */
   onboarded: boolean;
+  /** Keep the screenshots of a meeting when it is saved. */
+  saveScreens: boolean;
   qaEffort: Effort;
   deepEffort: Effort;
   /** Spoken language of the meeting, or "auto". */

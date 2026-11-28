@@ -1,27 +1,37 @@
-// Past meetings: each finished meeting is kept as one JSON file, searchable
-// across meetings (BM25 over what was said, shown, noted and decided), for
-// questions about earlier meetings and for pre-meeting briefs.
+// Past meetings: each finished meeting is a folder in the library (see
+// library.mjs) with meeting.json, Markdown files to read, and optionally the
+// screenshots. Meetings are searchable across the library (BM25 over what was
+// said, shown, noted and decided), for questions about earlier meetings and
+// for pre-meeting briefs.
 import {
+  copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
-  renameSync,
 } from "node:fs";
 import path from "node:path";
-import { dataDir, readJson } from "./config.mjs";
+import { dataDir, readJson, settings } from "./config.mjs";
 import { tokenize } from "./knowledge.mjs";
+import { libraryDir } from "./library.mjs";
+import { screenFile } from "./screens.mjs";
+import { meetingFiles } from "../src/lib/meeting-markdown.mjs";
 import { ownerLabel } from "../src/lib/minutes.mjs";
+import { screensToKeep } from "../src/lib/screen-keep.mjs";
 
-export const meetingsDir = path.join(dataDir, "meetings");
+/** Where meetings were kept before they had folders: one JSON file each. */
+export const oldMeetingsDir = path.join(dataDir, "meetings");
+const MEETING_FILE = "meeting.json";
 const validId = (id) => typeof id === "string" && /^[a-z0-9_]{6,64}$/i.test(id);
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
 /**
- * What a meeting keeps: text only (no screenshots), trimmed to what search,
- * questions and briefs use.
+ * What a meeting keeps: its text, trimmed to what search, questions, briefs
+ * and the replay use. Screenshots are added by archiveMeeting when asked for.
  */
 export function compactMeeting(session, id) {
   const utterances = (session.utterances ?? [])
@@ -34,6 +44,9 @@ export function compactMeeting(session, id) {
       ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
       ...(typeof u.spk === "string" && /^[A-H]$/.test(u.spk) ? { spk: u.spk } : {}),
       ...(u.lang ? { lang: str(u.lang, 8) } : {}),
+      ...(u.tl ? { tl: str(u.tl, 8) } : {}),
+      ...(u.isQuestion ? { isQuestion: true } : {}),
+      ...(u.addressed ? { addressed: true } : {}),
     }));
   const screens = (session.screens ?? [])
     .filter((s) => s?.status === "ready" && !s.repeatOf)
@@ -45,13 +58,25 @@ export function compactMeeting(session, id) {
       points: (s.points ?? []).map((p) => str(p, 400)).slice(0, 12),
       ...(s.ocr ? { ocr: str(s.ocr, 4000) } : {}),
     }));
+  // Going back to an earlier screen: when, and to which one.
+  const numberOf = new Map((session.screens ?? []).map((s) => [s?.id, s?.n]));
+  const returns = (session.screens ?? [])
+    .filter((s) => s?.status === "ready" && s.repeatOf && numberOf.get(s.repeatOf))
+    .map((s) => ({ at: s.at, n: numberOf.get(s.repeatOf) }));
   const checkpoints = (session.checkpoints ?? [])
     .filter((c) => c?.status === "ready")
     .map((c) => ({ from: c.from, to: c.to, title: str(c.title, 200), points: (c.points ?? []).map((p) => str(p, 400)) }));
   const answers = (session.answers ?? [])
     .filter((a) => a?.status === "ready" && a.raw)
     .slice(0, 100)
-    .map((a) => ({ at: a.at, question: str(a.question, 1000), raw: str(a.raw, 4000), mode: a.mode }));
+    .map((a) => ({
+      at: a.at,
+      question: str(a.question, 1000),
+      raw: str(a.raw, 4000),
+      mode: a.mode,
+      ...(a.deep ? { deep: true } : {}),
+      ...(Number.isInteger(a.screenN) ? { screenN: a.screenN } : {}),
+    }));
   const speakers = Object.fromEntries(
     Object.entries(session.speakers ?? {})
       .filter(([k, v]) => /^[A-H]$/.test(k) && v?.name)
@@ -78,6 +103,7 @@ export function compactMeeting(session, id) {
     brief: session.brief?.text ? { topic: str(session.brief.topic, 500), text: str(session.brief.text, 12000) } : undefined,
     utterances,
     screens,
+    ...(returns.length ? { returns } : {}),
     checkpoints,
     minutes,
     answers,
@@ -85,44 +111,175 @@ export function compactMeeting(session, id) {
   };
 }
 
-const fileOf = (id) => path.join(meetingsDir, `${id}.json`);
+// Characters Windows does not allow in a folder name; control characters too.
+const FORBIDDEN = /[<>:"/\\|?*\u0000-\u001f]/g;
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const two = (n) => String(n).padStart(2, "0");
 
-/** Saves (or replaces) a meeting. Returns its summary. */
-export function archiveMeeting(session, id) {
-  if (!validId(id)) throw new Error("无效的会议编号。");
-  const meeting = compactMeeting(session, id);
-  if (!meeting.utterances.length && !meeting.screens.length)
-    throw new Error("这场会议没有内容，不用保存。");
-  mkdirSync(meetingsDir, { recursive: true });
-  writeFileSync(`${fileOf(id)}.tmp`, JSON.stringify(meeting), "utf8");
-  renameSync(`${fileOf(id)}.tmp`, fileOf(id));
-  cache.delete(id);
-  return summaryOf(meeting);
+/**
+ * The folder of a meeting: "2026-11-28 1405 Title", at most 80 characters,
+ * valid on Windows, macOS and Linux. It is not renamed when the title
+ * changes; the title is the one in meeting.json.
+ */
+export function folderName(meeting) {
+  const d = new Date(meeting.startedAt);
+  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}`;
+  let title = String(meeting.title ?? "")
+    .replace(FORBIDDEN, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (RESERVED.test(title)) title = "";
+  // Windows drops trailing dots and spaces, so they must not be relied on.
+  return `${stamp} ${title}`.slice(0, 80).replace(/[. ]+$/, "");
+}
+/** `name`, or "name (2)", "name (3)"… when a folder of that name is there already. */
+function freeName(root, name) {
+  let candidate = name;
+  for (let n = 2; existsSync(path.join(root, candidate)); n++) candidate = `${name.slice(0, 74)} (${n})`;
+  return candidate;
+}
+/** Replaces a file in one step, so a reader never sees half of it. */
+function writeWhole(file, content) {
+  writeFileSync(`${file}.tmp`, content, "utf8");
+  renameSync(`${file}.tmp`, file);
 }
 
-// Parsed meetings by id, refreshed when their file changes.
+// Parsed meetings by the path of their meeting.json, refreshed when it changes.
 const cache = new Map();
+/** A meeting.json someone edited or wrote by hand still has every list. */
+function complete(meeting) {
+  if (!meeting || !validId(meeting.id) || !Array.isArray(meeting.utterances)) return null;
+  return {
+    ...meeting,
+    title: str(meeting.title, 200) || "会议",
+    startedAt: Number.isFinite(meeting.startedAt) ? meeting.startedAt : 0,
+    endedAt: Number.isFinite(meeting.endedAt) ? meeting.endedAt : (meeting.startedAt ?? 0),
+    screens: Array.isArray(meeting.screens) ? meeting.screens : [],
+    checkpoints: Array.isArray(meeting.checkpoints) ? meeting.checkpoints : [],
+    answers: Array.isArray(meeting.answers) ? meeting.answers : [],
+    speakers: meeting.speakers && typeof meeting.speakers === "object" ? meeting.speakers : {},
+    minutes: meeting.minutes && typeof meeting.minutes === "object" ? meeting.minutes : null,
+  };
+}
+/**
+ * Every meeting folder of the library, read fresh: folders the user deleted
+ * are gone, renamed ones are found under their new name, and anything that
+ * is not a meeting is passed over.
+ * @returns {{ folder: string, name: string, entry: { mtime: number, meeting: any, index: any } }[]}
+ */
+function scan() {
+  const root = libraryDir();
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = new Map();
+  for (const dirent of entries) {
+    if (!dirent.isDirectory()) continue;
+    const folder = path.join(root, dirent.name),
+      file = path.join(folder, MEETING_FILE);
+    try {
+      const mtime = statSync(file).mtimeMs;
+      let entry = cache.get(file);
+      if (entry?.mtime !== mtime) {
+        const meeting = complete(JSON.parse(readFileSync(file, "utf8")));
+        if (!meeting) continue;
+        entry = { mtime, meeting, index: null };
+        cache.set(file, entry);
+      }
+      // A copied folder holds the same meeting twice: the newer copy counts.
+      const other = found.get(entry.meeting.id);
+      if (!other || other.entry.mtime < mtime) found.set(entry.meeting.id, { folder, name: dirent.name, entry });
+    } catch {
+      /* not a meeting folder, or one that is being written */
+    }
+  }
+  if (cache.size > found.size + 200) for (const file of cache.keys()) if (!existsSync(file)) cache.delete(file);
+  return [...found.values()];
+}
+
+/** Every saved meeting. */
+export const allMeetings = () => scan().map((found) => found.entry.meeting);
+/** The folder a saved meeting is in, or null. */
+export const meetingFolder = (id) => (validId(id) ? (scan().find((found) => found.entry.meeting.id === id)?.folder ?? null) : null);
+
+/**
+ * Saves (or replaces) a meeting as a folder of the library: meeting.json,
+ * the Markdown files, and with `saveScreens` the screenshots that are worth
+ * keeping. Returns its summary.
+ * @param {{ saveScreens?: boolean, ui?: string }} [options] `ui`: the language of the Markdown files
+ */
+export function archiveMeeting(session, id, { saveScreens = false, ui = "zh" } = {}) {
+  if (!validId(id)) throw new Error("无效的会议编号。");
+  const meeting = { format: 2, ...compactMeeting(session, id) };
+  if (!meeting.utterances.length && !meeting.screens.length)
+    throw new Error("这场会议没有内容，不用保存。");
+  const root = libraryDir();
+  mkdirSync(root, { recursive: true });
+  const existing = scan().find((found) => found.entry.meeting.id === id);
+  const folder = existing?.folder ?? path.join(root, freeName(root, folderName(meeting)));
+  mkdirSync(folder, { recursive: true });
+
+  const byNumber = new Map(meeting.screens.map((s) => [s.n, s]));
+  // Pictures kept by an earlier save of this meeting stay.
+  for (const old of existing?.entry.meeting.screens ?? []) {
+    const screen = byNumber.get(old.n);
+    if (screen && typeof old.image === "string" && existsSync(path.join(folder, old.image))) screen.image = old.image;
+    else if (screen && Number.isInteger(old.imageOf)) screen.imageOf = old.imageOf;
+  }
+  if (saveScreens) {
+    const cards = (session.screens ?? []).filter((s) => s && typeof s.id === "string");
+    const numberOf = new Map(cards.map((s) => [s.id, s.n]));
+    const { keep, replacedBy } = screensToKeep(cards);
+    mkdirSync(path.join(folder, "screens"), { recursive: true });
+    for (const screenId of keep) {
+      const screen = byNumber.get(numberOf.get(screenId));
+      const image = `screens/${String(screen?.n).padStart(3, "0")}.jpg`;
+      try {
+        // The file made when the screen was captured, as it is.
+        copyFileSync(screenFile(screenId), path.join(folder, `${image}.tmp`));
+        renameSync(path.join(folder, `${image}.tmp`), path.join(folder, image));
+        if (screen) screen.image = image;
+      } catch {
+        /* pasted screens and pruned ones have no file any more */
+      }
+    }
+    for (const [from, to] of Object.entries(replacedBy)) {
+      const screen = byNumber.get(numberOf.get(from)),
+        standsFor = byNumber.get(numberOf.get(to));
+      if (screen && standsFor?.image) {
+        delete screen.image;
+        screen.imageOf = standsFor.n;
+      }
+    }
+  }
+  writeWhole(path.join(folder, MEETING_FILE), JSON.stringify(meeting));
+  for (const [name, text] of Object.entries(meetingFiles(meeting, ui))) writeWhole(path.join(folder, name), text);
+  cache.delete(path.join(folder, MEETING_FILE));
+  return summaryOf(meeting, path.basename(folder));
+}
+
 export function getMeeting(id) {
   if (!validId(id)) return null;
-  try {
-    const mtime = statSync(fileOf(id)).mtimeMs;
-    const hit = cache.get(id);
-    if (hit?.mtime === mtime) return hit.meeting;
-    const meeting = JSON.parse(readFileSync(fileOf(id), "utf8"));
-    cache.set(id, { mtime, meeting, index: null });
-    return meeting;
-  } catch {
-    return null;
+  return scan().find((found) => found.entry.meeting.id === id)?.entry.meeting ?? null;
+}
+
+/** Deletes a meeting: its whole folder, pictures and Markdown files included. */
+export function deleteMeeting(id) {
+  if (!validId(id)) throw new Error("无效的会议编号。");
+  const root = path.resolve(libraryDir());
+  for (const found of scan()) {
+    if (found.entry.meeting.id !== id) continue;
+    // Only ever a folder directly inside the library.
+    if (path.dirname(path.resolve(found.folder)) !== root) continue;
+    rmSync(found.folder, { recursive: true, force: true });
+    cache.delete(path.join(found.folder, MEETING_FILE));
   }
 }
 
-export function deleteMeeting(id) {
-  if (!validId(id)) throw new Error("无效的会议编号。");
-  rmSync(fileOf(id), { force: true });
-  cache.delete(id);
-}
-
-function summaryOf(m) {
+function summaryOf(m, folder) {
   return {
     id: m.id,
     title: m.title,
@@ -131,26 +288,72 @@ function summaryOf(m) {
     scene: m.scene,
     lines: m.utterances.length,
     screens: m.screens.length,
+    images: m.screens.filter((s) => s.image).length,
+    answers: m.answers?.length ?? 0,
     hasMinutes: !!m.minutes,
-    participants: Object.values(m.speakers ?? {}).map((s) => s.name),
+    participants: Object.values(m.speakers ?? {}).map((s) => s.name).filter(Boolean),
     summary: m.minutes?.summary?.[0] ?? m.checkpoints?.[0]?.title ?? "",
+    folder,
   };
 }
 
 /** Newest first. */
 export function listMeetings() {
-  let files = [];
-  try {
-    files = readdirSync(meetingsDir).filter((f) => /^[a-z0-9_]{6,64}\.json$/i.test(f));
-  } catch {
-    return [];
-  }
-  return files
-    .map((f) => getMeeting(f.replace(/\.json$/, "")))
-    .filter(Boolean)
-    .map(summaryOf)
+  return scan()
+    .map((found) => summaryOf(found.entry.meeting, found.name))
     .sort((a, b) => b.startedAt - a.startedAt);
 }
+
+/**
+ * Meetings saved before they had folders (data/meetings/*.json) become
+ * folders of the library, once; the old folder is kept as meetings.migrated.
+ * Returns how many were moved.
+ */
+export function migrateMeetings() {
+  let files;
+  try {
+    files = readdirSync(oldMeetingsDir).filter((f) => /^[a-z0-9_]{6,64}\.json$/i.test(f));
+  } catch {
+    return 0;
+  }
+  const ui = settings({ raw: true }).targetLang === "zh" ? "zh" : "en";
+  const present = new Set(allMeetings().map((m) => m.id));
+  let moved = 0,
+    left = 0;
+  for (const file of files) {
+    try {
+      const old = JSON.parse(readFileSync(path.join(oldMeetingsDir, file), "utf8"));
+      if (!validId(old?.id) || present.has(old.id)) continue;
+      // Already in the saved form: its lists are taken as they are.
+      archiveMeeting(
+        {
+          ...old,
+          screens: (old.screens ?? []).map((s) => ({ ...s, status: "ready" })),
+          checkpoints: (old.checkpoints ?? []).map((c) => ({ ...c, status: "ready" })),
+          answers: (old.answers ?? []).map((a) => ({ ...a, status: "ready" })),
+          minutes: old.minutes ? { data: old.minutes } : null,
+          brief: old.brief,
+        },
+        old.id,
+        { ui },
+      );
+      moved++;
+    } catch {
+      // Could not be read, or the library could not be written to.
+      left++;
+    }
+  }
+  // Anything left behind is tried again on the next start.
+  if (left) return moved;
+  const kept = path.join(dataDir, "meetings.migrated");
+  try {
+    renameSync(oldMeetingsDir, existsSync(kept) ? `${kept}.${Date.now()}` : kept);
+  } catch {
+    /* in use: it is looked at again on the next start, and nothing is moved twice */
+  }
+  return moved;
+}
+migrateMeetings();
 
 const clock = (at) => new Date(at).toLocaleTimeString("en-GB", { hour12: false });
 
@@ -218,13 +421,13 @@ function indexOf(meeting) {
 export function searchMeetings(query, { limit = 20, meetings } = {}) {
   const terms = [...new Set(tokenize(query))];
   if (!terms.length) return [];
-  const pool = meetings ?? listMeetings().map((s) => getMeeting(s.id)).filter(Boolean);
+  const saved = scan();
+  const pool = meetings ?? saved.map((found) => found.entry.meeting);
   const docs = [];
   for (const m of pool) {
-    let index;
-    const cached = cache.get(m.id);
-    if (cached?.meeting === m) index = cached.index ??= indexOf(m);
-    else index = indexOf(m);
+    // A saved meeting keeps its index until its file changes.
+    const entry = saved.find((found) => found.entry.meeting === m)?.entry;
+    const index = entry ? (entry.index ??= indexOf(m)) : indexOf(m);
     for (const p of index) docs.push({ m, p });
   }
   if (!docs.length) return [];

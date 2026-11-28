@@ -6,6 +6,7 @@ import {
   app,
   BrowserWindow,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -25,6 +26,8 @@ const appIcon = path.join(here, process.platform === "win32" ? "icon.ico" : "ico
 // run from the project folder, it shares the web version's data folder.
 if (app.isPackaged)
   process.env.GLOSS_DATA_DIR ??= path.join(app.getPath("userData"), "data");
+// Saved meetings go to a Gloss folder in the system's Documents by default.
+process.env.GLOSS_DOCUMENTS_DIR ??= app.getPath("documents");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -43,6 +46,16 @@ ipcMain.on("attention", () => {
 // (moves still arrive, so hovering works). Ctrl+Alt+Shift+T turns it off.
 ipcMain.on("floating-click-through", (_, on) => {
   if (floating && !floating.isDestroyed()) floating.setIgnoreMouseEvents(!!on, { forward: true });
+});
+// Choosing where saved meetings go, with the system's own folder dialog.
+ipcMain.handle("pick-folder", async (event, current) => {
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const options = {
+    properties: ["openDirectory", "createDirectory"],
+    ...(typeof current === "string" && current ? { defaultPath: current } : {}),
+  };
+  const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
+  return result.canceled ? null : (result.filePaths[0] ?? null);
 });
 ipcMain.on("floating-opacity", (_, value) => {
   const v = Number(value);

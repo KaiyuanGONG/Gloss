@@ -110,6 +110,7 @@ npm run app:dist     # 在 release/ 里生成安装版和免安装版 .exe
 | `OPENAI_COMPAT_API_KEY` | 服务 `custom`（旧版设置里的 OpenAI 兼容接口）的密钥（为空时读取 `OPENAI_API_KEY`） |
 | `PORT` | 本机服务端口，默认 `3210` |
 | `GLOSS_DATA_DIR` | 数据文件夹，默认 `./data` |
+| `GLOSS_LIBRARY_DIR` | 会议保存在哪，默认是“文档”里的 `Gloss` |
 
 **AI 服务。** 在 **设置 → AI 服务** 点 **添加服务**，从列表里选（或选 **其他（OpenAI 兼容）** 自己填地址），粘贴密钥后点 **检测**：只读取模型列表，不产生费用。然后选它的默认模型。下面的 **用途** 写着听写、翻译、回答、读屏各自实际用哪个服务的哪个模型，都可以更改。旧版本的设置在第一次启动时自动转换，原文件保留为 `settings.v1.json` 和 `secrets.v1.json`。
 

@@ -9,6 +9,7 @@ import path from "node:path";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-security-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 const { createApp } = await import("../server/app.mjs");
 const server = await new Promise((resolve) => {
   const s = createApp().listen(0, "127.0.0.1", () => resolve(s));

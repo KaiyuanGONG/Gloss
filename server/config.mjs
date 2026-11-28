@@ -43,6 +43,10 @@ export const defaults = {
   sttEngine: "auto",
   /** The first-run guide was finished or skipped. */
   onboarded: false,
+  /** Where saved meetings go (an absolute path); "" is the default place (server/library.mjs). */
+  libraryDir: "",
+  /** Keep the screenshots of a meeting when it is saved. */
+  saveScreens: false,
   qaEffort: "none",
   deepEffort: "medium",
   meetingLang: "en",
@@ -206,6 +210,10 @@ export function settings({ raw = false } = {}) {
   };
 }
 
+/** Saves settings that have their own validation elsewhere. */
+export function patchSettings(patch) {
+  saveJson("settings.json", { ...settings({ raw: true }), ...patch });
+}
 export function saveProviders(providers, patch = {}) {
   saveJson("settings.json", { ...settings({ raw: true }), ...patch, providers });
 }
@@ -311,7 +319,7 @@ export function updateSettings(body) {
     next.hfMirror = url;
   }
   if (LOCAL_STT.includes(body.localStt)) next.localStt = body.localStt;
-  for (const key of ["alertOn", "alertSound", "autoGlossary", "checkpoints", "autoMinutes", "diarize", "onboarded"])
+  for (const key of ["alertOn", "alertSound", "autoGlossary", "checkpoints", "autoMinutes", "diarize", "onboarded", "saveScreens"])
     if (typeof body[key] === "boolean") next[key] = body[key];
   if ([1, 2, 3, 5].includes(body.checkpointMinutes))
     next.checkpointMinutes = body.checkpointMinutes;

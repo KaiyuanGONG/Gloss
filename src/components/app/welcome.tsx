@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Group, Row, selectClass } from "@/components/ui/form-list";
 import { AddService } from "./ai-services";
+import { LibraryLocation } from "./library-location";
 import { GlossMark } from "./gloss-mark";
 import { api } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
@@ -20,8 +21,9 @@ const optionLabel = (code: string, lang: UiLang) => {
 };
 
 /**
- * The first start: your languages, one AI service, then a tour of the example
- * meeting. Shown once, when nothing has been set up or saved yet.
+ * The first start: your languages, one AI service, where meetings are saved,
+ * then a tour of the example meeting. Shown once, when nothing has been set
+ * up or saved yet.
  */
 export function Welcome() {
   const { lang, tr: t } = useTr();
@@ -54,7 +56,7 @@ export function Welcome() {
     setOpen(false);
     save({ onboarded: true });
   };
-  const steps = [t("语言", "Languages"), t("AI 服务", "AI service")];
+  const steps = [t("语言", "Languages"), t("AI 服务", "AI service"), t("保存位置", "Save location")];
   return (
     <Dialog open onOpenChange={() => {}}>
       <DialogContent
@@ -70,7 +72,7 @@ export function Welcome() {
           <div className="grid min-w-0 flex-1 gap-0.5">
             <DialogTitle className="text-[18px]">{t("欢迎使用 Gloss", "Welcome to Gloss")}</DialogTitle>
             <DialogDescription className="text-[13px]">
-              {t(`两步准备好，然后带你看一场示例会议。第 ${step + 1} 步，共 ${steps.length} 步：${steps[step]}`, `Two steps to get ready, then a look at an example meeting. Step ${step + 1} of ${steps.length}: ${steps[step]}`)}
+              {t(`三步准备好，然后带你看一场示例会议。第 ${step + 1} 步，共 ${steps.length} 步：${steps[step]}`, `Three steps to get ready, then a look at an example meeting. Step ${step + 1} of ${steps.length}: ${steps[step]}`)}
             </DialogDescription>
           </div>
           <span className="flex shrink-0 gap-1.5" aria-hidden>
@@ -112,7 +114,15 @@ export function Welcome() {
               <p className="text-[15px] leading-relaxed text-muted">
                 {t("翻译和回答由你自己的 AI 服务完成：连接一个，填上密钥。还没有密钥也没关系，可以先看示例，之后在「设置 → AI 服务」里添加。", "Translation and answers come from an AI service of your own: connect one and enter its key. No key yet? Look at the example first and add a service later under Settings → AI services.")}
               </p>
-              <AddService onDone={finish} />
+              <AddService onDone={() => setStep(2)} />
+            </div>
+          )}
+          {step === 2 && (
+            <div className="grid gap-4">
+              <p className="text-[15px] leading-relaxed text-muted">
+                {t("会议结束并保存后，每场会议是这里的一个文件夹：转写、会后整理和回答都是可以直接打开的 Markdown 文件。想放在别处，现在就可以改，之后也可以在「设置 → 保存位置」里改。", "When a meeting is ended and saved, it becomes a folder here: the transcript, minutes and answers are Markdown files you can open directly. Choose another place now if you like, or later under Settings → Save location.")}
+              </p>
+              <LibraryLocation />
             </div>
           )}
         </div>
@@ -121,15 +131,21 @@ export function Welcome() {
             {t("跳过向导", "Skip the guide")}
           </Button>
           <div className="ml-auto flex gap-2">
+            {step > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setStep(step - 1)}>
+                {t("上一步", "Back")}
+              </Button>
+            )}
             {step === 1 && (
-              <>
-                <Button variant="ghost" size="sm" onClick={() => setStep(0)}>
-                  {t("上一步", "Back")}
-                </Button>
-                <Button variant="secondary" size="sm" data-action="see-example" onClick={finish}>
-                  {t("先看看示例", "See the example first")}
-                </Button>
-              </>
+              <Button variant="secondary" size="sm" data-action="see-example" onClick={() => setStep(2)}>
+                {t("先看看示例", "See the example first")}
+              </Button>
+            )}
+            {step === 2 && (
+              <Button variant="brand" size="sm" data-action="welcome-done" onClick={finish}>
+                {t("完成，看看示例", "Done, show me the example")}
+                <ArrowRight />
+              </Button>
             )}
             {step === 0 && (
               <Button variant="brand" size="sm" data-action="welcome-next" onClick={() => setStep(1)}>

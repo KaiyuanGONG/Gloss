@@ -102,6 +102,7 @@ test("Only the message fields of a response are translated", () => {
 test("The server answers in English when the English interface asks, in Chinese otherwise", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "gloss-messages-test-"));
   process.env.GLOSS_DATA_DIR = dir;
+  process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
   const { createApp } = await import("../server/app.mjs");
   const server = await new Promise((resolve) => {
     const s = createApp().listen(0, "127.0.0.1", () => resolve(s));

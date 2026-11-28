@@ -101,6 +101,13 @@ const EXACT = new Map([
   ["这场会议不存在。", "This meeting no longer exists."],
   ["无效的会议编号。", "Invalid meeting ID."],
   ["这场会议没有内容，不用保存。", "This meeting is empty, so there is nothing to save."],
+  ["这场会议没有画面。", "This meeting has no screens."],
+  // Where meetings are saved
+  ["保存位置由环境变量 GLOSS_LIBRARY_DIR 指定，不能在这里更改。", "The save location is set by the GLOSS_LIBRARY_DIR environment variable and cannot be changed here."],
+  ["请填写完整的文件夹路径（从盘符或 / 开始）。", "Enter the full path of a folder (starting with a drive letter or /)."],
+  ["这个文件夹已经不在了。", "This folder no longer exists."],
+  ["只能打开会议库里的文件夹。", "Only folders inside the meeting library can be opened."],
+  ["打不开文件管理器，请手动打开这个文件夹。", "The file manager could not be started. Open this folder by hand."],
 ]);
 
 /** Messages with variable parts; `en` gets the captured parts, already translated. */
@@ -125,6 +132,8 @@ const PATTERNS = [
   [/^这是扫描版 PDF，本机文字识别也没有读出文字(?:（([\s\S]*)）)?。请粘贴文字。$/, (m) =>
     `This is a scanned PDF, and on-device text recognition found no text in it${m ? ` (${m})` : ""}. Paste the text instead.`],
   [/^Hugging Face 镜像地址格式不正确，请以 http:\/\/ 或 https:\/\/ 开头。$/, () => "The Hugging Face mirror address must start with http:// or https://."],
+  [/^这个文件夹建不出来：([\s\S]*)$/, (m) => `This folder could not be created: ${m}`],
+  [/^这个文件夹不能写入：([\s\S]*)$/, (m) => `This folder cannot be written to: ${m}`],
   [/^语音识别模型 (\S+) 不在可用的模型里，请重新选择。$/, (model) => `The speech model ${model} is not among the available ones. Choose another.`],
   [/^(\S+) 无法读取：([\s\S]*)$/, (name, m) => `${name} could not be read: ${m}`],
   [/^术语表里已经有「(.*)」。$/, (term) => `The glossary already has “${term}”.`],

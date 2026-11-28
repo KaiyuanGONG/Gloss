@@ -71,7 +71,8 @@ async function startServer(dataDir) {
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(root, "server", "index.mjs")], {
     cwd: root,
-    env: { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dataDir },
+    // Saved meetings stay in the temporary folder, never in the real Documents.
+    env: { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dataDir, GLOSS_LIBRARY_DIR: path.join(dataDir, "library") },
     stdio: "ignore",
   });
   const url = `http://127.0.0.1:${port}`;

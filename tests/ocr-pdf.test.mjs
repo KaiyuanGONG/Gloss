@@ -22,6 +22,7 @@ import {
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-ocr-pdf-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 test.after(() => {
   stopOcr();
   rmSync(dir, { recursive: true, force: true });

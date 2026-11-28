@@ -8,6 +8,7 @@ import path from "node:path";
 // logged and never shown as it is. The provider is mocked.
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-errors-test-"));
 process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
 
 const { createApp } = await import("../server/app.mjs");
