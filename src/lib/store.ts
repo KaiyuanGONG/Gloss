@@ -130,6 +130,16 @@ export type ScreenCard = Timing & {
   ocr?: string;
 };
 export type MobileTab = "transcript" | "screen" | "qa";
+/** One check made between the click on Start and listening. */
+export type PreflightItem = {
+  id: "audio" | "stt";
+  status: "waiting" | "checking" | "ok" | "failed";
+  label: string;
+  /** Why it failed. */
+  detail?: string;
+  /** Where to fix it: a settings section and the link's text. */
+  fix?: { section: string; label: string };
+};
 export type ScreenState = "off" | "starting" | "on";
 
 type Session = {
@@ -163,6 +173,8 @@ type State = Session & {
   historyOpen: boolean;
   aiAvailable: boolean | null;
   config: AiConfig | null;
+  /** The checks of the current (or last failed) start; null when there is nothing to show. */
+  preflight: PreflightItem[] | null;
   /** Something that needs the user, shown as a banner under the toolbar. */
   error: AppError | null;
   mobileTab: MobileTab;
@@ -235,6 +247,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   aiAvailable: null,
   config: null,
   error: null,
+  preflight: null,
   mobileTab: "transcript",
   knowledgeOpen: false,
   settingsOpen: false,

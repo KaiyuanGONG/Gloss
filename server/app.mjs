@@ -1,6 +1,8 @@
 import express from "express";
 import multer from "multer";
 import {
+  apiKey,
+  customKey,
   settings,
   publicConfig,
   updateSettings,
@@ -11,6 +13,7 @@ import {
 import {
   chat,
   invalidateCatalog,
+  isCustomModel,
   modelCatalog,
   supportsVision,
   transcribeAudio,
@@ -644,6 +647,30 @@ export function createApp() {
         sttHint(myNames),
       ),
     );
+  });
+
+  // Before listening starts: can cloud speech recognition work at all? Looks
+  // at keys and the model list only, so it costs nothing.
+  app.get("/api/preflight", async (_, res) => {
+    const raw = settings({ raw: true });
+    if (raw.privacy) return res.json({ ok: true, engine: "local" });
+    const model = sttModelFor(raw.meetingLang, raw.sttModel);
+    const no = (reason, fix) => res.json({ ok: false, engine: "cloud", model, reason, fix });
+    if (isCustomModel(model)) {
+      if (!customKey() || !raw.customBaseUrl)
+        return no("语音识别用的是自定义接口，但它的地址或密钥还没填。", "keys");
+    } else {
+      if (!apiKey()) return no("语音识别走 OpenRouter，但还没有填它的密钥。", "keys");
+      // The catalog is cached; a slow or failed load does not hold up the meeting.
+      const catalog = await Promise.race([
+        modelCatalog().catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      const known = catalog?.stt ?? [];
+      if (known.length && !known.some((m) => m.id === model))
+        return no(`语音识别模型 ${model} 不在可用的模型里，请重新选择。`, "models");
+    }
+    res.json({ ok: true, engine: "cloud", model });
   });
 
   app.get("/api/glossary", (_, res) => res.json(glossary()));

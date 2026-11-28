@@ -61,6 +61,8 @@ const EXACT = new Map([
   ["会议记录格式不正确。", "The meeting record is not in the expected format."],
   ["请写下这场会议的主题。", "Describe what the meeting is about."],
   ["无效的音频数据。", "The audio data is not valid."],
+  ["语音识别用的是自定义接口，但它的地址或密钥还没填。", "Speech recognition uses the custom endpoint, but its address or key is missing."],
+  ["语音识别走 OpenRouter，但还没有填它的密钥。", "Speech recognition goes through OpenRouter, but its key is missing."],
   ["本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。", "In privacy mode speech is recognized in the browser and never uploaded. Reload the page and try again."],
   // Screens
   ["无效的画面编号。", "Invalid screen number."],
@@ -115,6 +117,7 @@ const PATTERNS = [
     `This is a scanned PDF, and on-device text recognition found no text in it${m ? ` (${m})` : ""}. Paste the text instead.`],
   [/^(OpenRouter 接口地址|自定义接口地址|Hugging Face 镜像地址)格式不正确，请以 http:\/\/ 或 https:\/\/ 开头。$/, (label) =>
     `The ${{ "OpenRouter 接口地址": "OpenRouter address", "自定义接口地址": "custom endpoint address", "Hugging Face 镜像地址": "Hugging Face mirror address" }[label]} must start with http:// or https://.`],
+  [/^语音识别模型 (\S+) 不在可用的模型里，请重新选择。$/, (model) => `The speech model ${model} is not among the available ones. Choose another.`],
   [/^(\S+) 无法读取：([\s\S]*)$/, (name, m) => `${name} could not be read: ${m}`],
   [/^术语表里已经有「(.*)」。$/, (term) => `The glossary already has “${term}”.`],
   [/^术语表最多 (\d+) 条，请先删除一些。$/, (n) => `The glossary holds at most ${n} terms. Delete some first.`],

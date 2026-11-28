@@ -193,12 +193,12 @@ export async function fakeProvider() {
 }
 
 /** A Gloss server on a fresh data folder whose models are the fake provider's. */
-export async function startGloss(provider, settings = {}) {
+export async function startGloss(provider, settings = {}, { key = true } = {}) {
   const dir = tempDir("data");
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ openrouterBaseUrl: provider.url, ...settings }));
   // Never a real key: the provider is on this computer.
-  writeFileSync(path.join(dir, "secrets.json"), JSON.stringify({ openrouter: `sk-or-v1-${"0".repeat(64)}` }));
+  writeFileSync(path.join(dir, "secrets.json"), JSON.stringify(key ? { openrouter: `sk-or-v1-${"0".repeat(64)}` } : {}));
   const port = await freePort();
   const env = { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir };
   for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"])

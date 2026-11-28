@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
-import { ApiError, appError, streamRequest, api, type ErrorKind, type StreamPacket, type Timing } from "@/lib/ai";
+import {
+  ApiError,
+  appError,
+  streamRequest,
+  api,
+  type AiConfig,
+  type ErrorKind,
+  type StreamPacket,
+  type Timing,
+} from "@/lib/ai";
 import type { HardWord } from "@/lib/hard-words.mjs";
 import { tr } from "@/lib/i18n";
 import { isLang, sttLanguage } from "@/lib/languages.mjs";
@@ -15,6 +24,7 @@ import {
   type Crop,
   type Minutes,
   type Origin,
+  type PreflightItem,
   type Utterance,
 } from "@/lib/store";
 import { addressedTo } from "@/lib/addressed.mjs";
@@ -23,7 +33,7 @@ import { interpreter } from "@/lib/interpreter";
 import { findEcho } from "@/lib/echo.mjs";
 import { DEMO_SCRIPT } from "@/lib/demo-meeting";
 import { DEMO_SLIDES } from "@/lib/demo-slides";
-import { getSpeechRecognition } from "@/lib/speech";
+import { getSpeechRecognition, speechSupported } from "@/lib/speech";
 import { captureAudio, audioBase64 } from "@/lib/audio-capture";
 import { trimSeamRepeat } from "@/lib/audio-segmenter.mjs";
 import { isRunawayTranslation } from "@/lib/translation-guard.mjs";
@@ -48,6 +58,62 @@ import {
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : tr("请求失败，请重试。", "Request failed. Please retry.");
+/** A check before listening that did not pass, with the place to fix it. */
+class PreflightFailure extends Error {
+  fix?: PreflightItem["fix"];
+  constructor(message: string, fix?: PreflightItem["fix"]) {
+    super(message);
+    this.fix = fix;
+  }
+}
+const settingsFix = (section: string, zh: string, en: string) => ({
+  section,
+  label: tr(`打开设置 → ${zh}`, `Open Settings → ${en}`),
+});
+const FIXES: Record<string, () => PreflightItem["fix"]> = {
+  keys: () => settingsFix("keys", "密钥与服务", "Keys & services"),
+  models: () => settingsFix("models", "模型", "Models"),
+  privacy: () => settingsFix("privacy", "隐私", "Privacy"),
+};
+/**
+ * Whether speech recognition can work for this meeting, without sending any
+ * audio: the browser's recognizer exists, the local model loads, or the
+ * cloud service has its key and a model for the language.
+ */
+async function speechReady(config: AiConfig | null, browser: boolean) {
+  if (config?.privacy) {
+    try {
+      await loadLocalStt(config.localStt, config.hfMirror);
+    } catch (error) {
+      throw new PreflightFailure(
+        tr(
+          `本机语音模型没有加载成功：${errorText(error)}`,
+          `The local speech model did not load: ${errorText(error)}`,
+        ),
+        FIXES.privacy(),
+      );
+    }
+    return;
+  }
+  if (browser) {
+    if (!speechSupported())
+      throw new PreflightFailure(
+        tr(
+          "这个浏览器没有内置语音识别。请用 Chrome 或 Edge，或把麦克风识别方式改成云端。",
+          "This browser has no built-in speech recognition. Use Chrome or Edge, or switch the microphone to cloud recognition.",
+        ),
+        FIXES.models(),
+      );
+    return;
+  }
+  const ready = await api<{ ok: boolean; reason?: string; fix?: string }>("/api/preflight");
+  if (!ready.ok)
+    throw new PreflightFailure(
+      ready.reason || tr("语音识别还没有准备好。", "Speech recognition is not ready."),
+      FIXES[ready.fix ?? ""]?.(),
+    );
+}
+
 /** Why listening stopped after failed transcriptions, by what to do next. */
 function stoppedMessage(kind: ErrorKind | undefined) {
   if (kind === "config")
@@ -720,6 +786,9 @@ export function useMeeting() {
     const store = useGlossStore.getState();
     store.setListening(false);
     store.setInterim("");
+    // A failed check stays on screen; checks that were only interrupted go.
+    if (!store.preflight?.some((item) => item.status === "failed"))
+      useGlossStore.setState({ preflight: null });
     // A closing note for what was said since the last one, then the minutes.
     void notes.stop(true).then(() => makeMinutes(true));
   }, [screen, notes, makeMinutes]);
@@ -835,7 +904,7 @@ export function useMeeting() {
       currentEpoch: number,
     ) => {
       const store = useGlossStore.getState();
-      media.current.push(stream);
+      if (!media.current.includes(stream)) media.current.push(stream);
       let serial = 0,
         next = 0,
         active = 0;
@@ -969,84 +1038,131 @@ export function useMeeting() {
     const currentEpoch = epoch.current;
     wantListen.current = true;
     echoNoticed.current = false;
-    useGlossStore.setState({ starting: true, error: null });
     const config = store.config;
     const lang = config?.meetingLang ?? "en";
+    const demo = store.source === "demo";
+    const both = store.source === "both";
+    const usesMic = store.source === "mic" || both;
+    // Electron has no Google speech service, "auto" needs a model that
+    // detects the language, and privacy mode keeps audio on this computer.
+    const micInBrowser =
+      usesMic && config?.micEngine !== "cloud" && lang !== "auto" && !isElectron && !config?.privacy;
+    // The demo needs neither a microphone nor speech recognition.
+    const check = (id: PreflightItem["id"], patch: Partial<PreflightItem>) =>
+      useGlossStore.setState((s) => ({
+        preflight: s.preflight?.map((item) => (item.id === id ? { ...item, ...patch } : item)) ?? null,
+      }));
+    useGlossStore.setState({
+      starting: true,
+      error: null,
+      preflight: demo
+        ? null
+        : [
+            {
+              id: "audio",
+              status: "checking",
+              label: both
+                ? tr("麦克风和电脑声音", "Microphone and computer audio")
+                : usesMic
+                  ? tr("麦克风", "Microphone")
+                  : tr("电脑声音", "Computer audio"),
+            },
+            { id: "stt", status: "waiting", label: tr("语音识别", "Speech recognition") },
+          ],
+    });
     if (config?.localTranslate && lang !== "auto")
       void warmOnDeviceTranslator(lang, config.targetLang);
     // The local speech model loads while the share picker is open.
     if (config?.privacy) void loadLocalStt(config.localStt, config.hfMirror).catch(() => {});
+    let step: PreflightItem["id"] = "audio";
     try {
-      if (store.source === "demo") playDemo();
+      if (demo) playDemo();
       else {
-        const both = store.source === "both";
+        // 1. The audio itself: the shared screen's sound, the microphone.
+        let shared: MediaStream | undefined, mic: MediaStream | undefined;
         if (store.source === "tab" || both) {
           // Before any other await, while the click still counts as a gesture.
-          const stream = await captureComputerAudio();
+          shared = await captureComputerAudio();
           if (attempt !== startAttempt.current) {
-            stream.getTracks().forEach((t) => t.stop());
+            shared.getTracks().forEach((t) => t.stop());
             return;
           }
-          stream.getTracks().forEach((t) =>
+          media.current.push(shared);
+          shared.getTracks().forEach((t) =>
             t.addEventListener("ended", () => {
               if (attempt !== startAttempt.current) return;
               stop();
               toast.message(tr("屏幕共享已结束，收音已停止。", "Screen sharing ended; audio capture stopped."));
             }),
           );
-          if (store.screenOn) await screen.start(stream);
-          else stream.getVideoTracks().forEach((t) => (t.enabled = false));
-          // Computer audio is the other side, with or without the microphone.
-          await transcribeStream(
-            stream,
-            { channel: "system", speaker: "them" },
-            attempt,
-            currentEpoch,
-          );
+          if (store.screenOn) await screen.start(shared);
+          else shared.getVideoTracks().forEach((t) => (t.enabled = false));
         } else if (store.screenOn)
           // The share picker needs the click's gesture, before the microphone.
           await screen.start();
         if (attempt !== startAttempt.current) return;
-        if (store.source === "mic" || both) {
-          const origin: Origin | undefined = both
-            ? { channel: "mic", speaker: "me" }
-            : undefined;
-          // Electron has no Google speech service, "auto" needs a model that
-          // detects the language, and privacy mode keeps audio on this computer.
-          const browser =
-            config?.micEngine !== "cloud" && lang !== "auto" && !isElectron && !config?.privacy;
-          if (browser) listenInBrowser(origin, attempt);
-          else {
-            const stream = await navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: true, noiseSuppression: true },
-            });
-            if (attempt !== startAttempt.current) {
-              stream.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            stream
-              .getAudioTracks()
-              .forEach((t) => t.addEventListener("ended", stop));
-            await transcribeStream(stream, origin, attempt, currentEpoch);
+        if (usesMic) {
+          mic = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+          });
+          if (attempt !== startAttempt.current) {
+            mic.getTracks().forEach((t) => t.stop());
+            return;
           }
+          if (micInBrowser) {
+            // Only to know the microphone can be had: the browser's own
+            // recognizer opens it itself.
+            mic.getTracks().forEach((t) => t.stop());
+            mic = undefined;
+          } else {
+            media.current.push(mic);
+            mic.getAudioTracks().forEach((t) => t.addEventListener("ended", stop));
+          }
+        }
+        check("audio", { status: "ok" });
+        // 2. Speech recognition: keys and model, or the local model. No paid request.
+        step = "stt";
+        check("stt", { status: "checking" });
+        await speechReady(config, micInBrowser && !shared);
+        if (attempt !== startAttempt.current) return;
+        check("stt", { status: "ok" });
+        // Computer audio is the other side, with or without the microphone.
+        if (shared)
+          await transcribeStream(shared, { channel: "system", speaker: "them" }, attempt, currentEpoch);
+        if (attempt !== startAttempt.current) return;
+        if (usesMic) {
+          const origin: Origin | undefined = both ? { channel: "mic", speaker: "me" } : undefined;
+          if (micInBrowser) listenInBrowser(origin, attempt);
+          else await transcribeStream(mic!, origin, attempt, currentEpoch);
         }
       }
       if (attempt === startAttempt.current) {
         store.setListening(true);
+        useGlossStore.setState({ preflight: null });
         notes.start();
       }
     } catch (error) {
-      stop();
-      const failure =
-        error instanceof DOMException && error.name === "NotAllowedError"
-          ? {
-              message: tr(
-                "麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问。",
-                "Microphone permission denied. Allow mic access in the browser address bar.",
-              ),
-            }
+      const denied = error instanceof DOMException && error.name === "NotAllowedError";
+      const missing = error instanceof DOMException && error.name === "NotFoundError";
+      const failure = denied
+        ? {
+            message: tr(
+              "麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问。",
+              "Microphone permission denied. Allow mic access in the browser address bar.",
+            ),
+          }
+        : missing
+          ? { message: tr("没有找到麦克风，请接上或在系统里启用一个。", "No microphone was found. Connect one or enable it in your system settings.") }
           : appError(error);
-      store.setError(failure);
+      // The checklist under the Start button says which step failed and where to fix it.
+      if (demo) store.setError(failure);
+      else
+        check(step, {
+          status: "failed",
+          detail: failure.message,
+          fix: error instanceof PreflightFailure ? error.fix : undefined,
+        });
+      stop();
       toast.error(failure.message);
     }
   }, [stop, listenInBrowser, transcribeStream, playDemo, screen, notes]);

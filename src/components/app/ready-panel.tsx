@@ -1,6 +1,7 @@
 import { BookA, BookOpen, FileText, LoaderCircle, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/segmented";
+import { PreflightList } from "./preflight-list";
 import { SessionForm } from "./top-bar";
 import { useTr } from "@/lib/i18n";
 import { useGlossStore } from "@/lib/store";
@@ -108,6 +109,7 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
           {t("开始聆听", "Start listening")}
           <Kbd className="ml-1 bg-white/15 text-brand-fg shadow-none">L</Kbd>
         </Button>
+        <PreflightList className="mt-3 px-1" />
         </div>
       </div>
     </div>

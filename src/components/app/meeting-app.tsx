@@ -8,6 +8,7 @@ import { GlossaryDialog } from "./glossary-dialog";
 import { HistoryDialog } from "./history-dialog";
 import { KnowledgeDialog } from "./knowledge-dialog";
 import { MemoryDialog } from "./memory-dialog";
+import { PreflightList } from "./preflight-list";
 import { MinutesDialog } from "./minutes-dialog";
 import { QaPanel } from "./qa-panel";
 import { ReadyPanel } from "./ready-panel";
@@ -41,7 +42,7 @@ import { useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { estimateTokens } from "@/lib/memory.mjs";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
-import { meetingStarted, openSettings, useGlossStore, type MobileTab } from "@/lib/store";
+import { openSettings, useGlossStore, type MobileTab } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function MeetingApp() {
@@ -292,11 +293,21 @@ function Resizer({ pref }: { pref: "inspectorWidth" | "screensWidth" }) {
 
 /** The transcript, or the start screen before anything has been said. */
 function Stage({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
-  const idle = useGlossStore((s) => !meetingStarted(s));
-  // Stays on the start screen while starting up; its button shows the progress.
+  // Stays on the start screen while starting up and its checks run, and
+  // comes back to it when a check fails before anything was heard.
+  const idle = useGlossStore(
+    (s) => !s.listening && !s.interim && s.utterances.length + s.screens.length === 0,
+  );
+  const checking = useGlossStore((s) => !!s.preflight);
   return (
-    <div key={idle ? "ready" : "live"} className="swap-in h-full min-h-0 min-w-0">
+    <div key={idle ? "ready" : "live"} className="swap-in relative h-full min-h-0 min-w-0">
       {idle ? <ReadyPanel onStart={onStart} preparing={preparing} /> : <TranscriptPanel />}
+      {/* Restarting in the middle of a meeting: the checks float over the transcript. */}
+      {!idle && checking && (
+        <div className="enter-pop absolute top-3 right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-xl bg-elevated p-3 shadow-elev-2">
+          <PreflightList />
+        </div>
+      )}
     </div>
   );
 }

@@ -19,6 +19,7 @@ const ui = (page) => ({
   answers: page.locator("[data-answer]"),
   screenMarkers: page.locator("[data-screen-marker]"),
   banner: page.getByRole("alert"),
+  check: (id) => page.locator(`[data-check="${id}"]`),
   more: page.locator("header").getByRole("button", { name: "更多" }),
 });
 
@@ -32,9 +33,9 @@ async function until(check, message, timeout = 20_000) {
   }
 }
 
-async function meeting(settings, run) {
+async function meeting(settings, run, options) {
   const provider = await fakeProvider();
-  const gloss = await startGloss(provider, settings);
+  const gloss = await startGloss(provider, settings, options);
   const app = await openApp(browser, gloss.url);
   try {
     await run({ provider, gloss, page: app.page, at: ui(app.page) });
@@ -149,4 +150,24 @@ test("A busy provider offers a retry that starts listening again", { skip, timeo
     assert.equal(await at.banner.count(), 0);
     await at.startStop.click();
   });
+});
+
+test("Without a key the checks stop at speech recognition and say where to fix it", { skip, timeout: 60_000 }, async () => {
+  await meeting(
+    { ...CLOUD_MIC, meetingLang: "en" },
+    async ({ provider, page, at }) => {
+      await at.startStop.click();
+      await page.locator('[data-check="stt"][data-status="failed"]').waitFor({ timeout: 20_000 });
+      assert.equal(await at.check("audio").getAttribute("data-status"), "ok");
+      assert.match(await at.check("stt").innerText(), /OpenRouter.*密钥/);
+      // Listening never began and no audio was sent anywhere.
+      await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor();
+      assert.ok(await at.newMeeting.isVisible());
+      assert.equal(provider.to("/audio/transcriptions").length, 0);
+      assert.equal(provider.to("/chat/completions").length, 0);
+      await at.check("stt").getByRole("button", { name: /打开设置/ }).click();
+      await page.getByRole("dialog").getByText("OpenRouter").first().waitFor();
+    },
+    { key: false },
+  );
 });
