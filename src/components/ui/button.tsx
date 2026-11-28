@@ -10,7 +10,7 @@ const buttonVariants = cva(
       variant: {
         default: "bg-accent text-accent-fg shadow-elev-1 hover:bg-accent/88",
         brand:
-          "bg-brand text-brand-fg shadow-[0_1px_2px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.12)] hover:bg-[color-mix(in_oklab,var(--brand)_90%,black)]",
+          "bg-brand-fill text-brand-fg shadow-[0_1px_2px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.12)] hover:bg-[color-mix(in_oklab,var(--brand-fill)_90%,black)]",
         secondary: "bg-surface-2 text-fg hover:bg-surface-3",
         ghost: "text-muted hover:bg-surface-2 hover:text-fg",
         quiet: "text-muted hover:text-fg",

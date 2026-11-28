@@ -93,9 +93,9 @@ export function PageStrip() {
     <section
       data-page-strip
       aria-label={t("这一页", "This page")}
-      className="@container shrink-0 border-b border-line bg-bg/60 px-4 py-2 md:px-6"
+      className="@container shrink-0 overflow-hidden border-b border-line bg-bg/60 px-4 py-2 [scrollbar-gutter:stable] md:px-8"
     >
-      <div className="mx-auto flex w-full max-w-[900px] items-center gap-3">
+      <div className="mx-auto flex w-full max-w-[836px] items-center gap-3">
         {shown ? (
           <button
             type="button"
@@ -114,15 +114,17 @@ export function PageStrip() {
         <div className="min-w-0 flex-1">
           {shown && latest ? (
             <>
-              <p className="flex min-w-0 items-center gap-2 text-[12px] text-faint">
-                <span className="min-w-0 truncate text-[15px] text-fg">
+              <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px] text-faint">
+                <span className={cn("min-w-0 text-[15px] leading-snug text-fg", !open && "line-clamp-2")}>
                   <span className="font-semibold text-screen">{t(`画面 ${latest.n}`, `Screen ${latest.n}`)}</span>
                   {shown.title && <span className="font-semibold"> · {shown.title}</span>}
                 </span>
-                <RouteTag card={shown} />
+                <span className={cn("shrink-0", !open && "hidden @xl:inline")}>
+                  <RouteTag card={shown} />
+                </span>
               </p>
               {shown.summary ? (
-                <p className="mt-0.5 line-clamp-2 text-[13px] leading-[1.45] text-muted">{shown.summary}</p>
+                <p className={cn("mt-0.5 text-[13px] leading-[1.45] text-muted", !open && "line-clamp-2")}>{shown.summary}</p>
               ) : (
                 pending && <p className="shimmer-text mt-0.5 text-[13px]">{t("正在读这一页", "Reading this screen")}</p>
               )}
@@ -193,7 +195,7 @@ export function PageStrip() {
         </div>
       </div>
       {shown && (
-        <div className="disclosure mx-auto w-full max-w-[900px]" data-open={open && points > 0}>
+        <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && points > 0}>
           <div>
             <ScreenFacts card={shown} className="max-h-[40vh] overflow-y-auto pt-2 pb-1 pl-[124px]" />
           </div>

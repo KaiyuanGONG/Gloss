@@ -25,6 +25,7 @@
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
   --color-brand: var(--brand);
+  --color-brand-fill: var(--brand-fill);
   --color-brand-fg: var(--brand-fg);
   --color-live: var(--live);
   --color-warn: var(--warn);
@@ -87,22 +88,26 @@
   --thumb: #ffffff;
   --material: rgb(246 246 248 / 0.78);
   --fg: #1d1d1f;
-  --muted: #5e5e63;
-  --faint: #86868b;
+  /* Text colours keep 4.5:1 on white, the window gray and their own tints. */
+  --muted: #505055;
+  --faint: #68686d;
   --line: rgb(0 0 0 / 0.08);
   --line-strong: rgb(0 0 0 / 0.15);
   --accent: #1d1d1f;
   --accent-fg: #ffffff;
-  --brand: #0071e3;
+  --brand: #0066cc;
+  /* Behind white text (buttons, selected rows); the same blue in light. */
+  --brand-fill: #0066cc;
   --brand-fg: #ffffff;
-  --live: #1f8a3b;
-  --warn: #c45200;
-  --danger: #d70015;
-  --rec: #ff3b30;
-  --screen: #00829b;
-  /* The logo's orange; only for the logo, not a signal colour. */
+  --live: #16702e;
+  --warn: #a84600;
+  --danger: #c20013;
+  --rec: #bf2118;
+  --screen: #006b82;
+  /* The logo's own blue and orange; only for the logo, not signal colours. */
+  --logo-blue: #0071e3;
   --logo-orange: #ff9500;
-  --focus-halo: rgb(0 113 227 / 0.22);
+  --focus-halo: rgb(0 102 204 / 0.22);
   --shadow-soft: rgb(0 0 0 / 0.06);
   --shadow-strong: rgb(0 0 0 / 0.16);
   --caption-scale: 1;
@@ -119,21 +124,24 @@
   --thumb: #5c5c61;
   --material: rgb(30 30 32 / 0.78);
   --fg: #f2f2f4;
-  --muted: #aeaeb2;
-  --faint: #7c7c82;
+  --muted: #b8b8bd;
+  --faint: #9a9aa0;
   --line: rgb(255 255 255 / 0.08);
   --line-strong: rgb(255 255 255 / 0.15);
   --accent: #f2f2f4;
   --accent-fg: #1c1c1e;
-  --brand: #0a84ff;
+  /* Light enough to read as text; fills behind white text are deeper. */
+  --brand: #4aa1ff;
+  --brand-fill: #0a6cdc;
   --brand-fg: #ffffff;
   --live: #32d74b;
   --warn: #ff9f0a;
-  --danger: #ff453a;
-  --rec: #ff453a;
+  --danger: #ff6961;
+  --rec: #ff6961;
   --screen: #40c8e0;
+  --logo-blue: #0a84ff;
   --logo-orange: #ff9f0a;
-  --focus-halo: rgb(10 132 255 / 0.3);
+  --focus-halo: rgb(74 161 255 / 0.3);
   --shadow-soft: rgb(0 0 0 / 0.35);
   --shadow-strong: rgb(0 0 0 / 0.6);
 }

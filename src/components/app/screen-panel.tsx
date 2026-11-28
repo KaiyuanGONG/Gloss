@@ -347,7 +347,7 @@ const ScreenItem = memo(function ScreenItem({
         <div className={cn("min-w-0", big ? "px-3.5 pt-2.5" : "flex-1")}>
           {label}
           {card.title ? (
-            <h3 className={cn("mt-0.5 leading-snug font-semibold tracking-[-0.01em]", big ? "text-[15px]" : "line-clamp-1 text-[15px]")}>
+            <h3 className="mt-0.5 text-[15px] leading-snug font-semibold tracking-[-0.01em] break-words">
               {card.title}
             </h3>
           ) : pending ? (
@@ -357,7 +357,7 @@ const ScreenItem = memo(function ScreenItem({
             </div>
           ) : null}
           {card.summary && (
-            <p className={cn("mt-0.5 text-[13px] leading-relaxed text-muted", big ? "line-clamp-3" : "line-clamp-2")}>
+            <p className="mt-0.5 text-[13px] leading-relaxed text-muted">
               {card.summary}
             </p>
           )}

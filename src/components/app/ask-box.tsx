@@ -80,7 +80,7 @@ export const QUICK: Quick[] = [
   },
 ];
 
-/** How many quick questions are shown; the others are under "More". */
+/** How many quick questions are shown at most; the others are under "More". */
 const SHOWN = 3;
 const chip =
   "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150";
@@ -88,7 +88,7 @@ const chipOn = "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-stro
 
 export function AskBox({ floating = false }: { floating?: boolean }) {
   const { ask } = useActions();
-  const { tr: t } = useTr();
+  const { lang, tr: t } = useTr();
   const [text, setText] = useState("");
   const [mode, setMode] = useState<AnswerMode>("reply");
   const [deep, setDeep] = useState(false);
@@ -100,6 +100,24 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   // Quick questions are about what was just said or shown; typed ones are not.
   const started = useGlossStore(meetingStarted);
   const notYet = t("会议开始后可用", "Available once the meeting starts");
+  // In a narrow column fewer questions fit; the ones that don't move under "More".
+  const quickRow = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(SHOWN);
+  const [rowWidth, setRowWidth] = useState(0);
+  useEffect(() => {
+    const row = quickRow.current;
+    if (!row) return;
+    const observer = new ResizeObserver(() => {
+      setRowWidth(row.clientWidth);
+      setShown(SHOWN);
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const row = quickRow.current;
+    if (row && row.scrollWidth > row.clientWidth + 1 && shown > 1) setShown(shown - 1);
+  }, [shown, rowWidth, lang]);
   const pinned = pinnedId ? screens.find((s) => s.id === pinnedId) : undefined;
   const target = pinned ?? currentScreen(screens.filter((s) => s.status === "ready"));
 
@@ -142,8 +160,8 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   return (
     <div className={cn("shrink-0 border-t border-line", floating ? "p-2" : "px-3 pt-2.5 pb-3 md:px-4")}>
       {!floating && (
-        <div className="fade-x -mx-3 mb-2 flex gap-1.5 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] md:-mx-4 md:px-4">
-          {QUICK.slice(0, SHOWN).map((q) => (
+        <div ref={quickRow} className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+          {QUICK.slice(0, shown).map((q) => (
             <button
               key={q.id}
               type="button"
@@ -170,7 +188,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top">
-              {QUICK.slice(SHOWN).map((q) => (
+              {QUICK.slice(shown).map((q) => (
                 <DropdownMenuItem key={q.id} onSelect={() => send(q.question(), q)}>
                   {q.label()}
                 </DropdownMenuItem>

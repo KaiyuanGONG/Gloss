@@ -561,7 +561,7 @@ export function SettingsDialog() {
                         }
                         className={cn(
                           "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
-                          on ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
+                          on ? "bg-brand-fill text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
                         )}
                       >
                         {langLabel(code, lang)}
@@ -781,7 +781,7 @@ export function SettingsDialog() {
                   }}
                   className={cn(
                     "flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-[15px] whitespace-nowrap transition-colors duration-150",
-                    section === s.id ? "bg-brand text-brand-fg" : "text-fg hover:bg-surface-2",
+                    section === s.id ? "bg-brand-fill text-brand-fg" : "text-fg hover:bg-surface-2",
                   )}
                 >
                   <s.icon className={cn("size-4", section === s.id ? "text-brand-fg" : "text-muted")} />
@@ -1460,7 +1460,7 @@ function Keys({
                 onClick={() => set({ customBaseUrl: p.url })}
                 className={cn(
                   "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
-                  draft.customBaseUrl === p.url ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
+                  draft.customBaseUrl === p.url ? "bg-brand-fill text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
                 )}
               >
                 {lang === "en" ? p.en : p.zh}

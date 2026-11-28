@@ -179,14 +179,19 @@ export function TranscriptPanel() {
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-surface" aria-label={t("实时转写", "Live transcript")}>
-      <header className="flex h-11 shrink-0 items-center gap-2 px-4 md:px-6">
-        <h2 className="text-[15px] font-semibold">{t("转写", "Transcript")}</h2>
-        <span className="truncate text-[13px] text-faint">
-          {langLabel(source, lang)}
-          {mode === "full" && ` → ${langLabel(target, lang)}`}
-          {mode === "gloss" && ` · ${t("只标难词", "hard words glossed")}`}
-        </span>
-        <div className="ml-auto flex items-center gap-1">
+      {/* The same gutter as the list below keeps the two in line at any width. */}
+      <header className="shrink-0 overflow-hidden px-4 [scrollbar-gutter:stable] md:px-8">
+       <div className="mx-auto flex h-11 w-full max-w-[836px] items-center gap-2">
+        {/* Too narrow for the languages: they wrap out of sight instead of being cut short. */}
+        <div className="flex h-11 min-w-0 flex-1 flex-wrap content-start gap-x-2 overflow-hidden">
+          <h2 className="text-[15px] leading-[44px] font-semibold">{t("转写", "Transcript")}</h2>
+          <span className="text-[13px] leading-[44px] whitespace-nowrap text-faint">
+            {langLabel(source, lang)}
+            {mode === "full" && ` → ${langLabel(target, lang)}`}
+            {mode === "gloss" && ` · ${t("只标难词", "hard words glossed")}`}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           <InterpretButton />
           <IconButton
             label={
@@ -216,6 +221,7 @@ export function TranscriptPanel() {
           />}
           <CaptionSize />
         </div>
+       </div>
       </header>
       <div className="relative min-h-0 flex-1">
         <div
@@ -307,7 +313,7 @@ function Composer({ source }: { source: string }) {
   const id = useId();
   return (
     <form
-      className="flex shrink-0 items-center gap-1.5 border-t border-line px-3 py-1.5 md:px-5"
+      className="shrink-0 overflow-hidden border-t border-line px-2 py-1.5 [scrollbar-gutter:stable] md:px-6"
       onSubmit={(e) => {
         e.preventDefault();
         const text = draft.trim();
@@ -316,6 +322,7 @@ function Composer({ source }: { source: string }) {
         setDraft("");
       }}
     >
+     <div className="mx-auto flex w-full max-w-[852px] items-center gap-1.5">
       <label className="sr-only" htmlFor={id}>
         {t("补录一句会议原文", "Type a line said in the meeting")}
       </label>
@@ -341,6 +348,7 @@ function Composer({ source }: { source: string }) {
       >
         <ArrowUp />
       </Button>
+     </div>
     </form>
   );
 }

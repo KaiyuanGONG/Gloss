@@ -9,7 +9,7 @@ const Switch = React.forwardRef<
 >(({ className, size = "md", ...props }, ref) => (
   <SwitchPrimitive.Root
     className={cn(
-      "peer group inline-flex shrink-0 cursor-pointer items-center rounded-full p-[2px] transition-colors duration-200 ease-[var(--ease-out)] data-[state=checked]:bg-brand data-[state=unchecked]:bg-surface-3 focus-visible:shadow-focus focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40",
+      "peer group inline-flex shrink-0 cursor-pointer items-center rounded-full p-[2px] transition-colors duration-200 ease-[var(--ease-out)] data-[state=checked]:bg-brand-fill data-[state=unchecked]:bg-surface-3 focus-visible:shadow-focus focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40",
       size === "sm" ? "h-[18px] w-8" : "h-[22px] w-[38px]",
       className,
     )}

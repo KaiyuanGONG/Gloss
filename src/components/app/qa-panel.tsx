@@ -80,7 +80,7 @@ function EmptyAnswers() {
           <span className="text-[13px] font-medium">
             {docs.length ? t(`回答会参考 ${docs.length} 份资料`, `Answers draw on ${docs.length} document${docs.length > 1 ? "s" : ""}`) : t("还没有资料", "No documents yet")}
           </span>
-          <span className="truncate text-[13px] text-faint">
+          <span className="line-clamp-2 text-[13px] text-faint">
             {docs.length
               ? docs.map((d) => `${d.builtin ? t("示例 · ", "Sample · ") : ""}${d.name}`).join(" / ")
               : t("加入产品说明、报价、简历或会议材料，回答会以它们为依据。", "Add product notes, pricing, a CV or meeting papers to ground the answers.")}
