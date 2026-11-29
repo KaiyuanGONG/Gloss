@@ -37,31 +37,27 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     // Step 2: connecting a service, or looking at the example first.
     await page.locator('[data-welcome="2"] [data-add-service="1"]').waitFor();
     assert.equal((await gloss.api("/api/config")).meetingLang, "fr");
+    // Looking at the example first goes straight to it; meetings are saved in the default place.
     await page.locator('[data-action="see-example"]').click();
-    // Step 3: where saved meetings go, shown as it is and open to change.
-    await page.locator('[data-welcome="3"] [data-library-location]').waitFor();
-    assert.equal(await page.locator("[data-library-dir]").innerText(), gloss.library);
-    await page.locator('[data-action="welcome-done"]').click();
     await guide.waitFor({ state: "detached" });
+    assert.equal((await gloss.api("/api/library")).dir, gloss.library);
 
-    // The tour: the Start button, then the example plays under the captions.
+    // The tour: the whole example is there from the first stop, so a quick
+    // click never lands on an empty part; no banner asks for a service meanwhile.
     await stop(page, "从这里开始");
     await page.locator("[data-sample]").waitFor();
-    assert.equal(await page.locator("[data-utterance]").count(), 0, "the example starts empty");
+    assert.equal(await page.locator("[data-utterance]").count(), 8, "the example is shown whole at once");
+    assert.equal(await page.locator('[data-action="add-first-service"]').count(), 0, "no service banner during the tour");
     assert.match(await at.popover.innerText(), /1 \/ 4/);
     await at.next.click();
     await stop(page, "字幕");
-    await page.locator("[data-utterance]").first().waitFor();
     await at.next.click();
     await stop(page, "回答");
-    await page.locator("[data-answer]").first().waitFor();
+    assert.ok((await page.locator("[data-answer]").count()) >= 1, "the highlighted answers are there");
     await at.next.click();
     await stop(page, "共享画面");
     assert.equal(await at.skip.count(), 0, "the last stop only has Done");
     assert.equal(await at.next.innerText(), "完成");
-    // Everything of the example is on screen by now: lines with translations, screens, answers.
-    await page.locator("[data-utterance]").nth(7).waitFor({ timeout: 10_000 });
-    assert.equal(await page.locator("[data-utterance]").count(), 8);
     assert.ok((await page.locator("[data-screen-marker]").count()) >= 1);
     await at.next.click();
     await at.popover.waitFor({ state: "detached" });
@@ -116,6 +112,12 @@ test("The guide connects a service, then goes on to the tour", { skip, timeout: 
     // The only model the service lists is taken as its text model.
     assert.equal(await flow.locator('[data-slot="chat"]').inputValue(), "deepseek-chat");
     await flow.locator('[data-action="save-service"]').click();
+    // The save location is set by the environment here: shown, not offered for change.
+    const third = page.locator('[data-welcome="3"]');
+    await third.locator("[data-library-location]").waitFor();
+    const said = await third.innerText();
+    assert.doesNotMatch(said, /现在就可以改/);
+    assert.match(said, /环境变量/);
     await page.locator('[data-action="welcome-done"]').click();
     await page.locator("[data-welcome]").waitFor({ state: "detached" });
     await stop(page, "从这里开始");

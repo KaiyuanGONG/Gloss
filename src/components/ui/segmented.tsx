@@ -78,7 +78,8 @@ export function Segmented<T extends string>({
   options: { value: T; label: ReactNode; title?: string; disabled?: boolean }[];
   label: string;
   disabled?: boolean;
-  size?: "sm" | "md";
+  /** "bar": the top bar's, 32px tall with 14px text. */
+  size?: "sm" | "md" | "bar";
   className?: string;
   /** Fill the available width, every option the same share. */
   stretch?: boolean;
@@ -116,7 +117,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o.value)}
             className={cn(
               "relative inline-flex items-center justify-center gap-1.5 rounded-[7px] font-medium whitespace-nowrap outline-none transition-[color,opacity] duration-200 focus-visible:shadow-focus disabled:cursor-not-allowed [&_svg]:size-3.5 [&_svg]:shrink-0",
-              size === "sm" ? "h-7 px-2.5 text-[13px]" : "h-8 px-3 text-[13px]",
+              size === "sm" ? "h-7 px-2.5 text-[13px]" : size === "bar" ? "h-7 px-3 text-[14px]" : "h-8 px-3 text-[13px]",
               stretch && "flex-1",
               on ? "text-fg" : "text-muted hover:text-fg",
               o.disabled && !on && "opacity-45 hover:text-muted",

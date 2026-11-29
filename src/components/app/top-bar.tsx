@@ -100,12 +100,15 @@ export function StatusPill({ compact = false }: { compact?: boolean }) {
     starting = useGlossStore((s) => s.starting),
     startedAt = useGlossStore((s) => s.startedAt),
     screenState = useGlossStore((s) => s.screenState);
-  const state = starting ? "starting" : listening ? "live" : "idle";
+  // Stopped with something already heard or shown: paused, not "not started".
+  const begun = useGlossStore((s) => s.utterances.length + s.screens.length + s.answers.length > 0);
+  const state = starting ? "starting" : listening ? "live" : begun ? "paused" : "idle";
   return (
     <span
       role="status"
+      data-status={state}
       className={cn(
-        "inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-[13px] font-medium transition-colors duration-300",
+        "inline-flex h-8 shrink-0 items-center rounded-full px-2.5 text-[14px] font-medium transition-colors duration-300",
         state === "live" ? "bg-rec/10 text-rec" : "bg-surface-2 text-muted",
       )}
     >
@@ -121,7 +124,13 @@ export function StatusPill({ compact = false }: { compact?: boolean }) {
           />
         )}
         <span key={state} className="swap-in">
-          {state === "starting" ? t("正在连接", "Starting") : state === "live" ? t("聆听中", "Listening") : t("未开始", "Idle")}
+          {state === "starting"
+            ? t("正在连接", "Starting")
+            : state === "live"
+              ? t("聆听中", "Listening")
+              : state === "paused"
+                ? t("已暂停", "Paused")
+                : t("未开始", "Idle")}
         </span>
         {state === "live" && startedAt && <Elapsed since={startedAt} />}
         {!compact && screenState === "on" && (
@@ -261,10 +270,13 @@ function UsageSummary() {
   );
 }
 
-/** How to share so that the right thing is read, next to the button that shares. */
-function ShareHelp() {
+/**
+ * How to share so that the right thing is read: next to the button that
+ * shares on wide windows; on narrow ones it opens from More, anchored to the
+ * share button, so the bar keeps its room.
+ */
+function ShareHelp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const { tr: t } = useTr();
-  const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger>
@@ -272,7 +284,7 @@ function ShareHelp() {
           type="button"
           aria-label={t("怎么共享最合适", "How best to share")}
           title={t("怎么共享最合适", "How best to share")}
-          className="-ml-1 inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-fg data-[open]:bg-surface-2 data-[open]:text-fg"
+          className="-ml-1 inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-fg data-[open]:bg-surface-2 data-[open]:text-fg max-[859px]:pointer-events-none max-[859px]:-ml-0 max-[859px]:w-0 max-[859px]:overflow-hidden max-[859px]:opacity-0"
         >
           <CircleHelp className="size-4" />
         </button>
@@ -361,14 +373,15 @@ export function TopBar({
     );
   }
   const hint = "menu-hint ml-auto text-[13px] tabular-nums";
+  const [shareHelp, setShareHelp] = useState(false);
   return (
-    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line px-3 min-[860px]:gap-2 min-[860px]:px-4">
-      <span className="flex items-center gap-1.5 select-none">
-        <GlossMark className="size-[22px]" />
-        <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>
+    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-2 min-[480px]:gap-1.5 min-[480px]:px-3 min-[860px]:gap-2 min-[860px]:px-4">
+      <span className="flex shrink-0 items-center gap-1.5 select-none">
+        <GlossMark className="size-[26px]" />
+        <span className="hidden font-display text-[15px] font-semibold tracking-[-0.02em] min-[460px]:inline">Gloss</span>
       </span>
       <Segmented
-        size="sm"
+        size="bar"
         className="ml-1 hidden shrink-0 min-[860px]:inline-flex"
         label={t("视图", "View")}
         value={library ? "library" : "meeting"}
@@ -392,13 +405,16 @@ export function TopBar({
       {privacy && (
         <Tooltip>
           <TooltipTrigger asChild>
+            {/* Always in view; narrow windows keep the shield alone. */}
             <button
               type="button"
+              data-privacy-badge
+              aria-label={t("本机模式", "On-device")}
               onClick={() => openSettings("privacy")}
-              className="hidden h-8 items-center gap-1 rounded-full bg-live/10 px-2.5 text-[13px] font-medium text-live sm:inline-flex"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-live/10 px-2 text-[13px] font-medium text-live sm:px-2.5"
             >
               <ShieldCheck className="size-3.5" />
-              {t("本机模式", "On-device")}
+              <span className="hidden sm:inline">{t("本机模式", "On-device")}</span>
             </button>
           </TooltipTrigger>
           <TooltipContent className="max-w-64">
@@ -415,6 +431,9 @@ export function TopBar({
         </>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        {/* The library and a replay have no live meeting to share a screen with or start. */}
+        {!library && (
+          <>
         <BarButton
           data-tour="share"
           label={t("共享画面", "Share screen")}
@@ -429,8 +448,10 @@ export function TopBar({
             else useGlossStore.setState({ screenOn: true });
           }}
         />
-        <ShareHelp />
-        {hasContent && (
+        <ShareHelp open={shareHelp} setOpen={setShareHelp} />
+          </>
+        )}
+        {hasContent && !library && (
           <BarButton
             label={t("会后整理", "Minutes")}
             icon={minutesState === "pending" ? <LoaderCircle className="animate-spin" /> : <NotebookPen />}
@@ -482,6 +503,13 @@ export function TopBar({
               {t("术语表", "Glossary")}
               <span className={hint}>{terms}</span>
             </DropdownMenuItem>
+            {/* Narrow windows have no room for the help beside the share button. */}
+            {!library && (
+              <DropdownMenuItem className="min-[860px]:hidden" onSelect={() => setTimeout(() => setShareHelp(true), 0)}>
+                <CircleHelp />
+                {t("怎么共享最合适", "How best to share")}
+              </DropdownMenuItem>
+            )}
             {/* Narrow windows have no room for the switch next to the logo. */}
             <DropdownMenuItem className="min-[860px]:hidden" data-action="toggle-library" onSelect={() => (library ? showMeeting() : showLibrary())}>
               <LibraryBig />
@@ -530,9 +558,10 @@ export function TopBar({
           </DropdownMenuContent>
         </DropdownMenu>
         <BarButton label={t("设置", "Settings")} icon={<Settings />} onClick={() => openSettings()} />
+        {!library && (
         <Button
           data-tour="start"
-          className="ml-1.5 h-9 rounded-full px-4 text-[15px]"
+          className="ml-1 h-10 shrink-0 rounded-full px-3.5 text-[15px] min-[480px]:ml-1.5 min-[480px]:px-4"
           variant={busy ? "rec" : "brand"}
           disabled={!loaded || preparing}
           aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
@@ -552,6 +581,7 @@ export function TopBar({
             </span>
           </SmoothWidth>
         </Button>
+        )}
       </div>
     </header>
   );

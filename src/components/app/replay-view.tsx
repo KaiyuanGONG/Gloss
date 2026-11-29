@@ -73,25 +73,26 @@ function Strip({
       aria-label={t("这一页", "This page")}
       className="@container shrink-0 overflow-hidden border-b border-line bg-bg/60 px-4 py-2 [scrollbar-gutter:stable] md:px-8"
     >
-      <div className="mx-auto flex w-full max-w-[836px] items-center gap-3">
+      {/* As the meeting's strip: narrow windows get a smaller picture and the buttons on a row of their own. */}
+      <div className="mx-auto flex w-full max-w-[836px] flex-wrap items-center gap-x-3 gap-y-1">
         {src ? (
           <button
             type="button"
             onClick={() => setViewing(true)}
             aria-label={t(`查看画面 ${shown!.n} 大图`, `View screen ${shown!.n} larger`)}
-            className="h-[63px] w-28 shrink-0 overflow-hidden rounded-md bg-surface-2 shadow-[0_0_0_1px_var(--line)]"
+            className="h-[45px] w-20 shrink-0 overflow-hidden rounded-md bg-surface-2 shadow-[0_0_0_1px_var(--line)] @md:h-[63px] @md:w-28"
           >
             <img src={src} alt="" className="size-full object-cover" />
           </button>
         ) : (
           <span
-            className="flex h-[63px] w-28 shrink-0 items-center justify-center rounded-md bg-surface-2 text-screen shadow-[0_0_0_1px_var(--line)]"
+            className="flex h-[45px] w-20 shrink-0 items-center justify-center rounded-md bg-surface-2 text-screen shadow-[0_0_0_1px_var(--line)] @md:h-[63px] @md:w-28"
             title={shown ? t("这场会议没有保存截图", "No screenshots were kept for this meeting") : undefined}
           >
             <MonitorPlay className="size-5" />
           </span>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-[160px]">
           {shown ? (
             <>
               <p className={cn("text-[15px] leading-snug text-fg", !open && "line-clamp-2")}>
@@ -110,7 +111,7 @@ function Strip({
             </>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {facts && (
             <Button size="sm" variant="ghost" className="px-2" aria-expanded={open} onClick={() => setOpen(!open)}>
               <ChevronRight className={cn("transition-transform duration-300", open && "rotate-90")} />
@@ -128,7 +129,7 @@ function Strip({
       {shown && (
         <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && facts}>
           <div>
-            <div className="grid max-h-[40vh] gap-2 overflow-y-auto pt-2 pb-1 pl-[124px]">
+            <div className="grid max-h-[40vh] gap-2 overflow-y-auto pt-2 pb-1 @md:pl-[124px]">
               {points > 0 && (
                 <ul className="grid gap-1 text-[15px] leading-relaxed text-fg/90">
                   {shown.points.map((p, i) => (

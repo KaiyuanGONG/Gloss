@@ -180,6 +180,32 @@ export function SettingsDialog() {
   const [section, setSection] = useState<Section>("language");
   const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
+  // Narrow windows: whether more section tabs are off to the right.
+  const tabs = useRef<HTMLElement>(null);
+  const [moreTabs, setMoreTabs] = useState(false);
+  const updateMoreTabs = useCallback(() => {
+    const el = tabs.current;
+    setMoreTabs(!!el && el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    // The section shown is the tab in view.
+    requestAnimationFrame(() => {
+      tabs.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      updateMoreTabs();
+    });
+    window.addEventListener("resize", updateMoreTabs);
+    return () => window.removeEventListener("resize", updateMoreTabs);
+  }, [open, section, updateMoreTabs]);
+  // A model list opened inside the page is brought into view once it has unfolded.
+  useEffect(() => {
+    if (!picking) return;
+    const timer = setTimeout(
+      () => document.querySelector(`[data-job="${picking}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+      320,
+    );
+    return () => clearTimeout(timer);
+  }, [picking]);
   // Jobs whose model was changed in this dialog; the others follow the server.
   const touched = useRef(new Set<Role>());
   const loadModels = useCallback(() => {
@@ -438,7 +464,7 @@ export function SettingsDialog() {
           <Row label={t("我的语言", "My language")} hint={t("译文、要点、解释和会后整理都用它。", "Translations, notes, explanations and minutes are written in it.")}>
             <select
               aria-label={t("我的语言", "My language")}
-              className={cn(selectClass, "w-48")}
+              className={cn(selectClass, "w-auto max-w-full min-w-48 [field-sizing:content]")}
               value={draft.targetLang}
               onChange={(e) => set({ targetLang: e.target.value })}
             >
@@ -858,7 +884,13 @@ export function SettingsDialog() {
           }
         }}
       >
-        <aside className="flex gap-1 overflow-x-auto border-b border-line bg-bg px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-b-0 sm:px-3 sm:pt-5 sm:pb-3">
+        {/* Narrow: the sections are a row of tabs that scrolls sideways, kept clear of the close button, with a fade while more are off to the right. */}
+        <div className="relative min-w-0 border-b border-line bg-bg max-sm:pr-12 sm:contents">
+        <aside
+          ref={tabs}
+          onScroll={updateMoreTabs}
+          className="flex gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-line sm:bg-bg sm:px-3 sm:pt-5 sm:pb-3"
+        >
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
             {t("基础：语言、AI 服务、保存位置、隐私、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, save location, privacy, name and alerts, appearance. Everything else is under Advanced.")}
@@ -870,6 +902,7 @@ export function SettingsDialog() {
                 <button
                   key={s.id}
                   type="button"
+                  data-section={s.id}
                   aria-current={section === s.id ? "page" : undefined}
                   onClick={() => {
                     setSection(s.id);
@@ -890,6 +923,12 @@ export function SettingsDialog() {
             </div>
           ))}
         </aside>
+        {moreTabs && (
+          <span aria-hidden data-more-tabs className="pointer-events-none absolute inset-y-0 right-12 flex w-10 items-center justify-end bg-gradient-to-l from-bg to-transparent pr-1 text-faint sm:hidden">
+            <ChevronRight className="size-4" />
+          </span>
+        )}
+        </div>
         <div className="min-h-0 overflow-y-auto">
           <div key={section} className="swap-in mx-auto grid max-w-[640px] gap-5 px-5 py-6 sm:px-8 sm:pt-7">
             {content[section]}

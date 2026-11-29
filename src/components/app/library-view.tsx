@@ -323,14 +323,17 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
       <button type="button" className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:shadow-focus" onClick={() => openReplay(m.id)}>
         <p className="truncate text-[15px] font-semibold tracking-[-0.01em]">{m.title}</p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted">
-          <span className="text-fg/80 tabular-nums">
-            {meetingDay(m.startedAt, lang)} {formatClock(m.startedAt).slice(0, 5)}
+          <span className="whitespace-nowrap text-fg/80 tabular-nums">
+            {meetingDay(m.startedAt, lang)} {formatClock(m.startedAt).slice(0, 5)} ·
           </span>
+          {/* The dot ends each item, so a wrapped line never starts with one. */}
           {facts.map((fact) => (
-            <span key={fact}>· {fact}</span>
+            <span key={fact} className="whitespace-nowrap">
+              {fact} ·
+            </span>
           ))}
-          <span className={cn("inline-flex items-center gap-1", m.hasMinutes ? "text-brand" : "text-faint")} data-has-minutes={m.hasMinutes}>
-            · {m.hasMinutes && <NotebookPen className="size-3" />}
+          <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", m.hasMinutes ? "text-brand" : "text-faint")} data-has-minutes={m.hasMinutes}>
+            {m.hasMinutes && <NotebookPen className="size-3" />}
             {m.hasMinutes ? t("有会后整理", "Minutes") : t("无会后整理", "No minutes")}
           </span>
         </p>

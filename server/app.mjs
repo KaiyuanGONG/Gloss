@@ -175,7 +175,7 @@ const streamRoute = (handler) => async (req, res) => {
   const signal = requestSignal(res),
     send = sse(res);
   try {
-    await handler(req.body, send, signal);
+    await handler(req.body, send, signal, { ui: res.locals.english ? "en" : "zh" });
   } catch (error) {
     if (!signal.aborted)
       send({ type: "error", ...describeError(error, `${req.method} ${req.path}`).body });
@@ -823,9 +823,9 @@ export function createApp() {
     res.json({ ok: true });
   });
   // Past meetings: list, search, read, delete, keep the current one.
-  const withCurrent = () => {
+  const withCurrent = (ui = "zh") => {
     const saved = allMeetings();
-    const current = currentMeeting();
+    const current = currentMeeting(ui);
     return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
   };
   const dateOf = (at) => new Date(at).toLocaleDateString("en-CA");
@@ -847,7 +847,7 @@ export function createApp() {
   });
   app.get("/api/meetings", (_, res) => res.json(listMeetings()));
   app.get("/api/meetings/search", (req, res) =>
-    res.json(searchMeetings(text(req.query.q, 300), { limit: 40, meetings: withCurrent() })),
+    res.json(searchMeetings(text(req.query.q, 300), { limit: 40, meetings: withCurrent(res.locals.english ? "en" : "zh") })),
   );
   app.get("/api/meetings/:id", (req, res) => {
     const meeting = getMeeting(req.params.id);
@@ -917,14 +917,14 @@ export function createApp() {
   });
   app.post(
     "/api/meetings/ask",
-    streamRoute(async (body, send, signal) => {
+    streamRoute(async (body, send, signal, { ui }) => {
       const question = text(body.question, 1000);
       if (!question) throw new Error("请输入问题。");
       const started = performance.now();
       // A question about one meeting only reads that meeting.
       const only = body.meetingId ? getMeeting(text(body.meetingId, 64)) : null;
       if (body.meetingId && !only) throw new Error("这场会议不存在。");
-      const hits = searchMeetings(question, { limit: 14, meetings: only ? [only] : withCurrent() });
+      const hits = searchMeetings(question, { limit: 14, meetings: only ? [only] : withCurrent(ui) });
       send({ type: "sources", sources: hits.map((h) => passageSource(h, h.translation ? `${h.text}\n${h.translation}` : h.text)) });
       if (!hits.length) {
         const none = only

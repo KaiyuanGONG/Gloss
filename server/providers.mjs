@@ -142,12 +142,33 @@ export function deleteProvider(id) {
 
 // Speech models worth suggesting first, when a service lists several.
 const STT_ORDER = [/sensevoice/i, /whisper-large-v3-turbo/i, /transcribe/i, /whisper/i];
-const firstBy = (list, order) => {
+// Everyday text models by name, the usual first choice of each family first.
+// Models made for something else (reasoning, code, pictures, audio) are not
+// suggested for translating and answering on the fly.
+const CHAT_ORDER = [
+  /^deepseek-chat$/i,
+  /deepseek-v3/i,
+  /qwen3?-(plus|turbo|max)/i,
+  /qwen3?-\d+b/i,
+  /gpt-4\.1-mini/i,
+  /gpt-4o-mini/i,
+  /gpt-4\.1|gpt-4o|gpt-5/i,
+  /gemini-[\d.]+-flash/i,
+  /claude-.*(sonnet|haiku)/i,
+  /glm-4/i,
+  /moonshot-v1|kimi/i,
+  /doubao/i,
+  /llama-?3/i,
+  /mistral|gemma/i,
+];
+const NOT_EVERYDAY = /reason|r1\b|coder|math|vl\b|-vl|vision|4v|audio|realtime|search|tts|embed|o1|o3|o4/i;
+/** The first id matching the earliest pattern; else the first id, or none when `orNone`. */
+const firstBy = (list, order, orNone = false) => {
   for (const pattern of order) {
     const hit = list.find((id) => pattern.test(id));
     if (hit) return hit;
   }
-  return list[0];
+  return orNone ? undefined : list[0];
 };
 
 /**
@@ -228,7 +249,13 @@ export async function checkProvider(body) {
   const suggested = preset?.defaults
     ? { ...preset.defaults }
     : {
-        ...(lists.chat.length === 1 ? { chat: lists.chat[0] } : {}),
+        // One text model is the one; of several, a common one if a name is known, else the user picks.
+        ...(lists.chat.length === 1
+          ? { chat: lists.chat[0] }
+          : (() => {
+              const chat = firstBy(lists.chat.filter((id) => !NOT_EVERYDAY.test(id)), CHAT_ORDER, true);
+              return chat ? { chat } : {};
+            })()),
         ...(caps.vision && lists.vision.length ? { vision: lists.vision[0] } : {}),
         ...(caps.stt && lists.stt.length ? { stt: firstBy(lists.stt, STT_ORDER) } : {}),
         ...(caps.embed && lists.embed.length ? { embed: lists.embed[0] } : {}),

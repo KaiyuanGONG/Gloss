@@ -51,10 +51,12 @@ test("Adding a service: a wrong key is refused, the right one connects, and its 
 
     await next.click();
     assert.equal(await flow.getAttribute("data-add-service"), "3");
-    // Vision and speech models were guessed from the list; the text model is the user's to pick.
+    // Every model was guessed from the list; the text model by a name Gloss knows.
+    assert.equal(await flow.locator('[data-slot="chat"]').inputValue(), "deepseek-chat");
     assert.equal(await flow.locator('[data-slot="vision"]').inputValue(), "qwen-vl-max");
     assert.equal(await flow.locator('[data-slot="stt"]').inputValue(), "FunAudioLLM/SenseVoiceSmall");
     const save = flow.locator('[data-action="save-service"]');
+    await flow.locator('[data-slot="chat"]').fill("");
     assert.ok(await save.isDisabled(), "a text model is required");
     await flow.locator('[data-slot="chat"]').fill("deepseek-chat");
     await save.click();
@@ -113,6 +115,31 @@ test("Only a service that cannot transcribe: Listening is not ready and says the
     assert.match(await dialog.locator('[data-job="screen"]').innerText(), /未就绪.*都不能看图/s);
     assert.deepEqual(await dialog.locator('[data-service="deepseek"] [data-cap]').allInnerTexts(), ["文字"]);
   });
+});
+
+test("In English, a service added from the list keeps its English name", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI({ models: ["Qwen/Qwen3-32B"] });
+  const gloss = await startGloss(await fakeProvider(), { providers: [], roles: {} }, { key: false });
+  const app = await openApp(browser, gloss.url, { uiLang: "en" });
+  const dialog = app.page.getByRole("dialog");
+  try {
+    await app.page.locator('[data-action="add-first-service"]').click();
+    const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="siliconflow"]').click();
+    await flow.getByRole("button", { name: "Advanced" }).click();
+    await flow.locator('[data-field="baseUrl"]').fill(fake.url);
+    await flow.locator('[data-field="key"]').fill(fake.key);
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="ok"]').waitFor();
+    await flow.locator('[data-action="next"]').click();
+    await flow.locator('[data-slot="chat"]').fill("Qwen/Qwen3-32B");
+    await flow.locator('[data-action="save-service"]').click();
+    await dialog.locator('[data-service="siliconflow"]').waitFor();
+    assert.equal((await gloss.api("/api/config")).providers[0].name, "SiliconFlow");
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
 });
 
 test("Adding OpenRouter and then saving the settings keeps the deep model it set", { skip, timeout: 90_000 }, async () => {

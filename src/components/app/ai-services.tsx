@@ -235,7 +235,8 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
 
   function choose(next: Preset | null) {
     setPreset(next);
-    setName(next ? next.name : "");
+    // The name it is saved under is in the interface's language.
+    setName(next ? (lang === "en" ? next.nameEn : next.name) : "");
     setBaseUrl(next?.baseUrl ?? "");
     setKey("");
     setResult(null);
@@ -569,6 +570,12 @@ function ServiceRow({
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="truncate text-[15px] font-medium text-fg">{provider.name}</span>
           <CapTags provider={provider} />
+          {/* Which key it is, by its last four characters (all that leaves the server). */}
+          {provider.key && (
+            <span data-key-hint className="font-mono text-[12px] text-faint" title={provider.keySource === "env" ? t("来自 .env", "From .env") : undefined}>
+              {t("密钥", "Key")} {provider.key}
+            </span>
+          )}
         </span>
         <span className={cn("flex items-start gap-1.5 text-[13px] leading-[1.45]", status.ok ? "text-live" : "text-warn")}>
           <span className={cn("mt-[7px] size-1.5 shrink-0 rounded-full", status.ok ? "bg-live" : "bg-warn")} />

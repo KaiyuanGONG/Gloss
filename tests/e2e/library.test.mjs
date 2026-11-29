@@ -450,3 +450,25 @@ test("Changing the save location from the library shows the new folder, its meet
     await until(async () => (await search.locator("[data-search-hit]").count()) === 0, "the old folder's search results are still shown");
   });
 });
+
+test("In English, search results name the speaker and the screen in English", { skip, timeout: 90_000 }, async () => {
+  const gloss = await startGloss(await fakeProvider(), {}, { extraFiles: { "meetings/mtg_old_format1.json": OLD } });
+  const app = await openApp(browser, gloss.url, { uiLang: "en" });
+  try {
+    const { page } = app;
+    await page.locator("header").getByRole("radio", { name: "Library" }).click();
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("pilot Singapore");
+    await search.getByRole("button", { name: "Find quotes" }).click();
+    const hits = search.locator("[data-search-hit]");
+    await hits.first().waitFor();
+    const labels = await hits.locator("p:first-child").allInnerTexts();
+    assert.ok(labels.length >= 2, labels.join(" | "));
+    for (const label of labels) assert.doesNotMatch(label, /[一-鿿]/, label);
+    assert.ok(labels.some((l) => /· Sophie$/.test(l)), labels.join(" | "));
+    assert.ok(labels.some((l) => /· Screen 1$/.test(l)), labels.join(" | "));
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+});

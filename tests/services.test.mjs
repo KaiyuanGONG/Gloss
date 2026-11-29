@@ -139,8 +139,8 @@ test("Checking a service asks only for its model list, with the key being tried"
   assert.equal(ok.models, 5);
   assert.deepEqual(ok.caps, { text: true, vision: true, stt: true, embed: true });
   assert.deepEqual(ok.lists.stt, ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"]);
-  // Speech, vision and embedding models are guessed from the list; the text model is the user's choice.
-  assert.deepEqual(ok.suggested, { vision: "Qwen/Qwen3-VL-32B", stt: "FunAudioLLM/SenseVoiceSmall", embed: "BAAI/bge-m3" });
+  // Every model is guessed from the list, the text model by a name it recognizes.
+  assert.deepEqual(ok.suggested, { chat: "Qwen/Qwen3-32B", vision: "Qwen/Qwen3-VL-32B", stt: "FunAudioLLM/SenseVoiceSmall", embed: "BAAI/bge-m3" });
   assert.deepEqual(upstream.calls.map((c) => [c.method, c.url]), [["GET", "https://api.siliconflow.cn/v1/models"]]);
 
   const denied = (await post("/api/providers/check", { ...draft, key: "sk-wrong-0000000" })).body;
@@ -340,4 +340,16 @@ test("Checking a service that is not saved yet never borrows the key of one that
   await post("/api/providers/check", { id: "deepseek" });
   assert.equal(upstream.calls[0]?.authorization, "Bearer sk-deepseek-first-0000000aaaa");
   await del("/api/providers/deepseek");
+});
+
+test("A service with several text models has a common one picked; names it does not know are left to the user", async () => {
+  const check = async (ids) => {
+    upstream.reply = () => Response.json({ data: ids.map((id) => ({ id })) });
+    return (await post("/api/providers/check", { kind: "openai", name: "X", baseUrl: "https://x.example.com/v1", key: "sk-good-00000000" })).body.suggested.chat;
+  };
+  assert.equal(await check(["deepseek-reasoner", "deepseek-chat"]), "deepseek-chat");
+  assert.equal(await check(["gpt-4o-audio-preview", "gpt-4.1-mini", "o3"]), "gpt-4.1-mini");
+  assert.equal(await check(["glm-4v-plus", "glm-4-flash"]), "glm-4-flash");
+  assert.equal(await check(["my-model-a", "my-model-b"]), undefined, "not recognized: left empty");
+  assert.equal(await check(["only-one"]), "only-one", "a single text model is taken");
 });

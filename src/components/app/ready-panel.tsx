@@ -22,6 +22,7 @@ import { langLabel } from "@/lib/languages.mjs";
 import { SCENES, SCENE_IDS, sceneBrief, sceneLabel } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { useMediaQuery } from "@/hooks/use-shortcuts";
 
 const card = "rounded-2xl bg-surface dark:bg-white/[0.04] shadow-[0_0_0_1px_var(--line)]";
 
@@ -346,6 +347,7 @@ function Documents() {
  * then one clear way to begin.
  */
 export function ReadyPanel({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
+  const two = useMediaQuery("(min-width: 860px)");
   const { tr: t } = useTr();
   const loaded = useGlossStore((s) => s.loaded);
   const starting = useGlossStore((s) => s.starting);
@@ -360,10 +362,16 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
               {t("新会议", "New meeting")}
             </h1>
             <p className="text-[15px] leading-relaxed text-muted">
-              {t(
-                "从上到下看一遍，然后开始。会上说的话会实时转写，被问到时右侧给出回复建议。",
-                "Go through it top to bottom, then start. What is said is transcribed as it happens; when someone asks you something, a suggested reply appears on the right.",
-              )}
+              {/* Where answers show up depends on the window: a column on the right, or a sheet below. */}
+              {two
+                ? t(
+                    "从上到下看一遍，然后开始。会上说的话会实时转写，被问到时右侧给出回复建议。",
+                    "Go through it top to bottom, then start. What is said is transcribed as it happens; when someone asks you something, a suggested reply appears on the right.",
+                  )
+                : t(
+                    "从上到下看一遍，然后开始。会上说的话会实时转写，被问到时下方的「回答」里给出回复建议。",
+                    "Go through it top to bottom, then start. What is said is transcribed as it happens; when someone asks you something, a suggested reply appears under Answers below.",
+                  )}
             </p>
           </div>
           <Section title={t("听什么", "What to listen to")}>

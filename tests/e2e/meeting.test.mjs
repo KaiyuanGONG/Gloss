@@ -465,3 +465,97 @@ test("A dialog opened from More closes with Escape and gives the page back", { s
     await page.getByRole("dialog").locator("aside").waitFor();
   });
 });
+
+const WITH_A_SCREEN = (meetingId) => {
+  const at = Date.now() - 120_000;
+  return {
+    utterances: [{ id: "utt_narrow_1", at, en: "Here is the plan for the pilot.", zh: "这是试点计划。", status: "final", speaker: "them", lang: "en", tl: "zh" }],
+    answers: [{ id: "ans_narrow_1", at: at + 5000, question: "What is the plan?", raw: "- 先试点\n---REPLY---\nWe pilot first.", sources: [], status: "ready", mode: "reply", typed: true }],
+    screens: [{ id: "scr_narrow_01", n: 1, at: at + 1000, status: "ready", raw: "", title: "Pilot plan for three regions", summary: "Singapore first, then London and Austin.", points: ["Singapore first"], source: "screen" }],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId,
+  };
+};
+
+test("After stopping, the bar says Paused; the library has no Start or Share screen", { skip, timeout: 60_000 }, async () => {
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    const status = page.locator("header [role=status]");
+    await page.locator("[data-utterance]").first().waitFor();
+    assert.equal(await status.getAttribute("data-status"), "paused");
+    assert.match(await status.innerText(), /已暂停/);
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    await page.locator("[data-library]").waitFor();
+    for (const name of ["开始聆听", "共享画面"]) assert.equal(await page.locator("header").getByRole("button", { name }).count(), 0, name);
+    await page.locator("header").getByRole("radio", { name: "当前会议" }).click();
+    assert.equal(await page.locator("header").getByRole("button", { name: "开始聆听" }).count(), 1);
+  }, { extraFiles: { "session.json": WITH_A_SCREEN("mtg_paused_001") } });
+});
+
+test("A narrow window: privacy mode stays in sight, and opening the answers folds This page to one row", { skip, timeout: 60_000 }, async () => {
+  await meeting({ checkpoints: false, privacy: true }, async ({ page }) => {
+    const strip = page.locator("[data-page-strip]");
+    await strip.waitFor();
+    assert.ok(await page.locator("header [data-privacy-badge]").isVisible(), "the privacy badge is visible");
+    assert.equal(await strip.getAttribute("data-slim"), null);
+    await page.locator('[data-answer-sheet="folded"]').getByRole("button", { name: /^回答 ·/ }).click();
+    await page.locator('[data-answer-sheet="open"]').waitFor();
+    await until(async () => (await strip.getAttribute("data-slim")) === "true", "This page did not fold");
+    const height = (await strip.boundingBox()).height;
+    assert.ok(height <= 56, `one row: ${height}px`);
+  }, { extraFiles: { "session.json": WITH_A_SCREEN("mtg_narrow_001") }, window: { width: 400, height: 760 } });
+});
+
+test("Small details: key endings in the list, whole stats, untruncated language, single-column wording", { skip, timeout: 90_000 }, async () => {
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    // The new meeting page in one column says where replies appear.
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
+    assert.doesNotMatch(await page.locator("main, body").first().innerText(), /右侧给出回复建议/);
+    assert.match(await page.locator("body").innerText(), /下方的「回答」里给出回复建议/);
+    // Each service says which key it holds.
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('[data-section="ai"]').click();
+    assert.equal(await dialog.locator('[data-service="openrouter"] [data-key-hint]').innerText(), "密钥 …0000");
+  }, { window: { width: 420, height: 760 } });
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    await page.locator("header").getByRole("button", { name: "Settings" }).click();
+    const select = page.getByRole("dialog").getByRole("combobox", { name: "My language" });
+    await select.selectOption("zh");
+    // Wide enough for "中文 · Simplified Chinese".
+    const fits = await select.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.cssText = `font:${getComputedStyle(el).font};position:absolute;visibility:hidden;white-space:nowrap`;
+      probe.textContent = el.selectedOptions[0].textContent;
+      document.body.append(probe);
+      const wide = probe.getBoundingClientRect().width;
+      probe.remove();
+      // The text, the left padding and room for the arrow.
+      return wide + parseFloat(getComputedStyle(el).paddingLeft) + 18 <= el.getBoundingClientRect().width;
+    });
+    assert.ok(fits, "the chosen language is shown whole");
+  }, { window: { width: 1280, height: 800, uiLang: "en" } });
+  // An answer's figures do not break apart; a saved meeting's facts never start a line with a dot.
+  const at = Date.now() - 60_000;
+  const session = {
+    utterances: [{ id: "utt_d_1", at, en: "Hello.", status: "final", speaker: "them" }],
+    answers: [{ id: "ans_d_1", at: at + 1000, question: "What is the SLA?", raw: "- 99.9%", sources: [], status: "ready", mode: "reply", typed: true, firstTokenMs: 820, usage: { input: 900, output: 40, cached: 0, cost: 0.00021 } }],
+    screens: [],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId: "mtg_details_01",
+  };
+  await meeting({ checkpoints: false }, async ({ page, gloss }) => {
+    const stats = page.locator('[data-answer="ans_d_1"] footer .font-mono');
+    await stats.waitFor({ state: "attached" });
+    assert.equal(await stats.evaluate((el) => getComputedStyle(el).whiteSpace), "nowrap");
+    await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "mtg_details_01", session }) });
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "会议库" }).click();
+    const facts = page.locator('[data-library-row="mtg_details_01"] p').nth(1);
+    await facts.waitFor();
+    for (const item of await facts.locator(":scope > span").allInnerTexts()) assert.doesNotMatch(item, /^\s*·/, item);
+  }, { extraFiles: { "session.json": session }, window: { width: 380, height: 700 } });
+});

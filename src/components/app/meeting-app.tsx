@@ -208,6 +208,7 @@ function Banners({ onStart }: { onStart: () => void }) {
   const error = useGlossStore((s) => s.error);
   const config = useGlossStore((s) => s.config);
   const serviceDown = useGlossStore((s) => s.serviceDown);
+  const sample = useGlossStore((s) => s.sample);
   const link = "mx-0.5 font-medium underline underline-offset-2";
   const dismiss = () => useGlossStore.getState().setError(null);
   // The next step depends on what went wrong.
@@ -267,7 +268,8 @@ function Banners({ onStart }: { onStart: () => void }) {
           </span>
         </Banner>
       )}
-      {config && !config.available && (
+      {/* Not over the example the tour is showing. */}
+      {config && !config.available && !sample && (
         <Banner tone="warn" icon={<AlertTriangle />}>
           {t("还没有连接 AI 服务，翻译和回答都用不了。", "No AI service is connected yet, so translation and answers cannot work.")}
           <button type="button" data-action="add-first-service" className={cn(link, "ml-1.5")} onClick={addService}>

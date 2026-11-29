@@ -40,7 +40,7 @@ const inside = (file, root) => {
  * What a meeting keeps: its text, trimmed to what search, questions, briefs
  * and the replay use. Screenshots are added by archiveMeeting when asked for.
  */
-export function compactMeeting(session, id) {
+export function compactMeeting(session, id, ui = "zh") {
   const utterances = (session.utterances ?? [])
     .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
     .slice(-4000)
@@ -105,7 +105,7 @@ export function compactMeeting(session, id) {
       utterances[0]?.zh?.slice(0, 40) ||
       utterances[0]?.en.slice(0, 60) ||
       answers[0]?.question.slice(0, 60) ||
-      "会议",
+      (ui === "en" ? "Meeting" : "会议"),
     startedAt: times.length ? Math.min(...times) : Date.now(),
     endedAt: times.length ? Math.max(...times) : Date.now(),
     scene: str(session.scene, 20) || undefined,
@@ -238,7 +238,7 @@ export const meetingFolder = (id) => (validId(id) ? (scan().find((found) => foun
  */
 export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", documents = [] } = {}) {
   if (!validId(id)) throw new Error("无效的会议编号。");
-  const meeting = { format: 2, ...compactMeeting(session, id) };
+  const meeting = { format: 2, ...compactMeeting(session, id, ui) };
   // A meeting where only questions were asked and answered is worth keeping too.
   if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length)
     throw new Error("这场会议没有内容，不用保存。");
@@ -564,10 +564,10 @@ export function searchMeetings(query, { limit = 20, meetings } = {}) {
 }
 
 /** The meeting in progress (data/session.json), as a searchable meeting. */
-export function currentMeeting() {
+export function currentMeeting(ui = "zh") {
   const session = readJson("session.json", null);
   if (!session?.utterances?.length) return null;
-  const meeting = compactMeeting(session, session.meetingId || "current_meeting");
+  const meeting = compactMeeting(session, session.meetingId || "current_meeting", ui);
   // Marked, not renamed: the page says "this meeting" in its own language.
   return { ...meeting, current: true };
 }
