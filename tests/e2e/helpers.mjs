@@ -107,6 +107,7 @@ const MINUTES = {
 /** What the fake chat model says, chosen by the system prompt of the request. */
 function chatReply(body) {
   const system = String(body.messages?.[0]?.content ?? "");
+  if (/literal .*-to-English translator/.test(system)) return "We can start the pilot next week.";
   if (/literal .*translator/.test(system)) return "我们可以下周开始试点。";
   if (/eyes of a live meeting assistant/.test(system))
     return "TITLE: 企业版方案\nSUMMARY: 这一页介绍方案和关键数字。\n- 140 名坐席\n- 预算上限每年 19 万美元";

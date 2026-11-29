@@ -3,9 +3,10 @@
 // file manager, screenshots, questions about one meeting.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
+import { fakeFileManager } from "./fake-file-manager.mjs";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-library-test-"));
 process.env.GLOSS_DATA_DIR = dir;
@@ -127,29 +128,38 @@ test("The save location: the environment first, then the chosen folder, then Doc
   }
 });
 
-test("Opening a folder starts the file manager with the path alone, and only inside the library", { skip: process.platform === "win32" && "needs a shell script" }, async () => {
-  const log = path.join(dir, "opened.log");
-  const opener = path.join(dir, "opener.sh");
-  writeFileSync(opener, `#!/bin/sh\nprintf '%s|%s\\n' "$#" "$1" >> "${log}"\n`);
-  chmodSync(opener, 0o755);
-  process.env.GLOSS_FILE_MANAGER = opener;
-  const wait = async (lines) => {
-    for (let i = 0; i < 50 && (!existsSync(log) || readFileSync(log, "utf8").split("\n").filter(Boolean).length < lines); i++)
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    return readFileSync(log, "utf8").split("\n").filter(Boolean);
+/** Sets the fake file manager for one test; returns what it was asked to open, once there are `lines`. */
+function useFileManager(name) {
+  const manager = fakeFileManager(dir, name);
+  const before = Object.fromEntries(Object.keys(manager.env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, manager.env);
+  return {
+    wait: async (lines) => {
+      for (let i = 0; i < 100 && manager.opened().length < lines; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      return manager.opened();
+    },
+    restore: () => {
+      for (const [key, value] of Object.entries(before)) value === undefined ? delete process.env[key] : (process.env[key] = value);
+    },
   };
+}
+
+test("Opening a folder starts the file manager with the path alone, and only inside the library", async () => {
+  const { wait, restore } = useFileManager("opened");
   try {
     assert.equal((await post("/api/library/open", {})).status, 200);
-    assert.deepEqual(await wait(1), [`1|${path.resolve(library)}`]);
+    // The server opens the real path (no short or linked names), so it is compared with that.
+    assert.deepEqual(await wait(1), [`1|${realpathSync(library)}`]);
     const one = await post("/api/library/open", { id: "mtg_old_one" });
     assert.equal(one.status, 200);
-    assert.deepEqual((await wait(2))[1], `1|${path.join(path.resolve(library), "2026-10-12 1430 Pilot kickoff")}`);
+    assert.deepEqual((await wait(2))[1], `1|${path.join(realpathSync(library), "2026-10-12 1430 Pilot kickoff")}`);
     assert.equal((await post("/api/library/open", { id: "mtg_nobody" })).status, 404);
-    // Names with spaces, quotes and shell characters arrive as one argument.
-    const odd = path.join(library, `odd "name"; echo $(whoami) & more`);
+    // Names with spaces, quotes and shell characters arrive as one argument
+    // (Windows allows no double quotes in names, so cmd's own characters there).
+    const odd = path.join(library, process.platform === "win32" ? `odd 'name'; %PATH% ^ & more` : `odd "name"; echo $(whoami) & more`);
     mkdirSync(odd);
     await openFolder(odd);
-    assert.equal((await wait(3))[2], `1|${odd}`);
+    assert.equal((await wait(3))[2], `1|${realpathSync(odd)}`);
     // Nothing outside the library, however the path is written.
     await assert.rejects(openFolder(dir), /只能打开会议库里的文件夹/);
     await assert.rejects(openFolder(path.join(library, "..", "settings.json")), /只能打开会议库里的文件夹/);
@@ -161,7 +171,7 @@ test("Opening a folder starts the file manager with the path alone, and only ins
     assert.equal(failed.status, 400);
     assert.match(failed.body.error, /打不开文件管理器/);
   } finally {
-    delete process.env.GLOSS_FILE_MANAGER;
+    restore();
   }
 });
 
@@ -351,16 +361,13 @@ test("Only a step up leaves the library; a folder whose name starts with two dot
 });
 
 test("A folder in the library whose name starts with two dots can be opened", async () => {
-  const log = path.join(dir, "opened-dots.log");
-  const opener = path.join(dir, "opener-dots.sh");
-  writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${log}"\n`);
-  chmodSync(opener, 0o755);
   const folder = path.join(library, "..notes");
   mkdirSync(folder, { recursive: true });
-  process.env.GLOSS_FILE_MANAGER = opener;
+  const { wait, restore } = useFileManager("opened-dots");
   try {
     await openFolder(folder);
+    assert.deepEqual(await wait(1), [`1|${realpathSync(folder)}`]);
   } finally {
-    delete process.env.GLOSS_FILE_MANAGER;
+    restore();
   }
 });

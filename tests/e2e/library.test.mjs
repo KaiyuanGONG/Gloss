@@ -2,8 +2,9 @@
 // in its folder, the library that lists them, and reading one again.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
+import { fakeFileManager } from "../fake-file-manager.mjs";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss, tempDir } from "./helpers.mjs";
 
 const browser = await launchBrowser(speechWav());
@@ -41,14 +42,11 @@ async function demoMeeting(page) {
   await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
 }
 
-test("Settings → Save location: the folder is shown, opened, and changed by typing a path", { skip: skip || (process.platform === "win32" && "needs a shell script"), timeout: 60_000 }, async () => {
+test("Settings → Save location: the folder is shown, opened, and changed by typing a path", { skip, timeout: 60_000 }, async () => {
   // No fixed location here: the default is under a Documents folder of the test's own.
   const documents = tempDir("documents");
-  const opened = path.join(tempDir("opened"), "log");
-  const opener = path.join(path.dirname(opened), "opener.sh");
-  writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${opened}"\n`);
-  chmodSync(opener, 0o755);
-  await withApp({}, { env: { GLOSS_LIBRARY_DIR: "", GLOSS_DOCUMENTS_DIR: documents, GLOSS_FILE_MANAGER: opener } }, async ({ gloss, page }) => {
+  const manager = fakeFileManager(tempDir("opened"));
+  await withApp({}, { env: { GLOSS_LIBRARY_DIR: "", GLOSS_DOCUMENTS_DIR: documents, ...manager.env } }, async ({ gloss, page }) => {
     await page.locator("header").getByRole("button", { name: "设置" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.locator("aside").getByRole("button", { name: "保存位置" }).click();
@@ -58,8 +56,8 @@ test("Settings → Save location: the folder is shown, opened, and changed by ty
     assert.equal(await dialog.locator("[data-library-synced]").count(), 0);
 
     await dialog.locator('[data-action="open-library"]').click();
-    await until(() => existsSync(opened), "the file manager was not started");
-    assert.equal(readFileSync(opened, "utf8").trim(), path.join(documents, "Gloss"));
+    await until(() => manager.opened().length > 0, "the file manager was not started");
+    assert.deepEqual(manager.opened(), [`1|${realpathSync(path.join(documents, "Gloss"))}`]);
 
     // A path that is not complete is refused and nothing changes.
     await dialog.locator('[data-action="change-library"]').click();

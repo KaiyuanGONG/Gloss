@@ -603,3 +603,111 @@ test("Interface size: chosen in Appearance, the whole page zooms, captions keep 
         assert.equal(columns, width / scale >= 860 ? 2 : 1, `${scale} at ${width}×${height}`);
       }, { extraFiles: { "session.json": session }, window: { width, height } });
 });
+
+test("In English: a French meeting is heard and translated, a question answered, and the meeting saved and replayed", { skip, timeout: 120_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "fr", targetLang: "en" }, async ({ provider, gloss, page }) => {
+    provider.transcribe = (n) => ({ json: { text: `On peut lancer le pilote la semaine prochaine, partie ${n}.` } });
+    const header = page.locator("header");
+    await page.getByRole("heading", { name: "New meeting" }).waitFor();
+    await header.getByRole("button", { name: "Start listening" }).click();
+    const first = page.locator("[data-utterance]").first();
+    await first.waitFor({ timeout: 30_000 });
+    await until(async () => /We can start the pilot next week/.test(await first.innerText()), "the translation never appeared");
+    assert.match(await first.innerText(), /On peut lancer le pilote/);
+    assert.equal(provider.to("/audio/transcriptions")[0].body.language, "fr");
+    await header.getByRole("button", { name: "Stop listening" }).click();
+    await until(async () => /Paused/.test(await header.locator("[role=status]").innerText()), "the bar does not say Paused");
+
+    await page.getByRole("textbox", { name: "Ask Gloss" }).fill("What is the standard SLA?");
+    await page.keyboard.press("Enter");
+    await page.locator("[data-answer]").filter({ hasText: "Our standard SLA is 99.9 percent" }).first().waitFor({ timeout: 20_000 });
+
+    await header.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: /End and save/ }).click();
+    const end = page.locator("[data-end-meeting]");
+    await end.getByRole("heading", { name: "End this meeting?" }).waitFor();
+    await end.locator('[data-action="save-meeting"]').click();
+    await page.getByRole("heading", { name: "New meeting" }).waitFor({ timeout: 30_000 });
+    const [saved] = await until(async () => {
+      const meetings = await gloss.api("/api/meetings");
+      return meetings.length === 1 ? meetings : null;
+    }, "the meeting was not saved");
+    assert.ok(saved.lines >= 1 && saved.answers === 1, JSON.stringify(saved));
+
+    await header.getByRole("radio", { name: "Library" }).click();
+    const row = page.locator(`[data-library-row="${saved.id}"]`);
+    await row.waitFor();
+    await row.getByRole("button").first().click();
+    const replay = page.locator(`[data-replay="${saved.id}"]`);
+    await replay.waitFor();
+    assert.match(await replay.locator("[data-replay-line]").first().innerText(), /On peut lancer le pilote[\s\S]*We can start the pilot next week/);
+    assert.match(await replay.locator("[data-replay-answer]").first().innerText(), /What is the standard SLA\?/);
+  }, { window: { width: 1280, height: 800, uiLang: "en" } });
+});
+
+/** What does not fit the window: sideways scrolling, anything past its right edge, text under 12px. */
+const misfits = () => {
+  const width = document.documentElement.clientWidth;
+  const found = new Set();
+  if (document.documentElement.scrollWidth > width + 1) found.add(`the page scrolls sideways (${document.documentElement.scrollWidth} > ${width})`);
+  const name = (el) => `${el.tagName.toLowerCase()} "${(el.innerText || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
+  for (const el of document.querySelectorAll("body *")) {
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (!box.width || !box.height || style.visibility === "hidden" || el.closest("[aria-hidden=true], .sr-only, [inert]")) continue;
+    if (box.right > width + 1) {
+      // Inside something that clips or scrolls within the window, it does not stick out.
+      let clipped = false;
+      for (let parent = el.parentElement; parent && !clipped; parent = parent.parentElement)
+        clipped = /(hidden|auto|scroll|clip)/.test(getComputedStyle(parent).overflowX) && parent.getBoundingClientRect().right <= width + 1;
+      if (!clipped) found.add(`past the right edge by ${Math.round(box.right - width)}px: ${name(el)}`);
+    }
+    if ([...el.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim()) && parseFloat(style.fontSize) < 11.95)
+      found.add(`text ${style.fontSize}: ${name(el)}`);
+  }
+  return [...found];
+};
+
+test("At 380 pixels wide, in both languages: nothing runs off the window and no text is under 12px", { skip, timeout: 240_000 }, async () => {
+  for (const uiLang of ["zh", "en"]) {
+    const tr = (zh, en) => (uiLang === "zh" ? zh : en);
+    const fits = async (page, where) => assert.deepEqual(await page.evaluate(misfits), [], `${uiLang} ${where}`);
+    const fromMore = async (page, name) => {
+      await page.locator("header").getByRole("button", { name: tr("更多", "More") }).click();
+      await page.getByRole("menuitem", { name }).click();
+    };
+    // Before the meeting, and every part of Settings.
+    await meeting({ checkpoints: false }, async ({ page }) => {
+      await page.getByRole("heading", { name: tr("新会议", "New meeting") }).waitFor();
+      await fits(page, "new meeting");
+      const settings = page.locator("header").getByRole("button", { name: tr("设置", "Settings") });
+      if (await settings.count()) await settings.click();
+      else await fromMore(page, new RegExp(`^${tr("设置", "Settings")}`));
+      const dialog = page.getByRole("dialog");
+      for (const section of ["language", "ai", "library", "privacy", "me", "look", "advanced"]) {
+        await dialog.locator(`[data-section="${section}"]`).click();
+        await page.waitForTimeout(150);
+        await fits(page, `settings ${section}`);
+      }
+    }, { window: { width: 380, height: 700, uiLang } });
+    // During a meeting, with the answers open; the library and a replay.
+    const id = `mtg_380_${uiLang}_001`;
+    await meeting({ checkpoints: false }, async ({ page, gloss }) => {
+      await page.locator("[data-utterance]").first().waitFor();
+      await fits(page, "meeting");
+      await page.locator('[data-answer-sheet="folded"]').getByRole("button", { name: new RegExp(`^${tr("回答", "Answers")} ·`) }).click();
+      await page.locator('[data-answer-sheet="open"]').waitFor();
+      await page.waitForTimeout(400);
+      await fits(page, "meeting with the answers open");
+      await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, session: WITH_A_SCREEN(id) }) });
+      await fromMore(page, new RegExp(tr("会议库", "library"), "i"));
+      const row = page.locator(`[data-library-row="${id}"]`);
+      await row.waitFor();
+      await fits(page, "library");
+      await row.getByRole("button").first().click();
+      await page.locator(`[data-replay="${id}"]`).waitFor();
+      await page.waitForTimeout(300);
+      await fits(page, "replay");
+    }, { extraFiles: { "session.json": WITH_A_SCREEN(`mtg_380_${uiLang}_live`) }, window: { width: 380, height: 700, uiLang } });
+  }
+});
