@@ -743,3 +743,58 @@ test("At 380 pixels wide, in both languages: nothing runs off the window and no 
     }, { extraFiles: { "session.json": withAQuestion(`mtg_380_${uiLang}_live`) }, window: { width: 380, height: 700, uiLang } });
   }
 });
+
+test("Small fixes: a screen without points still opens, the brief shows this meeting's, a replay's email names its own languages", { skip, timeout: 120_000 }, async () => {
+  // A screen with a summary but no key points can be opened all the same.
+  const plain = WITH_A_SCREEN("mtg_small_0001");
+  plain.screens[0].points = [];
+  plain.brief = { topic: "Pilot in Singapore", participants: "Marc", text: "- Pilot first", at: Date.now() - 60_000, status: "ready" };
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    const expand = page.locator('[data-page-strip] [data-action="expand-page"]');
+    await expand.waitFor();
+    assert.equal(await expand.innerText(), "展开");
+    await expand.click();
+    await page.locator("[data-page-strip] .disclosure[data-open=true]").waitFor({ state: "attached" });
+    assert.equal(await expand.getAttribute("aria-expanded"), "true");
+
+    // The brief: what was typed and left is not kept; it shows this meeting's brief each time it opens.
+    const openBrief = async () => {
+      await page.locator("header").getByRole("button", { name: "更多" }).click();
+      await page.getByRole("menuitem", { name: "会前简报" }).click();
+      return page.locator("[data-brief]");
+    };
+    let brief = await openBrief();
+    const topic = brief.getByRole("textbox", { name: "会议主题" });
+    assert.equal(await topic.inputValue(), "Pilot in Singapore");
+    await topic.fill("Something else");
+    await page.keyboard.press("Escape");
+    await brief.waitFor({ state: "detached" });
+    brief = await openBrief();
+    assert.equal(await brief.getByRole("textbox", { name: "会议主题" }).inputValue(), "Pilot in Singapore");
+    assert.equal(await brief.getByRole("textbox", { name: "参会人" }).inputValue(), "Marc");
+  }, { extraFiles: { "session.json": plain } });
+
+  // A meeting held in French and read in English, replayed with today's settings English → Chinese.
+  const at = Date.now() - 3_600_000;
+  const french = {
+    utterances: [{ id: "utt_fr_1", at, en: "Bonjour à tous.", zh: "Hello everyone.", status: "final", speaker: "them", lang: "fr", tl: "en" }],
+    answers: [],
+    screens: [],
+    checkpoints: [],
+    minutes: { status: "ready", data: { title: "Point", summary: ["Résumé."], decisions: [], actions: [], open: [], email: { subject: "Suivi", body: "Merci." }, emailTranslation: { subject: "Follow-up", body: "Thank you." } } },
+    speakers: {},
+    meetingId: "mtg_small_fr01",
+  };
+  await meeting({ checkpoints: false, meetingLang: "en", targetLang: "zh" }, async ({ page, gloss }) => {
+    await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "mtg_small_fr01", session: french }) });
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const row = page.locator('[data-library-row="mtg_small_fr01"]');
+    await row.waitFor();
+    await row.getByRole("button").first().click();
+    await page.locator('[data-replay="mtg_small_fr01"]').waitFor();
+    await page.getByRole("tab", { name: /会后整理/ }).click();
+    const email = page.getByRole("radiogroup", { name: "邮件语言" });
+    await email.waitFor();
+    assert.deepEqual(await email.getByRole("radio").allInnerTexts(), ["发送用（法语）", "对照（英语）"]);
+  });
+});
