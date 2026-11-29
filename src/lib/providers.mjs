@@ -173,22 +173,25 @@ export function capsOf(provider) {
   };
 }
 
-// Only addresses on this computer or the local network count as local.
+// Only addresses on this computer or the local network count as local. A
+// name is never trusted by how it begins ("127.evil.com" is anyone's): only
+// "localhost", [::1] and a complete IPv4 address in a private range pass.
+// Shared with the browser, so no node: modules here.
 export function isLocalUrl(url) {
+  let parsed;
   try {
-    const { hostname, protocol } = new URL(url);
-    return (
-      /^https?:$/.test(protocol) &&
-      (hostname === "localhost" ||
-        hostname === "[::1]" ||
-        /^127\./.test(hostname) ||
-        /^10\./.test(hostname) ||
-        /^192\.168\./.test(hostname) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(hostname))
-    );
+    parsed = new URL(url);
   } catch {
     return false;
   }
+  const { hostname, protocol } = parsed;
+  if (!/^https?:$/.test(protocol)) return false;
+  if (hostname === "localhost" || hostname === "[::1]") return true;
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (!ip) return false;
+  const [a, b, c, d] = ip.slice(1).map(Number);
+  if ([a, b, c, d].some((n) => n > 255)) return false;
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 // What a model can do, told from its name when the service does not say.
