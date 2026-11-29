@@ -11,10 +11,24 @@ const base = (provider) => String(provider.baseUrl ?? "").replace(/\/+$/, "");
 const auth = (provider) => (provider.key ? { Authorization: `Bearer ${provider.key}` } : {});
 export const localVision = (model) => namedVision(model, "local");
 
+const REDIRECT_MESSAGE = "本机模型服务要求跳转到别的地址，Gloss 不会跟随。请在设置里填写它真正的地址。";
+/**
+ * fetch for a local service. A redirect could send what was meant to stay
+ * on this computer (and the key) anywhere, so it is refused, never followed.
+ */
+export async function localFetch(url, options = {}) {
+  const response = await fetch(url, { ...options, redirect: "manual" });
+  if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => {});
+    throw fail("config", REDIRECT_MESSAGE, { status: response.status || 302 });
+  }
+  return response;
+}
+
 /** Models the local server offers; [] when its address is not a local one. */
 export async function localModels(provider) {
   if (!isLocalUrl(base(provider))) return [];
-  const response = await fetch(`${base(provider)}/models`, { headers: auth(provider), signal: AbortSignal.timeout(1500) });
+  const response = await localFetch(`${base(provider)}/models`, { headers: auth(provider), signal: AbortSignal.timeout(1500) });
   if (!response.ok) throw new Error(`本机模型服务返回 ${response.status}`);
   const data = await response.json();
   return (data.data ?? data.models ?? [])
@@ -60,7 +74,7 @@ export async function localStream({
     : user;
   let response;
   try {
-    response = await fetch(`${base(provider)}/chat/completions`, {
+    response = await localFetch(`${base(provider)}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...auth(provider) },
       signal: AbortSignal.any([
@@ -81,7 +95,7 @@ export async function localStream({
       }),
     });
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (signal?.aborted || error.kind === "config") throw error;
     throw fail("network", `连不上本机模型服务（${base(provider)}）。请先启动 Ollama 或 LM Studio。`);
   }
   if (!response.ok) {

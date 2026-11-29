@@ -236,6 +236,8 @@ function applyLocalFields(next, body) {
     const url = body.localBaseUrl.trim().replace(/\/+$/, "");
     if (url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(url))
       throw new Error("本机模型地址格式不正确，例如 http://127.0.0.1:11434/v1");
+    // Privacy mode trusts this service with everything; it must really be local.
+    if (url && !isLocalUrl(url)) throw new Error("本机模型地址必须是本机或局域网地址。");
     if ((url || LOCAL_URL) !== view.localBaseUrl) patch.baseUrl = url || LOCAL_URL;
   }
   for (const [field, slot, message] of [

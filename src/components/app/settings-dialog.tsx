@@ -922,7 +922,7 @@ function langOption(code: string, lang: UiLang) {
   return native === label ? native : `${native} · ${label}`;
 }
 
-type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string };
+type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string; code?: "address" };
 type OcrInfo = { supported: boolean; languages: string[]; platform: string };
 /** What the text recognition of this computer can do; none when it cannot be asked. */
 const readOcr = () =>
@@ -1016,7 +1016,9 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
   const chatReady = !status ? null : status.reachable && !!chosen;
   const chatText = !status
     ? t("正在检查…", "Checking…")
-    : !status.reachable
+    : status.code === "address"
+      ? t(`${status.baseUrl} 不是本机或局域网地址，不会使用。请改成本机地址，例如 http://127.0.0.1:11434/v1。`, `${status.baseUrl} is not on this computer or the local network, so it is not used. Change it to a local address, e.g. http://127.0.0.1:11434/v1.`)
+      : !status.reachable
       ? t(`连不上本机模型服务（${status.baseUrl}）。请先启动 Ollama 或 LM Studio。`, `Cannot reach the local model server (${status.baseUrl}). Start Ollama or LM Studio first.`)
       : !localModel
         ? t("服务已连接，还没有选本机模型。", "The server is connected; no local model is chosen yet.")

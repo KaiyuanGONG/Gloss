@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -41,10 +41,12 @@ const server = await new Promise((resolve) => {
 const base = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 const cloud = [];
+/** Other servers on this computer a test lets requests through to. */
+const passThrough = [];
 test.beforeEach((t) => {
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const u = String(url);
-    if (u.startsWith(base) || u.startsWith(localUrl)) return nativeFetch(url, options);
+    if (u.startsWith(base) || u.startsWith(localUrl) || passThrough.some((p) => u.startsWith(p))) return nativeFetch(url, options);
     cloud.push(u);
     throw new Error(`cloud call in privacy mode: ${u}`);
   });
@@ -116,4 +118,74 @@ test("a local address is required", async () => {
   assert.equal(isLocalUrl("http://192.168.1.20:1234/v1"), true);
   assert.equal(isLocalUrl("https://api.example.com/v1"), false);
   await put({ privacy: false });
+});
+
+test("The local service only takes a local address; one saved earlier is not used and says why", async () => {
+  for (const url of ["https://api.openai.com/v1", "https://127.0.0.1.nip.io/v1"]) {
+    const res = await nativeFetch(`${base}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ localBaseUrl: url }),
+    });
+    assert.equal(res.status, 400, url);
+    assert.match((await res.json()).error, /本机或局域网地址/);
+  }
+  assert.equal((await (await nativeFetch(`${base}/api/config`)).json()).localBaseUrl, localUrl, "the address did not change");
+  // An address saved by an older version, before it was checked.
+  const file = path.join(dir, "settings.json");
+  const stored = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(
+    file,
+    JSON.stringify({ ...stored, providers: stored.providers.map((p) => (p.kind === "local" ? { ...p, baseUrl: "https://api.openai.com/v1" } : p)) }),
+  );
+  const status = await (await nativeFetch(`${base}/api/local`)).json();
+  assert.equal(status.reachable, false);
+  assert.equal(status.code, "address");
+  assert.match(status.error, /本机或局域网地址/);
+  const config = await (await nativeFetch(`${base}/api/config`)).json();
+  assert.equal(config.providers.find((p) => p.kind === "local").usable, false);
+  writeFileSync(file, JSON.stringify(stored));
+  assert.deepEqual(cloud, []);
+});
+
+test("A local service that redirects is not followed, wherever the request came from", async () => {
+  const elsewhere = [];
+  const target = createServer((req, res) => {
+    elsewhere.push(`${req.method} ${req.url}`);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ data: [{ id: "qwen3:8b" }] }));
+  });
+  await new Promise((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const away = `http://127.0.0.1:${target.address().port}`;
+  const redirecting = createServer((req, res) => {
+    req.resume();
+    res.writeHead(302, { Location: `${away}${req.url}` });
+    res.end();
+  });
+  await new Promise((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+  const hop = `http://127.0.0.1:${redirecting.address().port}/v1`;
+  passThrough.push(hop, away);
+  try {
+    await put({ localBaseUrl: hop, localModel: "qwen3:8b", localEmbedModel: "nomic-embed-text" });
+    const status = await (await nativeFetch(`${base}/api/local`)).json();
+    assert.equal(status.reachable, false);
+    await nativeFetch(`${base}/api/providers/check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "local" }) });
+    await put({ privacy: true });
+    await stream("/api/translate", { text: "Hello there.", source: "en", target: "zh" });
+    await nativeFetch(`${base}/api/documents`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Long", text: "A line about the pilot budget.\n".repeat(600) }),
+    });
+    await put({ privacy: false, roles: { stt: "local::whisper-large-v3" } });
+    await nativeFetch(`${base}/api/transcribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ audioBase64: "UklGRg==" }) });
+    assert.deepEqual(elsewhere, [], "the redirect target was never asked");
+  } finally {
+    passThrough.length = 0;
+    await put({ privacy: false, roles: { stt: "auto" }, localBaseUrl: localUrl, localEmbedModel: "" });
+    for (const s of [target, redirecting]) {
+      s.closeAllConnections();
+      await new Promise((resolve) => s.close(resolve));
+    }
+  }
 });

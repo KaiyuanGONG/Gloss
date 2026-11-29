@@ -76,7 +76,7 @@ import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.m
 import { extractPdf } from "./pdf-text.mjs";
 import { englishBody, wantsEnglish } from "./messages.mjs";
 import { describeError, fail } from "./errors.mjs";
-import { localModels } from "./local.mjs";
+import { isLocalUrl, localModels } from "./local.mjs";
 import {
   localScreen,
   ocrPrompt,
@@ -622,6 +622,9 @@ export function createApp() {
     const raw = settings({ raw: true });
     const local = raw.providers.find((p) => p.kind === "local");
     const baseUrl = local?.baseUrl ?? LOCAL_URL;
+    // An address saved before addresses were checked is never asked.
+    if (!isLocalUrl(baseUrl))
+      return res.json({ baseUrl, reachable: false, models: [], code: "address", error: "本机模型地址必须是本机或局域网地址。" });
     try {
       const models = await localModels({ ...local, baseUrl, key: local ? providerKey(local.id) : "" });
       res.json({ baseUrl, reachable: true, models });
