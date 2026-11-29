@@ -22,7 +22,7 @@ import { ImageViewer, RouteTag, useThumb } from "./screen-panel";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { CAPTION_SCALES, useAppearance, type DisplayMode } from "@/lib/appearance";
-import { speechSupported, useInterpreter } from "@/lib/interpreter";
+import { readAloudBlocked, speechSupported, useInterpreter } from "@/lib/interpreter";
 import { formatCost } from "@/lib/ai";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
@@ -290,6 +290,14 @@ function InterpretButton() {
       aria-pressed={on}
       className={cn(on && "bg-live/10 text-live hover:bg-live/15 hover:text-live")}
       onClick={() => {
+        const target = useGlossStore.getState().config?.targetLang ?? "zh";
+        if (!on && readAloudBlocked(target))
+          return void toast.message(
+            t(
+              "隐私模式下只用这台电脑上的系统语音，这里没有本机的语音，不能朗读。",
+              "Privacy mode only uses voices on this computer, and there is none here, so nothing can be read aloud.",
+            ),
+          );
         useInterpreter.getState().set({ on: !on });
         if (!on)
           toast.message(

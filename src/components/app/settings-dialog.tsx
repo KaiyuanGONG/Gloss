@@ -1145,6 +1145,7 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
 function InterpreterSettings({ targetLang }: { targetLang: string }) {
   const { lang, tr: t } = useTr();
   const prefs = useInterpreter();
+  const privacy = useGlossStore((s) => !!s.config?.privacy);
   const [voices, setVoices] = useState(() => voicesFor(targetLang));
   useEffect(() => {
     if (!speechSupported) return;
@@ -1152,7 +1153,9 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
     load();
     speechSynthesis.addEventListener("voiceschanged", load);
     return () => speechSynthesis.removeEventListener("voiceschanged", load);
-  }, [targetLang]);
+  }, [targetLang, privacy]);
+  // Privacy mode reads only with voices on this computer; with none there is nothing to read with.
+  const blocked = privacy && !voices.length;
   if (!speechSupported) return null;
   return (
     <Group
@@ -1161,14 +1164,26 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
         "Each of their lines is read aloud with a system voice once translated; older lines are skipped if it falls behind. The headphones button in the transcript toggles it. Wear headphones, or the meeting will hear it (Gloss ignores its own voice coming back). Kept in this browser only.",
       )}
     >
-      <Row label={t("在耳机里读出对方的译文", "Read their translations aloud")}>
-        <Switch checked={prefs.on} onCheckedChange={(on) => prefs.set({ on })} aria-label={t("同传朗读", "Spoken translation")} />
+      <Row
+        label={t("在耳机里读出对方的译文", "Read their translations aloud")}
+        hint={
+          blocked
+            ? t(
+                `隐私模式下只用这台电脑上的系统语音，这里没有本机的${langLabel(targetLang, lang)}语音，所以朗读已停用。`,
+                `Privacy mode only uses voices on this computer, and there is no local ${langLabel(targetLang, lang)} voice, so reading aloud is off.`,
+              )
+            : undefined
+        }
+      >
+        <Switch checked={prefs.on && !blocked} disabled={blocked} onCheckedChange={(on) => prefs.set({ on })} aria-label={t("同传朗读", "Spoken translation")} />
       </Row>
       <Row
         label={t(`声音（${langLabel(targetLang, lang)}）`, `Voice (${langLabel(targetLang, lang)})`)}
         hint={
           !voices.length
-            ? t(`这台电脑没有${langLabel(targetLang, lang)}语音，可以在系统的语音设置里添加。`, `This computer has no ${langLabel(targetLang, lang)} voice; add one in the system's speech settings.`)
+            ? privacy
+              ? t(`隐私模式下不用在线语音。可以在系统的语音设置里添加本机的${langLabel(targetLang, lang)}语音。`, `Online voices are not used in privacy mode. Add a local ${langLabel(targetLang, lang)} voice in the system's speech settings.`)
+              : t(`这台电脑没有${langLabel(targetLang, lang)}语音，可以在系统的语音设置里添加。`, `This computer has no ${langLabel(targetLang, lang)} voice; add one in the system's speech settings.`)
             : undefined
         }
       >
@@ -1194,7 +1209,7 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
         <Switch checked={prefs.onlyThem} onCheckedChange={(on) => prefs.set({ onlyThem: on })} aria-label={t("只读对方的话", "Only their lines")} />
       </Row>
       <Row label={t("试听", "Preview")}>
-        <Button size="sm" variant="secondary" onClick={() => interpreter.say(VOICE_SAMPLE[targetLang] ?? VOICE_SAMPLE.en, targetLang)}>
+        <Button size="sm" variant="secondary" disabled={blocked} onClick={() => interpreter.say(VOICE_SAMPLE[targetLang] ?? VOICE_SAMPLE.en, targetLang)}>
           <Volume2 />
           {t("播放一句", "Play a line")}
         </Button>

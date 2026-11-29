@@ -3,6 +3,7 @@ import { detectLang } from "./detect-lang.mjs";
 import { isEcho } from "./echo.mjs";
 import { LANGUAGES } from "./languages.mjs";
 import { useGlossStore } from "./store";
+import { pickVoices } from "./voices.mjs";
 
 // "Simultaneous interpretation" in the headphones: each finished translation
 // of what the other side said is read aloud by a system voice. Voices differ
@@ -45,21 +46,17 @@ export const useInterpreter = create<Prefs & { speaking: boolean; set: (p: Parti
 
 export const speechSupported = typeof window !== "undefined" && "speechSynthesis" in window;
 
-/** System voices for a language ("zh" matches zh-CN, zh-HK…), best first. */
+/**
+ * System voices for a language, best first. In privacy mode only voices that
+ * run on this computer: an online voice would send the text out.
+ */
 export function voicesFor(lang: string) {
   if (!speechSupported) return [];
-  const tag = (LANGUAGES[lang]?.speech ?? lang).toLowerCase();
-  const prefix = tag.split("-")[0];
-  return speechSynthesis
-    .getVoices()
-    .filter((v) => v.lang.toLowerCase().replace("_", "-").startsWith(prefix))
-    .sort(
-      (a, b) =>
-        Number(b.lang.toLowerCase() === tag) - Number(a.lang.toLowerCase() === tag) ||
-        // Natural (neural) voices sound far better where the system has them.
-        Number(/natural|neural|online/i.test(b.name)) - Number(/natural|neural|online/i.test(a.name)),
-    );
+  return pickVoices(speechSynthesis.getVoices(), lang, { localOnly: !!useGlossStore.getState().config?.privacy });
 }
+/** Privacy mode and no voice on this computer for the language: nothing can be read aloud. */
+export const readAloudBlocked = (lang: string) =>
+  speechSupported && !!useGlossStore.getState().config?.privacy && voicesFor(lang).length === 0;
 
 class Interpreter {
   private queue: { id: string; text: string; lang: string }[] = [];
@@ -117,9 +114,14 @@ class Interpreter {
       return;
     }
     const { voice, rate } = useInterpreter.getState();
+    const chosen = voicesFor(next.lang);
+    // Without a voice of its own the browser would pick one, maybe an online one.
+    if (!chosen.length && useGlossStore.getState().config?.privacy) {
+      this.pump();
+      return;
+    }
     const utterance = new SpeechSynthesisUtterance(next.text);
     utterance.lang = LANGUAGES[next.lang]?.speech ?? next.lang;
-    const chosen = voicesFor(next.lang);
     utterance.voice = chosen.find((v) => v.voiceURI === voice) ?? chosen[0] ?? null;
     // A little faster while more is waiting.
     utterance.rate = Math.min(2, rate * (this.queue.length ? 1.15 : 1));
