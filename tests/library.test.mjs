@@ -237,7 +237,7 @@ test("A question about one meeting only reads that meeting", async () => {
   assert.match((await stream({ question: "pilot", meetingId: "mtg_nobody" })).at(-1).error, /这场会议不存在/);
 });
 
-test("Documents for one meeting are filed with it and leave when the next meeting begins", async () => {
+test("Documents for one meeting are filed with it and leave when it is saved or discarded", async () => {
   const del = send("DELETE");
   // Documents of the tests above are out of the way first.
   for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
@@ -262,16 +262,70 @@ test("Documents for one meeting are filed with it and leave when the next meetin
   const folder = path.join(library, saved.body.folder);
   assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Agenda Q4 pricing.md"]);
   assert.equal(readFileSync(path.join(folder, "documents", "Agenda Q4 pricing.md"), "utf8"), "1. Pricing\n2. Rollout plan");
-  assert.deepEqual(getMeeting("mtg_papers_001").documents, [{ name: "Agenda: Q4 / pricing?", file: "documents/Agenda Q4 pricing.md", chars: 26 }]);
+  assert.deepEqual(getMeeting("mtg_papers_001").documents, [{ id: today.body.id, name: "Agenda: Q4 / pricing?", file: "documents/Agenda Q4 pricing.md", chars: 26 }]);
   // Saving again does not file it twice.
   await post("/api/meetings", { id: "mtg_papers_001", session });
   assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Agenda Q4 pricing.md"]);
 
-  // The next meeting begins: only the documents kept for every meeting remain.
+  // Saved, so out of the next meeting already: only the documents kept for every meeting remain.
+  assert.deepEqual((await get("/api/documents")).body.map((d) => d.name), ["Company facts", "Draft offer", "Sample"]);
+  // Clearing them when a meeting is discarded unsaved.
+  await post("/api/documents", { name: "Scratch", text: "Notes nobody keeps.", scope: "meeting" });
   assert.equal((await del("/api/documents")).status, 400, "never every document at once");
   assert.deepEqual((await del("/api/documents?scope=meeting")).body, { removed: 1 });
   assert.deepEqual((await get("/api/documents")).body.map((d) => d.name), ["Company facts", "Draft offer", "Sample"]);
   assert.deepEqual((await del("/api/documents?scope=meeting")).body, { removed: 0 });
   // What was filed stays with the meeting.
   assert.equal(existsSync(path.join(folder, "documents", "Agenda Q4 pricing.md")), true);
+});
+
+test("Two documents with one name are both filed, the number before the extension", async () => {
+  const del = send("DELETE");
+  for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
+  const meetingId = "mtg_twins_0001";
+  for (const [name, text] of [
+    ["agenda.txt", "Agenda from the shared drive."],
+    ["agenda.txt", "Agenda from the email thread."],
+    ["Agenda.TXT", "Agenda typed by hand, upper case."],
+    ["Q1 Plan.pdf", "First plan for the quarter."],
+    ["Q1 Plan.pdf", "Second plan for the quarter."],
+  ])
+    assert.equal((await post("/api/documents", { name, text, scope: "meeting", meetingId })).status, 200);
+  const at = Date.now() - 30_000;
+  const session = { title: "Twins", utterances: [{ at, en: "Two agendas today.", status: "final" }], screens: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  const saved = await post("/api/meetings", { id: meetingId, session });
+  assert.equal(saved.body.documents, 5);
+  const folder = path.join(library, saved.body.folder, "documents");
+  assert.deepEqual(readdirSync(folder).sort(), ["Agenda (3).md", "Q1 Plan (2).md", "Q1 Plan.md", "agenda (2).md", "agenda.md"]);
+  assert.deepEqual(
+    getMeeting(meetingId).documents.map((d) => readFileSync(path.join(library, saved.body.folder, d.file), "utf8")),
+    ["Agenda from the shared drive.", "Agenda from the email thread.", "Agenda typed by hand, upper case.", "First plan for the quarter.", "Second plan for the quarter."],
+  );
+  await post("/api/meetings", { id: meetingId, session });
+  assert.equal(readdirSync(folder).length, 5, "saving again files nothing twice");
+});
+
+test("A meeting's documents are used in that meeting only, and leave with it when it is saved", async () => {
+  const del = send("DELETE");
+  for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
+  await post("/api/documents", { name: "Company facts", text: "Northline has 140 support agents." });
+  // Left over from the meeting before: clearing them at the start of this one failed.
+  await post("/api/documents", { name: "Old agenda", text: "Last week: the pilot budget.", scope: "meeting", meetingId: "mtg_before_0001" });
+  await post("/api/documents", { name: "New agenda", text: "Today: the rollout plan.", scope: "meeting", meetingId: "mtg_today_00001" });
+  const sources = async (route, body) => {
+    const res = await fetch(base + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const events = (await res.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+    return (events.find((p) => p.type === "sources")?.sources ?? []).map((s) => s.title.replace(/^\[D\d+\] /, ""));
+  };
+  const asked = await sources("/api/ask", { question: "What is the plan?", memory: [], meetingId: "mtg_today_00001" });
+  assert.deepEqual(asked.sort(), ["Company facts", "New agenda"]);
+  const briefed = await sources("/api/brief", { topic: "rollout plan pilot budget support agents", meetingId: "mtg_today_00001" });
+  assert.ok(!briefed.includes("Old agenda"), briefed.join(", "));
+
+  // Saving the meeting takes its documents out in the same request.
+  const at = Date.now() - 30_000;
+  const session = { title: "Today", utterances: [{ at, en: "The rollout plan is ready.", status: "final" }], screens: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  const saved = await post("/api/meetings", { id: "mtg_today_00001", session });
+  assert.equal(saved.body.documents, 1);
+  assert.deepEqual((await get("/api/documents")).body.map((d) => d.name).sort(), ["Company facts", "Old agenda"]);
 });

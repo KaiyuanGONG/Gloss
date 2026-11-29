@@ -37,8 +37,13 @@ export type KnowledgeDoc = {
   builtin?: boolean;
   /** "meeting": added for the meeting in progress only, and filed with it when it ends. */
   scope?: "meeting";
+  /** The meeting a "meeting" document belongs to. */
+  meetingId?: string;
   indexWarning?: string;
 };
+/** The documents this meeting uses: every meeting's, and its own (one left from a meeting before is not). */
+const ofThisMeeting = (docs: KnowledgeDoc[], meetingId: string) =>
+  docs.filter((d) => d.scope !== "meeting" || !d.meetingId || d.meetingId === meetingId);
 export type Utterance = Timing &
   Partial<Origin> & {
     id: string;
@@ -398,7 +403,8 @@ export const useGlossStore = create<State>()((set, get) => ({
     });
   },
   reloadDocs: async () => {
-    set({ docs: await api<KnowledgeDoc[]>("/api/documents") });
+    const docs = await api<KnowledgeDoc[]>("/api/documents");
+    set({ docs: ofThisMeeting(docs, get().meetingId) });
   },
   setGlossary: (state) => set({ glossary: state.entries }),
 }));
@@ -434,7 +440,7 @@ export async function hydrateGlossStore() {
   useGlossStore.setState({
     config,
     aiAvailable: config.available,
-    docs,
+    docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
     glossary: glossary.entries,
     loaded: true,
     ...(session

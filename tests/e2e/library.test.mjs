@@ -2,7 +2,7 @@
 // in its folder, the library that lists them, and reading one again.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss, tempDir } from "./helpers.mjs";
 
@@ -310,5 +310,70 @@ test("A narrow window reaches the library from More; the brief is on the new-mee
     await page.locator("header").getByRole("button", { name: "更多" }).click();
     await page.getByRole("menuitem", { name: "回到当前会议" }).click();
     await page.getByRole("heading", { name: "新会议" }).waitFor();
+  });
+});
+
+test("A meeting with only a question and its answer is saved; one with nothing to keep says so", { skip, timeout: 90_000 }, async () => {
+  await withApp({ checkpoints: false }, {}, async ({ gloss, page }) => {
+    await page.getByRole("textbox", { name: "向 Gloss 提问" }).fill("标准 SLA 是多少？");
+    await page.keyboard.press("Enter");
+    await page.locator("[data-answer]").filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator('[data-end-meeting] [data-action="save-meeting"]').click();
+    const [saved] = await until(async () => {
+      const meetings = await gloss.api("/api/meetings");
+      return meetings.length === 1 ? meetings : null;
+    }, "the meeting with only an answer was not saved");
+    assert.deepEqual([saved.lines, saved.answers], [0, 1]);
+    // Cleared only once it was saved.
+    await until(async () => (await page.locator("[data-answer]").count()) === 0, "the meeting was not cleared");
+  });
+  // A question that was stopped before it was answered is all there is.
+  const at = Date.now() - 60_000;
+  const session = { utterances: [], answers: [{ id: "ans_cancel_01", at, question: "Hello?", raw: "", sources: [], status: "cancelled", mode: "reply", typed: true }], screens: [], checkpoints: [], minutes: null, speakers: {}, meetingId: "mtg_nothing_01" };
+  await withApp({ checkpoints: false }, { extraFiles: { "session.json": session } }, async ({ gloss, page }) => {
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    const end = page.locator("[data-end-meeting]");
+    await end.getByText(/没有可保存的内容/).waitFor();
+    assert.equal(await end.locator('[data-action="save-meeting"]').count(), 0, "nothing to save, so no Save");
+    await end.getByRole("button", { name: "清空", exact: true }).click();
+    await until(async () => (await gloss.api("/api/session"))?.answers?.length === 0, "the meeting was not cleared");
+    assert.deepEqual(await gloss.api("/api/meetings"), []);
+  });
+});
+
+test("A screenshot that cannot be copied keeps the meeting open, and trying again saves it", { skip, timeout: 90_000 }, async () => {
+  const at = Date.now() - 120_000;
+  const session = {
+    title: "Copy test",
+    utterances: [{ id: "utt_copy_01", at, en: "Here is the plan.", zh: "这是计划。", status: "final", speaker: "them" }],
+    answers: [],
+    screens: [{ id: "scr_copy_e2e01", n: 1, at: at + 1000, status: "ready", raw: "", title: "Plan", summary: "The plan", points: ["Step one"], source: "screen" }],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId: "mtg_copy_e2e_01",
+  };
+  await withApp({ checkpoints: false, autoMinutes: false }, { extraFiles: { "session.json": session, "screens/scr_copy_e2e01.jpg": "jpeg bytes" } }, async ({ gloss, page }) => {
+    // Saved once without pictures (its folder is there), then something in
+    // the way where the picture would go: its copy fails.
+    const first = await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: session.meetingId, session }) });
+    const blocker = path.join(gloss.library, (await first.json()).folder, "screens", "001.jpg.tmp");
+    mkdirSync(blocker, { recursive: true });
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    const end = page.locator("[data-end-meeting]");
+    await end.getByText(/保存本场画面截图（1 张/).waitFor();
+    await end.locator("[data-save-screens]").check();
+    await end.locator('[data-action="save-meeting"]').click();
+    await page.getByText("有 1 张截图没能存进会议文件夹。会议和截图都还在这里。").waitFor();
+    assert.equal((await gloss.api("/api/session")).utterances.length, 1, "the meeting is still here");
+    rmSync(blocker, { recursive: true });
+    await page.getByRole("button", { name: "重试" }).click();
+    await until(async () => (await gloss.api("/api/session"))?.utterances?.length === 0, "the meeting was not cleared after it was saved");
+    const [saved] = await gloss.api("/api/meetings");
+    assert.deepEqual([saved.screens, saved.images], [1, 1]);
   });
 });

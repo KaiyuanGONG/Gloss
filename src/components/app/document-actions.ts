@@ -70,6 +70,17 @@ export async function keepDocument(id: string) {
   }
 }
 
+/** Documents and glossary as the server has them now. */
+export async function refreshDocuments() {
+  const store = useGlossStore.getState();
+  try {
+    await store.reloadDocs();
+    store.setGlossary(await api("/api/glossary"));
+  } catch {
+    /* the next reload brings them */
+  }
+}
+
 /** A new meeting begins: the documents of the last one are no longer used. */
 export async function dropMeetingDocuments() {
   const store = useGlossStore.getState();
@@ -88,7 +99,7 @@ export async function addTextDocument(name: string, text: string, builtin = fals
   try {
     const doc = await api<KnowledgeDoc>("/api/documents", {
       method: "POST",
-      body: JSON.stringify({ name, text, builtin, scope }),
+      body: JSON.stringify({ name, text, builtin, scope, meetingId: useGlossStore.getState().meetingId }),
     });
     await useGlossStore.getState().reloadDocs();
     if (doc.indexWarning) toast.message(doc.indexWarning);
@@ -107,6 +118,7 @@ export async function uploadDocument(file: File, scope: DocumentScope = "library
     const form = new FormData();
     // Before the file, so the server has it when the file arrives.
     form.append("scope", scope);
+    form.append("meetingId", useGlossStore.getState().meetingId);
     form.append("file", file);
     const doc = await api<Uploaded>("/api/documents/upload", { method: "POST", body: form });
     await useGlossStore.getState().reloadDocs();

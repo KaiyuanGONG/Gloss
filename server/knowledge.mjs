@@ -78,12 +78,14 @@ async function embed(inputs, signal) {
   };
 }
 
+const MEETING_ID = /^[a-z0-9_]{6,64}$/i;
 /**
  * @param {"meeting" | "library"} [scope] "meeting": only for the meeting in
  *   progress, filed with it when it ends; "library" (the default, and every
  *   document from before scopes existed): used in every meeting.
+ * @param {string} [meetingId] the meeting a "meeting" document belongs to
  */
-export async function addDocument(name, text, builtin = false, scope = "library") {
+export async function addDocument(name, text, builtin = false, scope = "library", meetingId = "") {
   if (text.length > MAX_DOC_CHARS)
     throw new Error(
       `文档超过 ${MAX_DOC_CHARS.toLocaleString()} 字，请拆成多个文件。`,
@@ -116,7 +118,7 @@ export async function addDocument(name, text, builtin = false, scope = "library"
     name,
     text,
     builtin,
-    ...(scope === "meeting" && !builtin ? { scope: "meeting" } : {}),
+    ...(scope === "meeting" && !builtin ? { scope: "meeting", ...(MEETING_ID.test(meetingId) ? { meetingId } : {}) } : {}),
     addedAt: Date.now(),
     vectors,
     indexWarning,
@@ -138,13 +140,19 @@ export function keepDocument(id) {
   const { vectors: _, ...visible } = doc;
   return visible;
 }
-/** The documents added for the meeting in progress only. */
-export const meetingDocuments = () => documents().filter((d) => d.scope === "meeting");
-/** Takes this meeting's documents out when a new meeting begins; returns their ids. */
-export function dropMeetingDocuments() {
-  const gone = meetingDocuments().map((d) => d.id);
-  if (gone.length) saveJson("documents.json", documents().filter((d) => d.scope !== "meeting"));
-  return gone;
+// A document of one meeting carries that meeting's id, so one left behind
+// (its meeting ended, the clean-up did not get through) is never used in the
+// next. Documents from before ids were kept count for whichever meeting is on.
+const ofMeeting = (doc, meetingId) => doc.scope === "meeting" && (!doc.meetingId || !meetingId || doc.meetingId === meetingId);
+/** The documents added for one meeting (without an id: every meeting's). */
+export const meetingDocuments = (meetingId) => documents().filter((d) => ofMeeting(d, meetingId));
+/** What a meeting may draw on: the documents kept for every meeting, and its own. */
+export const documentsFor = (meetingId) => documents().filter((d) => d.scope !== "meeting" || ofMeeting(d, meetingId));
+/** Takes a meeting's documents out (without an id: every meeting's); returns their ids. */
+export function dropMeetingDocuments(meetingId) {
+  const gone = new Set(meetingDocuments(meetingId).map((d) => d.id));
+  if (gone.size) saveJson("documents.json", documents().filter((d) => !gone.has(d.id)));
+  return [...gone];
 }
 export function deleteDocument(id) {
   saveJson(

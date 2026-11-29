@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { CropDialog } from "./crop-dialog";
-import { dropMeetingDocuments } from "./document-actions";
+import { dropMeetingDocuments, refreshDocuments } from "./document-actions";
 import { EndMeetingDialog } from "./end-meeting-dialog";
 import { FloatingWindow } from "./floating-window";
 import { GlossaryDialog } from "./glossary-dialog";
@@ -42,7 +42,7 @@ import {
 import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
 import { saveMeetingToHistory } from "@/lib/history";
-import { useTr } from "@/lib/i18n";
+import { tr, useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { addService, openSettings, showMeeting, useGlossStore } from "@/lib/store";
@@ -90,11 +90,36 @@ export function MeetingApp() {
     }
   }, [meeting]);
   const onStart = useCallback(() => void start(), [start]);
-  // The documents added for the meeting that ends go with it.
-  const newMeeting = useCallback(() => {
-    meeting.clear();
-    void dropMeetingDocuments();
-  }, [meeting]);
+  // The documents added for the meeting that ends go with it: a saved
+  // meeting's were taken out by the server as it was saved.
+  const newMeeting = useCallback(
+    (saved = false) => {
+      meeting.clear();
+      void (saved ? refreshDocuments() : dropMeetingDocuments());
+    },
+    [meeting],
+  );
+  // Cleared only once the server says it is saved; screenshots that could
+  // not be copied keep the meeting here, to try again or keep the text.
+  const saveAndStartNew = useCallback(
+    async function save(saveScreens: boolean) {
+      const result = await saveMeetingToHistory({ saveScreens });
+      if (result.status === "saved") return newMeeting(true);
+      if (result.status === "pictures")
+        toast.error(
+          tr(
+            `有 ${result.failed} 张截图没能存进会议文件夹。会议和截图都还在这里。`,
+            `${result.failed === 1 ? "1 screenshot" : `${result.failed} screenshots`} could not be copied into the meeting's folder. The meeting and its screenshots are still here.`,
+          ),
+          {
+            duration: Infinity,
+            action: { label: tr("重试", "Try again"), onClick: () => void save(true) },
+            cancel: { label: tr("只保存文字", "Save the text only"), onClick: () => void save(false) },
+          },
+        );
+    },
+    [newMeeting],
+  );
   const showHelp = useCallback(() => setHelp(true), []);
   useShortcuts(meeting, onStart, showHelp);
   useGlobalShortcuts(meeting, onStart);
@@ -126,8 +151,8 @@ export function MeetingApp() {
           <EndMeetingDialog
             open={confirmClear}
             onOpenChange={setConfirmClear}
-            onSave={(saveScreens) => void saveMeetingToHistory({ saveScreens }).then((saved) => saved && newMeeting())}
-            onDiscard={newMeeting}
+            onSave={(saveScreens) => void saveAndStartNew(saveScreens)}
+            onDiscard={() => newMeeting()}
           />
           <BriefDialog />
           <Welcome />

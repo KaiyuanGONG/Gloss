@@ -512,6 +512,7 @@ export function useMeeting() {
             .map(({ from, to, title, points }) => ({ from, to, title, points })),
           participants: participants(store.speakers),
           brief: store.brief?.status === "ready" ? store.brief.text : undefined,
+          meetingId: store.meetingId,
           screen: shown
             ? { id: shown.id, n: picked?.n, text: screenMemoryText(shown) }
             : undefined,

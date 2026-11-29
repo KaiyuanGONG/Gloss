@@ -4,8 +4,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { api } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
 import { useTr } from "@/lib/i18n";
+import { hasSavableContent } from "@/lib/history";
 import { formatBytes, readLibrary } from "@/lib/library";
 import { useGlossStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
 
 /**
  * Ending a meeting: it is saved to the library as a folder, with its
@@ -24,6 +26,8 @@ export function EndMeetingDialog({
 }) {
   const { tr: t } = useTr();
   const preferred = useGlossStore((s) => !!s.config?.saveScreens);
+  // Questions that were never answered, screens that were never read: nothing the library keeps.
+  const savable = useGlossStore(hasSavableContent);
   const [keep, setKeep] = useState(preferred);
   const [remember, setRemember] = useState(false);
   const [sizes, setSizes] = useState<{ count: number; bytes: number } | null>(null);
@@ -48,14 +52,19 @@ export function EndMeetingDialog({
         <DialogHeader className="pr-0">
           <DialogTitle>{t("结束这场会议？", "End this meeting?")}</DialogTitle>
           <DialogDescription>
-            {t(
-              "转写、画面文字、小结、回答和会后整理会存进会议库的一个文件夹，之后可以回放、搜索原话、跨会议提问。资料库、术语表和设置都会保留。",
-              "The transcript, screen text, notes, answers and minutes go into a folder of the meeting library, where you can replay the meeting, search it and ask across meetings. Documents, glossary and settings stay as they are.",
-            )}
+            {savable
+              ? t(
+                  "转写、画面文字、小结、回答和会后整理会存进会议库的一个文件夹，之后可以回放、搜索原话、跨会议提问。资料库、术语表和设置都会保留。",
+                  "The transcript, screen text, notes, answers and minutes go into a folder of the meeting library, where you can replay the meeting, search it and ask across meetings. Documents, glossary and settings stay as they are.",
+                )
+              : t(
+                  "没有可保存的内容：没有转写，没有识别出的画面，也没有完成的回答。可以清空，开始新会议。",
+                  "There is nothing to save: no transcript, no screen that was read and no finished answer. You can clear it and start a new meeting.",
+                )}
           </DialogDescription>
         </DialogHeader>
-        {dir && <p className="font-mono text-[12px] leading-5 break-all text-faint">{dir}</p>}
-        <div className="grid gap-1 rounded-xl bg-surface-2 px-3.5 py-2.5">
+        {savable && dir && <p className="font-mono text-[12px] leading-5 break-all text-faint">{dir}</p>}
+        <div className={cn("grid gap-1 rounded-xl bg-surface-2 px-3.5 py-2.5", !savable && "hidden")}>
           <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-[15px] text-fg">
             <input
               type="checkbox"
@@ -90,11 +99,12 @@ export function EndMeetingDialog({
               onOpenChange(false);
             }}
           >
-            {t("不保存，直接清空", "Discard")}
+            {savable ? t("不保存，直接清空", "Discard") : t("清空", "Clear")}
           </Button>
           <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
             {t("取消", "Cancel")}
           </Button>
+          {savable && (
           <Button
             variant="brand"
             size="sm"
@@ -109,6 +119,7 @@ export function EndMeetingDialog({
           >
             {t("保存并开始新会议", "Save and start new")}
           </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

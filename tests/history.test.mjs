@@ -270,3 +270,55 @@ test("Every test that starts the server keeps saved meetings out of the real Doc
   }
   assert.match(readFileSync(path.join(tests, "e2e", "helpers.mjs"), "utf8"), /GLOSS_LIBRARY_DIR: library/);
 });
+
+test("a meeting with only questions and answers is saved, titled by its first question", () => {
+  const session = {
+    utterances: [],
+    screens: [],
+    answers: [
+      { at: T + 5_000, status: "ready", question: "What is our standard SLA?", raw: "- 99.9%", mode: "reply" },
+      { at: T + 9_000, status: "error", question: "Never answered", raw: "" },
+    ],
+  };
+  const summary = archiveMeeting(session, "mtg_qa_only_1");
+  assert.equal(summary.answers, 1);
+  const saved = getMeeting("mtg_qa_only_1");
+  assert.equal(saved.title, "What is our standard SLA?");
+  assert.deepEqual([saved.startedAt, saved.endedAt], [T + 5_000, T + 5_000]);
+  assert.throws(() => archiveMeeting({ utterances: [], screens: [], answers: [session.answers[1]] }, "mtg_qa_none_1"), /没有内容/);
+});
+
+test("a screenshot that cannot be copied is counted as failed; one with no file any more is passed over", () => {
+  mkdirSync(path.join(dir, "screens"), { recursive: true });
+  writeFileSync(path.join(dir, "screens", "scr_copy_01.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const card = (id, n) => ({ id, n, status: "ready", at: T + n * 1000, title: `Slide ${n}`, summary: "", points: [], ocr: `Slide ${n} text ${id}` });
+  const session = { ...security, title: "Copies", screens: [card("scr_copy_01", 1), card("scr_gone_02", 2)] };
+  const first = archiveMeeting(session, "mtg_copy_fail_1");
+  const folder = path.join(library, first.folder);
+  // Something in the way of the picture's file: the copy fails.
+  mkdirSync(path.join(folder, "screens", "001.jpg.tmp"), { recursive: true });
+  const result = archiveMeeting(session, "mtg_copy_fail_1", { saveScreens: true });
+  assert.equal(result.failedScreens, 1, "the copy that failed");
+  assert.equal(result.images, 0);
+  rmSync(path.join(folder, "screens", "001.jpg.tmp"), { recursive: true });
+  const retried = archiveMeeting(session, "mtg_copy_fail_1", { saveScreens: true });
+  assert.deepEqual([retried.failedScreens, retried.images], [0, 1], "the missing screen 2 is not a failure");
+});
+
+test("screen ids and numbers from the page are checked before any file is read or written", () => {
+  mkdirSync(path.join(dir, "screens"), { recursive: true });
+  writeFileSync(path.join(dir, "outside_the_screens.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  writeFileSync(path.join(dir, "screens", "scr_fine_01.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  writeFileSync(path.join(dir, "screens", "scr_fine_02.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const card = (id, n) => ({ id, n, status: "ready", at: T + 1000, title: `Slide ${String(n)}`, summary: "", points: [], ocr: `text ${id}` });
+  const session = {
+    ...security,
+    title: "Odd ids",
+    screens: [card("../outside_the_screens", 1), card("scr_fine_01", "../../escaped"), card("scr_fine_02", 10_000), card("scr_fine_03", 2.5)],
+  };
+  const summary = archiveMeeting(session, "mtg_odd_ids_1", { saveScreens: true });
+  const folder = path.join(library, summary.folder);
+  assert.equal(existsSync(path.join(library, "escaped.jpg")), false, "nothing written outside the meeting's folder");
+  assert.equal(existsSync(path.join(folder, "screens", "001.jpg")), false, "nothing read outside the screenshots");
+  assert.deepEqual(getMeeting("mtg_odd_ids_1").screens.map((s) => s.n), [1], "only whole numbers from 1 to 9999");
+});

@@ -63,12 +63,23 @@ export type SearchHit = {
 };
 export type HistorySource = SourceHit & { meetingId?: string; at?: number };
 
+/** What the library would keep of a meeting: a line, a screen that was read, or a finished answer. */
+export const hasSavableContent = (s: { utterances: unknown[]; screens: { status: string }[]; answers: { status: string; raw?: string }[] }) =>
+  s.utterances.length > 0 || s.screens.some((c) => c.status === "ready") || s.answers.some((a) => a.status === "ready" && !!a.raw);
+
+/**
+ * "saved": in the library; "pictures": saved, but `failed` screenshots could
+ * not be copied (the meeting stays, to try again or keep the text only);
+ * "failed": not saved; "empty": nothing to save.
+ */
+export type SaveResult = { status: "saved" | "failed" | "empty" } | { status: "pictures"; failed: number };
+
 /**
  * Saves the meeting to the library (its screenshots too when asked), waiting
- * for minutes that are still being written. Returns whether it was saved (or
- * had nothing to save).
+ * for minutes that are still being written. The meeting is only to be
+ * cleared once this says "saved": that is the server's answer, not a guess.
  */
-export async function saveMeetingToHistory({ saveScreens = false }: { saveScreens?: boolean } = {}) {
+export async function saveMeetingToHistory({ saveScreens = false }: { saveScreens?: boolean } = {}): Promise<SaveResult> {
   const read = () => useGlossStore.getState();
   if (read().minutes?.status === "pending") {
     toast.message(tr("会后整理还在生成，等它完成再保存…", "Waiting for minutes to finish before saving…"));
@@ -76,9 +87,9 @@ export async function saveMeetingToHistory({ saveScreens = false }: { saveScreen
       await new Promise((resolve) => setTimeout(resolve, 500));
   }
   const s = read();
-  if (!s.utterances.length && !s.screens.some((c) => c.status === "ready")) return true;
+  if (!hasSavableContent(s)) return { status: "empty" };
   try {
-    await api("/api/meetings", {
+    const saved = await api<{ failedScreens?: number }>("/api/meetings", {
       method: "POST",
       body: JSON.stringify({
         id: s.meetingId,
@@ -96,8 +107,9 @@ export async function saveMeetingToHistory({ saveScreens = false }: { saveScreen
         },
       }),
     });
+    if (saved.failedScreens) return { status: "pictures", failed: saved.failedScreens };
     toast.success(tr("这场会议已存入会议库，可以随时回放、搜索和提问。", "Saved to the meeting library, to replay, search and ask about."));
-    return true;
+    return { status: "saved" };
   } catch (error) {
     toast.error(
       tr(
@@ -105,7 +117,7 @@ export async function saveMeetingToHistory({ saveScreens = false }: { saveScreen
         `Failed to save meeting: ${error instanceof Error ? error.message : "Please retry"}`,
       ),
     );
-    return false;
+    return { status: "failed" };
   }
 }
 
@@ -153,7 +165,7 @@ export async function generateBrief(topic: string, participants: string) {
   try {
     await streamWithSources(
       "/api/brief",
-      { topic, participants },
+      { topic, participants, meetingId: useGlossStore.getState().meetingId },
       ({ raw, ...rest }) => update({ ...rest, ...(raw !== undefined ? { text: raw } : {}) }),
       controller.signal,
     );

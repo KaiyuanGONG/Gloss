@@ -56,6 +56,7 @@ import {
   publicDocs,
   addDocument,
   deleteDocument,
+  documentsFor,
   dropMeetingDocuments,
   keepDocument,
   meetingDocuments,
@@ -374,7 +375,8 @@ export function createApp() {
       .slice(-6)
       .map((e) => e.text)
       .join(" ");
-    const allDocs = documents();
+    // The documents kept for every meeting, and this meeting's own.
+    const allDocs = documentsFor(text(body.meetingId, 64));
     const referenceDocs = allDocs.some((d) => !d.builtin)
       ? allDocs.filter((d) => !d.builtin)
       : allDocs;
@@ -749,6 +751,7 @@ export function createApp() {
         String(req.body.text || ""),
         req.body.builtin === true,
         req.body.scope === "meeting" ? "meeting" : "library",
+        text(req.body.meetingId, 64),
       ),
     );
   });
@@ -780,7 +783,10 @@ export function createApp() {
       if (content.includes("�"))
         content = new TextDecoder("gb18030").decode(req.file.buffer);
     } else throw new Error("支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。");
-    res.json({ ...(await addDocument(name, content, false, req.body?.scope === "meeting" ? "meeting" : "library")), ...scan });
+    res.json({
+      ...(await addDocument(name, content, false, req.body?.scope === "meeting" ? "meeting" : "library", text(req.body?.meetingId, 64))),
+      ...scan,
+    });
   });
   // "Keep for every meeting": a document of this meeting joins the library ones.
   app.put("/api/documents/:id", (req, res) => {
@@ -823,16 +829,20 @@ export function createApp() {
   });
   // Keeps the meeting that is ending (the browser sends its latest state),
   // with its screenshots when asked to.
-  app.post("/api/meetings", (req, res) =>
-    res.json(
-      archiveMeeting(req.body?.session ?? {}, text(req.body?.id, 64), {
-        saveScreens: req.body?.saveScreens === true,
-        ui: res.locals.english ? "en" : "zh",
-        // What was added for this meeting only is filed with it.
-        documents: meetingDocuments().map(({ name, text }) => ({ name, text })),
-      }),
-    ),
-  );
+  app.post("/api/meetings", (req, res) => {
+    const id = text(req.body?.id, 64);
+    const summary = archiveMeeting(req.body?.session ?? {}, id, {
+      saveScreens: req.body?.saveScreens === true,
+      ui: res.locals.english ? "en" : "zh",
+      // What was added for this meeting only is filed with it.
+      documents: meetingDocuments(id).map(({ id: docId, name, text }) => ({ id: docId, name, text })),
+    });
+    // Filed, so no longer this meeting's: out of the next one in the same
+    // step, not left to a later request that may not come. A save that kept
+    // some pictures back leaves the meeting open, documents included.
+    if (!summary.failedScreens) dropMeetingDocuments(id).forEach(forgetDocument);
+    res.json(summary);
+  });
   // A screenshot kept with a saved meeting.
   app.get("/api/meetings/:id/screens/:file", (req, res) => {
     const folder = meetingFolder(req.params.id);
@@ -937,7 +947,7 @@ export function createApp() {
         ),
         ...(m.minutes?.open ?? []).map((q) => `[${m.title}, ${dateOf(m.startedAt)}] open question: ${q}`),
       ]);
-      const allDocs = documents();
+      const allDocs = documentsFor(text(body.meetingId, 64));
       const docs = allDocs.some((d) => !d.builtin) ? allDocs.filter((d) => !d.builtin) : allDocs;
       const { hits: docHits } = await retrieve(docs, topic, people, signal);
       send({
