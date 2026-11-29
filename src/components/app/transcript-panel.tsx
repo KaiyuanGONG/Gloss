@@ -543,6 +543,7 @@ const UtteranceRow = memo(function UtteranceRow({
   return (
     <li
       data-utterance={u.id}
+      data-focused={focused || undefined}
       className={cn(
         "group relative -mx-3 rounded-xl px-3 transition-colors duration-200",
         fresh && "arrive",

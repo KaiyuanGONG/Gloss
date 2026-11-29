@@ -460,14 +460,21 @@ export function passages(m) {
         : u.speaker === "them"
           ? "对方"
           : "";
+  // `who` is for the model's prompts; the page labels a passage from the
+  // fields beside it (speaker, voice, name, screen number), in its own language.
+  const voice = (u) => ({
+    ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
+    ...(u.spk ? { spk: u.spk, ...(m.speakers?.[u.spk]?.name ? { name: m.speakers[u.spk].name } : {}) } : {}),
+  });
   const out = [];
   for (const u of m.utterances)
-    out.push({ kind: "speech", at: u.at, who: who(u), text: u.en, translation: u.zh });
+    out.push({ kind: "speech", at: u.at, who: who(u), ...voice(u), text: u.en, translation: u.zh });
   for (const s of m.screens)
     out.push({
       kind: "screen",
       at: s.at,
       who: `画面 ${s.n}`,
+      n: s.n,
       text: [s.title, s.summary, ...s.points].filter(Boolean).join(" · "),
       extra: s.ocr,
     });
@@ -539,10 +546,15 @@ export function searchMeetings(query, { limit = 20, meetings } = {}) {
         meetingId: m.id,
         meetingTitle: m.title,
         startedAt: m.startedAt,
+        ...(m.current ? { current: true } : {}),
         kind: p.kind,
         at: p.at,
         time: clock(p.at),
         who: p.who,
+        ...(p.speaker ? { speaker: p.speaker } : {}),
+        ...(p.spk ? { spk: p.spk } : {}),
+        ...(p.name ? { name: p.name } : {}),
+        ...(p.n ? { n: p.n } : {}),
         text: p.text,
         translation: p.translation,
         score: Math.round(score * 100) / 100,
@@ -556,5 +568,6 @@ export function currentMeeting() {
   const session = readJson("session.json", null);
   if (!session?.utterances?.length) return null;
   const meeting = compactMeeting(session, session.meetingId || "current_meeting");
-  return { ...meeting, title: `${meeting.title}（本场）` };
+  // Marked, not renamed: the page says "this meeting" in its own language.
+  return { ...meeting, current: true };
 }

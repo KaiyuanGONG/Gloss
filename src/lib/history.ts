@@ -50,18 +50,23 @@ export type SavedMeeting = {
   answers: SavedAnswer[];
   speakers: Record<string, { name?: string }>;
 };
-export type SearchHit = {
+/**
+ * Where a passage of a meeting comes from, as fields the page puts into
+ * words: what it is (a sentence, a screen, a decision…), who said it, which
+ * screen, and whether it is the meeting in progress.
+ */
+export type PassageLabel = { kind?: string; speaker?: "me" | "them"; spk?: string; name?: string; n?: number; current?: boolean };
+export type SearchHit = PassageLabel & {
   meetingId: string;
   meetingTitle: string;
   startedAt: number;
   kind: string;
   at: number;
   time: string;
-  who: string;
   text: string;
   translation?: string;
 };
-export type HistorySource = SourceHit & { meetingId?: string; at?: number };
+export type HistorySource = SourceHit & PassageLabel & { meetingId?: string; at?: number; startedAt?: number; time?: string };
 
 /** What the library would keep of a meeting: a line, a screen that was read, or a finished answer. */
 export const hasSavableContent = (s: { utterances: unknown[]; screens: { status: string }[]; answers: { status: string; raw?: string }[] }) =>

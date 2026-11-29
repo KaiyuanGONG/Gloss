@@ -1,4 +1,5 @@
 import { api } from "./ai";
+import { useGlossStore } from "./store";
 
 /** Where saved meetings are kept (server/library.mjs). */
 export type LibraryInfo = {
@@ -11,8 +12,12 @@ export type LibraryInfo = {
   synced: boolean;
 };
 export const readLibrary = () => api<LibraryInfo>("/api/library");
-/** "" goes back to the default place. */
-export const moveLibrary = (dir: string) => api<LibraryInfo>("/api/library", { method: "PUT", body: JSON.stringify({ dir }) });
+/** "" goes back to the default place. The library page reads the new place again. */
+export async function moveLibrary(dir: string) {
+  const info = await api<LibraryInfo>("/api/library", { method: "PUT", body: JSON.stringify({ dir }) });
+  useGlossStore.setState((s) => ({ libraryVersion: s.libraryVersion + 1 }));
+  return info;
+}
 /** Shows the library, or one meeting's folder, in the system's file manager. */
 export const openLibraryFolder = (id?: string) =>
   api<{ opened: string }>("/api/library/open", { method: "POST", body: JSON.stringify(id ? { id } : {}) });

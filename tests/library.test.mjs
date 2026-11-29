@@ -38,7 +38,7 @@ writeFileSync(path.join(dir, "meetings", "mtg_old_one.json"), JSON.stringify(old
 writeFileSync(path.join(dir, "meetings", "mtg_old_two.json"), JSON.stringify(old("mtg_old_two", "Budget review", { minutes: null, screens: [], answers: [] })));
 writeFileSync(path.join(dir, "meetings", "notes.txt"), "not a meeting");
 
-const { defaultLibraryDir, libraryDir, libraryInfo, openFolder, setLibraryDir } = await import("../server/library.mjs");
+const { defaultLibraryDir, isFullPath, leavesRoot, libraryDir, libraryInfo, openFolder, setLibraryDir } = await import("../server/library.mjs");
 const { getMeeting, listMeetings, migrateMeetings } = await import("../server/history.mjs");
 const { createApp } = await import("../server/app.mjs");
 const server = await new Promise((resolve) => {
@@ -328,4 +328,39 @@ test("A meeting's documents are used in that meeting only, and leave with it whe
   const saved = await post("/api/meetings", { id: "mtg_today_00001", session });
   assert.equal(saved.body.documents, 1);
   assert.deepEqual((await get("/api/documents")).body.map((d) => d.name).sort(), ["Company facts", "Old agenda"]);
+});
+
+
+test("A full path on Windows starts with a drive or is a network share; elsewhere it starts at /", () => {
+  for (const good of ["C:\\Users\\Ana\\Meetings", "d:/meetings", "\\\\server\\share\\Gloss", "//server/share/Gloss"]) assert.equal(isFullPath(good, "win32"), true, good);
+  for (const bad of ["/meetings", "\\meetings", "C:meetings", "meetings", ".\\here", "\\\\server"]) assert.equal(isFullPath(bad, "win32"), false, bad);
+  for (const good of ["/home/ana/Meetings", "/Volumes/Shared/Gloss"]) assert.equal(isFullPath(good, "linux"), true, good);
+  for (const bad of ["meetings", "./here", "~/Documents", "C:\\Users"]) assert.equal(isFullPath(bad, "darwin"), false, bad);
+});
+
+test("Only a step up leaves the library; a folder whose name starts with two dots is inside", () => {
+  assert.equal(leavesRoot("..", path.posix), true);
+  assert.equal(leavesRoot("../settings.json", path.posix), true);
+  assert.equal(leavesRoot("..notes", path.posix), false);
+  assert.equal(leavesRoot("..notes/2026", path.posix), false);
+  assert.equal(leavesRoot("2026-10-12 1430 Pilot", path.posix), false);
+  assert.equal(leavesRoot("", path.posix), false, "the library itself");
+  assert.equal(leavesRoot("..\\data", path.win32), true);
+  assert.equal(leavesRoot("..notes\\a", path.win32), false);
+  assert.equal(leavesRoot("D:\\elsewhere", path.win32), true, "another drive");
+});
+
+test("A folder in the library whose name starts with two dots can be opened", async () => {
+  const log = path.join(dir, "opened-dots.log");
+  const opener = path.join(dir, "opener-dots.sh");
+  writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${log}"\n`);
+  chmodSync(opener, 0o755);
+  const folder = path.join(library, "..notes");
+  mkdirSync(folder, { recursive: true });
+  process.env.GLOSS_FILE_MANAGER = opener;
+  try {
+    await openFolder(folder);
+  } finally {
+    delete process.env.GLOSS_FILE_MANAGER;
+  }
 });

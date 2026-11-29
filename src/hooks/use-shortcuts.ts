@@ -143,6 +143,18 @@ export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
   );
 }
 
+/** The window's width, followed as it changes (every layout, not only at breakpoints). */
+export function useWindowWidth() {
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return width;
+}
+
 export function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(() => matchMedia(query).matches);
   useEffect(() => {

@@ -189,3 +189,19 @@ test("A local service that redirects is not followed, wherever the request came 
     }
   }
 });
+
+test("Testing screen reading with a local model that cannot see images sends text, and says so", async () => {
+  await put({ localBaseUrl: localUrl, localModel: "qwen3:8b" });
+  localCalls.length = 0;
+  const jpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
+  const events = await stream("/api/model-test", { model: "local::qwen3:8b", kind: "screen", image: jpeg });
+  assert.ok(events.some((e) => e.type === "done"), JSON.stringify(events.at(-1)));
+  assert.match(events.find((e) => e.type === "notice")?.notice ?? "", /这个模型不能看图，开会时收到的是识别出的文字/);
+  const sent = JSON.stringify(localCalls.at(-1)?.messages ?? []);
+  assert.ok(!sent.includes("image_url"), "no picture was sent");
+  assert.match(sent, /SCREEN TEXT/);
+  // A model that reads images still gets the picture.
+  localCalls.length = 0;
+  await stream("/api/model-test", { model: "local::gemma3:12b", kind: "screen", image: jpeg });
+  assert.ok(JSON.stringify(localCalls.at(-1)?.messages ?? []).includes("image_url"));
+});

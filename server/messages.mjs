@@ -84,6 +84,7 @@ const EXACT = new Map([
   ["本地隐私模式需要本机文字识别（Windows OCR）。", "Privacy mode needs on-device text recognition (Windows OCR)."],
   ["屏幕设置为「只在本机」，这次不发送截图，只用识别出的文字。", "Screens are set to On device only, so no screenshot was sent; only the recognized text was used."],
   ["所选模型不能看图，这次只使用画面摘要。", "The selected model cannot read images, so only the screen summary was used."],
+  ["这个模型不能看图，开会时收到的是识别出的文字。", "This model cannot see images; in a meeting it is given the recognized text."],
   // Text recognition (Windows OCR)
   ["本机文字识别使用 Windows 自带的 OCR，其他系统暂不支持。", "On-device text recognition uses the OCR built into Windows and is not available on other systems."],
   ["本机文字识别启动超时。", "On-device text recognition took too long to start."],

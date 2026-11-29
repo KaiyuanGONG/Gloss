@@ -70,6 +70,18 @@ export async function keepDocument(id: string) {
   }
 }
 
+/** Indexes a document again with the embedding model now in use. */
+export async function reindexDocument(id: string) {
+  try {
+    const doc = await api<KnowledgeDoc>(`/api/documents/${id}/index`, { method: "POST" });
+    await useGlossStore.getState().reloadDocs();
+    if (doc.indexWarning) toast.message(doc.indexWarning);
+    else toast.success(tr(`已重建索引：${doc.name}`, `Indexed again: ${doc.name}`));
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : tr("重建失败", "Could not index it"));
+  }
+}
+
 /** Documents and glossary as the server has them now. */
 export async function refreshDocuments() {
   const store = useGlossStore.getState();

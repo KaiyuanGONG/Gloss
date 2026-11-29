@@ -265,7 +265,8 @@ export function SettingsDialog() {
     setTesting(kind);
     setTested(kind);
     setResult(t("正在连接模型…", "Connecting to the model…"));
-    let content = "";
+    let content = "",
+      notice = "";
     const ttft = (ms?: number) => `${t("首字", "First token")} ${((ms || 0) / 1000).toFixed(2)}s`;
     try {
       let image: string | undefined;
@@ -283,13 +284,15 @@ export function SettingsDialog() {
             content = "";
             setResult(t("输出异常，正在重新翻译…", "Odd output; translating again…"));
           }
+          // Said above the result: e.g. a model that cannot see images was given text instead.
+          if (p.type === "notice" && p.notice) notice = `${p.notice}\n\n`;
           if (p.type === "delta") {
             content += p.delta || "";
-            setResult(`${ttft(p.firstTokenMs)}\n\n${content}`);
+            setResult(`${notice}${ttft(p.firstTokenMs)}\n\n${content}`);
           }
           if (p.type === "done")
             setResult(
-              `${ttft(p.firstTokenMs)} · ${t("完整", "Total")} ${((p.totalMs || 0) / 1000).toFixed(2)}s${p.usage?.cost !== undefined ? ` · ${p.usage.estimated ? "≈" : ""}${formatCost(p.usage.cost)}` : ""}\n\n${content.replace(/---(REPLY|EN)---/, t("\n可以这样说：", "\nYou could say:"))}`,
+              `${notice}${ttft(p.firstTokenMs)} · ${t("完整", "Total")} ${((p.totalMs || 0) / 1000).toFixed(2)}s${p.usage?.cost !== undefined ? ` · ${p.usage.estimated ? "≈" : ""}${formatCost(p.usage.cost)}` : ""}\n\n${content.replace(/---(REPLY|EN)---/, t("\n可以这样说：", "\nYou could say:"))}`,
             );
         },
         controller.signal,
@@ -343,7 +346,7 @@ export function SettingsDialog() {
     deep: { cap: "text", options: models.chat, tested: benchmarked(DEEP_SUGGESTED), note: chatNote, tag: t("推荐", "Suggested") },
     screen: { cap: "vision", options: models.chat.filter((m) => m.vision), tested: benchmarked(SCREEN_SUGGESTED), note: chatNote, tag: t("推荐", "Suggested") },
     notes: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
-    embed: { cap: "embed", options: models.embed, tested: [], note: t("换向量模型后，之前加入的资料仍按关键词检索，重新加入才会用新模型。", "After changing it, documents added earlier are still found by keywords; add them again to use the new model.") },
+    embed: { cap: "embed", options: models.embed, tested: [], note: t("换向量模型后，之前加入的资料先按关键词检索；在资料库里点「重建索引」就会用新模型。", "After changing it, documents added earlier are found by keywords until you choose Index again for them in the documents.") },
   };
   /**
    * One job: what it actually uses (service · model), Change, and the list of

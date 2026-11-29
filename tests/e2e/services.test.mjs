@@ -143,6 +143,37 @@ test("Adding OpenRouter and then saving the settings keeps the deep model it set
   }
 });
 
+test("Privacy mode with two local services: the one that has a model translates, and nothing says none is chosen", { skip, timeout: 60_000 }, async () => {
+  const lmstudio = await fakeOpenAI({ key: "sk-local-lmstudio-000000", models: ["qwen3:8b"] });
+  const at = Date.now() - 60_000;
+  const session = { utterances: [{ id: "utt_priv_01", at, en: "Good morning.", status: "final", speaker: "them", lang: "en", tl: "zh" }], answers: [], screens: [], checkpoints: [], minutes: null, speakers: {}, meetingId: "mtg_two_locals1" };
+  await withApp(
+    {
+      privacy: true,
+      meetingLang: "en",
+      checkpoints: false,
+      providers: [
+        // The first local service has no model chosen yet.
+        { id: "ollama", name: "Ollama", kind: "local", baseUrl: "http://127.0.0.1:9/v1", defaults: {} },
+        { id: "lmstudio", name: "LM Studio", kind: "local", baseUrl: lmstudio.url, defaults: { chat: "qwen3:8b" } },
+      ],
+      roles: {},
+    },
+    { key: false, keys: { lmstudio: lmstudio.key }, extraFiles: { "session.json": session } },
+    async ({ gloss, page }) => {
+      const config = await gloss.api("/api/config");
+      assert.equal(config.resolved.translate.ref, "lmstudio::qwen3:8b");
+      await page.locator("[data-utterance]").first().waitFor();
+      assert.equal(await page.getByText(/还没有选本机模型/).count(), 0, "no banner saying no local model is chosen");
+      const box = page.getByPlaceholder("补一句会上的原话…");
+      await box.fill("We can start the pilot next week.");
+      await page.keyboard.press("Enter");
+      await page.locator("[data-utterance]").filter({ hasText: "我们可以下周开始试点" }).waitFor({ timeout: 20_000 });
+      assert.ok(lmstudio.to("/chat/completions").length >= 1);
+    },
+  );
+});
+
 test("Privacy mode: a cloud service is never checked, and its Check button says why", { skip, timeout: 60_000 }, async () => {
   const fake = await fakeOpenAI();
   await withApp(

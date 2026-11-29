@@ -32,7 +32,8 @@ import { IconButton } from "./icon-button";
 import { addScreensToDocuments, exportMeeting, meetingDay, meetingMinutes, showFolder, Sources } from "./library-view";
 import { MinutesBody } from "./minutes-dialog";
 import { voiceColor, voiceLabel } from "./speaker-chip";
-import { useMediaQuery } from "@/hooks/use-shortcuts";
+import { useMediaQuery, useWindowWidth } from "@/hooks/use-shortcuts";
+import { columnWidths } from "@/lib/columns.mjs";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { useAppearance } from "@/lib/appearance";
 import { readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
@@ -344,10 +345,11 @@ function Answer({ a, i, nearest, meetingLang, onScreen }: { a: SavedAnswer; i: n
  * with nothing live in them. Clicking a line or a screen marker shows the
  * screen that was up then and the answer closest to it.
  */
-export function ReplayView({ id, at }: { id: string; at?: number }) {
+export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: string }) {
   const { lang, tr: t } = useTr();
   const two = useMediaQuery("(min-width: 860px)");
   const rightWidth = useAppearance((s) => s.rightWidth);
+  const width = useWindowWidth();
   const display = useAppearance((s) => s.display);
   const [meeting, setMeeting] = useState<SavedMeeting | null>(null);
   const [error, setError] = useState("");
@@ -367,8 +369,17 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
       .then((m) => {
         setMeeting(m);
         if (!m.answers.length && m.minutes) setTab("minutes");
-        // Opened from a search result: at the sentence closest to that moment.
-        if (at === undefined || !m.utterances.length) return;
+        // Opened from a search result: at that screen when it was one (or when
+        // there is no transcript), else at the sentence closest to that moment.
+        if (at === undefined) return;
+        const screens = screenEvents(m);
+        if ((kind === "screen" || !m.utterances.length) && screens.length) {
+          const hit = screens.find((e) => e.at === at) ?? screens[nearestIndex(screens, at)];
+          setMoment({ at: hit.at, key: `screen-${hit.at}` });
+          requestAnimationFrame(() => left.current?.querySelector(`[data-at="${hit.at}"]`)?.scrollIntoView({ block: "center" }));
+          return;
+        }
+        if (!m.utterances.length) return;
         const i = nearestIndex(m.utterances, at);
         setMoment({ at: m.utterances[i].at, key: `line-${i}` });
         requestAnimationFrame(() => left.current?.querySelector(`[data-replay-line="${i}"]`)?.scrollIntoView({ block: "center" }));
@@ -602,8 +613,14 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
               )}
               <Sources
                 sources={a.sources}
-                onOpen={(_, time) => {
-                  if (time === undefined || !meeting.utterances.length) return;
+                onOpen={(source) => {
+                  const time = source.at;
+                  if (time === undefined) return;
+                  if (source.kind === "screen" || !meeting.utterances.length) {
+                    if (!events.length) return;
+                    const hit = events.find((e) => e.at === time) ?? events[nearestIndex(events, time)];
+                    return goTo(hit.at, `screen-${hit.at}`, `[data-at="${hit.at}"]`);
+                  }
                   const i = nearestIndex(meeting.utterances, time);
                   goTo(meeting.utterances[i].at, `line-${i}`, `[data-replay-line="${i}"]`);
                 }}
@@ -672,7 +689,7 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
         </div>
       </div>
       {two ? (
-        <div className="grid min-h-0 flex-1 bg-surface" style={{ gridTemplateColumns: `minmax(0,1fr) 1px ${rightWidth ? `${rightWidth}px` : "clamp(340px, 38%, 600px)"}` }}>
+        <div className="grid min-h-0 flex-1 bg-surface" style={{ gridTemplateColumns: `minmax(0,1fr) 1px ${columnWidths({ width, right: rightWidth }).right}px` }}>
           {transcript}
           <div className="bg-line" />
           <div className="min-h-0 min-w-0">{side}</div>

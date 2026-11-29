@@ -38,7 +38,9 @@ import {
   useGlobalShortcuts,
   useMediaQuery,
   useShortcuts,
+  useWindowWidth,
 } from "@/hooks/use-shortcuts";
+import { RIGHT_MIN, SCREENS_MIN, columnWidths } from "@/lib/columns.mjs";
 import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
 import { saveMeetingToHistory } from "@/lib/history";
@@ -273,7 +275,8 @@ function Banners({ onStart }: { onStart: () => void }) {
           </button>
         </Banner>
       )}
-      {config?.privacy && !config.localModel && (
+      {/* What the jobs resolve to counts, whichever local service it is. */}
+      {config?.privacy && !config.resolved.translate && !config.resolved.answer && (
         <Banner tone="warn" icon={<ShieldAlert />}>
           {t("本地隐私模式已开启，但还没有选本机模型。到", "Privacy mode is on but no local model is chosen. Pick one in")}
           <button type="button" className={link} onClick={() => openSettings("privacy")}>
@@ -286,10 +289,8 @@ function Banners({ onStart }: { onStart: () => void }) {
   );
 }
 
-const RIGHT_MIN = 340;
-// The right-hand column follows the window until it is dragged.
-const RIGHT_DEFAULT = "clamp(340px, 38%, 600px)";
-const SCREENS_MIN = 300;
+// The right-hand columns follow the window until dragged, and are worked
+// out again for every window size (src/lib/columns.mjs).
 /** Drag handle on the left edge of a right-hand column; double-click restores its default width. */
 function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
   const { tr: t } = useTr();
@@ -458,7 +459,8 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
   const screensWidth = useAppearance((s) => s.screensWidth);
   const pinned = useAppearance((s) => s.screensColumn) && ultra;
   const screensOpen = useGlossStore((s) => s.screensOpen);
-  const right = rightWidth ? `${rightWidth}px` : RIGHT_DEFAULT;
+  const width = useWindowWidth();
+  const columns = columnWidths({ width, right: rightWidth, screens: screensWidth, pinned });
 
   if (two)
     return (
@@ -466,8 +468,8 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
         className="grid min-h-0 flex-1 bg-surface"
         style={{
           gridTemplateColumns: pinned
-            ? `minmax(0,1fr) 1px ${screensWidth}px 1px ${right}`
-            : `minmax(0,1fr) 1px ${right}`,
+            ? `minmax(0,1fr) 1px ${columns.screens}px 1px ${columns.right}px`
+            : `minmax(0,1fr) 1px ${columns.right}px`,
         }}
       >
         <Stage onStart={onStart} preparing={preparing} />

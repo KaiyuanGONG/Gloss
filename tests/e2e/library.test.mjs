@@ -377,3 +377,76 @@ test("A screenshot that cannot be copied keeps the meeting open, and trying agai
     assert.deepEqual([saved.screens, saved.images], [1, 1]);
   });
 });
+
+test("A search hit in the meeting in progress is marked and leads back to that sentence", { skip, timeout: 90_000 }, async () => {
+  const at = Date.now() - 120_000;
+  const session = {
+    utterances: [
+      { id: "utt_cur_01", at, en: "Welcome, everyone.", status: "final", speaker: "them" },
+      { id: "utt_cur_02", at: at + 30_000, en: "The quarterly budget is still open.", status: "final", speaker: "them" },
+    ],
+    answers: [],
+    screens: [],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId: "mtg_in_progress1",
+  };
+  await withApp({ checkpoints: false }, { extraFiles: { "session.json": session } }, async ({ page }) => {
+    await page.locator("[data-utterance]").first().waitFor();
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("quarterly budget");
+    await search.getByRole("button", { name: "搜索原话" }).click();
+    const hit = search.locator('[data-search-hit][data-current="true"]');
+    await hit.waitFor();
+    assert.match(await hit.innerText(), /本场/);
+    await hit.click();
+    await page.locator('[data-utterance="utt_cur_02"][data-focused="true"]').waitFor();
+    assert.equal(await page.getByText("这场会议不存在").count(), 0);
+  });
+});
+
+test("A search hit on a screen opens the replay at that screen, with or without a transcript", { skip, timeout: 90_000 }, async () => {
+  const silent = { ...OLD, id: "mtg_silent_001", title: "Slides only", utterances: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  await withApp({}, { extraFiles: { "meetings/mtg_old_format1.json": OLD, "meetings/mtg_silent_001.json": silent } }, async ({ page }) => {
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const search = page.locator("[data-library-search]");
+    for (const id of ["mtg_old_format1", "mtg_silent_001"]) {
+      await search.getByRole("textbox").fill("Three regions");
+      await search.getByRole("button", { name: "搜索原话" }).click();
+      await search.locator(`[data-search-hit][data-meeting="${id}"]`).first().click();
+      const replay = page.locator(`[data-replay="${id}"]`);
+      await replay.waitFor();
+      await until(async () => (await replay.locator("[data-replay-strip]").getAttribute("data-screen")) === "1", `${id}: not at screen 1`);
+      await replay.locator('[data-action="back-to-library"]').click();
+    }
+  });
+});
+
+test("Changing the save location from the library shows the new folder, its meetings and fresh search results", { skip, timeout: 90_000 }, async () => {
+  const documents = tempDir("documents-move");
+  const elsewhere = path.join(tempDir("elsewhere"), "Meetings");
+  await withApp({}, { env: { GLOSS_LIBRARY_DIR: "", GLOSS_DOCUMENTS_DIR: documents }, extraFiles: { "meetings/mtg_old_format1.json": OLD } }, async ({ page }) => {
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    await page.locator('[data-library-row="mtg_old_format1"]').waitFor();
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("review the numbers");
+    await search.getByRole("button", { name: "搜索原话" }).click();
+    await search.locator("[data-search-hit]").first().waitFor();
+
+    await page.locator("[data-library-list]").getByRole("button", { name: "更改", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('[data-action="change-library"]').click();
+    await dialog.locator('[data-field="library-path"]').fill(elsewhere);
+    await dialog.locator('[data-action="use-folder"]').click();
+    await until(async () => (await dialog.locator("[data-library-dir]").innerText()) === elsewhere, "the folder did not change");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+
+    await until(async () => (await page.locator("[data-library-list] [data-library-dir]").innerText()) === elsewhere, "the library page still shows the old folder");
+    await page.locator("[data-library-empty]").waitFor();
+    assert.equal(await page.locator("[data-library-row]").count(), 0);
+    await until(async () => (await search.locator("[data-search-hit]").count()) === 0, "the old folder's search results are still shown");
+  });
+});

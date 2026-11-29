@@ -60,6 +60,7 @@ import {
   dropMeetingDocuments,
   keepDocument,
   meetingDocuments,
+  reindexDocument,
   retrieve,
 } from "./knowledge.mjs";
 import {
@@ -104,6 +105,14 @@ const upload = multer({
 });
 const translations = new Map();
 const LOCAL_URL = "http://127.0.0.1:11434/v1";
+/** What text recognition reads off the slide the screen test shows, for models that cannot see it. */
+const SAMPLE_SCREEN_TEXT = [
+  "Northline · Enterprise plan",
+  "140 support agents in 3 regions",
+  "Budget cap: $190k per year",
+  "Standard SLA 99.9% · service credits if missed",
+  "Pilot: 6 weeks, then rollout",
+].join("\n");
 const NO_STT_MESSAGE =
   "已连接的 AI 服务都不能听写。请在 设置 → AI 服务 里添加一个能听写的服务，或把听写方式改成「本机 Whisper」。";
 const text = (value, max) =>
@@ -802,6 +811,12 @@ export function createApp() {
     gone.forEach(forgetDocument);
     res.json({ removed: gone.length });
   });
+  // Indexes a document again with the embedding model now in use.
+  app.post("/api/documents/:id/index", async (req, res) => {
+    const doc = await reindexDocument(req.params.id);
+    if (!doc) return res.status(404).json({ error: "这份资料不存在。" });
+    res.json(doc);
+  });
   app.delete("/api/documents/:id", (req, res) => {
     deleteDocument(req.params.id);
     forgetDocument(req.params.id);
@@ -814,6 +829,22 @@ export function createApp() {
     return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
   };
   const dateOf = (at) => new Date(at).toLocaleDateString("en-CA");
+  // A passage of a meeting as a source: what the page needs to label it in
+  // its own language and to open it (a sentence, a screen, the meeting in progress).
+  const passageSource = (h, excerpt) => ({
+    title: h.meetingTitle,
+    excerpt,
+    meetingId: h.meetingId,
+    at: h.at,
+    kind: h.kind,
+    startedAt: h.startedAt,
+    time: h.time,
+    ...(h.current ? { current: true } : {}),
+    ...(h.speaker ? { speaker: h.speaker } : {}),
+    ...(h.spk ? { spk: h.spk } : {}),
+    ...(h.name ? { name: h.name } : {}),
+    ...(h.n ? { n: h.n } : {}),
+  });
   app.get("/api/meetings", (_, res) => res.json(listMeetings()));
   app.get("/api/meetings/search", (req, res) =>
     res.json(searchMeetings(text(req.query.q, 300), { limit: 40, meetings: withCurrent() })),
@@ -894,15 +925,7 @@ export function createApp() {
       const only = body.meetingId ? getMeeting(text(body.meetingId, 64)) : null;
       if (body.meetingId && !only) throw new Error("这场会议不存在。");
       const hits = searchMeetings(question, { limit: 14, meetings: only ? [only] : withCurrent() });
-      send({
-        type: "sources",
-        sources: hits.map((h) => ({
-          title: `${h.meetingTitle} · ${dateOf(h.startedAt)} ${h.time} · ${h.who}`,
-          excerpt: h.translation ? `${h.text}\n${h.translation}` : h.text,
-          meetingId: h.meetingId,
-          at: h.at,
-        })),
-      });
+      send({ type: "sources", sources: hits.map((h) => passageSource(h, h.translation ? `${h.text}\n${h.translation}` : h.text)) });
       if (!hits.length) {
         const none = only
           ? "在这场会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。"
@@ -953,12 +976,7 @@ export function createApp() {
       send({
         type: "sources",
         sources: [
-          ...hits.map((h) => ({
-            title: `${h.meetingTitle} · ${dateOf(h.startedAt)} ${h.time} · ${h.who}`,
-            excerpt: h.text,
-            meetingId: h.meetingId,
-            at: h.at,
-          })),
+          ...hits.map((h) => passageSource(h, h.text)),
           ...docHits.map((d, i) => ({ ...d, title: `[D${i + 1}] ${d.title}` })),
         ],
       });
@@ -1043,13 +1061,20 @@ export function createApp() {
         });
       else if (body.kind === "screen") {
         const image = decodeJpeg(body.image, 6_000_000);
+        // A model that cannot see images is tested the way a meeting uses
+        // it: with the text read off the screen, not with a picture it would
+        // refuse or make something up about.
+        const sees = supportsVision(model);
+        if (!sees) send({ type: "notice", notice: "这个模型不能看图，开会时收到的是识别出的文字。" });
         result = await chat({
           model,
-          system: screenSystem(config.targetLang),
-          parts: [
-            { type: "image", mime: "image/jpeg", data: image.toString("base64") },
-            { type: "text", text: screenUser([]) },
-          ],
+          system: screenSystem(config.targetLang, sees ? undefined : "text"),
+          parts: sees
+            ? [
+                { type: "image", mime: "image/jpeg", data: image.toString("base64") },
+                { type: "text", text: screenUser([]) },
+              ]
+            : [{ type: "text", text: `${screenUser([])}\n\nSCREEN TEXT:\n${SAMPLE_SCREEN_TEXT}` }],
           maxTokens: 700,
           timeoutMs: 45_000,
           signal,

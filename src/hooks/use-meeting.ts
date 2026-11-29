@@ -307,7 +307,7 @@ export function useMeeting() {
       if (
         source === target ||
         mode === "off" ||
-        (config?.privacy && !config.localModel && !config.localTranslate)
+        (config?.privacy && !config.resolved.translate && !config.localTranslate)
       ) {
         state.updateUtterance(id, { status: "final", zh: undefined });
         continue;
