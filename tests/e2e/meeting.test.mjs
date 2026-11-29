@@ -401,6 +401,50 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
   });
 });
 
+test("Privacy mode switched on while the browser's recognizer listens: listening stops and never restarts", { skip, timeout: 60_000 }, async () => {
+  await meeting({ sttEngine: "browser", checkpoints: false }, async ({ page, at }) => {
+    // A recognizer that only counts: the real one would send audio to its maker.
+    await page.addInitScript(() => {
+      window.__recognizers = [];
+      class CountingRecognition {
+        constructor() {
+          this.starts = 0;
+          window.__recognizers.push(this);
+        }
+        start() {
+          this.starts++;
+        }
+        stop() {
+          setTimeout(() => this.onend?.(), 0);
+        }
+        abort() {
+          this.stop();
+        }
+      }
+      window.SpeechRecognition = CountingRecognition;
+      window.webkitSpeechRecognition = CountingRecognition;
+    });
+    await page.reload({ waitUntil: "networkidle" });
+    await at.startStop.click();
+    await page.locator("header").getByRole("button", { name: "停止聆听" }).waitFor();
+    await until(() => page.evaluate(() => window.__recognizers[0]?.starts === 1), "the recognizer started");
+
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("aside").getByRole("button", { name: "隐私" }).click();
+    await dialog.getByRole("switch", { name: "本地隐私模式" }).click();
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    await page.getByText("隐私模式已开启，请重新开始聆听").waitFor();
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor();
+    // Whatever the recognizer does next, nothing starts it again.
+    await page.evaluate(() => window.__recognizers.forEach((r) => r.onend?.()));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await page.evaluate(() => window.__recognizers.map((r) => r.starts)), [1]);
+  });
+});
+
 test("A dialog opened from More closes with Escape and gives the page back", { skip, timeout: 60_000 }, async () => {
   await meeting({}, async ({ page, at }) => {
     for (const item of ["快捷键", "术语表", "会议记忆"]) {

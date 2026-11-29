@@ -1288,6 +1288,20 @@ export function useMeeting() {
       }),
     [screen],
   );
+  // Privacy mode switched on mid-meeting: whatever was hearing the meeting
+  // (the browser's recognizer, a service) may send audio out, so it stops at
+  // once, uploads in flight included, and starts again only when asked to.
+  useEffect(
+    () =>
+      useGlossStore.subscribe((s, prev) => {
+        if (!s.config?.privacy || prev.config?.privacy || !prev.config) return;
+        if (!wantListen.current && !s.listening && !s.starting) return;
+        stop();
+        audioRequests.current.forEach((c) => c.abort());
+        toast.info(tr("隐私模式已开启，请重新开始聆听。", "Privacy mode is on. Start listening again."));
+      }),
+    [stop],
+  );
 
   useEffect(() => {
     let disposed = false,
