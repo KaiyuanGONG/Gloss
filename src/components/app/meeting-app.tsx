@@ -129,7 +129,7 @@ export function MeetingApp() {
   return (
     <MeetingContext.Provider value={meeting}>
       <TooltipProvider>
-        <div className="flex h-dvh min-h-0 flex-col bg-bg text-fg">
+        <div className="flex h-[calc(100dvh/var(--ui-zoom,1))] min-h-0 flex-col bg-bg text-fg">
           <TopBar
             onStart={onStart}
             preparing={preparing}
@@ -310,11 +310,13 @@ function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
         e.currentTarget.setPointerCapture(e.pointerId);
         setActive(true);
         const startX = e.clientX;
+        // Widths are kept in the page's own pixels; the pointer moves in the window's.
+        const scale = useAppearance.getState().uiScale;
         // The column this handle belongs to is the next element.
-        const startWidth = e.currentTarget.nextElementSibling?.getBoundingClientRect().width ?? min;
-        const max = Math.max(min, window.innerWidth * 0.5);
+        const startWidth = (e.currentTarget.nextElementSibling as HTMLElement | null)?.offsetWidth ?? min;
+        const max = Math.max(min, (window.innerWidth / scale) * 0.5);
         const move = (ev: PointerEvent) => {
-          const next = Math.round(Math.min(max, Math.max(min, startWidth - (ev.clientX - startX))));
+          const next = Math.round(Math.min(max, Math.max(min, startWidth - (ev.clientX - startX) / scale)));
           useAppearance.getState().set({ [pref]: next });
         };
         const up = () => {

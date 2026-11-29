@@ -68,7 +68,7 @@ export function Welcome() {
       <DialogContent
         hideClose
         data-welcome={step + 1}
-        className="max-h-[calc(100dvh-2rem)] max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0"
+        className="max-h-[calc(100dvh/var(--ui-zoom,1)-2rem)] max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0"
         // The guide is left by its own buttons, not by a stray click or key.
         onEscapeKeyDown={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}

@@ -160,7 +160,7 @@ export function GlossaryDialog() {
         if (!v) setEditing(null);
       }}
     >
-      <DialogContent className="flex max-h-[88dvh] max-w-2xl flex-col overflow-hidden">
+      <DialogContent className="flex max-h-[calc(88dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("术语表", "Glossary")}</DialogTitle>
           <DialogDescription>

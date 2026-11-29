@@ -29,7 +29,7 @@ export function BriefDialog() {
   const pending = brief?.status === "pending";
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ briefOpen: v })}>
-      <DialogContent className="flex max-h-[86dvh] max-w-2xl flex-col overflow-hidden" data-brief>
+      <DialogContent className="flex max-h-[calc(86dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden" data-brief>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="size-5 text-muted" />

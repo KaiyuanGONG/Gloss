@@ -234,7 +234,7 @@ export function MinutesDialog() {
   const data = minutes?.data;
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ minutesOpen: v })}>
-      <DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col overflow-hidden">
+      <DialogContent className="flex max-h-[calc(90dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{data?.title || t("会后整理", "Minutes")}</DialogTitle>
           <DialogDescription>

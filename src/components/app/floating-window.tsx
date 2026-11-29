@@ -120,7 +120,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   const clickThrough = useFloating((s) => s.clickThrough);
   const opacity = useFloating((s) => s.opacity);
   return (
-    <div className={cn("flex h-dvh flex-col bg-bg text-fg", flash && "attention-flash")}>
+    <div className={cn("flex h-[calc(100dvh/var(--ui-zoom,1))] flex-col bg-bg text-fg", flash && "attention-flash")}>
       <header
         className={cn(
           "material flex h-11 shrink-0 items-center gap-2 border-b border-line px-2.5",

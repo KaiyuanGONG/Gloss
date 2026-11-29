@@ -129,7 +129,7 @@ function Strip({
       {shown && (
         <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && facts}>
           <div>
-            <div className="grid max-h-[40vh] gap-2 overflow-y-auto pt-2 pb-1 @md:pl-[124px]">
+            <div className="grid max-h-[calc(40vh/var(--ui-zoom,1))] gap-2 overflow-y-auto pt-2 pb-1 @md:pl-[124px]">
               {points > 0 && (
                 <ul className="grid gap-1 text-[15px] leading-relaxed text-fg/90">
                   {shown.points.map((p, i) => (
@@ -161,7 +161,7 @@ function Strip({
               {shown ? formatClock(shown.at) : ""} {shown?.summary}
             </DialogDescription>
           </DialogHeader>
-          {src && <img src={src} alt={shown?.title ?? ""} className="max-h-[70dvh] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]" />}
+          {src && <img src={src} alt={shown?.title ?? ""} className="max-h-[calc(70dvh/var(--ui-zoom,1))] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]" />}
         </DialogContent>
       </Dialog>
     </section>

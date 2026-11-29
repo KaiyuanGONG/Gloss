@@ -12,6 +12,7 @@ import { tr, type UiLang } from "@/lib/i18n";
 import { isElectron, native } from "@/lib/platform";
 import { meetingStarted, useGlossStore } from "@/lib/store";
 import type { Meeting } from "./use-meeting";
+import { effectiveWidth, scaledQuery } from "@/lib/ui-scale.mjs";
 
 export function shortcutsList(lang: UiLang): [string, string][] {
   const en = lang === "en";
@@ -143,8 +144,12 @@ export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
   );
 }
 
-/** The window's width, followed as it changes (every layout, not only at breakpoints). */
+/**
+ * The window's width in the page's own pixels (the interface size zooms the
+ * page), followed as it changes: every layout, not only at breakpoints.
+ */
 export function useWindowWidth() {
+  const scale = useAppearance((s) => s.uiScale);
   const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const update = () => setWidth(window.innerWidth);
@@ -152,17 +157,20 @@ export function useWindowWidth() {
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, []);
-  return width;
+  return effectiveWidth(width, scale);
 }
 
+/** A media query whose widths are the page's own, at any interface size. */
 export function useMediaQuery(query: string) {
-  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  const scale = useAppearance((s) => s.uiScale);
+  const scaled = scaledQuery(query, scale);
+  const [matches, setMatches] = useState(() => matchMedia(scaled).matches);
   useEffect(() => {
-    const media = matchMedia(query);
+    const media = matchMedia(scaled);
     const update = () => setMatches(media.matches);
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
-  }, [query]);
+  }, [scaled]);
   return matches;
 }

@@ -8,12 +8,20 @@
     <title>Gloss</title>
     <link rel="icon" href="/favicon.svg" />
     <script>
-      // Apply the saved theme before the first paint, so there is no flash.
+      // Apply the saved theme and size before the first paint, so there is no flash.
       (function () {
-        var pref = "system";
+        var pref = "system",
+          scale = 1;
         try {
-          pref = JSON.parse(localStorage.getItem("gloss-appearance") || "{}").theme || "system";
+          var saved = JSON.parse(localStorage.getItem("gloss-appearance") || "{}");
+          pref = saved.theme || "system";
+          scale = saved.uiScale;
         } catch (e) {}
+        // The interface size too (src/lib/ui-scale.mjs), so the first paint is the right size.
+        if ([0.9, 1.1, 1.25].indexOf(scale) >= 0) {
+          document.documentElement.style.setProperty("--ui-zoom", String(scale));
+          document.documentElement.dataset.uiScale = String(Math.round(scale * 100));
+        }
         var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = dark ? "dark" : "light";
         document.querySelector('meta[name="theme-color"]').content = dark ? "#141416" : "#f5f5f7";

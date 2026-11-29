@@ -51,6 +51,7 @@ import { LOCAL_STT_MODELS, loadLocalStt, useLocalStt } from "@/lib/local-stt";
 import { useGlossStore } from "@/lib/store";
 import { warmOnDeviceTranslator } from "@/lib/on-device-translate";
 import { cn } from "@/lib/utils";
+import { UI_SCALES } from "@/lib/ui-scale.mjs";
 
 // Models measured in 测速与验收.md, as OpenRouter lists them.
 const TESTED_CHAT = [
@@ -875,7 +876,7 @@ export function SettingsDialog() {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="h-[min(760px,calc(100dvh-2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
+        className="h-[min(760px,calc(100dvh/var(--ui-zoom,1)-2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
         onEscapeKeyDown={(e) => {
           // Esc closes an open model list before the whole dialog.
           if (picking) {
@@ -1449,9 +1450,26 @@ function Appearance() {
   const theme = useAppearance((s) => s.theme),
     scale = useAppearance((s) => s.captionScale),
     display = useAppearance((s) => s.display),
+    uiScale = useAppearance((s) => s.uiScale),
     set = useAppearance((s) => s.set);
   return (
     <Group>
+      <Row
+        label={t("界面大小", "Interface size")}
+        hint={t("整个界面一起放大或缩小。字幕字号在此之上另算。", "The whole interface grows or shrinks together. The caption size applies on top of it.")}
+      >
+        <Segmented
+          size="sm"
+          label={t("界面大小", "Interface size")}
+          value={String(uiScale)}
+          onChange={(v) => set({ uiScale: Number(v) })}
+          options={UI_SCALES.map((s, i) => ({
+            value: String(s),
+            label: [t("小", "Small"), t("标准", "Standard"), t("大", "Large"), t("特大", "Extra large")][i],
+            title: `${Math.round(s * 100)}%`,
+          }))}
+        />
+      </Row>
       <Row label={t("深浅色", "Light or dark")}>
         <Segmented<ThemePref>
           label={t("深浅色", "Light or dark")}

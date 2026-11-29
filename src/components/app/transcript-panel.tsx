@@ -367,12 +367,12 @@ function EmptyTranscript({ listening }: { listening: boolean }) {
   const starting = useGlossStore((s) => s.starting);
   if (starting && !listening)
     return (
-      <div className="flex min-h-[50vh] items-center justify-center text-[15px] text-muted">
+      <div className="flex min-h-[calc(50vh/var(--ui-zoom,1))] items-center justify-center text-[15px] text-muted">
         <span className="shimmer-text">{t("正在连接麦克风和识别服务", "Connecting the microphone and recognition")}</span>
       </div>
     );
   return (
-    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-2 px-6 text-center">
+    <div className="flex min-h-[calc(50vh/var(--ui-zoom,1))] flex-col items-center justify-center gap-2 px-6 text-center">
       <p className="flex items-center gap-2 text-[15px] font-medium text-fg">
         {listening && <span className="live-dot size-2 rounded-full bg-rec" />}
         {listening ? t("正在听", "Listening") : t("还没有内容", "Nothing yet")}

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { cleanScale, scaleAttribute } from "./ui-scale.mjs";
 
 // Display preferences of this browser. They live in localStorage because they
 // belong to the viewer, not the meeting; everything works without them.
@@ -19,6 +20,8 @@ type Prefs = {
   screensWidth: number;
   /** Very wide windows: keep the screens in a third column. */
   screensColumn: boolean;
+  /** Interface size: 0.9, 1, 1.1 or 1.25 (src/lib/ui-scale.mjs). Captions have their own size on top. */
+  uiScale: number;
 };
 type Appearance = Prefs & {
   set: (patch: Partial<Prefs>) => void;
@@ -34,6 +37,7 @@ const defaults: Prefs = {
   rightWidth: null,
   screensWidth: 360,
   screensColumn: false,
+  uiScale: 1,
 };
 
 export function detectUiLang(): UiLang {
@@ -52,6 +56,7 @@ function load(): Partial<Prefs> {
     for (const key of ["columns", "inspectorWidth", "showScreen", "inspectorTab"]) delete saved[key];
     for (const key of ["rightWidth", "screensWidth"])
       if (typeof saved[key] !== "number" || !Number.isFinite(saved[key])) delete saved[key];
+    saved.uiScale = cleanScale(saved.uiScale);
     return saved;
   } catch {
     return {};
@@ -63,11 +68,11 @@ export const useAppearance = create<Appearance>()((set, get) => ({
   ...load(),
   set: (patch) => {
     set(patch);
-    const { theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn } = get();
+    const { theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn, uiScale } = get();
     try {
       localStorage.setItem(
         KEY,
-        JSON.stringify({ theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn }),
+        JSON.stringify({ theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn, uiScale }),
       );
     } catch {
       /* private window or blocked storage: keep it for this session only */
@@ -111,6 +116,18 @@ export function applyUiLang(pref: UiLangPref = useAppearance.getState().uiLang) 
   document.title = lang === "en" ? "Gloss · Meeting Assistant" : "Gloss · 会议助手";
 }
 
+/**
+ * Zooms the whole page to the interface size: --ui-zoom for the zoom and the
+ * viewport sizes, data-ui-scale for the breakpoints (styles.css).
+ */
+export function applyUiScale(scale: number = useAppearance.getState().uiScale) {
+  const root = document.documentElement;
+  root.style.setProperty("--ui-zoom", String(cleanScale(scale)));
+  const attribute = scaleAttribute(scale);
+  if (attribute) root.dataset.uiScale = attribute;
+  else delete root.dataset.uiScale;
+}
+
 /** Keeps <html> in sync with the preferences and the system theme. */
 export function watchAppearance() {
   const media = matchMedia("(prefers-color-scheme: dark)");
@@ -124,8 +141,10 @@ export function watchAppearance() {
   apply(useAppearance.getState());
   applyTheme();
   applyUiLang();
+  applyUiScale();
   const unsub = useAppearance.subscribe((s, prev) => {
     if (s.captionScale !== prev.captionScale) apply(s);
+    if (s.uiScale !== prev.uiScale) applyUiScale(s.uiScale);
     if (s.theme !== prev.theme) applyTheme(true);
     if (s.uiLang !== prev.uiLang) applyUiLang(s.uiLang);
   });

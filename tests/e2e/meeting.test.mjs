@@ -559,3 +559,47 @@ test("Small details: key endings in the list, whole stats, untruncated language,
     for (const item of await facts.locator(":scope > span").allInnerTexts()) assert.doesNotMatch(item, /^\s*·/, item);
   }, { extraFiles: { "session.json": session }, window: { width: 380, height: 700 } });
 });
+
+test("Interface size: chosen in Appearance, the whole page zooms, captions keep their own size, nothing overflows", { skip, timeout: 180_000 }, async () => {
+  const session = WITH_A_SCREEN("mtg_scale_0001");
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    const caption = page.locator("[data-utterance] .caption-target").first();
+    await caption.waitFor();
+    const before = await caption.evaluate((el) => getComputedStyle(el).fontSize);
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('[data-section="look"]').click();
+    await dialog.getByRole("radiogroup", { name: "界面大小" }).getByRole("radio", { name: "特大" }).click();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).zoom), "1.25");
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.uiScale), "125");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("gloss-appearance")).uiScale), 1.25);
+    await page.keyboard.press("Escape");
+    // The caption's own size is unchanged: the two multiply.
+    assert.equal(await caption.evaluate((el) => getComputedStyle(el).fontSize), before);
+    // Kept for the next visit, from the first paint.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).zoom), "1.25");
+  }, { extraFiles: { "session.json": session } });
+
+  for (const scale of [0.9, 1, 1.1, 1.25])
+    for (const [width, height] of [[1440, 900], [760, 1000]])
+      await meeting({ checkpoints: false }, async ({ page }) => {
+        await page.evaluate((scale) => {
+          const saved = JSON.parse(localStorage.getItem("gloss-appearance") || "{}");
+          localStorage.setItem("gloss-appearance", JSON.stringify({ ...saved, uiScale: scale }));
+        }, scale);
+        await page.reload({ waitUntil: "networkidle" });
+        await page.locator("[data-utterance]").first().waitFor();
+        const fit = await page.evaluate(() => ({
+          wide: document.documentElement.scrollWidth,
+          tall: document.documentElement.scrollHeight,
+          w: document.documentElement.clientWidth,
+          h: document.documentElement.clientHeight,
+        }));
+        assert.ok(fit.wide <= fit.w, `${scale} at ${width}×${height}: ${fit.wide} > ${fit.w} wide`);
+        assert.ok(fit.tall <= fit.h + 1, `${scale} at ${width}×${height}: ${fit.tall} > ${fit.h} tall`);
+        // Two columns only where the zoomed page is 860px wide.
+        const columns = (await page.locator("[data-answer-sheet]").count()) ? 1 : 2;
+        assert.equal(columns, width / scale >= 860 ? 2 : 1, `${scale} at ${width}×${height}`);
+      }, { extraFiles: { "session.json": session }, window: { width, height } });
+});

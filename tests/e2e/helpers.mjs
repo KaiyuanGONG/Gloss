@@ -355,8 +355,17 @@ export async function openApp(browser, url, { uiLang = "zh", width = 1440, heigh
     locale: uiLang === "zh" ? "zh-CN" : "en-US",
     permissions: ["microphone"],
   });
+  // Merged into what the page saved, so a reload keeps the page's own choices.
   await context.addInitScript(
-    ([theme, lang]) => localStorage.setItem("gloss-appearance", JSON.stringify({ theme, uiLang: lang })),
+    ([theme, lang]) => {
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem("gloss-appearance") || "{}");
+      } catch {
+        /* start over */
+      }
+      localStorage.setItem("gloss-appearance", JSON.stringify({ ...saved, theme, uiLang: lang }));
+    },
     [theme, uiLang],
   );
   const page = await context.newPage();

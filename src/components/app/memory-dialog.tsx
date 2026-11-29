@@ -31,7 +31,7 @@ export function MemoryDialog() {
   const lines = entries.length - screenCount;
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ memoryOpen: v })}>
-      <DialogContent className="max-h-[88dvh] max-w-3xl grid-rows-[auto_auto_minmax(0,1fr)]">
+      <DialogContent className="max-h-[calc(88dvh/var(--ui-zoom,1))] max-w-3xl grid-rows-[auto_auto_minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>{t("会议记忆", "Meeting memory")}</DialogTitle>
           <DialogDescription>

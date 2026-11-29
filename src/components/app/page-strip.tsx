@@ -214,7 +214,7 @@ export function PageStrip() {
       {shown && (
         <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && expandable && !slim}>
           <div>
-            <ScreenFacts card={shown} className="max-h-[40vh] overflow-y-auto pt-2 pb-1 @md:pl-[124px]" />
+            <ScreenFacts card={shown} className="max-h-[calc(40vh/var(--ui-zoom,1))] overflow-y-auto pt-2 pb-1 @md:pl-[124px]" />
           </div>
         </div>
       )}

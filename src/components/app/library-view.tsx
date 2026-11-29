@@ -261,7 +261,7 @@ function SearchAndAsk() {
             </article>
           )}
           {hits && (
-            <ul className="grid max-h-[50dvh] gap-1 overflow-y-auto">
+            <ul className="grid max-h-[calc(50dvh/var(--ui-zoom,1))] gap-1 overflow-y-auto">
               {!hits.length && <p className="py-4 text-center text-[15px] text-muted">{t("没有找到。换个词试试，或者直接「提问」。", "Nothing found. Try other words, or Ask.")}</p>}
               {hits.map((h, i) => (
                 <li key={i}>

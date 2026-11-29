@@ -227,7 +227,7 @@ function SessionButton({ preparing }: { preparing: boolean }) {
           <ChevronDown className="size-3.5 shrink-0 text-faint transition-transform duration-200 group-data-[open]:rotate-180" />
         </button>
       </PopoverTrigger>
-      <PopoverContent label={t("会话设置", "Session")} className="max-h-[calc(100dvh-80px)] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto">
+      <PopoverContent label={t("会话设置", "Session")} className="max-h-[calc(100dvh/var(--ui-zoom,1)-80px)] w-[420px] max-w-[calc(100vw/var(--ui-zoom,1)-24px)] overflow-y-auto">
         <SessionForm preparing={preparing} />
       </PopoverContent>
     </Popover>
@@ -284,12 +284,12 @@ function ShareHelp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) 
           type="button"
           aria-label={t("怎么共享最合适", "How best to share")}
           title={t("怎么共享最合适", "How best to share")}
-          className="-ml-1 inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-fg data-[open]:bg-surface-2 data-[open]:text-fg max-[859px]:pointer-events-none max-[859px]:-ml-0 max-[859px]:w-0 max-[859px]:overflow-hidden max-[859px]:opacity-0"
+          className="-ml-1 inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-fg data-[open]:bg-surface-2 data-[open]:text-fg one:pointer-events-none one:-ml-0 one:w-0 one:overflow-hidden one:opacity-0"
         >
           <CircleHelp className="size-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent label={t("怎么共享最合适", "How best to share")} align="end" className="w-[380px] max-w-[calc(100vw-24px)]">
+      <PopoverContent label={t("怎么共享最合适", "How best to share")} align="end" className="w-[380px] max-w-[calc(100vw/var(--ui-zoom,1)-24px)]">
         <div className="grid gap-2 px-3 py-2.5 text-[13px] leading-relaxed text-muted">
           <p className="text-[15px] font-semibold text-fg">{t("怎么共享最合适", "How best to share")}</p>
           <p>{t("只需要画面：共享会议软件的窗口，或网页会议的标签页。Gloss 自己不会被拍进去。", "Picture only: share the meeting app's window or the web meeting's tab. Gloss itself stays out of the picture.")}</p>
@@ -375,14 +375,14 @@ export function TopBar({
   const hint = "menu-hint ml-auto text-[13px] tabular-nums";
   const [shareHelp, setShareHelp] = useState(false);
   return (
-    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-2 min-[480px]:gap-1.5 min-[480px]:px-3 min-[860px]:gap-2 min-[860px]:px-4">
+    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-2 w480:gap-1.5 w480:px-3 two:gap-2 two:px-4">
       <span className="flex shrink-0 items-center gap-1.5 select-none">
         <GlossMark className="size-[26px]" />
-        <span className="hidden font-display text-[15px] font-semibold tracking-[-0.02em] min-[460px]:inline">Gloss</span>
+        <span className="hidden font-display text-[15px] font-semibold tracking-[-0.02em] w460:inline">Gloss</span>
       </span>
       <Segmented
         size="bar"
-        className="ml-1 hidden shrink-0 min-[860px]:inline-flex"
+        className="ml-1 hidden shrink-0 two:inline-flex"
         label={t("视图", "View")}
         value={library ? "library" : "meeting"}
         onChange={(v) => (v === "library" ? showLibrary() : showMeeting())}
@@ -392,7 +392,7 @@ export function TopBar({
         ]}
       />
       {title && !library && (
-        <span className="hidden max-w-48 truncate text-[15px] text-muted min-[1180px]:inline" title={title}>
+        <span className="hidden max-w-48 truncate text-[15px] text-muted w1180:inline" title={title}>
           {title}
         </span>
       )}
@@ -424,8 +424,8 @@ export function TopBar({
       )}
       {!library && (
         <>
-          <div className="mx-1 hidden h-5 w-px bg-line min-[860px]:block" />
-          <div className="hidden min-w-0 min-[860px]:flex">
+          <div className="mx-1 hidden h-5 w-px bg-line two:block" />
+          <div className="hidden min-w-0 two:flex">
             <SessionButton preparing={preparing} />
           </div>
         </>
@@ -505,13 +505,13 @@ export function TopBar({
             </DropdownMenuItem>
             {/* Narrow windows have no room for the help beside the share button. */}
             {!library && (
-              <DropdownMenuItem className="min-[860px]:hidden" onSelect={() => setTimeout(() => setShareHelp(true), 0)}>
+              <DropdownMenuItem className="two:hidden" onSelect={() => setTimeout(() => setShareHelp(true), 0)}>
                 <CircleHelp />
                 {t("怎么共享最合适", "How best to share")}
               </DropdownMenuItem>
             )}
             {/* Narrow windows have no room for the switch next to the logo. */}
-            <DropdownMenuItem className="min-[860px]:hidden" data-action="toggle-library" onSelect={() => (library ? showMeeting() : showLibrary())}>
+            <DropdownMenuItem className="two:hidden" data-action="toggle-library" onSelect={() => (library ? showMeeting() : showLibrary())}>
               <LibraryBig />
               {library ? t("回到当前会议", "Back to the current meeting") : t("会议库", "Meeting library")}
             </DropdownMenuItem>
@@ -561,7 +561,7 @@ export function TopBar({
         {!library && (
         <Button
           data-tour="start"
-          className="ml-1 h-10 shrink-0 rounded-full px-3.5 text-[15px] min-[480px]:ml-1.5 min-[480px]:px-4"
+          className="ml-1 h-10 shrink-0 rounded-full px-3.5 text-[15px] w480:ml-1.5 w480:px-4"
           variant={busy ? "rec" : "brand"}
           disabled={!loaded || preparing}
           aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
@@ -590,7 +590,7 @@ export function TopBar({
 /** Narrow windows: the session summary sits under the toolbar. */
 export function CompactSession({ preparing }: { preparing: boolean }) {
   return (
-    <div className="flex shrink-0 items-center border-b border-line px-2 py-1 min-[860px]:hidden">
+    <div className="flex shrink-0 items-center border-b border-line px-2 py-1 two:hidden">
       <SessionButton preparing={preparing} />
     </div>
   );

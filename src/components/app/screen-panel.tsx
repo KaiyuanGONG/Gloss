@@ -449,7 +449,7 @@ export function ImageViewer({ card, onClose }: { card: ScreenCard | null; onClos
             src={src}
             alt={card.title}
             onError={() => setFailed(true)}
-            className="max-h-[70dvh] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]"
+            className="max-h-[calc(70dvh/var(--ui-zoom,1))] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]"
           />
         )}
       </DialogContent>

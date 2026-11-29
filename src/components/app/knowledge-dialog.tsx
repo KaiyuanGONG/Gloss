@@ -119,7 +119,7 @@ export function KnowledgeDialog() {
   }
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.getState().setKnowledgeOpen(v)}>
-      <DialogContent className="max-h-[88dvh] max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
+      <DialogContent className="max-h-[calc(88dvh/var(--ui-zoom,1))] max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("资料库", "Documents")}</DialogTitle>
           <DialogDescription>
