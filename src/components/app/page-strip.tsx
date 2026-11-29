@@ -89,6 +89,8 @@ export function PageStrip() {
 
   const pending = latest?.status === "pending";
   const points = shown?.points.length ?? 0;
+  // A screen without points still has more to show: its whole summary, the text read off it.
+  const expandable = points > 0 || !!shown?.summary || !!shown?.ocr;
   return (
     <section
       data-page-strip
@@ -142,10 +144,10 @@ export function PageStrip() {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          {points > 0 && (
-            <Button size="sm" variant="ghost" className="px-2" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {expandable && (
+            <Button size="sm" variant="ghost" className="px-2" aria-expanded={open} data-action="expand-page" onClick={() => setOpen(!open)}>
               <ChevronRight className={cn("transition-transform duration-300", open && "rotate-90")} />
-              {t(`要点 ${points}`, `${points} key point${points > 1 ? "s" : ""}`)}
+              {points > 0 ? t(`要点 ${points}`, `${points} key point${points > 1 ? "s" : ""}`) : t("展开", "More")}
             </Button>
           )}
           <Button
@@ -195,7 +197,7 @@ export function PageStrip() {
         </div>
       </div>
       {shown && (
-        <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && points > 0}>
+        <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && expandable}>
           <div>
             <ScreenFacts card={shown} className="max-h-[40vh] overflow-y-auto pt-2 pb-1 pl-[124px]" />
           </div>

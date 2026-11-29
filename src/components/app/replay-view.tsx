@@ -42,6 +42,7 @@ import { langLabel } from "@/lib/languages.mjs";
 import { nearestIndex, pictureOf, screenAt, screenEvents, timeline } from "@/lib/replay.mjs";
 import { showLibrary, showMeeting } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
+import { enCount } from "@/lib/count.mjs";
 
 /** A question asked now about the meeting being read; it is not saved with it. */
 type Asked = { at: number; question: string; raw: string; sources: HistorySource[]; pending: boolean };
@@ -472,8 +473,8 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
   const facts = [
     `${meetingDay(meeting.startedAt, lang)} ${formatClock(meeting.startedAt).slice(0, 5)}`,
     t(`${meetingMinutes(meeting)} 分钟`, `${meetingMinutes(meeting)} min`),
-    t(`${meeting.utterances.length} 句`, `${meeting.utterances.length} lines`),
-    t(`${meeting.screens.length} 个画面`, `${meeting.screens.length} screens`),
+    t(`${meeting.utterances.length} 句`, enCount(meeting.utterances.length, "line")),
+    t(`${meeting.screens.length} 个画面`, enCount(meeting.screens.length, "screen")),
   ];
 
   const transcript = (
@@ -632,6 +633,7 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
           {meeting.minutes ? (
             <MinutesBody
               data={meeting.minutes}
+              langs={{ meeting: meetingLang, target: first?.tl ?? "" }}
               onLine={(time) => {
                 const i = meeting.utterances.findIndex((u) => formatClock(u.at) === time || formatClock(u.at).slice(0, 5) === time.slice(0, 5));
                 if (i >= 0) goTo(meeting.utterances[i].at, `line-${i}`, `[data-replay-line="${i}"]`);

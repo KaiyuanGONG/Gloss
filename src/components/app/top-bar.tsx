@@ -63,6 +63,7 @@ import {
   sourceLabel,
   useChangeScene,
 } from "./session-fields";
+import { enCount } from "@/lib/count.mjs";
 
 /** Total spend of this meeting, from every request's usage. */
 export function useSessionCost() {
@@ -246,7 +247,7 @@ function UsageSummary() {
       <p className="mt-0.5 text-[15px] text-fg tabular-nums">
         {t(
           `${utterances.length} 句 · ${described} 个画面 · ${answers} 次回答`,
-          `${utterances.length} lines · ${described} screens · ${answers} answers`,
+          `${enCount(utterances.length, "line")} · ${enCount(described, "screen")} · ${enCount(answers, "answer")}`,
         )}
       </p>
       <p

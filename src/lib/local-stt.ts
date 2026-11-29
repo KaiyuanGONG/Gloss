@@ -109,10 +109,10 @@ function send(message: Record<string, unknown>, transfer: Transferable[] = []) {
 /** Downloads (first time) and loads the model, reporting progress in useLocalStt. */
 export function loadLocalStt(model: string, mirror?: string) {
   const state = useLocalStt.getState();
-  if (state.model !== model) {
-    files.clear();
-    useLocalStt.setState({ model, status: "loading", progress: 0, error: "" });
-  }
+  if (state.model !== model) files.clear();
+  // Loading again after a failure shows that it is loading, not the old error.
+  if (state.model !== model || state.status !== "ready")
+    useLocalStt.setState({ model, status: "loading", progress: state.model === model ? state.progress : 0, error: "" });
   return send({ type: "load", model, mirror });
 }
 

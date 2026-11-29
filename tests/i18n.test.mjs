@@ -136,3 +136,13 @@ test("minutesMarkdown: empty sections and an identical translation are left out 
   assert.equal(minutesMarkdown(cleanMinutes({})), "");
   assert.equal(minutesMarkdown(cleanMinutes({}), "en"), "");
 });
+
+test("English counts: one line, two lines; one screen; one model", async () => {
+  const { enCount } = await import("../src/lib/count.mjs");
+  assert.equal(enCount(1, "line"), "1 line");
+  assert.equal(enCount(2, "line"), "2 lines");
+  assert.equal(enCount(0, "screen"), "0 screens");
+  assert.equal(enCount(1, "model"), "1 model");
+  assert.equal(enCount(1, "match", "matches"), "1 match");
+  assert.equal(enCount(3, "match", "matches"), "3 matches");
+});

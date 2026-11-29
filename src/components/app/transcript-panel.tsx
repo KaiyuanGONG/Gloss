@@ -39,6 +39,7 @@ import {
   isRunawayTranslation,
   invalidTranslationMessage,
 } from "@/lib/translation-guard.mjs";
+import { enCount } from "@/lib/count.mjs";
 
 /** Moves to a screen card (transcript markers, answer chips). */
 export function focusScreen(id: string) {
@@ -198,7 +199,7 @@ export function TranscriptPanel() {
               lastNote?.status === "pending"
                 ? t("正在小结…", "Summarizing…")
                 : unsummarized
-                  ? t(`把最近 ${unsummarized} 句写成小结`, `Summarize the last ${unsummarized} lines`)
+                  ? t(`把最近 ${unsummarized} 句写成小结`, `Summarize the last ${enCount(unsummarized, "line")}`)
                   : t("没有新内容可小结", "Nothing new to summarize")
             }
             disabled={!unsummarized || lastNote?.status === "pending"}

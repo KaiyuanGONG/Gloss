@@ -26,6 +26,7 @@ import {
 } from "@/lib/providers-client";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { enCount } from "@/lib/count.mjs";
 
 type T = (zh: string, en: string) => string;
 type Preset = (typeof PRESETS)[number];
@@ -43,7 +44,7 @@ function checkSummary(result: CheckResult, t: T, lang: "zh" | "en") {
   const caps = CAPS.filter((c) => result.caps[c.cap]).map((c) => (lang === "en" ? c.en.toLowerCase() : c.zh));
   return t(
     `连接成功 · ${result.models} 个模型${caps.length ? ` · 能做：${caps.join("、")}` : ""}`,
-    `Connected · ${result.models} models${caps.length ? ` · can do: ${caps.join(", ")}` : ""}`,
+    `Connected · ${enCount(result.models, "model")}${caps.length ? ` · can do: ${caps.join(", ")}` : ""}`,
   );
 }
 
@@ -561,7 +562,7 @@ function ServiceRow({
       ? { ok: false, text: provider.kind === "local" ? t("地址不是本机或局域网", "Not a local address") : t("缺少密钥", "No key yet") }
       : state?.error
         ? { ok: false, text: state.error }
-        : { ok: true, text: state?.count ? t(`已连接 · ${state.count} 个模型`, `Connected · ${state.count} models`) : t("已连接", "Connected") };
+        : { ok: true, text: state?.count ? t(`已连接 · ${state.count} 个模型`, `Connected · ${enCount(state.count, "model")}`) : t("已连接", "Connected") };
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5" data-service={provider.id} data-service-ok={String(status.ok)}>
       <div className="grid min-w-0 flex-1 gap-1">

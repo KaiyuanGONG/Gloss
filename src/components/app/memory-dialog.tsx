@@ -13,6 +13,7 @@ import { useTr } from "@/lib/i18n";
 import { buildMemory } from "@/lib/meeting-memory";
 import { estimateTokens, memoryLine } from "@/lib/memory.mjs";
 import { useGlossStore } from "@/lib/store";
+import { enCount } from "@/lib/count.mjs";
 
 /** The meeting memory exactly as the question model reads it. */
 export function MemoryDialog() {
@@ -41,8 +42,8 @@ export function MemoryDialog() {
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted tabular-nums">
-          <span>{t(`${lines} 句话`, `${lines} lines`)}</span>
-          <span>{t(`${screenCount} 个画面`, `${screenCount} screens`)}</span>
+          <span>{t(`${lines} 句话`, enCount(lines, "line"))}</span>
+          <span>{t(`${screenCount} 个画面`, enCount(screenCount, "screen"))}</span>
           <span>{t(`约 ${estimateTokens(text).toLocaleString()} tokens`, `about ${estimateTokens(text).toLocaleString()} tokens`)}</span>
           <Button
             size="xs"
