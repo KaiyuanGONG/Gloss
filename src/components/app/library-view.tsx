@@ -206,7 +206,8 @@ function SearchAndAsk() {
           void search();
         }}
       >
-        <label className="relative min-w-48 flex-1">
+        {/* The field takes a row of its own before its hint is cut; the buttons go below. */}
+        <label className="relative flex-1 basis-[18rem]">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
           <Input
             value={query}
@@ -321,7 +322,9 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
   return (
     <li data-library-row={m.id} className="flex items-center gap-2 rounded-xl px-3 py-3 transition-colors hover:bg-surface-2/60">
       <button type="button" className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:shadow-focus" onClick={() => openReplay(m.id)}>
-        <p className="truncate text-[15px] font-semibold tracking-[-0.01em]">{m.title}</p>
+        <p className="truncate text-[15px] font-semibold tracking-[-0.01em]" title={m.title}>
+          {m.title}
+        </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted">
           <span className="whitespace-nowrap text-fg/80 tabular-nums">
             {meetingDay(m.startedAt, lang)} {formatClock(m.startedAt).slice(0, 5)} ·
@@ -338,7 +341,7 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
           </span>
         </p>
         {m.participants.length > 0 && (
-          <p className="mt-0.5 truncate text-[13px] text-faint">
+          <p className="mt-0.5 truncate text-[13px] text-faint" title={m.participants.join(t("、", ", "))}>
             {t("参会人：", "With ")}
             {m.participants.join(t("、", ", "))}
           </p>

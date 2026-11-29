@@ -446,6 +446,8 @@ const ScreenMarker = memo(function ScreenMarker({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="group inline-flex h-8 max-w-[80%] items-center gap-2 rounded-full pr-3 pl-1.5 text-[13px] text-screen transition-colors hover:bg-screen/8"
+        // A long title is cut to one line here; the whole of it on hover.
+        title={shown.title ? t(`画面 ${s.n} · ${shown.title}`, `Screen ${s.n} · ${shown.title}`) : undefined}
       >
         {thumb ? (
           <img src={thumb} alt="" className="h-5 w-9 shrink-0 rounded-[4px] object-cover shadow-[0_0_0_1px_var(--line)]" />
@@ -475,7 +477,9 @@ const ScreenMarker = memo(function ScreenMarker({
             </button>
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-2 text-[12px] text-faint">
-                <span className="min-w-0 truncate text-[15px] font-semibold text-fg">{shown.title}</span>
+                <span className="min-w-0 truncate text-[15px] font-semibold text-fg" title={shown.title}>
+                  {shown.title}
+                </span>
                 <RouteTag card={shown} />
               </p>
               {shown.summary && <p className="mt-0.5 text-[13px] leading-[1.45] text-muted">{shown.summary}</p>}
@@ -520,7 +524,7 @@ const UtteranceRow = memo(function UtteranceRow({
         <button
           type="button"
           onClick={() => translateAnyway(u.id)}
-          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
+          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
         >
           <Languages className="size-3.5" />
           {t("翻译这句", "Translate")}
@@ -530,7 +534,7 @@ const UtteranceRow = memo(function UtteranceRow({
         type="button"
         onClick={() => answerNow(u.id)}
         className={cn(
-          "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] transition-[opacity,background-color,color] focus-visible:opacity-100",
+          "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap transition-[opacity,background-color,color] focus-visible:opacity-100",
           u.isQuestion && !u.answered
             ? "font-medium text-brand hover:bg-brand/10"
             : "text-muted opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
@@ -558,18 +562,19 @@ const UtteranceRow = memo(function UtteranceRow({
       {follows ? (
         <div className="absolute top-1 right-3 flex">{action}</div>
       ) : (
-        <div className="flex min-h-6 items-center gap-2 text-[12px]">
+        // Wraps on narrow windows, so the reply button moves down a line instead of breaking.
+        <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
           <SpeakerChip u={u} />
           <time className="font-mono text-faint tabular-nums" dateTime={new Date(u.at).toISOString()}>
             {formatClock(u.at)}
           </time>
           {u.addressed && (
-            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium text-brand">
+            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-brand">
               {t("叫到你", "To you")}
             </span>
           )}
           {u.isQuestion && (
-            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium text-warn">
+            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-warn">
               {t("问题", "Question")}
             </span>
           )}

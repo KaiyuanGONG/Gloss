@@ -132,7 +132,11 @@ export function PageStrip() {
           {shown && latest ? (
             <>
               <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px] text-faint">
-                <span className={cn("min-w-0 text-[15px] leading-snug text-fg", slim ? "line-clamp-1" : !open && "line-clamp-2")}>
+                <span
+                  className={cn("min-w-0 text-[15px] leading-snug text-fg", slim ? "line-clamp-1" : !open && "line-clamp-2")}
+                  // Folded to a line or two, the whole title is still there on hover.
+                  title={shown.title && !open ? t(`画面 ${latest.n} · ${shown.title}`, `Screen ${latest.n} · ${shown.title}`) : undefined}
+                >
                   <span className="font-semibold text-screen">{t(`画面 ${latest.n}`, `Screen ${latest.n}`)}</span>
                   {shown.title && <span className="font-semibold"> · {shown.title}</span>}
                 </span>

@@ -250,6 +250,8 @@ function Marker({ screen, back, at, selected, picture, onSelect }: { screen: Sav
           "group inline-flex h-8 max-w-[80%] items-center gap-2 rounded-full pr-3 pl-1.5 text-[13px] text-screen transition-colors hover:bg-screen/8",
           selected && "bg-screen/12",
         )}
+        // A long title is cut to one line here; the whole of it on hover.
+        title={screen.title ? t(`画面 ${screen.n} · ${screen.title}`, `Screen ${screen.n} · ${screen.title}`) : undefined}
       >
         {picture ? (
           <img src={picture} alt="" loading="lazy" className="h-5 w-9 shrink-0 rounded-[4px] object-cover shadow-[0_0_0_1px_var(--line)]" />
@@ -659,9 +661,15 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
           <h1 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.01em]" title={meeting.title}>
             {meeting.title}
           </h1>
-          <p className="truncate text-[13px] text-muted">
-            <span className="mr-1.5 rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium">{t("回放", "Replay")}</span>
-            {facts.join(" · ")}
+          {/* Wraps on narrow windows; the dot ends each item, so no line starts with one. */}
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted">
+            <span className="rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium">{t("回放", "Replay")}</span>
+            {facts.map((fact, i) => (
+              <span key={fact} className="whitespace-nowrap">
+                {fact}
+                {i < facts.length - 1 && " ·"}
+              </span>
+            ))}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">

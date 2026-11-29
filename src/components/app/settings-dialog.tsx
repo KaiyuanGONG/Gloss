@@ -146,7 +146,7 @@ function Fold({ id, title, summary, children }: { id: string; title: string; sum
       >
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="text-[15px] font-semibold">{title}</span>
-          <span className="truncate text-[13px] text-faint">{summary}</span>
+          <span className="text-[13px] text-faint">{summary}</span>
         </span>
         <ChevronRight className={cn("size-4 shrink-0 text-faint transition-transform duration-300", open && "rotate-90")} />
       </button>
@@ -725,7 +725,8 @@ export function SettingsDialog() {
                       : t("在「AI 服务 → 用途 → 听写」里更改模型。", "Change the model under AI services → Jobs → Listening.")
                 }
               >
-                <span className="max-w-56 truncate text-[13px] text-muted">
+                {/* A model ID can be long: it breaks anywhere rather than being cut. */}
+                <span className="min-w-0 text-[13px] text-muted [overflow-wrap:anywhere]">
                   {engineLabel(engine)}
                   {engine === "cloud" && effectiveStt ? <span className="font-mono"> · {effectiveStt}</span> : null}
                 </span>

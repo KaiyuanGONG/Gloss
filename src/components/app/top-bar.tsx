@@ -217,12 +217,15 @@ function SessionButton({ preparing }: { preparing: boolean }) {
         <button
           type="button"
           className="group inline-flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-[15px] text-fg transition-colors hover:bg-surface-2 data-[open]:bg-surface-2"
+          // Cut short when the bar is crowded; the whole of it on hover.
+          title={`${pair} · ${sourceLabel(source, lang)} · ${sceneLabel(config.scene, lang)}`}
         >
           <Languages className="size-4 shrink-0 text-muted" />
           <span className="truncate">
             {pair}
             <span className="text-faint"> · {sourceLabel(source, lang)}</span>
-            <span className="hidden text-faint lg:inline"> · {sceneLabel(config.scene, lang)}</span>
+            {/* Only where it fits whole; the session panel always names it. */}
+            <span className="hidden text-faint 2xl:inline"> · {sceneLabel(config.scene, lang)}</span>
           </span>
           <ChevronDown className="size-3.5 shrink-0 text-faint transition-transform duration-200 group-data-[open]:rotate-180" />
         </button>

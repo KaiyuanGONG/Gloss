@@ -329,8 +329,9 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
                 onClick={() => choose(p)}
                 className="grid min-h-14 content-center gap-0.5 rounded-xl bg-surface px-3 py-2 text-left shadow-[0_0_0_1px_var(--line)] transition-colors hover:bg-surface-2 dark:bg-white/[0.04]"
               >
-                <span className="truncate text-[15px] font-medium text-fg">{lang === "en" ? p.nameEn : p.name}</span>
-                <span className="truncate text-[12px] text-faint">
+                {/* Names wrap rather than lose their ends in two narrow columns. */}
+                <span className="text-[15px] leading-snug font-medium text-fg">{lang === "en" ? p.nameEn : p.name}</span>
+                <span className="text-[12px] leading-snug text-faint">
                   {added.some((a) => a.preset === p.id)
                     ? t("已添加", "Already added")
                     : p.kind === "local"
@@ -347,8 +348,8 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
               onClick={() => choose(null)}
               className="grid min-h-14 content-center gap-0.5 rounded-xl bg-surface px-3 py-2 text-left shadow-[0_0_0_1px_var(--line)] transition-colors hover:bg-surface-2 dark:bg-white/[0.04]"
             >
-              <span className="truncate text-[15px] font-medium text-fg">{t("其他（OpenAI 兼容）", "Other (OpenAI-compatible)")}</span>
-              <span className="truncate text-[12px] text-faint">{t("填地址和密钥", "Enter an address and a key")}</span>
+              <span className="text-[15px] leading-snug font-medium text-fg">{t("其他（OpenAI 兼容）", "Other (OpenAI-compatible)")}</span>
+              <span className="text-[12px] leading-snug text-faint">{t("填地址和密钥", "Enter an address and a key")}</span>
             </button>
           </div>
         </>

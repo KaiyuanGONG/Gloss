@@ -662,10 +662,34 @@ const misfits = () => {
         clipped = /(hidden|auto|scroll|clip)/.test(getComputedStyle(parent).overflowX) && parent.getBoundingClientRect().right <= width + 1;
       if (!clipped) found.add(`past the right edge by ${Math.round(box.right - width)}px: ${name(el)}`);
     }
-    if ([...el.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim()) && parseFloat(style.fontSize) < 11.95)
-      found.add(`text ${style.fontSize}: ${name(el)}`);
+    // Cut short with an ellipsis: only what says it in full on hover may be.
+    if (style.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1 && !el.closest("[title]")) found.add(`cut short: ${name(el)}`);
+    // A hint in an empty field that is cut off mid-sentence.
+    if (el.matches("input[placeholder]") && !el.value) {
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = style.font;
+      const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (canvas.measureText(el.placeholder).width > room + 1) found.add(`hint cut off: input "${el.placeholder}"`);
+    }
+    const text = [...el.childNodes].find((node) => node.nodeType === 3 && node.textContent.trim());
+    if (!text) continue;
+    if (parseFloat(style.fontSize) < 11.95) found.add(`text ${style.fontSize}: ${name(el)}`);
+    // A button or a label broken over two lines reads as two words.
+    if (el.matches("button, [role=radio], [role=tab], [role=menuitem], .rounded-full") && text.textContent.trim().length <= 30) {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      if (new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1) found.add(`broken over two lines: ${name(el)}`);
+    }
   }
   return [...found];
+};
+
+/** The meeting with a screen, and a question put to the user by name: the busiest line header. */
+const withAQuestion = (meetingId) => {
+  const session = WITH_A_SCREEN(meetingId);
+  const at = session.utterances[0].at + 8000;
+  session.utterances.push({ id: "utt_narrow_2", at, en: "Alex, what do you think: could we start with a pilot in Singapore?", zh: "Alex，你怎么看——我们能先在新加坡试点吗？", status: "final", speaker: "them", lang: "en", tl: "zh", isQuestion: true, addressed: true });
+  return session;
 };
 
 test("At 380 pixels wide, in both languages: nothing runs off the window and no text is under 12px", { skip, timeout: 240_000 }, async () => {
@@ -687,8 +711,16 @@ test("At 380 pixels wide, in both languages: nothing runs off the window and no 
       for (const section of ["language", "ai", "library", "privacy", "me", "look", "advanced"]) {
         await dialog.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(150);
+        // Everything under Advanced unfolded.
+        const folded = dialog.locator("[data-fold] > button[aria-expanded=false]");
+        if (section === "advanced") while (await folded.count()) await folded.first().click();
         await fits(page, `settings ${section}`);
       }
+      // The list of services to add, in two narrow columns.
+      await dialog.locator('[data-section="ai"]').click();
+      await dialog.getByRole("button", { name: tr("添加服务", "Add a service") }).first().click();
+      await dialog.locator('[data-preset="other"]').waitFor();
+      await fits(page, "settings, adding a service");
     }, { window: { width: 380, height: 700, uiLang } });
     // During a meeting, with the answers open; the library and a replay.
     const id = `mtg_380_${uiLang}_001`;
@@ -708,6 +740,6 @@ test("At 380 pixels wide, in both languages: nothing runs off the window and no 
       await page.locator(`[data-replay="${id}"]`).waitFor();
       await page.waitForTimeout(300);
       await fits(page, "replay");
-    }, { extraFiles: { "session.json": WITH_A_SCREEN(`mtg_380_${uiLang}_live`) }, window: { width: 380, height: 700, uiLang } });
+    }, { extraFiles: { "session.json": withAQuestion(`mtg_380_${uiLang}_live`) }, window: { width: 380, height: 700, uiLang } });
   }
 });
