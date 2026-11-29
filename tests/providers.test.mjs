@@ -262,3 +262,23 @@ test("Only this computer and private IPv4 addresses count as local; look-alike n
   ])
     assert.equal(isLocalUrl(url), false, url);
 });
+
+test("Version 1 settings: deep and notes models are kept on their own, whatever became of the answer model", () => {
+  // No answer model was ever written: the default one answered.
+  const noAnswer = migrateV1({ deepModel: "claude-sonnet-5-5", notesModel: "custom/deepseek-chat", customBaseUrl: "https://api.deepseek.com" }, { anthropic: "sk-ant-0000000000", custom: "sk-ds-000000000000" });
+  assert.equal(noAnswer.settings.roles.answer, "auto");
+  assert.equal(noAnswer.settings.roles.deep, "anthropic::claude-sonnet-5-5");
+  assert.equal(noAnswer.settings.roles.notes, "custom::deepseek-chat");
+  // The answer model's service had no key, so it was not created; the others were.
+  const keyless = migrateV1(
+    { qaModel: "google/gemini-3.5-flash-lite", deepModel: "claude-sonnet-5-5", notesModel: "custom/deepseek-chat", customBaseUrl: "https://api.deepseek.com" },
+    { anthropic: "sk-ant-0000000000", custom: "sk-ds-000000000000" },
+  );
+  assert.equal(keyless.settings.providers.some((p) => p.id === "openrouter"), false);
+  assert.equal(keyless.settings.roles.answer, "auto");
+  assert.equal(keyless.settings.roles.deep, "anthropic::claude-sonnet-5-5");
+  assert.equal(keyless.settings.roles.notes, "custom::deepseek-chat");
+  // The same model as the answer needs no role of its own.
+  const same = migrateV1({ qaModel: "claude-sonnet-5-5", deepModel: "claude-sonnet-5-5" }, { anthropic: "sk-ant-0000000000" });
+  assert.equal(same.settings.roles.deep, undefined);
+});

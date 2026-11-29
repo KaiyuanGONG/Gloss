@@ -126,7 +126,10 @@ export function migrateSettings() {
   const oldSettings = stored ? isV1Settings(stored) : true,
     oldSecrets = keys ? isV1Secrets(keys) : !keys;
   if (!oldSettings && !(keys && oldSecrets)) return false;
-  const migrated = migrateV1(oldSettings ? (stored ?? {}) : {}, keys && oldSecrets ? keys : {}, process.env);
+  // Keys already in the new form (written by a later version) are the keys
+  // to set the services up with; the file itself stays as it is.
+  const keyMap = keys ? (oldSecrets ? keys : (keys.providers ?? {})) : {};
+  const migrated = migrateV1(oldSettings ? (stored ?? {}) : {}, keyMap, process.env);
   // A fresh folder with nothing in the environment stays empty.
   if (!stored && !keys && !migrated.settings.providers.length) return false;
   if (stored && oldSettings) {

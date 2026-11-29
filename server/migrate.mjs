@@ -132,13 +132,15 @@ export function migrateV1(stored, keys, env = {}) {
     answer: answer ?? "auto",
     screen: ref("screenModel") ?? "auto",
   };
-  // Deep answers and notes had their own model only when it differed.
+  // Deep answers and notes keep their own model, each on its own: whether
+  // the answer model was written down, or its service came across, does not
+  // decide it. Only a copy of the answer model needs no role.
   for (const [role, key] of [
     ["deep", "deepModel"],
     ["notes", "notesModel"],
   ]) {
     const value = ref(key);
-    if (value && answer && value !== answer) roles[role] = value;
+    if (value && value !== answer) roles[role] = value;
   }
 
   // Unset, version 1 answered deep questions with its own benchmarked model.
