@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readJson, saveJson, providerKey, settings } from "./config.mjs";
-import { isLocalUrl } from "./local.mjs";
+import { allowed } from "./llm.mjs";
 import { compatEmbed } from "./openai-compat.mjs";
 import { openrouterBase } from "./openrouter.mjs";
 
@@ -60,12 +60,13 @@ export function publicDocs() {
 // The service and model that turn text into vectors, if any: the one set
 // for it, else the first service that has an embedding model.
 function embedConfig() {
-  const found = settings().resolved.embed;
+  const config = settings();
+  const found = config.resolved.embed;
   if (!found || found.provider.kind === "anthropic") return null;
   const { provider, model } = found;
-  if (provider.kind === "local" && !isLocalUrl(provider.baseUrl)) return null;
+  if (!allowed(provider, config.privacy)) return null;
   const baseUrl = provider.kind === "openrouter" ? openrouterBase(provider) : provider.baseUrl;
-  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id), model };
+  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id), model, local: provider.kind === "local" };
 }
 
 async function embed(inputs, signal) {

@@ -47,8 +47,10 @@ const EXACT = new Map([
   ["本机模型地址必须是本机或局域网地址。", "The local model server must be on this computer or your local network."],
   ["本机模型返回了空内容。", "The local model returned nothing."],
   ["本机模型出错。", "The local model failed."],
+  ["本机模型服务要求跳转到别的地址，Gloss 不会跟随。请在设置里填写它真正的地址。", "The local model server asked to be redirected elsewhere; Gloss does not follow. Enter its real address in Settings."],
   ["本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。", "Privacy mode never calls cloud models. Choose a local model in Settings → Privacy."],
   ["连接不上", "Not reachable"],
+  ["本地隐私模式开启时，不连接也不检测云端服务。要检测它，请先在 设置 → 隐私 里关闭隐私模式。", "Privacy mode is on, so cloud services are neither used nor checked. Turn privacy mode off in Settings → Privacy to check this one."],
   // Settings
   ["请输入有效的模型 ID。", "Enter a valid model ID."],
   ["请选择本机模型。", "Choose a local model."],

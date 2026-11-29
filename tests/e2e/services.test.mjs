@@ -115,6 +115,34 @@ test("Only a service that cannot transcribe: Listening is not ready and says the
   });
 });
 
+test("Privacy mode: a cloud service is never checked, and its Check button says why", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI();
+  await withApp(
+    { providers: [compat("deepseek", "DeepSeek", fake, { chat: "deepseek-chat" })], roles: {}, privacy: true },
+    { key: false, keys: { deepseek: fake.key } },
+    async ({ page, dialog }) => {
+      await page.locator("header").getByRole("button", { name: "设置" }).click();
+      await dialog.locator("aside").getByRole("button", { name: "AI 服务" }).click();
+      const row = dialog.locator('[data-service="deepseek"]');
+      await row.waitFor();
+      const rowCheck = row.getByRole("button", { name: "检测 DeepSeek" });
+      assert.ok(await rowCheck.isDisabled(), "the list's Check is off in privacy mode");
+      assert.match(await row.innerText(), /隐私模式开启，不使用/);
+      // Opening the form used to ask the service for its model list on its own.
+      await row.getByRole("button", { name: "「DeepSeek」的更多操作" }).click();
+      await page.getByRole("menuitem", { name: "编辑" }).click();
+      const form = dialog.locator('[data-edit-service="deepseek"]');
+      await form.waitFor();
+      const formCheck = form.getByRole("button", { name: "检测", exact: true });
+      assert.ok(await formCheck.isDisabled());
+      await form.locator("[data-check-blocked]").waitFor();
+      assert.match(await form.locator("[data-check-blocked]").innerText(), /隐私模式/);
+      await page.waitForTimeout(800);
+      assert.deepEqual(fake.requests, [], "nothing was sent to the cloud service");
+    },
+  );
+});
+
 test("A second service hears a Chinese meeting through multipart uploads", { skip, timeout: 90_000 }, async () => {
   const textOnly = await fakeOpenAI({ key: "sk-fake-deepseek-0000000000" });
   const speech = await fakeOpenAI({ key: "sk-fake-silicon-00000000000", models: ["Qwen/Qwen3-32B", "FunAudioLLM/SenseVoiceSmall"], text: "我们下周开始试点。" });

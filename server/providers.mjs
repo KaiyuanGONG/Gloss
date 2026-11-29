@@ -10,6 +10,7 @@ import { anthropicModels } from "./anthropic.mjs";
 import { compatModels } from "./openai-compat.mjs";
 import { localModels } from "./local.mjs";
 import { listModels } from "./openrouter.mjs";
+import { guardProvider } from "./llm.mjs";
 import {
   KINDS,
   OPENROUTER_MODELS,
@@ -23,6 +24,8 @@ import {
 } from "../src/lib/providers.mjs";
 
 const MODEL_ID = /^[a-zA-Z0-9_./:~@-]{1,160}$/;
+const PRIVATE_CHECK_MESSAGE =
+  "本地隐私模式开启时，不连接也不检测云端服务。要检测它，请先在 设置 → 隐私 里关闭隐私模式。";
 const URL_SHAPE = /^https?:\/\/[^\s/]+(\/\S*)?$/;
 const SLOTS = ["chat", "vision", "stt", "embed"];
 const CAPS = ["text", "vision", "stt", "embed"];
@@ -152,9 +155,12 @@ const firstBy = (list, order) => {
  * @returns {Promise<{ ok: true, noList?: boolean, models: number, lists: Record<string, string[]>, caps: Record<string, boolean>, suggested: Record<string, string> } | { ok: false, code: "auth" | "network" | "other", message: string }>}
  */
 export async function checkProvider(body) {
-  const saved = settings({ raw: true }).providers.find((p) => p.id === body.id);
+  const raw = settings({ raw: true });
+  const saved = raw.providers.find((p) => p.id === body.id);
   const kind = saved?.kind ?? body.kind;
   if (!KINDS.includes(kind)) throw new Error("不认识这种服务。");
+  // In privacy mode a cloud service is never asked, not even for its model list.
+  if (raw.privacy && kind !== "local") guardProvider({ kind }, true, PRIVATE_CHECK_MESSAGE);
   const preset = presetOf(saved?.preset ?? body.preset);
   const provider = {
     id: saved?.id ?? preset?.id ?? "new",
