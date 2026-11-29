@@ -212,7 +212,7 @@ function SearchAndAsk() {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("例如：Acme 上次对折扣怎么说的？", "e.g. What did Acme say about discounts last time?")}
+            placeholder={t("例如：Acme 上次对折扣怎么说的？", "e.g. Acme on discounts last time")}
             aria-label={t("搜索或提问所有会议", "Search or ask across meetings")}
             className="h-8 pl-8"
           />

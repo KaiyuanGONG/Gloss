@@ -667,7 +667,8 @@ const misfits = () => {
     // A hint in an empty field that is cut off mid-sentence.
     if (el.matches("input[placeholder]") && !el.value) {
       const canvas = document.createElement("canvas").getContext("2d");
-      canvas.font = style.font;
+      // The shorthand can read back empty for a field; the parts always do.
+      canvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       if (canvas.measureText(el.placeholder).width > room + 1) found.add(`hint cut off: input "${el.placeholder}"`);
     }
