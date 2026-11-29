@@ -43,7 +43,7 @@ import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { bitmapFromSvg, blobToBase64, encodeJpeg } from "@/lib/image";
 import { useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
-import { makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
+import { ROLES, makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
 import { speechSupported as browserSpeech } from "@/lib/speech";
 import { isElectron } from "@/lib/platform";
 import { saveConfig } from "@/lib/config-client";
@@ -180,6 +180,8 @@ export function SettingsDialog() {
   const [section, setSection] = useState<Section>("language");
   const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
+  // Jobs whose model was changed in this dialog; the others follow the server.
+  const touched = useRef(new Set<Role>());
   const loadModels = useCallback(() => {
     setCatalogState("loading");
     api<ModelCatalog>("/api/models")
@@ -191,6 +193,7 @@ export function SettingsDialog() {
   }, [t]);
   useEffect(() => {
     if (open) {
+      touched.current.clear();
       setDraft(config);
       loadModels();
       if (isSection(requested)) setSection(requested);
@@ -205,15 +208,22 @@ export function SettingsDialog() {
     }
     // Only when the dialog opens; saving keys reloads the list itself.
   }, [open]);
-  // Services are saved the moment they change; the draft follows them, and a
-  // job that pointed at a deleted service goes back to automatic.
+  // Services are saved the moment they change; the draft follows them. Jobs
+  // not changed here take what the server now has (adding OpenRouter sets a
+  // deep model there, and Save must not undo it), and a job that pointed at a
+  // deleted service goes back to automatic.
   useEffect(() => {
     if (!config) return;
     setDraft((d) => {
       if (!d) return d;
       const ids = new Set(config.providers.map((p) => p.id));
+      const merged: Partial<Record<Role, string>> = {};
+      for (const role of ROLES as Role[]) {
+        const ref = touched.current.has(role) ? d.roles[role] : config.roles[role];
+        if (ref !== undefined) merged[role] = ref;
+      }
       const roles = Object.fromEntries(
-        Object.entries(d.roles).flatMap(([role, ref]) => {
+        Object.entries(merged).flatMap(([role, ref]) => {
           const parsed = parseRef(ref);
           if (!parsed || ids.has(parsed.id)) return [[role, ref]];
           return role === "deep" || role === "notes" || role === "embed" ? [] : [[role, "auto"]];
@@ -303,6 +313,7 @@ export function SettingsDialog() {
     // Optional jobs have no value of their own when they follow another.
     if (ref === "auto" && (role === "deep" || role === "notes" || role === "embed")) delete roles[role];
     else roles[role] = ref;
+    touched.current.add(role);
     set({ roles });
   };
   const chatNote = t(

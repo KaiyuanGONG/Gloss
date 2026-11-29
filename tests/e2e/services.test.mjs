@@ -115,6 +115,34 @@ test("Only a service that cannot transcribe: Listening is not ready and says the
   });
 });
 
+test("Adding OpenRouter and then saving the settings keeps the deep model it set", { skip, timeout: 90_000 }, async () => {
+  const provider = await fakeProvider();
+  const gloss = await startGloss(provider, { providers: [], roles: {} }, { key: false });
+  const app = await openApp(browser, gloss.url);
+  const { page } = app;
+  const dialog = page.getByRole("dialog");
+  try {
+    await page.locator('[data-action="add-first-service"]').click();
+    const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="openrouter"]').click();
+    await flow.getByRole("button", { name: "高级" }).click();
+    await flow.locator('[data-field="baseUrl"]').fill(provider.url);
+    await flow.locator('[data-field="key"]').fill(`sk-or-v1-${"1".repeat(64)}`);
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="ok"]').waitFor();
+    await flow.locator('[data-action="next"]').click();
+    await flow.locator('[data-action="save-service"]').click();
+    await dialog.locator('[data-service="openrouter"]').waitFor();
+    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::anthropic/claude-sonnet-5.5", "set when the service was added");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::anthropic/claude-sonnet-5.5", "still there after Save");
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+});
+
 test("Privacy mode: a cloud service is never checked, and its Check button says why", { skip, timeout: 60_000 }, async () => {
   const fake = await fakeOpenAI();
   await withApp(
