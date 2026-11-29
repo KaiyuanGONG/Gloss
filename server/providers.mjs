@@ -1,5 +1,6 @@
 // Adding, changing and removing AI services, and checking that one answers.
 import {
+  envKey,
   providerKey,
   providerUsable,
   saveProviderKey,
@@ -11,6 +12,7 @@ import { compatModels } from "./openai-compat.mjs";
 import { localModels } from "./local.mjs";
 import { listModels } from "./openrouter.mjs";
 import { guardProvider } from "./llm.mjs";
+import { redact } from "./errors.mjs";
 import {
   KINDS,
   OPENROUTER_MODELS,
@@ -162,15 +164,25 @@ export async function checkProvider(body) {
   // In privacy mode a cloud service is never asked, not even for its model list.
   if (raw.privacy && kind !== "local") guardProvider({ kind }, true, PRIVATE_CHECK_MESSAGE);
   const preset = presetOf(saved?.preset ?? body.preset);
+  const baseUrl = cleanUrl(body.baseUrl ?? saved?.baseUrl, kind);
+  const typed = typeof body.key === "string" ? body.key.trim() : "";
+  // An address and its key are found together, never one from here and one
+  // from there. A saved service has its own key. One being added has only
+  // the key typed for it; the environment's key of its preset counts only
+  // while no service of that preset is saved, and only at the preset's own
+  // address. "new" also keeps OPENROUTER_BASE_URL (for the saved
+  // "openrouter" service) away from it.
+  let key = typed;
+  if (!key && saved) key = providerKey(saved.id);
+  else if (!key && preset && !raw.providers.some((p) => p.preset === preset.id) && baseUrl === cleanUrl(preset.baseUrl, kind))
+    key = envKey(preset.id);
   const provider = {
-    id: saved?.id ?? preset?.id ?? "new",
+    id: saved?.id ?? "new",
     name: saved?.name ?? body.name ?? preset?.name ?? "",
     kind,
-    baseUrl: cleanUrl(body.baseUrl ?? saved?.baseUrl, kind),
-    key: (typeof body.key === "string" && body.key.trim()) || (saved ? providerKey(saved.id) : ""),
+    baseUrl,
+    key,
   };
-  // A service being added under a preset's id may have its key in the environment.
-  if (!provider.key && !saved && preset) provider.key = providerKey(preset.id);
   let models,
     noList = false;
   try {
@@ -193,14 +205,14 @@ export async function checkProvider(body) {
     }
   } catch (error) {
     const status = Number(error?.status);
-    if (status === 401 || status === 403) return { ok: false, code: "auth", message: error.message };
+    if (status === 401 || status === 403) return { ok: false, code: "auth", message: redact(error.message) };
     // No model list (404, or a page that is not a list): its models are typed in.
     if (status === 404 || status === 405 || error instanceof SyntaxError) {
       models = [];
       noList = true;
     } else if (error?.name === "TimeoutError" || error?.name === "AbortError" || error?.message === "fetch failed" || error?.kind === "network")
-      return { ok: false, code: "network", message: error.message };
-    else return { ok: false, code: "other", message: error?.message || "请求失败" };
+      return { ok: false, code: "network", message: redact(error.message) };
+    else return { ok: false, code: "other", message: redact(error?.message) || "请求失败" };
   }
   // An address that answers with something other than a list has none either.
   if (!models.length && kind === "openai") noList = true;

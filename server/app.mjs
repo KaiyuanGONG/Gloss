@@ -75,7 +75,7 @@ import {
 import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.mjs";
 import { extractPdf } from "./pdf-text.mjs";
 import { englishBody, wantsEnglish } from "./messages.mjs";
-import { describeError, fail } from "./errors.mjs";
+import { describeError, fail, redact } from "./errors.mjs";
 import { isLocalUrl, localModels } from "./local.mjs";
 import {
   localScreen,
@@ -633,7 +633,7 @@ export function createApp() {
         baseUrl,
         reachable: false,
         models: [],
-        error: error.name === "TimeoutError" || error.message === "fetch failed" ? "连接不上" : error.message,
+        error: error.name === "TimeoutError" || error.message === "fetch failed" ? "连接不上" : redact(error.message),
       });
     }
   });
@@ -1079,7 +1079,7 @@ export function createApp() {
   app.use("/api", (_, res) => res.status(404).json({ error: "接口不存在。" }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
-    console.warn(`${req.method} ${req.path}: ${error.message}`);
+    console.warn(redact(`${req.method} ${req.path}: ${error.message}`));
     const { status, body } = describeError(error, `${req.method} ${req.path}`);
     res.status(status).json(body);
   });

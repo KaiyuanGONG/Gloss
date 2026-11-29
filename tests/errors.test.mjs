@@ -126,3 +126,28 @@ test("describeError never passes a bug's own words on", () => {
   assert.equal(status, 500);
   assert.ok(!body.error.includes("undefined"));
 });
+
+test("A key echoed by a service is blanked out before it is shown or logged", async (t) => {
+  const KEY = "sk-or-test-0000000000000000abcd";
+  const warned = [];
+  t.mock.method(console, "warn", (...args) => warned.push(args.join(" ")));
+  upstream = async () =>
+    Response.json(
+      { error: { message: `Key ${KEY} rejected. Sent: Authorization: Bearer ${KEY}; also tried sk-proj-AbCdEf0123456789xyz and Bearer eyJhbGciOi.payload.sig` } },
+      { status: 400 },
+    );
+  const reply = await transcribe();
+  assert.equal(reply.body.kind, "provider");
+  for (const secret of [KEY, "sk-proj-AbCdEf0123456789xyz", "eyJhbGciOi"]) {
+    assert.ok(!reply.body.error.includes(secret), reply.body.error);
+    assert.ok(!warned.join("\n").includes(secret), warned.join("\n"));
+  }
+  assert.match(reply.body.error, /Key \S+ rejected/, "the rest of the message is kept");
+  // A bug that happens to carry a key in its message: not in the log, not in the detail.
+  upstream = async () => {
+    throw new ReferenceError(`no handler for ${KEY}`);
+  };
+  const bug = await transcribe();
+  assert.ok(!bug.body.detail.includes(KEY));
+  assert.ok(!readFileSync(log, "utf8").includes(KEY));
+});

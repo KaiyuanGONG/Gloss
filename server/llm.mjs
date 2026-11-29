@@ -2,7 +2,7 @@
 // service's kind picks the adapter: OpenRouter, any OpenAI-compatible API,
 // the Anthropic SDK, or a local model server.
 import { providerKey, providerUsable, settings } from "./config.mjs";
-import { fail, withKind } from "./errors.mjs";
+import { fail, redact, withKind } from "./errors.mjs";
 import { localModels, localStream, localVision } from "./local.mjs";
 import {
   chatStream,
@@ -254,7 +254,7 @@ export async function modelCatalog() {
       usable: providerUsable(provider),
       count: models.chat.length + models.stt.length,
       // A service without a model list is not an error; its models are typed in.
-      ...(result.status === "rejected" && result.reason?.status !== 404 ? { error: result.reason.message } : {}),
+      ...(result.status === "rejected" && result.reason?.status !== 404 ? { error: redact(result.reason.message) } : {}),
     });
   });
   return out;

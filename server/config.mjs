@@ -149,10 +149,18 @@ const ENV_KEYS = {
   anthropic: ["ANTHROPIC_API_KEY"],
   custom: ["OPENAI_COMPAT_API_KEY", "OPENAI_API_KEY"],
 };
-const envKey = (id) => {
+export const envKey = (id) => {
   for (const name of ENV_KEYS[id] ?? []) if (process.env[name]?.trim()) return process.env[name].trim();
   return "";
 };
+/** Every key Gloss knows of, saved or in the environment, to keep them out of messages and logs. */
+export function knownKeys() {
+  const saved = Object.values(readJson("secrets.json", {}).providers ?? {});
+  const env = Object.values(ENV_KEYS)
+    .flat()
+    .map((name) => process.env[name]?.trim());
+  return [...new Set([...saved, ...env].filter((key) => typeof key === "string" && key.length >= 8))];
+}
 /** The key of a service: saved in the app, else from the environment. */
 export const providerKey = (id) => secrets()[id]?.trim() || envKey(id);
 /** "app", "env" or null: where a service's key comes from. */

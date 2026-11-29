@@ -7,10 +7,30 @@
 //   internal  a bug in Gloss; logged, and never shown as it is
 import { appendFileSync, fstatSync, statSync } from "node:fs";
 import path from "node:path";
-import { dataDir } from "./config.mjs";
+import { dataDir, knownKeys } from "./config.mjs";
 
 export const INTERNAL_MESSAGE = "Gloss 内部出错了，已记录。";
 const KINDS = new Set(["config", "network", "provider", "input", "internal"]);
+
+const HIDDEN = "***";
+/**
+ * Text that came from a service or an error, with keys blanked out. A service
+ * may echo the key it was sent ("Invalid key sk-…"), and such text goes to
+ * the page and to the log; both may end up in a screenshot or a bug report.
+ * @param {unknown} text
+ */
+export function redact(text) {
+  if (typeof text !== "string" || !text) return text;
+  let out = text;
+  try {
+    for (const key of knownKeys()) out = out.split(key).join(HIDDEN);
+  } catch {
+    /* secrets.json unreadable: the patterns below still apply */
+  }
+  return out
+    .replace(/\b(Bearer)\s+[^\s"',;]+/gi, `$1 ${HIDDEN}`)
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, HIDDEN);
+}
 
 /** An error of a known kind. */
 export function fail(kind, message, extra = {}) {
@@ -90,8 +110,8 @@ function record(entry) {
  */
 export function describeError(error, where = "") {
   const kind = errorKind(error);
-  if (kind !== "internal") return { status: 400, body: { error: message(error), kind } };
-  const stack = String(error?.stack || error);
+  if (kind !== "internal") return { status: 400, body: { error: redact(message(error)), kind } };
+  const stack = redact(String(error?.stack || error));
   record(`[${new Date().toISOString()}] ${where}\n${stack}\n\n`);
   return {
     status: 500,

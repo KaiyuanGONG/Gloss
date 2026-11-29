@@ -309,3 +309,35 @@ test("A new OpenRouter service that answers keeps the benchmarked model for deep
   assert.equal(added.body.resolved.translate.model, "google/gemini-2.5-flash-lite");
   assert.equal(existsSync(file("settings.v1.json")), true);
 });
+
+test("Checking a service that is not saved yet never borrows the key of one that is", async () => {
+  upstream.reply = () => Response.json({ data: [{ id: "deepseek-chat" }] });
+  const first = await post("/api/providers", {
+    preset: "deepseek",
+    kind: "openai",
+    baseUrl: "https://api.deepseek.com",
+    key: "sk-deepseek-first-0000000aaaa",
+    defaults: { chat: "deepseek-chat" },
+  });
+  assert.equal(first.status, 200);
+  upstream.calls.length = 0;
+  // A second DeepSeek-style service at another address, key left empty.
+  const second = (await post("/api/providers/check", { preset: "deepseek", kind: "openai", baseUrl: "https://relay.example.com/v1" })).body;
+  assert.deepEqual([second.ok, second.code], [false, "auth"]);
+  // The same with OpenRouter: the saved one's key, and the proxy set for it in the environment, stay with it.
+  process.env.OPENROUTER_BASE_URL = "https://proxy.example.com/api/v1";
+  try {
+    await post("/api/providers/check", { preset: "openrouter", kind: "openrouter", baseUrl: "https://relay2.example.com/api/v1" });
+  } finally {
+    delete process.env.OPENROUTER_BASE_URL;
+  }
+  const leaked = upstream.calls.filter((c) => /sk-deepseek-first|sk-or-v1-saved/.test(c.authorization ?? ""));
+  assert.deepEqual(leaked, [], "no saved key went to a new address");
+  assert.ok(upstream.calls.every((c) => !c.url.startsWith("https://proxy.example.com")), "the proxy is the saved service's only");
+  assert.ok(upstream.calls.some((c) => c.url.startsWith("https://relay2.example.com/api/v1/models")), "the address being checked was asked");
+  // The saved service is still checked with its own key.
+  upstream.calls.length = 0;
+  await post("/api/providers/check", { id: "deepseek" });
+  assert.equal(upstream.calls[0]?.authorization, "Bearer sk-deepseek-first-0000000aaaa");
+  await del("/api/providers/deepseek");
+});
