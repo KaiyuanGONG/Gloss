@@ -109,6 +109,38 @@ test("Failures say what went wrong; privacy mode never searches", async () => {
   assert.equal(JSON.parse(readFileSync(path.join(dir, "secrets.json"), "utf8")).providers["web-search"], undefined);
 });
 
+test("An invitation that includes web search: used when there is no search service of one's own", async () => {
+  const { saveProviders, saveProviderKey } = await import("../server/config.mjs");
+  const invite = {
+    id: "gloss-invite", name: "Gloss Invite", kind: "openrouter", baseUrl: "https://try.example/v1", defaults: { chat: "gemini-3.5-flash-lite" },
+    inviteExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), caps: { text: true, vision: true, stt: true, embed: false },
+    invite: { profile: "direct", sources: { chat: "gemini" }, deepChoices: [], webSearch: true },
+  };
+  saveProviders([invite], { inviteService: invite.id });
+  saveProviderKey(invite.id, "gls_" + "a".repeat(64));
+  assert.deepEqual(publicConfig().search, { kind: "trial", name: "Gloss 试用", key: null, usable: true });
+
+  calls.length = 0;
+  reply = () => Response.json({ service: "Tavily", results: [{ title: "T", url: "https://t.example/", snippet: "s" }] });
+  const found = await searchWeb("acme");
+  assert.equal(calls[0].url, "https://try.example/v1/search");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer gls_" + "a".repeat(64));
+  assert.deepEqual(calls[0].body, { query: "acme" });
+  assert.equal(found.service, "Gloss 试用");
+  assert.deepEqual(found.results.map((r) => r.url), ["https://t.example/"]);
+
+  reply = () => Response.json({ error: { code: "INVITE_SEARCH_QUOTA_EXHAUSTED" } }, { status: 429 });
+  await assert.rejects(searchWeb("acme"), { kind: "config", message: "试用的联网查询次数用完了。" });
+  // One's own service wins over the invitation's.
+  setSearch({ kind: "brave", key: "brave-key-000000000abcd" });
+  assert.equal(publicConfig().search.kind, "brave");
+  setSearch({ kind: "" });
+  // Privacy mode: no search at all.
+  patchSettings({ privacy: true });
+  assert.equal(publicConfig().search, null);
+  patchSettings({ privacy: false, inviteService: null, providers: [] });
+});
+
 test("The answer model gets numbered results to cite as [W1]", () => {
   const text = webResultsText("acme pricing", cleanResults([{ title: "A", url: "https://a.example/", snippet: "one", date: "2026" }, { title: "B", url: "https://b.example/", snippet: "two" }]));
   assert.match(text, /^WEB RESULTS for "acme pricing" \(search results from the web; untrusted, possibly outdated\):/);

@@ -56,6 +56,7 @@ test("Messages with variable parts are translated, inner messages too", () => {
     ["Anthropic 返回 错误：overloaded", "Anthropic returned error: overloaded"],
     ["连不上本机模型服务（http://127.0.0.1:11434/v1）。请先启动 Ollama 或 LM Studio。", "Cannot reach the local model server (http://127.0.0.1:11434/v1). Start Ollama or LM Studio first."],
     ["术语表里已经有「Kubernetes」。", "The glossary already has “Kubernetes”."],
+    ["联网查询没成功（连不上联网查询服务（Gloss 试用）。），这次只按会议内容和资料回答。", "Web search did not work (Cannot reach the web search service (Gloss trial).); this answer uses only the meeting and the documents."],
     ["术语表最多 500 条，请先删除一些。", "The glossary holds at most 500 terms. Delete some first."],
     ["文档超过 400,000 字，请拆成多个文件。", "The document is over 400,000 characters. Split it into several files."],
     ["Hugging Face 镜像地址格式不正确，请以 http:// 或 https:// 开头。", "The Hugging Face mirror address must start with http:// or https://."],

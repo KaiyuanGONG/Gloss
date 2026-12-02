@@ -168,6 +168,9 @@ test("Web search: off in privacy mode and when not set up, otherwise straight to
   assert.match(describeRoute(on, "zh"), /一句搜索词发给 Tavily/);
   assert.equal(byJob(dataRoutes(config()).routes).web.how, "unset");
   assert.equal(byJob(dataRoutes(config({ search: tavily, privacy: true })).routes).web.how, "privacy");
+  const trial = byJob(dataRoutes(config({ search: { kind: "trial", name: "Gloss 试用", key: null, usable: true } })).routes).web;
+  assert.deepEqual([trial.place, trial.how], ["trial", "trialQuery"]);
+  assert.match(describeRoute(trial, "zh"), /经 Gloss 试用网关转给它的搜索服务，按试用次数计/);
 });
 
 test("A job no service can do says so", () => {

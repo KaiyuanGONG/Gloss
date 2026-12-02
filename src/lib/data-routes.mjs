@@ -166,6 +166,7 @@ export function dataRoutes(config, env = {}) {
   // Web search: only for a question it is turned on for, straight to the search service.
   if (config.privacy) routes.push({ job: "web", place: "off", how: "privacy" });
   else if (!config.search?.usable) routes.push({ job: "web", place: "off", how: "unset" });
+  else if (config.search.kind === "trial") routes.push({ job: "web", place: "trial", service: config.search.name, how: "trialQuery" });
   else routes.push({ job: "web", place: "service", service: config.search.name, how: "query" });
 
   return { mode: dataMode(config), routes };
@@ -254,6 +255,8 @@ function sentence(job, w, lang) {
     case "web":
       if (w.how === "privacy") return say("隐私模式下不联网查询。", "Privacy mode never searches the web.");
       if (w.how === "unset") return say("没有设置搜索服务，不联网查询。", "No search service is set up, so nothing is searched.");
+      if (w.how === "trialQuery")
+        return say("只在提问时打开「联网」才搜索：一句搜索词经 Gloss 试用网关转给它的搜索服务，按试用次数计；搜到的结果和问题一起交给回答模型。", "Only when you turn on Web for a question: a short query goes through the Gloss trial gateway to its search service and counts against the trial; the results go to the answer model with the question.");
       return say(`只在提问时打开「联网」才搜索：一句搜索词${to}，搜到的结果和问题一起交给回答模型。`, `Only when you turn on Web for a question: a short search query is ${to}, and the results go to the answer model with the question.`);
     case "search":
       if (w.how === "keyword") return say("在本机按关键词检索。", "Keyword search on this computer.");

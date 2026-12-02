@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 
 export const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAINLAND_INVITE_BUDGET_MICROS = 80_000;
-export const DEFAULT_TRIAL_LIMITS = { speechMinutes: 120, answers: 60, deepAnswers: 10 };
+export const DEFAULT_TRIAL_LIMITS = { speechMinutes: 120, answers: 60, deepAnswers: 10, webSearches: 20 };
 export const inviteError = (status, message) => Object.assign(new Error(message), { status });
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const inactive = () => inviteError(403, "This invitation has expired or was revoked.");
@@ -15,7 +15,7 @@ const DAY_MS = INVITE_MS / 7;
 
 function usageFor(row) {
   return {
-    speechMs: row.speech_ms, answers: row.answers, deepAnswers: row.deep_answers, requests: row.requests,
+    speechMs: row.speech_ms, answers: row.answers, deepAnswers: row.deep_answers, webSearches: row.web_searches ?? 0, requests: row.requests,
     reportedMicros: row.reported_micros, estimatedMicros: row.estimated_micros,
     pricedRequests: row.priced_requests, reservedMicros: row.reserved_micros,
   };
@@ -71,7 +71,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     if (!columns.includes("policy")) db.exec("ALTER TABLE invitations ADD COLUMN policy TEXT");
     if (!columns.includes("activated_at")) db.exec("ALTER TABLE invitations ADD COLUMN activated_at INTEGER");
     db.prepare("UPDATE invitations SET activated_at=expires_at-? WHERE activated_at IS NULL AND expires_at IS NOT NULL").run(INVITE_MS);
-    for (const column of ["speech_ms", "answers", "deep_answers", "reported_micros", "estimated_micros", "priced_requests"])
+    for (const column of ["speech_ms", "answers", "deep_answers", "web_searches", "reported_micros", "estimated_micros", "priced_requests"])
       if (!columns.includes(column)) db.exec(`ALTER TABLE invitations ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
     db.exec("INSERT OR IGNORE INTO invite_clients(token_hash,invite_id) SELECT token_hash,id FROM invitations WHERE token_hash IS NOT NULL");
     db.exec("COMMIT");
@@ -83,7 +83,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const insert = db.prepare(`INSERT INTO invitations(id,code_hash,label,issued_at,profile,policy) VALUES(?,?,?,?,?,?)
     ON CONFLICT(code_hash) DO NOTHING`);
   const page = db.prepare(`SELECT rowid AS cursor, id, label, issued_at, activated_at, expires_at, revoked, profile, policy,
-      speech_ms, answers, deep_answers, requests, reported_micros, estimated_micros, priced_requests, reserved_micros FROM invitations
+      speech_ms, answers, deep_answers, web_searches, requests, reported_micros, estimated_micros, priced_requests, reserved_micros FROM invitations
     WHERE rowid <= coalesce($before, 9223372036854775807)
       AND ($search='' OR instr(lower(label), lower($search))>0 OR instr(id, lower($search))>0)
       AND ($profile='' OR profile=$profile)
@@ -93,7 +93,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const totals = db.prepare(`SELECT
     coalesce(sum(revoked=0 AND expires_at>?),0) AS active, count(*) AS total,
     coalesce(sum(speech_ms),0) AS speech_ms, coalesce(sum(answers),0) AS answers,
-    coalesce(sum(deep_answers),0) AS deep_answers, coalesce(sum(requests),0) AS requests,
+    coalesce(sum(deep_answers),0) AS deep_answers, coalesce(sum(web_searches),0) AS web_searches, coalesce(sum(requests),0) AS requests,
     coalesce(sum(reported_micros),0) AS reported_micros, coalesce(sum(estimated_micros),0) AS estimated_micros,
     coalesce(sum(priced_requests),0) AS priced_requests, coalesce(sum(reserved_micros),0) AS reserved_micros FROM invitations`);
   const recordSpend = db.prepare(`UPDATE invitations SET reported_micros=reported_micros+?,
@@ -121,7 +121,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const charge = db.prepare(`
     UPDATE invitations SET requests=requests+1,
       minute_requests=CASE WHEN minute=? THEN minute_requests+1 ELSE 1 END, minute=?, reserved_micros=reserved_micros+?,
-      speech_ms=speech_ms+?, answers=answers+?, deep_answers=deep_answers+?
+      speech_ms=speech_ms+?, answers=answers+?, deep_answers=deep_answers+?, web_searches=web_searches+?
     WHERE id=? AND revoked=0 AND expires_at>? AND requests<?
       AND (minute IS NULL OR minute<>? OR minute_requests<?)
   `);
@@ -287,8 +287,10 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
           const expiry = addition.days ? Math.max(now(), row.expires_at) + addition.days * DAY_MS : row.expires_at;
           const policy = row.policy ? JSON.parse(row.policy) : {};
           const limits = { requests: totalRequests, ...policy.limits };
-          for (const key of ["speechMinutes", "answers", "deepAnswers", "requests"]) {
+          for (const key of ["speechMinutes", "answers", "deepAnswers", "webSearches", "requests"]) {
             if (!addition[key]) continue;
+            // Invitations from before web search had none: adding some starts from zero.
+            if (key === "webSearches") limits.webSearches = limits.webSearches ?? 0;
             if (!Object.hasOwn(limits, key)) throw inviteError(409, "This legacy invitation has no limit for this category.");
             limits[key] += addition[key];
           }
@@ -350,6 +352,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         ...(limits?.speechMinutes !== undefined ? { speechMs: Math.max(0, limits.speechMinutes * 60_000 - row.speech_ms) } : {}),
         ...(limits?.answers !== undefined ? { answers: Math.max(0, limits.answers - row.answers) } : {}),
         ...(limits?.deepAnswers !== undefined ? { deepAnswers: Math.max(0, limits.deepAnswers - row.deep_answers) } : {}),
+        ...(limits?.webSearches !== undefined ? { webSearches: Math.max(0, limits.webSearches - row.web_searches) } : {}),
       };
     },
     reserve(token, costMicros = 0, { purpose, speechMs = 0 } = {}) {
@@ -362,6 +365,9 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         const limits = policy?.limits;
         const answer = Number(purpose === "answer");
         const deep = Number(purpose === "deep");
+        const search = Number(purpose === "search");
+        // Web searches are counted on their own; an invitation without a number for them has none.
+        if (search && row.web_searches + 1 > (limits?.webSearches ?? 0)) throw quotaError("INVITE_SEARCH_QUOTA_EXHAUSTED");
         if (row.speech_ms + speechMs > (limits?.speechMinutes ?? Infinity) * 60_000 ||
           row.answers + answer > (limits?.answers ?? Infinity) || row.deep_answers + deep > (limits?.deepAnswers ?? Infinity))
           throw quotaError(deep ? "INVITE_DEEP_QUOTA_EXHAUSTED" : answer ? "INVITE_ANSWER_QUOTA_EXHAUSTED" : "INVITE_SPEECH_QUOTA_EXHAUSTED");
@@ -377,7 +383,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
           throw inviteError(429, "Too many simultaneous meeting requests.");
         const reserved = row.profile === "mainland" ? costMicros : 0;
         const requestLimit = limits?.requests ?? totalRequests;
-        const accepted = charge.run(minute, minute, reserved, speechMs, answer, deep, row.id, at, requestLimit, minute, perMinute);
+        const accepted = charge.run(minute, minute, reserved, speechMs, answer, deep, search, row.id, at, requestLimit, minute, perMinute);
         if (!accepted.changes) {
           throw row.requests >= requestLimit ? quotaError() : inviteError(429, "Invitation request limit reached.");
         }

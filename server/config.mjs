@@ -417,15 +417,25 @@ export const SEARCH_LABEL = { tavily: "Tavily", brave: "Brave Search", searxng: 
 /** The search service that is set up and usable, or null. */
 export function searchSetup(raw = settings({ raw: true })) {
   const s = raw.search;
-  if (!s || !SEARCH_KINDS.includes(s.kind)) return null;
-  const key = providerKey(SEARCH_KEY_ID);
-  if (s.kind === "searxng") return s.baseUrl ? { kind: s.kind, baseUrl: s.baseUrl, key } : null;
-  return key ? { kind: s.kind, key } : null;
+  if (s && SEARCH_KINDS.includes(s.kind)) {
+    const key = providerKey(SEARCH_KEY_ID);
+    if (s.kind === "searxng") return s.baseUrl ? { kind: s.kind, baseUrl: s.baseUrl, key } : null;
+    return key ? { kind: s.kind, key } : null;
+  }
+  // Without one of their own, an invitation that includes web search searches through its gateway.
+  const invite = trialSearch(raw);
+  return invite ? { kind: "trial", name: "Gloss 试用", baseUrl: invite.baseUrl, key: providerKey(invite.id, invite) } : null;
+}
+function trialSearch(raw) {
+  if (raw.privacy || !raw.inviteService) return null;
+  const invite = raw.providers.find((p) => p.id === raw.inviteService && p.inviteExpiresAt && p.invite?.webSearch);
+  return invite && Date.parse(invite.inviteExpiresAt) > Date.now() ? invite : null;
 }
 /** The search service as the browser sees it. */
 export function searchView(raw = settings({ raw: true })) {
   const s = raw.search;
-  if (!s || !SEARCH_KINDS.includes(s.kind)) return null;
+  if (!s || !SEARCH_KINDS.includes(s.kind))
+    return trialSearch(raw) ? { kind: "trial", name: "Gloss 试用", key: null, usable: true } : null;
   const key = providerKey(SEARCH_KEY_ID);
   return { kind: s.kind, name: SEARCH_LABEL[s.kind], ...(s.baseUrl ? { baseUrl: s.baseUrl } : {}), key: hint(key), usable: !!searchSetup(raw) };
 }

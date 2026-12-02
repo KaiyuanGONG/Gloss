@@ -16,7 +16,10 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  */
 export function WebSearchSettings({ privacy }: { privacy: boolean }) {
   const { tr: t } = useTr();
-  const search = useGlossStore((s) => s.config?.search ?? null);
+  const current = useGlossStore((s) => s.config?.search ?? null);
+  // The invitation's search needs no setup; the form is for a service of one's own.
+  const trial = current?.kind === "trial";
+  const search = trial ? null : current;
   const [kind, setKind] = useState(search?.kind ?? "");
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(search?.baseUrl ?? "");
@@ -103,6 +106,13 @@ export function WebSearchSettings({ privacy }: { privacy: boolean }) {
             {kind ? t("保存", "Save") : t("关闭联网查询", "Turn web search off")}
           </Button>
         </div>
+        {trial && !result && (
+          <div className="px-3.5 pb-3">
+            <Callout tone="info">
+              {t("邀请试用已包含联网查询，按试用次数计。在这里设置自己的搜索服务后，改用你自己的。", "Your invitation includes web search, counted against the trial. Set up a service of your own here to use it instead.")}
+            </Callout>
+          </div>
+        )}
         {(result || privacy) && (
           <div className="px-3.5 pb-3">
             {result ? (

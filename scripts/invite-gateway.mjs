@@ -70,6 +70,9 @@ function run() {
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
+        search: env.GLOSS_INVITE_SEARCH
+          ? { kind: env.GLOSS_INVITE_SEARCH, key: env.GLOSS_INVITE_SEARCH_KEY, baseUrl: env.GLOSS_INVITE_SEARCH_URL }
+          : undefined,
         applications: env.GLOSS_INVITE_RESEND_API_KEY ? {
           publicAddress: env.GLOSS_INVITE_PUBLIC_LINK_URL,
           sender: env.GLOSS_INVITE_MAIL_FROM,

@@ -91,6 +91,8 @@ export async function redeemInvite(input) {
       deepChoices: Array.isArray(grant.deepChoices) ? grant.deepChoices.filter((item) =>
         typeof item?.model === "string" && /^[\w./:~-]{1,160}$/.test(item.model) && typeof item.source === "string")
         .map(({ model, source }) => ({ model, source: source.slice(0, 60) })) : [],
+      // The gateway searches the web for questions, counted per invitation.
+      ...(grant.webSearch === true ? { webSearch: true } : {}),
     },
   };
   const previousDeep = raw.inviteService === id && provider.invite.deepChoices.some(({ model }) => model === raw.inviteDeepModel)

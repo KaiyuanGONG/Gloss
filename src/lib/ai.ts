@@ -20,7 +20,7 @@ const langHeader = () => ({ "X-Gloss-Lang": uiLang() });
 export type Effort = "none" | "low" | "medium" | "high";
 export type ProviderKind = "openrouter" | "openai" | "anthropic" | "local";
 export type ProviderDefaults = { chat?: string; vision?: string; stt?: string; embed?: string };
-export type InviteUsage = { requests: number; speechMs?: number; answers?: number; deepAnswers?: number };
+export type InviteUsage = { requests: number; speechMs?: number; answers?: number; deepAnswers?: number; webSearches?: number };
 export type ProviderCaps = { text: boolean; vision: boolean; stt: boolean; embed: boolean };
 /** An AI service as the browser sees it: never its key, only the last four characters. */
 export type Provider = {
@@ -47,7 +47,8 @@ export type SttEngine = "auto" | "cloud" | "browser" | "local";
 /** One web search result, as the server cleaned it. */
 export type WebResult = { title: string; url: string; snippet: string; date?: string };
 /** The web search service, without its key (only the last four characters). */
-export type SearchService = { kind: "tavily" | "brave" | "searxng" | "bocha"; name: string; baseUrl?: string; key: string | null; usable: boolean };
+/** `trial`: the invitation in use searches through its gateway (no setup here). */
+export type SearchService = { kind: "tavily" | "brave" | "searxng" | "bocha" | "trial"; name: string; baseUrl?: string; key: string | null; usable: boolean };
 export type AiConfig = {
   providers: Provider[];
   roles: Roles;

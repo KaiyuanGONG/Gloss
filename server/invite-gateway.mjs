@@ -13,6 +13,7 @@ import { scheduleProvider, waitForRetry, withRetryAfter } from "./provider-queue
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
 import { OPENROUTER_MODELS } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
+import { SEARCH_NAMES, searchWith } from "./search-services.mjs";
 
 export const defaultInviteModels = {
   chat: OPENROUTER_MODELS.translate,
@@ -342,8 +343,18 @@ function meetingPurpose(body, routing, locked) {
   bad("This model is not offered for this meeting task.");
 }
 
-export function createInviteGateway({ store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [], mainlandEnabled = false, upstreamFetch = fetch, windowsZip, webappUrl, admin, applications }) {
+// A mainland invitation's dollar budget is reserved per request: a web search
+// takes a flat, conservative share (search services charge about a cent or less).
+const SEARCH_COST_MICROS = 10_000;
+
+export function createInviteGateway({ store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [], mainlandEnabled = false, upstreamFetch = fetch, windowsZip, webappUrl, admin, applications, search }) {
   const pool = normalizeUpstreams(upstreamKey, upstreams);
+  // Web search for invitations, with the operator's search service and key.
+  if (search) {
+    if (!Object.hasOwn(SEARCH_NAMES, search.kind)) throw new Error("GLOSS_INVITE_SEARCH must be tavily, brave, bocha or searxng.");
+    if (search.kind === "searxng" ? !/^https?:\/\//.test(search.baseUrl ?? "") : !search.key)
+      throw new Error("Set GLOSS_INVITE_SEARCH_KEY, or GLOSS_INVITE_SEARCH_URL for SearXNG.");
+  }
   if (!Object.keys(pool).length) throw new Error("Set the operator's upstream API key on the gateway.");
   const defaultRouting = buildRouting(models, pool);
   const directRouting = directModels && buildRouting(directModels, pool);
@@ -365,7 +376,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
     for (const key of Object.keys(limits)) {
       if (requested?.[key] === undefined) continue;
       const value = requested[key];
-      if (!Number.isSafeInteger(value) || value < (key === "deepAnswers" ? 0 : 1) || value > (key === "requests" ? store.requestLimit : 10_000))
+      if (!Number.isSafeInteger(value) || value < (key === "deepAnswers" || key === "webSearches" ? 0 : 1) || value > (key === "requests" ? store.requestLimit : 10_000))
         bad("Invalid invitation quota.");
       limits[key] = value;
     }
@@ -402,6 +413,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
       expiresAt: new Date(grant.expiresAt).toISOString(), defaults: routing.publicModels,
       profile: grant.profile, sources: routing.sources, remaining: store.remaining(token),
       deepChoices: [...routing.deepChoices].map(([model, chain]) => ({ model, source: PROVIDER_LABELS[chain[0].provider] })),
+      webSearch: Boolean(search),
     };
   }
   app.post("/v1/invites/redeem", express.json({ limit: "1kb", inflate: false }), (req, res) => {
@@ -441,6 +453,26 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
     res.json({ data: catalog(res.locals.routing.publicModels, req.query.output_modalities === "transcription") }));
   app.get("/v1/invites/status", authorize, (_req, res) =>
     res.json(describe(res.locals.inviteToken, res.locals.invitation, res.locals.routing)));
+  // One web search for a question, counted against the invitation's searches.
+  // The search service gets the query; its key stays here.
+  app.post("/v1/search", authorize, limitBodyReads, express.json({ limit: "4kb", inflate: false }), async (req, res) => {
+    res.locals.releaseBodyRead?.();
+    if (!search) throw inviteError(404, "This trial does not include web search.");
+    const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+    if (!query || query.length > 300) bad("Invalid search query.");
+    const token = res.locals.inviteToken;
+    const mainland = res.locals.invitation.profile === "mainland";
+    const grant = store.reserve(token, mainland ? SEARCH_COST_MICROS : 0, { purpose: "search" });
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
+    try {
+      const found = await searchWith(search, query, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(grant.timeoutMs)]) });
+      res.set("X-Gloss-Trial-Remaining", JSON.stringify(store.remaining(token)));
+      res.json(found);
+    } finally {
+      grant.release();
+    }
+  });
 
   async function invokeUpstream(target, payload, route, signal) {
     const upstream = pool[target.provider];
@@ -657,7 +689,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
     const status = Number.isInteger(error.status) ? error.status : 502;
     // In particular, never echo parse errors containing request text, codes or credentials.
     const message = error.type ? "Invalid meeting request." : error.status ? error.message : "The meeting gateway could not complete this request.";
-    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
+    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
     const retryAfterSeconds = code === OPENROUTER_IN_FLIGHT_BUDGET && error.retryAfterMs > 0
       ? Math.ceil(error.retryAfterMs / 1000) : undefined;
     if (error.retryAfter) res.set("Retry-After", error.retryAfter);

@@ -8,7 +8,7 @@ import { DEFAULT_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
 
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const invitationIdPattern = /^[a-f0-9]{24}$/;
-const maxAddition = { days: 30, speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, requests: 10_000, budgetCents: 100 };
+const maxAddition = { days: 30, speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, webSearches: 10_000, requests: 10_000, budgetCents: 100 };
 
 function loginAttempts() {
   const failures = new Map();

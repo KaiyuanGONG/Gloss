@@ -303,6 +303,7 @@ function measures(item) {
     ["听写", usage.speechMs / 60_000, limits.speechMinutes, "分钟", decimal.format(usage.speechMs / 60_000)],
     ["问答", usage.answers, limits.answers, "次", String(usage.answers)],
     ["深答", usage.deepAnswers, limits.deepAnswers, "次", String(usage.deepAnswers)],
+    ...(limits.webSearches !== undefined ? [["联网", usage.webSearches ?? 0, limits.webSearches, "次", String(usage.webSearches ?? 0)]] : []),
     ["请求", usage.requests, limits.requests, "次", String(usage.requests)],
   ];
   if (item.budgetMicros !== undefined) list.push(["预算", usage.reservedMicros, item.budgetMicros, "", money(usage.reservedMicros)]);
@@ -758,6 +759,7 @@ function showAdjustment(item, opener) {
   if (item.limits.speechMinutes !== undefined) available.push(["speechMinutes", "追加听写（分钟）", 10000]);
   if (item.limits.answers !== undefined) available.push(["answers", "追加问答（次）", 10000]);
   if (item.limits.deepAnswers !== undefined) available.push(["deepAnswers", "追加深答（次）", 10000]);
+  available.push(["webSearches", "追加联网查询（次）", 10000]);
   available.push(["requests", "追加总请求（次）", 10000]);
   if (item.budgetMicros !== undefined) available.push(["budgetCents", "追加大陆预算（美分）", 100]);
   for (const [name, title, max] of available) {

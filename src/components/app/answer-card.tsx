@@ -320,7 +320,7 @@ function WebResults({ web }: { web: NonNullable<Card["web"]> }) {
       <p className="flex min-w-0 items-start gap-1.5 text-faint">
         <Globe className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         <span className="min-w-0 break-words">
-          {t(`联网：用 ${web.service} 搜了「${web.query}」`, `Web: searched ${web.service} for "${web.query}"`)}
+          {t(`联网：用 ${web.service} 搜了「${web.query}」`, `Web: searched ${web.service === "Gloss 试用" ? "the Gloss trial" : web.service} for "${web.query}"`)}
         </span>
       </p>
       {web.results.length ? (

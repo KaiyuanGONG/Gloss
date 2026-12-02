@@ -124,6 +124,9 @@ const EXACT = new Map([
   ["还没有设置联网查询服务。到「设置 → AI 服务」里添加。", "No web search service is set up. Add one in Settings → AI services."],
   ["请填写联网查询服务的 Key。", "Enter the key of the web search service."],
   ["不认识这个联网查询服务。", "This web search service is not supported."],
+  ["试用的联网查询次数用完了。", "The trial's web searches are used up."],
+  ["这个试用不含联网查询。", "This trial does not include web search."],
+  ["Gloss 试用", "Gloss trial"],
   ["请填写 SearXNG 的完整地址，例如 http://127.0.0.1:8080", "Enter the full address of SearXNG, for example http://127.0.0.1:8080"],
   ["本机文字识别启动超时。", "On-device text recognition took too long to start."],
   ["本机文字识别超时。", "On-device text recognition timed out."],
@@ -161,6 +164,7 @@ const EXACT = new Map([
 const PATTERNS = [
   [/^连不上联网查询服务（(.*)）。$/, (name) => `Cannot reach the web search service (${name}).`],
   [/^联网查询服务返回 (\d+)：([\s\S]*)$/, (status, m) => `The web search service returned ${status}: ${m}`],
+  [/^联网查询服务返回 (\d+)$/, (status) => `The web search service returned ${status}.`],
   [/^联网查询没成功（([\s\S]*)），这次只按会议内容和资料回答。$/, (m) => `Web search did not work (${m}); this answer uses only the meeting and the documents.`],
   [/^Anthropic 拒绝了请求：([\s\S]*)$/, (m) => `Anthropic rejected the request: ${m}`],
   [/^Anthropic 返回 (\S+)：([\s\S]*)$/, (s, m) => `Anthropic returned ${s}: ${m}`],

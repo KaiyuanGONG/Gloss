@@ -549,6 +549,7 @@ export function SettingsDialog() {
                 {inviteUsage && <Row label={t("剩余额度", "Remaining trial allowance")}><span className="text-[13px] text-muted">{[
                   inviteUsage.speechMs === undefined ? null : t(`听写 ${Math.floor(inviteUsage.speechMs / 60_000)} 分钟`, `${Math.floor(inviteUsage.speechMs / 60_000)} listening minutes`),
                   inviteUsage.answers === undefined ? null : t(`问答 ${inviteUsage.answers} 次`, `${inviteUsage.answers} answers`),
+                  inviteUsage.webSearches === undefined ? null : t(`联网 ${inviteUsage.webSearches} 次`, `${inviteUsage.webSearches} web searches`),
                   inviteUsage.deepAnswers === undefined ? null : t(`深答 ${inviteUsage.deepAnswers} 次`, `${inviteUsage.deepAnswers} deep answers`),
                   t(`总请求 ${inviteUsage.requests} 次`, `${inviteUsage.requests} requests`),
                 ].filter(Boolean).join(" · ")}</span></Row>}

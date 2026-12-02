@@ -29,6 +29,7 @@ function limitFields(limits) {
   return `<label>听写（分钟）<input name="speechMinutes" type="number" inputmode="numeric" min="1" max="10000" value="${limits.speechMinutes ?? 120}" required></label>
               <label>普通问答（次）<input name="answers" type="number" inputmode="numeric" min="1" max="10000" value="${limits.answers ?? 60}" required></label>
               <label>深度问答（次）<input name="deepAnswers" type="number" inputmode="numeric" min="0" max="10000" value="${limits.deepAnswers ?? 10}" required></label>
+              <label>联网查询（次）<input name="webSearches" type="number" inputmode="numeric" min="0" max="10000" value="${limits.webSearches ?? 20}" required></label>
               <label>总请求（次）<input name="requests" type="number" inputmode="numeric" min="1" max="${limits.requests ?? 6000}" value="${limits.requests ?? 6000}" required></label>`;
 }
 
