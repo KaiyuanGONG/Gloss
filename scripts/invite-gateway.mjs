@@ -78,6 +78,7 @@ function run() {
           sender: env.GLOSS_INVITE_MAIL_FROM,
           signingKey: env.GLOSS_INVITE_MAIL_SIGNING_KEY,
           resendKey: env.GLOSS_INVITE_RESEND_API_KEY,
+          applyOrigins: (env.GLOSS_INVITE_APPLY_ORIGINS ?? "").split(",").map((item) => item.trim()).filter(Boolean),
         } : undefined,
       });
       const port = positive(env.GLOSS_INVITE_PORT, 4387, "GLOSS_INVITE_PORT");

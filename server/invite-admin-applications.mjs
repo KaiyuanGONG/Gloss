@@ -12,8 +12,20 @@ function readEmail(value) {
   return email;
 }
 
+// Another page that may post applications, such as the product site: an HTTPS
+// origin, or plain HTTP on this computer for tests.
+function siteOrigin(value) {
+  let url;
+  try { url = new URL(value); } catch { /* Reported below without the value. */ }
+  const local = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (!url || (url.protocol !== "https:" && !local) || url.origin !== String(value).replace(/\/$/, ""))
+    throw new Error("GLOSS_INVITE_APPLY_ORIGINS must list origins such as https://meetgloss.com, separated by commas.");
+  return url.origin;
+}
+
 export function createInviteApplications({
   store, adminAddress, issueProfile, mainlandEnabled, snapshot, publicAddress, sender, signingKey, resendKey, fetch: sendFetch = fetch,
+  applyOrigins = [],
 }) {
   let base;
   try { base = new URL(publicAddress); } catch { /* Report the configuration name without its contents. */ }
@@ -24,7 +36,13 @@ export function createInviteApplications({
     throw new Error("GLOSS_INVITE_MAIL_SIGNING_KEY must be 32 bytes encoded as hex.");
   if (typeof resendKey !== "string" || !resendKey.trim()) throw new Error("Set GLOSS_INVITE_RESEND_API_KEY for trial applications.");
   const secret = Buffer.from(signingKey, "hex");
-  const origins = new Set([base.origin, new URL(adminAddress).origin]);
+  // Pages elsewhere post across origins, so only they get CORS headers.
+  const sites = new Set(applyOrigins.map(siteOrigin));
+  const origins = new Set([base.origin, new URL(adminAddress).origin, ...sites]);
+  function allowSite(req, res) {
+    const origin = req.get("Origin");
+    if (sites.has(origin)) res.set({ "Access-Control-Allow-Origin": origin, Vary: "Origin" });
+  }
   const profiles = new Set([issueProfile]);
   if (mainlandEnabled) profiles.add("mainland");
 
@@ -45,7 +63,15 @@ export function createInviteApplications({
 
   return {
     registerPublic(app) {
+      // The browser asks before a JSON post from another site.
+      app.options("/v1/invites/apply", (req, res) => {
+        if (!sites.has(req.get("Origin"))) return res.status(403).end();
+        allowSite(req, res);
+        res.set({ "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "600" });
+        res.status(204).end();
+      });
       app.post("/v1/invites/apply", (req, res, next) => {
+        allowSite(req, res);
         if (!origins.has(req.get("Origin")) || !req.is("application/json"))
           return res.status(403).json({ error: { message: "请通过 Gloss 试用页面提交申请。" } });
         next();

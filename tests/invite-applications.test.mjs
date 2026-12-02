@@ -11,7 +11,7 @@ const publicOrigin = new URL(publicAddress).origin;
 const sender = "trial@meetgloss.test";
 const applicant = "friend@example.test";
 
-async function fixture(t, { failOnce = false } = {}) {
+async function fixture(t, { failOnce = false, applyOrigins } = {}) {
   const store = openInviteStore(":memory:");
   const auth = openAdminAuth(":memory:");
   const server = createServer().listen(0, "127.0.0.1");
@@ -38,7 +38,7 @@ async function fixture(t, { failOnce = false } = {}) {
   server.on("request", createInviteGateway({
     store, upstreamKey: "fixture-model", mainlandEnabled: true,
     admin: { auth, publicAddress: origin + "/v1" },
-    applications: { publicAddress, sender, signingKey: "a".repeat(64), resendKey: "resend-fixture", fetch: resendFetch },
+    applications: { publicAddress, sender, signingKey: "a".repeat(64), resendKey: "resend-fixture", fetch: resendFetch, applyOrigins },
   }));
   let cookie = "";
   const request = (path, body, { from = origin, signedIn = true } = {}) =>
@@ -48,7 +48,7 @@ async function fixture(t, { failOnce = false } = {}) {
     }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const api = "/v1/admin/api";
   return {
-    request, outbox, store,
+    origin, request, outbox, store,
     apply: (email = applicant, region = "mainland") => request("/v1/invites/apply", { email, region }, { from: publicOrigin }),
     async login() {
       const response = await request(api + "/login", { password: auth.issueLogin().code });
@@ -116,4 +116,43 @@ test("Retrying approval sends the original branded seven-day invite and keeps th
   assert.equal((await response.json()).profile, "mainland");
   const invitation = app.store.listInvites().items[0];
   assert.equal(Date.parse(invitation.expiresAt) - Date.parse(invitation.activatedAt), 7 * 86400_000);
+});
+
+test("The product site posts applications across origins; other sites still cannot", async t => {
+  const site = "https://meetgloss.test";
+  const app = await fixture(t, { applyOrigins: [site + "/"] });
+  const ask = (from) => fetch(app.origin + "/v1/invites/apply", { method: "OPTIONS", headers: {
+    Origin: from, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type",
+  } });
+  const preflight = await ask(site);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), site);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /content-type/i);
+  assert.equal(preflight.headers.get("access-control-allow-methods"), "POST");
+  const elsewhere = await ask("https://elsewhere.test");
+  assert.equal(elsewhere.status, 403);
+  assert.equal(elsewhere.headers.get("access-control-allow-origin"), null);
+
+  const accepted = await app.request("/v1/invites/apply", { email: applicant, region: "other" }, { from: site });
+  assert.equal(accepted.status, 202);
+  assert.equal(accepted.headers.get("access-control-allow-origin"), site);
+  const refused = await app.request("/v1/invites/apply", { email: "not-an-address", region: "other" }, { from: site });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.headers.get("access-control-allow-origin"), site, "the site can read why it was refused");
+  // The trial page posts from its own origin and gets no CORS headers.
+  const own = await app.apply("second@example.test");
+  assert.equal(own.status, 202);
+  assert.equal(own.headers.get("access-control-allow-origin"), null);
+  assert.equal(app.outbox.length, 2);
+  await own.body?.cancel();
+
+  for (const bad of ["https://meetgloss.test/apply", "http://meetgloss.test", "meetgloss.test"]) {
+    const store = openInviteStore(":memory:"), auth = openAdminAuth(":memory:");
+    try {
+      assert.throws(() => createInviteGateway({
+        store, upstreamKey: "fixture-model", admin: { auth, publicAddress: "http://127.0.0.1:9/v1" },
+        applications: { publicAddress, sender, signingKey: "a".repeat(64), resendKey: "resend-fixture", applyOrigins: [bad] },
+      }), /GLOSS_INVITE_APPLY_ORIGINS/, bad);
+    } finally { auth.close(); store.close(); }
+  }
 });
