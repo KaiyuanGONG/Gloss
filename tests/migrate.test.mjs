@@ -10,7 +10,7 @@ import path from "node:path";
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-migrate-test-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
-for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) delete process.env[name];
+for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) process.env[name] = "";
 const library = process.env.GLOSS_LIBRARY_DIR;
 const read = (name) => JSON.parse(readFileSync(path.join(dir, name), "utf8"));
 

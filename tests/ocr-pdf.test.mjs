@@ -12,17 +12,18 @@ import {
   pdfPages,
   scanLanguages,
 } from "../server/pdf-text.mjs";
-import {
+const dir = mkdtempSync(path.join(tmpdir(), "gloss-ocr-pdf-test-"));
+process.env.GLOSS_DATA_DIR = dir;
+process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
+
+const {
   ocrLanguages,
   ocrSupported,
   readPdfText,
   recognizePdfPages,
   stopOcr,
-} from "../server/ocr.mjs";
+} = await import("../server/ocr.mjs");
 
-const dir = mkdtempSync(path.join(tmpdir(), "gloss-ocr-pdf-test-"));
-process.env.GLOSS_DATA_DIR = dir;
-process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 test.after(() => {
   stopOcr();
   rmSync(dir, { recursive: true, force: true });
