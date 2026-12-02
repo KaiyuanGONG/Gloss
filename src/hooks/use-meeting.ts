@@ -1633,11 +1633,6 @@ export function useMeeting() {
         const next = s.config?.screenSensitivity;
         if (next && next !== prev.config?.screenSensitivity)
           screen.setSensitivity(next);
-        if (s.config?.privacy && prev.config && !prev.config.privacy && (s.listening || s.starting || recognition.current)) {
-          void stopSpeech.current?.(true);
-          void stop();
-          toast.message(tr("已停止原来的收音。再次开始将使用本机听写。", "Capture stopped. Start again to use on-device recognition."));
-        }
         const prevMode = prev.config?.translateMode;
         const nextMode = s.config?.translateMode;
         const prevTarget = prev.config?.targetLang;
@@ -1659,10 +1654,14 @@ export function useMeeting() {
     () =>
       useGlossStore.subscribe((s, prev) => {
         if (!s.config?.privacy || prev.config?.privacy || !prev.config) return;
-        if (!wantListen.current && !s.listening && !s.starting) return;
-        stop();
+        if (!wantListen.current && !s.listening && !s.starting && !recognition.current) return;
+        void stopSpeech.current?.(true);
+        void stop();
         audioRequests.current.forEach((c) => c.abort());
-        toast.info(tr("隐私模式已开启，请重新开始聆听。", "Privacy mode is on. Start listening again."));
+        toast.info(tr(
+          "隐私模式已开启，请重新开始聆听。再次开始时改用本机听写。",
+          "Privacy mode is on. Start listening again; this time speech is recognized on this computer.",
+        ));
       }),
     [stop],
   );
