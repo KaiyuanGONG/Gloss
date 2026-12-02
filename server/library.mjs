@@ -15,7 +15,9 @@ export function defaultLibraryDir() {
   const documents = path.join(os.homedir(), "Documents");
   return path.join(existsSync(documents) ? documents : os.homedir(), "Gloss");
 }
-const hasNetworkPrefix = (dir) => typeof dir === "string" && /^(\\\\|\/\/)/.test(dir.trim());
+// Two separators of either kind ("\\\\server", "//server", "/\\server") name a
+// network share on Windows; nobody keeps a local folder under such a name.
+const hasNetworkPrefix = (dir) => typeof dir === "string" && /^[\\/]{2}/.test(dir.trim());
 const isNetworkPath = (dir) => {
   if (typeof dir !== "string") return false;
   const trimmed = dir.trim();
