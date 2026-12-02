@@ -5,6 +5,11 @@ import express from "express";
 import { fileURLToPath } from "node:url";
 import { renderInvitePage } from "./invite-web/page.mjs";
 
+// sendFile with the folder as its root, so an install under a folder whose
+// name starts with a dot (such as ~/.local) still serves its files.
+/** @returns {[string, { root: string }]} */
+const fromFolder = (file) => [path.basename(file), { root: path.dirname(file) }];
+
 // Only these browser assets are public. The meeting server, store, and operator
 // files live outside this list.
 const webAssets = {
@@ -40,7 +45,7 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
     const file = fileURLToPath(new URL("../public/asr-preview/" + asset, import.meta.url));
     app.get("/v1/web/asr-preview/" + asset, (_req, res) => {
       res.set({ "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" })
-        .type(mime).sendFile(file);
+        .type(mime).sendFile(...fromFolder(file));
     });
   }
   if (windowsZip) {
@@ -61,25 +66,25 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
   for (const [name, mime] of iconAssets) {
     const file = fileURLToPath(new URL("./invite-web/icons/" + name, import.meta.url));
     app.get("/v1/web/" + name, (_req, res) => {
-      res.set({ "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" }).type(mime).sendFile(file);
+      res.set({ "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" }).type(mime).sendFile(...fromFolder(file));
     });
   }
   // The app manifest and the service worker cover /v1, where invitation links
   // open, as well as /v1/, where the installed app starts.
   const manifest = fileURLToPath(new URL("./invite-web/manifest.webmanifest", import.meta.url));
   app.get("/v1/manifest.webmanifest", (_req, res) => {
-    res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" }).type("application/manifest+json").sendFile(manifest);
+    res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" }).type("application/manifest+json").sendFile(...fromFolder(manifest));
   });
   const worker = fileURLToPath(new URL("./invite-web/sw.js", import.meta.url));
   app.get("/v1/sw.js", (_req, res) => {
     res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Service-Worker-Allowed": "/v1" })
-      .type("text/javascript").sendFile(worker);
+      .type("text/javascript").sendFile(...fromFolder(worker));
   });
   for (const [name, source] of Object.entries(webAssets)) {
     const file = fileURLToPath(new URL(source, import.meta.url));
     app.get("/v1/web/" + name, (_req, res) => {
       res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" })
-        .type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(file);
+        .type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(...fromFolder(file));
     });
   }
   const content = renderInvitePage(Boolean(windowsZip), providerLabel, fullWebapp?.href, allowApplications);

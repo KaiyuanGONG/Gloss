@@ -21,7 +21,8 @@ if (process.argv.includes("--dev")) {
 } else {
   app.use(express.static(path.join(root, "dist")));
   app.get("/{*path}", (_, res) =>
-    res.sendFile(path.join(root, "dist/index.html")),
+    // Relative to its folder, so a checkout under a dot folder still serves it.
+    res.sendFile("index.html", { root: path.join(root, "dist") }),
   );
 }
 const port = Number(process.env.PORT || 3210);
