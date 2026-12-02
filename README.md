@@ -34,7 +34,11 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **Private when you need it.** Privacy mode keeps speech, models and screens on your computer: Whisper runs in the browser, and a local model server such as Ollama or LM Studio does the rest.
 
-**Your choice of provider.** Add one AI service or several: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Gemini, Zhipu, Moonshot, Groq, any other OpenAI-compatible endpoint, or local models (Ollama, LM Studio). Gloss knows what each can do and gives it the jobs it can take. A Hugging Face mirror can be set for downloading speech models.
+**You can see where data goes.** The status bar at the bottom always shows where meeting content goes: this computer, the services you added, or the Gloss trial, with the known spend of the meeting so far (partly estimated from list prices). **Settings → Where data goes** says for each job where it runs and who receives its data.
+
+**Out of your screen share.** The main window and the floating window of the Windows desktop app don't appear in your screen share, so you can present your own slides while you read captions and hints (Windows 10 version 2004 or later).
+
+**Your choice of provider.** Add one AI service or several: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Gemini, Zhipu, Moonshot, Groq, any other OpenAI-compatible endpoint, or local models (Ollama, LM Studio). Gloss knows what each can do and gives it the jobs it can take; several can share one meeting. Mainland China services come as presets, and speech models can download from a mirror in China.
 
 **JavaScript only.** Node.js, Express, React and Electron. Local speech recognition runs Whisper through Transformers.js in the browser. There is no Python to install.
 
@@ -42,73 +46,49 @@ Also included: separating and naming the voices on the other side, meeting scene
 
 <img src="docs/images/start-light-en.webp" alt="The New meeting page: what to listen to, the language spoken, translation, meeting type, documents, and the switches for reading the shared screen and answering automatically." width="720">
 
-## Local vs. Cloud: Data Flow & Model Routing
+## Where data goes: this computer, your services, the Gloss trial
 
-Here is what runs on your computer by default, what goes to cloud APIs, and which switch changes each path:
+Meeting content only ever goes to three kinds of places. The status bar at the bottom always shows which one is in use; click it to open **Settings → Where data goes**, which says for each job where it runs and who receives its data:
+
+- **This computer**: on your computer, or a model server you named on your local network. Privacy mode uses only this.
+- **Your services**: the services you added in AI services. Requests go straight from your computer to them, not through any Gloss server.
+- **Gloss trial**: with an invitation, requests go through the Gloss trial gateway to the model services of the invitation. The gateway forwards and counts requests; it keeps no audio, text or screenshots.
+
+One more case: in the web app, with only the microphone and no speech service available, Gloss uses the browser's own speech recognition, and Chrome sends the audio to Google, Edge to Microsoft. The status bar and Where data goes mark this in red.
 
 ```mermaid
 flowchart LR
-  subgraph Input["Meeting Inputs"]
-    A["Mic & System Audio"]
-    S["Shared Screen"]
-    D["Documents & PDFs"]
-  end
-
-  subgraph Local["Always-Local Layer"]
-    L1["Vosk EN Draft · VAD · Voiceprint Diarization"]
-    L2["Windows OCR (Screens & Scanned PDFs) · Phonetic Glossary"]
-    L3["Keyword Search · Local Markdown Library"]
-  end
-
-  subgraph DefaultCloud["Default Mode (Cloud APIs)"]
-    C1["Cloud STT or Browser / Local Whisper"]
-    C2["Translate · Live Gloss · Q&A · Notes · Minutes API"]
-    C3["Vision API (Charts Only on Windows)"]
-    C4["Optional Embeddings API"]
-  end
-
-  subgraph PrivacyLocal["Privacy Mode (On-Device Only)"]
-    P1["Browser Whisper (ONNX)"]
-    P2["Ollama / LM Studio Local Models"]
-    P3["Local OCR Text & Local Search"]
-  end
-
-  A --> L1
-  S --> L2
-  D --> L2
-  L2 --> L3
-
-  L1 -. "Default" .-> C1
-  L1 -. "Default" .-> C2
-  L2 -. "Default" .-> C3
-  L3 -. "Default" .-> C4
-
-  L1 -- "Privacy Mode" --> P1
-  L1 -- "Privacy Mode" --> P2
-  L2 -- "Privacy Mode" --> P3
+  In["The meeting<br/>sound · shared screen · your documents"] --> G["Gloss on your computer<br/>speech splitting · speaker separation · sound-alike terms<br/>keyword search · meeting library · Windows text recognition"]
+  G -->|privacy mode| L["This computer<br/>Whisper in the browser<br/>Ollama / LM Studio"]
+  G -->|usually| S["Your services<br/>OpenRouter, OpenAI, Gemini, DeepSeek…<br/>sent directly"]
+  G -->|invitation| T["Gloss trial gateway<br/>forwards and counts"] --> P["The invitation's model services"]
 ```
 
-### Default Behavior, Switches & Supported Models
+### Where each job goes
 
-| Capability | Default Runtime | Switch to Change It | Models & Notes |
+| Job | Usually | Privacy mode | Notes |
 |---|---|---|---|
-| **English live draft** (instant words) | **On-device** (bundled Vosk WASM) | Automatic for English meetings | Always local `en-us-0.15`; never leaves your machine |
-| **Formal speech transcription (STT)** | **Auto-routed** (`sttEngine: auto`): **Cloud API** if a speech service exists; otherwise **browser speech** for mic-only web meetings (sent to Google/Microsoft) or **on-device Whisper** on desktop/system audio | **Settings → Advanced → How speech is recognized** or **Settings → Privacy → Privacy mode** | Cloud: OpenRouter (`nvidia/parakeet-tdt-0.6b-v3`; non-European switches to `qwen/qwen3-asr-0.6b`), OpenAI, Groq, SiliconFlow; Local: ONNX Whisper (`tiny` / `base` / `small`) |
-| **Live translation & Live Gloss** | **Cloud API** (`translateMode: full`) | Choose **No translation** on the meeting page; **Advanced → Prefer on-device translation**; or **Privacy mode** | Cloud: OpenRouter defaults to `google/gemini-2.5-flash-lite`, or Gemini / OpenAI / DeepSeek direct; Local: Chrome built-in Translator API or Ollama / LM Studio |
-| **Screen reading** | **Hybrid (OCR-first)**: Windows runs **local WinRT OCR** first, sends text-only pages as text to the **API**, and sends JPEG only for charts/diagrams; macOS/Linux sends screenshots | **Advanced / Screen → Screen mode** (`Smart`, `Always send screenshot`, `Local only`); or **Privacy mode** | Cloud: OpenRouter defaults to `google/gemini-3.1-flash-lite` or any vision model; Local: `Local only` outputs WinRT OCR directly, or Ollama vision (`qwen3-vl` / `gemma3`) in privacy mode |
-| **Quick Q&A** | **Cloud API** (`qaEffort: none`) | **Auto-answer** toggle; **Settings → AI services → Jobs**; or **Privacy mode** | Cloud: OpenRouter defaults to `google/gemini-3.5-flash-lite` or any fast text model; Local: Ollama / LM Studio |
-| **Deep answers, running notes, minutes & auto-glossary** | **Cloud API** (deep `medium` effort) | Toggles under **Advanced**; **AI services → Jobs** per-role override; or **Privacy mode** | Cloud: OpenRouter deep defaults to `anthropic/claude-sonnet-5.5` (notes/minutes follow Answer), or Claude / GPT flagship direct; Local: Ollama / LM Studio |
-| **Document search & scanned PDFs** | **Embeddings API** if configured, otherwise **local keyword search**; scanned PDFs use **local WinRT OCR** on Windows | Toggle **Embeddings** capability on a service; or **Privacy mode** | Cloud: OpenAI `text-embedding-3-small`, Volcano Ark, OpenRouter; Local: Ollama (`bge-m3`) or keyword fallback |
-| **Phonetic glossary matching, voiceprint diarization, name alerts, TTS interpretation & library** | **100% On-device** | Feature toggles | Always local algorithms + browser `speechSynthesis`; never sent to cloud APIs |
+| Speech to text | Your speech service | Whisper in the browser | Without a speech service: the browser's recognizer for the microphone in the web app, Whisper otherwise. For English computer audio, the Windows app first gets a draft from Vosk on your computer; the text kept is the service's result |
+| Translation and glosses | Translation model | Local model | The browser's built-in translator (on your computer, whole sentences) can go first, with the model as backup; nothing is sent with No translation or when the meeting is in your language |
+| Answers | Answer model | Local model | Sends your question, the recent transcript, screen text and document excerpts; a question carries the current screenshot unless you turn it off |
+| Deep answers and minutes | Deep model | Local model | Minutes send the whole transcript |
+| Running notes | Answer model (or its own) | Local model | Can be turned off under Advanced |
+| Screen reading | Windows: text read on your computer, only the text is sent, charts and photos go as screenshots; macOS / Linux: screenshots | Only the text read here goes to the local model; screenshots only to a local model that sees images | Screen mode **On this computer only** sends nothing; in privacy mode without Windows text recognition or a local model that sees images, screens are not read |
+| Document search | Excerpts sent for semantic search when an embedding model is set, otherwise keywords on your computer | Local embedding model or keywords | |
+| Reading aloud | System or browser voices | Voices on your computer only | The browser's online voices (such as Chrome's Google voices) receive the text |
 
-### Four Recommended Model Recipes
+Speech splitting, speaker separation, sound-alike term correction, name alerts, reading text out of PDF and Word files, keyword search and the meeting library always run on your computer, whatever the settings.
 
-| Setup | Services | Suggested Role Assignment |
+### Common setups
+
+Model names change as providers update them. These combinations were measured on 2026-12-01; the numbers are in the [model and latency guide](docs/model-guide.zh-CN.md) (Chinese).
+
+| Setup | Services to add | Who does what |
 |---|---|---|
-| **Single-Key Turnkey** | **OpenRouter** only | One key populates speech, translation, vision, Q&A, deep reasoning, and embeddings automatically |
-| **Direct Multi-Provider Mix** | **OpenAI** + **Google Gemini** + **Anthropic** | OpenAI for STT (`gpt-4o-mini-transcribe`) & embeddings; Gemini Flash-Lite (thinking off) for fast translation & screens; Claude or GPT for deep Q&A & minutes |
-| **Mainland China Direct** | **SiliconFlow** + **DeepSeek** / **Alibaba Model Studio** / **Volcano Ark** | SiliconFlow for STT (`SenseVoiceSmall`) & embeddings; DeepSeek / Qwen / Doubao for translation, Q&A & minutes; enable HF mirror for local Whisper |
-| **Zero-Cost Offline Privacy** | **Browser Whisper** + **WinRT OCR** + **Ollama / LM Studio** | Works offline: e.g. `whisper-base` + `qwen3:8b` + `bge-m3` (add a local vision model like `qwen3-vl` for offline chart reading) |
+| One key | OpenRouter | Set up for you: speech `nvidia/parakeet-tdt-0.6b-v3` (`qwen/qwen3-asr-0.6b` for Chinese, Japanese, Korean and automatic language), translation `google/gemini-2.5-flash-lite`, answers `google/gemini-3.5-flash-lite`, screens `google/gemini-3.1-flash-lite`, deep answers and minutes `anthropic/claude-sonnet-5.5` |
+| Official APIs | OpenAI + Google Gemini + Anthropic | Speech `gpt-transcribe`; translation, answers and screens `gemini-3.5-flash-lite`; deep answers and minutes `claude-sonnet-5-5` |
+| Mainland China | OpenRouter, or the SiliconFlow, DeepSeek, Alibaba Cloud Model Studio or Volcano Ark presets | Through OpenRouter: `qwen/qwen3-asr-0.6b`, `qwen/qwen3.6-flash`, `qwen/qwen3.6-plus`; the mainland services have presets but have not been measured one by one. Speech models can download from a mirror in China |
+| All on your computer | Ollama or LM Studio | Whisper in the browser for speech, the local model for the rest (for example `qwen3:8b`); pick a model that sees images (such as `qwen3-vl` or `gemma3`) to read charts. Works offline once the models are downloaded |
 
 ## Platform support
 

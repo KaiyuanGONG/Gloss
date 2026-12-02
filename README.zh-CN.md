@@ -34,7 +34,11 @@ Gloss 听会议，把你听不懂的语言翻译出来，听得懂的语言只�
 
 **需要时完全本机。** 隐私模式下语音、模型和屏幕都留在你的电脑上：Whisper 在浏览器里运行，其余交给 Ollama、LM Studio 等本机模型服务。
 
-**服务商由你选。** 添加一个或几个 AI 服务：OpenRouter、Anthropic、DeepSeek、硅基流动、阿里云百炼、火山方舟、OpenAI、Gemini、智谱、Moonshot、Groq、任何其他兼容 OpenAI 的接口，或本机模型（Ollama、LM Studio）。Gloss 知道每个服务能做什么，把它能做的事交给它。下载语音模型时可以设置 Hugging Face 镜像。
+**数据去向一目了然。** 底部的状态栏一直显示会议内容发往哪里：本机、你添加的服务，还是 Gloss 试用，以及这一场已知的费用（部分按标价估算）。「设置 → 数据去向」逐项写着每件事在哪里做、发给谁。
+
+**共享屏幕时不打扰画面。** Windows 桌面版的主窗口和悬浮窗不会出现在你的屏幕共享里，你可以一边讲自己的幻灯片，一边看字幕和提示（需要 Windows 10 2004 或更新版本）。
+
+**服务商由你选。** 添加一个或几个 AI 服务：OpenRouter、Anthropic、DeepSeek、硅基流动、阿里云百炼、火山方舟、OpenAI、Gemini、智谱、Moonshot、Groq、任何其他兼容 OpenAI 的接口，或本机模型（Ollama、LM Studio）。Gloss 知道每个服务能做什么，把它能做的事交给它，一场会里可以几家分工。为中国大陆准备了国内服务的预设，下载语音模型时可以打开国内镜像。
 
 **纯 JavaScript。** Node.js、Express、React 和 Electron。本机语音识别通过 Transformers.js 在浏览器里运行 Whisper。不需要安装 Python。
 
@@ -42,73 +46,49 @@ Gloss 听会议，把你听不懂的语言翻译出来，听得懂的语言只�
 
 <img src="docs/images/start-light-zh.webp" alt="新会议页：听什么、会上说什么语言、翻译、会议类型、资料，以及读共享画面和自动回答两个开关。" width="720">
 
-## 本机 vs 云端：数据去向与模型配置
+## 数据去向：本机、你的服务、Gloss 试用
 
-打开后默认哪些在本机算、哪些发往 API、改哪个开关能切换，一张图和两张表说清楚：
+会议内容只会去三类地方，界面底部的状态栏一直显示现在是哪一类，点它打开「设置 → 数据去向」，逐项写着每件事在哪里做、发给谁：
+
+- **本机**：在这台电脑上，或交给你指定的局域网模型服务。隐私模式下只用这一类。
+- **你的服务**：你在「AI 服务」里添加的服务。请求从你的电脑直接发过去，不经过 Gloss 的服务器。
+- **Gloss 试用**：用邀请码试用时，请求经 Gloss 试用网关转发给邀请里的模型服务。网关只转发和计数，不保存音频、文字和截图。
+
+另外，网页版只用麦克风、又没有可用的听写服务时，会用浏览器自带的语音识别：Chrome 把声音发给 Google，Edge 发给微软。这时状态栏和「数据去向」会用红色标出。
 
 ```mermaid
 flowchart LR
-  subgraph Input["会议输入"]
-    A["麦克风 / 电脑声音"]
-    S["共享屏幕"]
-    D["参考资料与 PDF"]
-  end
-
-  subgraph Local["始终在本机处理"]
-    L1["英语实时草稿 (Vosk) · VAD 分段 · 声纹区分"]
-    L2["Windows OCR (屏幕与扫描 PDF) · 音近术语纠错"]
-    L3["关键词检索 · 本地 Markdown 会议库"]
-  end
-
-  subgraph DefaultCloud["默认模式 (按需走 API)"]
-    C1["云端 STT 或浏览器 / 本机 Whisper"]
-    C2["翻译 · 难词注释 · 问答 · 小结 · 纪要 API"]
-    C3["读屏 API (Windows 图表才发图)"]
-    C4["可选 Embedding 向量 API"]
-  end
-
-  subgraph PrivacyLocal["隐私模式 (完全离线)"]
-    P1["浏览器本机 Whisper (ONNX)"]
-    P2["Ollama / LM Studio 本机模型"]
-    P3["纯本机 OCR 读屏与本地检索"]
-  end
-
-  A --> L1
-  S --> L2
-  D --> L2
-  L2 --> L3
-
-  L1 -. "默认" .-> C1
-  L1 -. "默认" .-> C2
-  L2 -. "默认" .-> C3
-  L3 -. "默认" .-> C4
-
-  L1 -- "开启隐私模式" --> P1
-  L1 -- "开启隐私模式" --> P2
-  L2 -- "开启隐私模式" --> P3
+  In["会议<br/>声音 · 共享画面 · 你的资料"] --> G["你电脑上的 Gloss<br/>切分语音 · 区分说话人 · 音近纠错<br/>关键词检索 · 会议库 · Windows 文字识别"]
+  G -->|隐私模式| L["本机<br/>浏览器里的 Whisper<br/>Ollama / LM Studio"]
+  G -->|平时| S["你的服务<br/>OpenRouter、OpenAI、Gemini、DeepSeek…<br/>直接发送"]
+  G -->|邀请试用| T["Gloss 试用网关<br/>只转发和计数"] --> P["邀请里的模型服务"]
 ```
 
-### 默认行为、切换开关与适用模型
+### 每件事去哪里
 
-| 功能模块 | 默认设置下跑在哪？ | 改哪个开关会变更？ | 适用模型与说明 |
+| 事情 | 平时 | 隐私模式 | 说明 |
 |---|---|---|---|
-| **英语实时草稿**（开口快显） | **纯本机**（内置 Vosk WASM） | 无需切换（仅英语会议生效） | 始终本机内置 `en-us-0.15`，不发外网 |
-| **正式语音转写（STT）** | **自动路由**（`sttEngine: auto`）：有云端 STT 走 **API**；无云端 STT 时网页单麦走**浏览器识别**（发往 Google/微软），桌面或系统音自动用**本机 Whisper** | ① **设置 → 高级 → 听写方式**<br>② **设置 → 隐私 → 隐私模式** | 云端：OpenRouter（`nvidia/parakeet-tdt-0.6b-v3`；非欧洲语自动切 `qwen/qwen3-asr-0.6b`）、OpenAI、Groq、硅基流动；本机：ONNX Whisper（`tiny` / `base` / `small`） |
-| **实时翻译与 Live Gloss 注释** | **云端 API**（默认 `full` 全译） | ① 会议页选「不翻译」<br>② **高级 → 优先用浏览器本地翻译**<br>③ **隐私模式** | 云端：OpenRouter 默认 `google/gemini-2.5-flash-lite`；直连可用 Gemini / OpenAI / DeepSeek 等；本机：Chrome 内置 Translator API（仅整句）或 Ollama / LM Studio |
-| **读屏（共享画面）** | **混合（OCR 优先）**：Windows 先**本机 WinRT OCR**，纯文字页只发文字给 **API**，图表页才发截图；macOS/Linux 直接发截图 | ① **高级/读屏 → 画面模式**（智能 / 总是发截图 / 仅本机）<br>② **隐私模式** | 云端：OpenRouter 默认 `google/gemini-3.1-flash-lite` 等看图模型；本机：「仅本机」只输出 WinRT OCR；隐私模式可配 Ollama 视觉模型（如 `qwen3-vl` / `gemma3`） |
-| **实时回答** | **云端 API**（`qaEffort: none`） | ① 右上角「自动回答」开关<br>② **设置 → AI 服务 → 用途**<br>③ **隐私模式** | 云端：OpenRouter 默认 `google/gemini-3.5-flash-lite` 或任意快速文字模型；本机：Ollama / LM Studio |
-| **深度回答、滚动小结、会后纪要、自动术语** | **云端 API**（深度默认 `medium` 思考） | ① **高级** 中可关闭小结/纪要/自动术语<br>② **AI 服务 → 用途** 独立指定<br>③ **隐私模式** | 云端：OpenRouter 深度默认 `anthropic/claude-sonnet-5.5`（小结/纪要跟随回答模型）；直连推荐 Claude / GPT 旗舰；本机：Ollama / LM Studio |
-| **资料库检索与扫描 PDF** | 配了向量模型走 **Embedding API**；未配自动降级**本机关键词**；扫描 PDF 在 Windows 走**本机 OCR** | 在服务商能力中勾选/取消「向量」；或 **隐私模式** | 云端：OpenAI `text-embedding-3-small` / 火山方舟 / OpenRouter；本机：Ollama（如 `bge-m3`）或纯关键词检索 |
-| **音近术语纠错、声纹区分、点名提醒、耳机朗读、会议库** | **100% 纯本机** | 各自功能开关 | 始终本机算法与系统 TTS（`speechSynthesis`），不经过任何云端模型 |
+| 听写 | 你选的听写服务 | 浏览器里的 Whisper | 没有听写服务时：网页版麦克风用浏览器自带识别，其他情况用 Whisper。Windows 桌面版听英语电脑声音时，先用本机的 Vosk 出草稿，保留的文字以服务的结果为准 |
+| 翻译与难词 | 翻译模型 | 本机模型 | 可以先用浏览器内置的翻译（本机，整句），来不及时再交给模型；选「不翻译」或会议语言就是你的语言时不发 |
+| 回答 | 回答模型 | 本机模型 | 发送问题、最近的转写、画面文字和资料片段；提问时默认带上当前画面的截图 |
+| 深度回答与会后整理 | 深度模型 | 本机模型 | 会后整理发送整场转写 |
+| 会中小结 | 回答模型（可单独指定） | 本机模型 | 可以在「高级」里关掉 |
+| 读屏 | Windows：先本机识别文字，只发文字，图表和照片才发截图；macOS / Linux：发截图 | 只把识别出的文字交给本机模型；能看图的本机模型才收截图 | 「画面模式」选「只在本机」时什么都不发；隐私模式下没有 Windows 文字识别、也没有能看图的本机模型时，不读屏 |
+| 资料检索 | 配了向量模型时发资料片段做语义检索，否则本机关键词 | 本机向量模型或关键词 | |
+| 朗读 | 系统或浏览器的声音 | 只用本机声音 | 浏览器的在线声音（比如 Chrome 的 Google 声音）会收到文字 |
 
-### 四种推荐模型配方
+切分语音、区分说话人、音近纠错、点名提醒、从 PDF 和 Word 里取文字、关键词检索和会议库，无论怎么设置都在本机完成。
 
-| 场景 | 服务组合 | 各角色推荐分工 |
+### 常见搭配
+
+模型名会随服务商更新而变，下面是 2026-12-01 实测过的组合，详细数字见 [模型选择与延迟](docs/model-guide.zh-CN.md)。
+
+| 场景 | 添加的服务 | 分工 |
 |---|---|---|
-| **省心一把梭** | 仅添加 **OpenRouter** | 一把 Key 自动配齐全部角色，开箱即用 |
-| **官方直连旗舰混搭** | **OpenAI** + **Google Gemini** + **Anthropic** | OpenAI 管听写（`gpt-4o-mini-transcribe`）和向量；Gemini Flash-Lite（自动关思考）管极速翻译与读屏；Claude 或 GPT 管深度回答与纪要 |
-| **国内网络免代理** | **硅基流动** + **DeepSeek** / **阿里云百炼** / **火山方舟** | 硅基流动管听写（如 `SenseVoiceSmall`）和向量；DeepSeek / 通义 / 豆包管翻译、问答与纪要；配合国内 HF 镜像 |
-| **零费用纯离线隐私** | **本机 Whisper** + **WinRT OCR** + **Ollama / LM Studio** | 物理断网可用：如 `whisper-base` + `qwen3:8b` + `bge-m3`（需要离线读图时配 `qwen3-vl` 等本地视觉模型） |
+| 一个 Key 搞定 | OpenRouter | 自动配好：听写 `nvidia/parakeet-tdt-0.6b-v3`（中日韩和自动识别语言时改用 `qwen/qwen3-asr-0.6b`），翻译 `google/gemini-2.5-flash-lite`，回答 `google/gemini-3.5-flash-lite`，读屏 `google/gemini-3.1-flash-lite`，深度回答和会后整理 `anthropic/claude-sonnet-5.5` |
+| 官方直连 | OpenAI + Google Gemini + Anthropic | 听写 `gpt-transcribe`，翻译、回答和读屏 `gemini-3.5-flash-lite`，深度回答和会后整理 `claude-sonnet-5-5` |
+| 中国大陆 | OpenRouter，或硅基流动、DeepSeek、阿里云百炼、火山方舟等预设 | 经 OpenRouter 用 `qwen/qwen3-asr-0.6b`、`qwen/qwen3.6-flash`、`qwen/qwen3.6-plus`；国内直连服务已有预设，还没有逐项实测。下载语音模型可以打开国内镜像 |
+| 完全本机 | Ollama 或 LM Studio | 听写用浏览器里的 Whisper，其余交给本机模型（如 `qwen3:8b`）；要读图表就选能看图的模型（如 `qwen3-vl`、`gemma3`）。模型下载好之后断网也能用 |
 
 ## 平台支持
 

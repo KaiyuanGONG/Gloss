@@ -109,6 +109,16 @@ To set it up, install [Ollama](https://ollama.com) and run, for example, `ollama
 - **Local embedding model** (optional): for example `nomic-embed-text` or `bge-m3` (pull it in Ollama first), for semantic search over your documents in privacy mode.
 - **Download mirror** (optional): when downloading Whisper models is slow, for example in mainland China, turn on **Slow downloads? Use a mirror** under **Settings → Advanced → Document search & downloads** (hf-mirror.com by default; the address can be changed).
 
+### Where data goes, and the status bar
+The status bar at the bottom of the window (shown when the window is at least 860 pixels wide) always says where meeting content goes:
+
+- **This computer** (green): your computer, or a model server you named on your local network. Privacy mode uses only this.
+- **Your services** (blue): the services you added in Settings → AI services, reached straight from your computer, not through any Gloss server.
+- **Gloss trial** (orange): with an invitation, through the Gloss trial gateway to the model services of the invitation. The gateway forwards and counts requests; it keeps no audio, text or screenshots.
+- **Browser service** (red): when the web app uses the browser's own speech recognition, Chrome sends the audio to Google, Edge to Microsoft.
+
+On a wide window the bar also names who does speech, translation, answers and screens; on the right are the known spend of the meeting (partly estimated from list prices) and, during a trial, the days and speech minutes left. Click the bar to open Settings → Where data goes, which says for each job where it runs and who receives its data, and what always stays on your computer. The page follows unsaved changes in the dialog, so you can see what privacy mode would change before you save. Narrow windows have no status bar; the On-device or Trial badge stays in the top bar.
+
 ### Appearance and controls
 - **Interface size** (**Settings → Appearance**): Small (90%), Standard (100%), Large (110%) or Extra large (125%). The whole interface grows or shrinks together and the layout follows the room that is left; the caption size applies on top of it. Kept in this browser, and in the desktop app.
 - Light, dark or system theme (the **More** menu, **Settings → Appearance**, or T), with a transition when switching.
