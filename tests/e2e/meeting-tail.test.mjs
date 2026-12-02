@@ -137,7 +137,7 @@ test("Browser speech recognition can send a corrected final sentence after stop(
   }
 });
 
-test("A question-only meeting stays available if clearing its documents fails", options, async () => {
+test("A question-only meeting is saved in one request, and its documents leave with it", options, async () => {
   const gloss = await startGloss(await fakeProvider(), settings);
   const { page, close } = await openApp(browser, gloss.url);
   try {
@@ -153,21 +153,16 @@ test("A question-only meeting stays available if clearing its documents fails", 
     let saves = 0, cleanups = 0;
     page.on("request", (req) => {
       if (req.method() === "POST" && req.url() === gloss.url + "/api/meetings") saves++;
-    });
-    await page.route("**/api/documents?scope=meeting", async (route) => {
-      if (++cleanups === 1) await route.fulfill({ status: 503, json: { error: "service busy" } });
-      else await route.continue();
+      if (req.url().endsWith("/api/documents?scope=meeting")) cleanups++;
     });
     await clickSave(page);
-    const retry = page.getByRole("button", { name: "重试开始新会议" });
-    await retry.waitFor();
+    await page.locator("[data-end-meeting]").waitFor({ state: "detached" });
     const [saved] = await gloss.api("/api/meetings");
     assert.equal(saved.answers, 1);
-    assert.equal((await gloss.api("/api/documents")).length, 1);
-    await retry.click();
-    await page.locator("[data-end-meeting]").waitFor({ state: "detached" });
+    // Filed with the meeting by the save itself: no later request that could fail.
     assert.deepEqual(await gloss.api("/api/documents"), []);
     assert.equal(saves, 1);
+    assert.equal(cleanups, 0);
   } finally {
     await close();
     await gloss.stop();
