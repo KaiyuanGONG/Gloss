@@ -53,15 +53,19 @@ export function attachInviteAdmin(app, {
   app.use("/v1/admin", (_req, res, next) => {
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
       "X-Robots-Tag": "noindex, nofollow", "Permissions-Policy": "microphone=(), camera=(), display-capture=()",
-      "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" });
+      "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" });
     next();
   });
   app.get("/v1/admin", (_req, res) => res.type("html").send(renderAdminPage({
     mainlandEnabled, issueProfile, allowApplications: !!trialApplications, limits: { ...DEFAULT_TRIAL_LIMITS, requests: store.requestLimit },
   })));
-  for (const name of ["app.mjs", "styles.css"]) {
-    app.get("/v1/admin/assets/" + name, (_req, res) =>
-      res.type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(fileURLToPath(new URL("./invite-admin-ui/" + name, import.meta.url))));
+  // Each file is named relative to its folder: a folder above it whose name
+  // starts with a dot (an install under ~/.local, say) is then not refused.
+  const assets = { "app.mjs": "./invite-admin-ui/", "styles.css": "./invite-admin-ui/", "favicon.svg": "../public/" };
+  for (const [name, folder] of Object.entries(assets)) {
+    const root = fileURLToPath(new URL(folder, import.meta.url));
+    const type = name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
+    app.get("/v1/admin/assets/" + name, (_req, res) => res.type(type).sendFile(name, { root }));
   }
   app.use(api, (req, res, next) => {
     if (req.method === "POST") {
