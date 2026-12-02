@@ -30,6 +30,8 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **Answers when you need them.** When someone asks you a question, Gloss drafts a few points and a reply in the meeting language, based on what was said, what was on screen and your documents. It alerts you when someone addresses you by name.
 
+**The web, when you ask for it.** Turn on **Web** in the question box and Gloss sends a short search query, and only that, to the search service you chose (Tavily, Brave Search, Bocha, or a SearXNG you host); the answer marks web sources as [W1] and links them. You decide per question, and privacy mode never searches.
+
 **After the meeting.** Gloss writes running notes every few minutes. When the meeting ends, it writes minutes with decisions, action items with owners and dates, and a bilingual follow-up email. Meetings you end go to the meeting library, one folder each with Markdown files you can open directly; there you can replay them, search them, ask across them, and prepare a brief for the next one.
 
 **Private when you need it.** Privacy mode keeps speech, models and screens on your computer: Whisper runs in the browser, and a local model server such as Ollama or LM Studio does the rest.
@@ -75,6 +77,7 @@ flowchart LR
 | Running notes | Answer model (or its own) | Local model | Can be turned off under Advanced |
 | Screen reading | Windows: text read on your computer, only the text is sent, charts and photos go as screenshots; macOS / Linux: screenshots | Only the text read here goes to the local model; screenshots only to a local model that sees images | Screen mode **On this computer only** sends nothing; in privacy mode without Windows text recognition or a local model that sees images, screens are not read |
 | Document search | Excerpts sent for semantic search when an embedding model is set, otherwise keywords on your computer | Local embedding model or keywords | |
+| Web search | Only for a question you turn **Web** on for: a short query to the search service you chose | Never | The results go to the answer model with the question; the sources are listed under the answer |
 | Reading aloud | System or browser voices | Voices on your computer only | The browser's online voices (such as Chrome's Google voices) receive the text |
 
 Speech splitting, speaker separation, sound-alike term correction, name alerts, reading text out of PDF and Word files, keyword search and the meeting library always run on your computer, whatever the settings.

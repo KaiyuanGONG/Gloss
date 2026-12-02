@@ -76,6 +76,7 @@ When you add a document, the notes model picks up to 40 technical terms, product
   - **Help me reply:** points and a reply, for "they asked me this; what do I say?"
   - **Help me follow:** an explanation in your language of what is being discussed, the key points of the screen, terms and numbers.
   - **Deep:** uses the deep-thinking model (Claude Sonnet 5.5 at medium effort by default): slower, more thorough.
+  - **Web** (shown once a search service is set up): searches the web once for this question. Gloss has the answer model turn the question into a short search query, sends only that query to the search service, and gives the top 5 results to the answer model with the question; the answer marks its sources [W1], [W2], and the pages are linked under it. It turns itself off after sending, so each search is a choice. If the search fails, the answer still comes and says it used only the meeting and the documents. There is no Web switch in privacy mode.
   - **Screen 3:** on by default: the screenshot of the current screen is sent with the question. Click it to send only the screen's text summary. When the model cannot read images, the summary is used and the answer says so. **Ask about this** under **Screens** switches to an earlier screen. Every sentence in the transcript also has **Ask about this**.
   - Quick questions: What should I say? / What did I miss? / What's on screen?, and under **More**: Explain terms / What could I ask? / Recap so far. They are about the meeting so far, so they wait until it has started; a typed question is answered at any time.
 - Below each answer: time to first token, total time, cost (estimated for calls to Anthropic's own API), cache hits and the model. Document excerpts that were used can be expanded. Without documents, no [1]-style citations appear.
@@ -210,6 +211,15 @@ Keys stay on your computer. Several services of the same kind can be connected a
 Requests to OpenRouter follow the capabilities it reports for each model; requests to the Anthropic API go through the official SDK, with adaptive thinking, effort and prompt caching, and their cost is estimated from list prices. When a service is rate-limited or busy, the request is retried once before any output.
 
 Translation keeps short and unfinished sentences as they were recognized. When a translation runs far longer than the original or is cut off, it is discarded and retried once with another model.
+
+### The search service for web search
+At the bottom of Settings → AI services, under **Web search (optional)**, pick a search service, enter its key and **Save**, then **Check** to try one search (it uses one search of your allowance):
+
+- **Tavily**, **Brave Search**: get a key on their sites; they charge their own prices and usually include a small free allowance.
+- **Bocha**: a search service for mainland China.
+- **SearXNG**: open-source search you host yourself; enter its address (such as `http://127.0.0.1:8080`) and allow the JSON format in its `settings.yml`; no key needed.
+
+The key stays on this computer; it can also go in `.env` as `GLOSS_SEARCH_API_KEY`. The search service receives a short search query, never the transcript, screens or documents.
 
 ## Comparing models (speed, accuracy, price)
 
