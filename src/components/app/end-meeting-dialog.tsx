@@ -9,6 +9,9 @@ import { formatBytes, readLibrary } from "@/lib/library";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
+/** true: saved; `pictures`: saved without that many screenshots, so still open; false: not saved. */
+export type SaveOutcome = boolean | { pictures: number };
+
 /**
  * Ending a meeting: it is saved to the library as a folder, with its
  * screenshots only when asked for, and a new meeting begins.
@@ -22,7 +25,7 @@ export function EndMeetingDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (saveScreens: boolean, skipMinutes: boolean, forcePartial?: boolean) => Promise<boolean>;
+  onSave: (saveScreens: boolean, skipMinutes: boolean, forcePartial?: boolean) => Promise<SaveOutcome>;
   onCancelSave?: () => void;
   onDiscard: (saved?: boolean) => Promise<boolean>;
 }) {
@@ -35,6 +38,8 @@ export function EndMeetingDialog({
   const [saving, setSaving] = useState(false);
   const [archived, setArchived] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Screenshots that could not be copied on the last try.
+  const [pictures, setPictures] = useState(0);
   const minutesFailed = useGlossStore((s) => s.minutes?.status === "error");
   const [skipMinutes, setSkipMinutes] = useState(false);
   const [forcePartial, setForcePartial] = useState(false);
@@ -45,6 +50,7 @@ export function EndMeetingDialog({
     setKeep(preferred);
     setRemember(false);
     setFailed(false);
+    setPictures(0);
     setArchived(false);
     setSkipMinutes(false);
     setForcePartial(false);
@@ -104,13 +110,18 @@ export function EndMeetingDialog({
         {saving && <p role="status">{t("正在收尾，处理已收到的发言并保存…", "Finishing the transcript and saving…")}</p>}
         {failed && !saving && <p role="alert">{archived
           ? t("会议已保存。请重试清理本场资料，再开始新会议。", "The meeting was saved. Retry clearing its documents to start a new one.")
-          : t("当前会议仍保留，可以重试。", "The meeting is still open. Retry when you're ready.")}</p>}
-        {failed && !archived && minutesFailed &&
+          : pictures
+            ? t(
+                `有 ${pictures} 张截图没能存进会议文件夹。会议和截图都还在这里。可以重试，或取消勾选截图、只保存文字。`,
+                `${pictures === 1 ? "1 screenshot" : `${pictures} screenshots`} could not be copied into the meeting's folder. The meeting and its screenshots are still here. Retry, or untick the screenshots to save the text only.`,
+              )
+            : t("当前会议仍保留，可以重试。", "The meeting is still open. Retry when you're ready.")}</p>}
+        {failed && !archived && !pictures && minutesFailed &&
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={skipMinutes} disabled={saving} onChange={(e) => setSkipMinutes(e.target.checked)} />
             {t("跳过会后整理，保存已完成的会议内容", "Skip minutes and save the completed meeting content")}
           </label>}
-        {failed && !archived && !minutesFailed &&
+        {failed && !archived && !pictures && !minutesFailed &&
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={forcePartial} disabled={saving} onChange={(e) => setForcePartial(e.target.checked)} />
             {t("直接保存已有内容（跳过未完成收尾）", "Save completed content now (skip unfinished tail)")}
@@ -153,7 +164,14 @@ export function EndMeetingDialog({
               const screens = keep && !none;
               setSaving(true);
               try {
-                if (!archived && !await onSave(screens, skipMinutes, forcePartial)) { setFailed(true); return; }
+                if (!archived) {
+                  const outcome = await onSave(screens, skipMinutes, forcePartial);
+                  if (outcome !== true) {
+                    setPictures(typeof outcome === "object" ? outcome.pictures : 0);
+                    setFailed(true);
+                    return;
+                  }
+                }
                 setArchived(true);
                 if (!await onDiscard(true)) { setFailed(true); return; }
                 if (remember && screens !== preferred) void saveConfig({ saveScreens: screens }).catch(() => {});

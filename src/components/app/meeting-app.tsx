@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { CropDialog } from "./crop-dialog";
 import { dropMeetingDocuments, refreshDocuments } from "./document-actions";
-import { EndMeetingDialog } from "./end-meeting-dialog";
+import { EndMeetingDialog, type SaveOutcome } from "./end-meeting-dialog";
 import { FloatingWindow } from "./floating-window";
 import { GlossaryDialog } from "./glossary-dialog";
 import { BriefDialog } from "./brief-dialog";
@@ -104,42 +104,17 @@ export function MeetingApp() {
     meeting.clear();
     return true;
   }, [meeting]);
-  // Cleared only once the server says it is saved; screenshots that could
-  // not be copied keep the meeting here, to try again or keep the text.
+  // Cleared only once the server says it is saved. Screenshots that could
+  // not be copied keep the meeting here; the end dialog says so and offers
+  // the retry, with or without the pictures.
   const saveAndStartNew = useCallback(
-    async function save(saveScreens: boolean, skipMinutes = false, forcePartial = false): Promise<boolean> {
+    async (saveScreens: boolean, skipMinutes = false, forcePartial = false): Promise<SaveOutcome> => {
       const result = await meeting.save(saveScreens, skipMinutes, forcePartial);
       if (result === "saved") return true;
-      if (typeof result === "object" && result.status === "pictures") {
-        toast.error(
-          tr(
-            `有 ${result.failed} 张截图没能存进会议文件夹。会议和截图都还在这里。`,
-            `${result.failed === 1 ? "1 screenshot" : `${result.failed} screenshots`} could not be copied into the meeting's folder. The meeting and its screenshots are still here.`,
-          ),
-          {
-            duration: Infinity,
-            action: {
-              label: tr("重试", "Try again"),
-              onClick: () => {
-                void save(true, skipMinutes, forcePartial).then(async (ok) => {
-                  if (ok && await newMeeting(true)) setConfirmClear(false);
-                });
-              },
-            },
-            cancel: {
-              label: tr("只保存文字", "Save the text only"),
-              onClick: () => {
-                void save(false, skipMinutes, forcePartial).then(async (ok) => {
-                  if (ok && await newMeeting(true)) setConfirmClear(false);
-                });
-              },
-            },
-          },
-        );
-      }
+      if (typeof result === "object" && result.status === "pictures") return { pictures: result.failed };
       return false;
     },
-    [meeting, newMeeting],
+    [meeting],
   );
   const showHelp = useCallback(() => setHelp(true), []);
   useShortcuts(meeting, onStart, showHelp);
