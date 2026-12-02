@@ -175,6 +175,17 @@ export function startDemo(root, getLang) {
     play(id).catch(() => { /* A newer run took over. */ });
   }
 
+  // A new width rewraps the lines: the still picture is drawn again, the
+  // playing one drops what no longer fits.
+  let size = "";
+  new ResizeObserver(([entry]) => {
+    const next = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
+    if (next === size) return;
+    size = next;
+    if (still.matches) restart();
+    else trim();
+  }).observe(lines);
+
   // Only play while it can be seen.
   new IntersectionObserver(([entry]) => {
     const now = entry.isIntersecting && document.visibilityState === "visible";
