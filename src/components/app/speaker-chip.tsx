@@ -13,6 +13,7 @@ import { useActions } from "@/hooks/meeting-context";
 import { tr, useTr } from "@/lib/i18n";
 import { useGlossStore, type Utterance } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { enCount } from "@/lib/count.mjs";
 
 /** One color per voice, in the order they first spoke. */
 export const voiceColor = (spk?: string) =>
@@ -78,7 +79,7 @@ function SpeakerDialog({ u, onClose }: { u: Utterance; onClose: () => void }) {
           <DialogDescription>
             {t(
               `按声纹自动区分，本场共 ${lines} 句。名字会用在转写、回答和会后整理里。`,
-              `Told apart by voiceprint; ${lines} lines in this meeting. The name is used in the transcript, answers and minutes.`,
+              `Told apart by voiceprint; ${enCount(lines, "line")} in this meeting. The name is used in the transcript, answers and minutes.`,
             )}
           </DialogDescription>
         </DialogHeader>

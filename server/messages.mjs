@@ -78,8 +78,10 @@ const EXACT = new Map([
   ["本机模型返回了空内容。", "The local model returned nothing."],
   ["本机模型拒绝生成此内容。", "The local model declined to produce this."],
   ["本机模型出错。", "The local model failed."],
+  ["本机模型服务要求跳转到别的地址，Gloss 不会跟随。请在设置里填写它真正的地址。", "The local model server asked to be redirected elsewhere; Gloss does not follow. Enter its real address in Settings."],
   ["本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。", "Privacy mode never calls cloud models. Choose a local model in Settings → Privacy."],
   ["连接不上", "Not reachable"],
+  ["本地隐私模式开启时，不连接也不检测云端服务。要检测它，请先在 设置 → 隐私 里关闭隐私模式。", "Privacy mode is on, so cloud services are neither used nor checked. Turn privacy mode off in Settings → Privacy to check this one."],
   // Settings
   ["请输入有效的模型 ID。", "Enter a valid model ID."],
   ["请选择本机模型。", "Choose a local model."],
@@ -114,6 +116,7 @@ const EXACT = new Map([
   ["本地隐私模式需要本机文字识别（Windows OCR）。", "Privacy mode needs on-device text recognition (Windows OCR)."],
   ["屏幕设置为「只在本机」，这次不发送截图，只用识别出的文字。", "Screens are set to On device only, so no screenshot was sent; only the recognized text was used."],
   ["所选模型不能看图，这次只使用画面摘要。", "The selected model cannot read images, so only the screen summary was used."],
+  ["这个模型不能看图，开会时收到的是识别出的文字。", "This model cannot see images; in a meeting it is given the recognized text."],
   // Text recognition (Windows OCR)
   ["本机文字识别使用 Windows 自带的 OCR，其他系统暂不支持。", "On-device text recognition uses the OCR built into Windows and is not available on other systems."],
   ["本机文字识别启动超时。", "On-device text recognition took too long to start."],

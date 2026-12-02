@@ -3,9 +3,10 @@
 // file manager, screenshots, questions about one meeting.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
+import { fakeFileManager } from "./fake-file-manager.mjs";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-library-test-"));
 process.env.GLOSS_DATA_DIR = dir;
@@ -38,7 +39,7 @@ writeFileSync(path.join(dir, "meetings", "mtg_old_one.json"), JSON.stringify(old
 writeFileSync(path.join(dir, "meetings", "mtg_old_two.json"), JSON.stringify(old("mtg_old_two", "Budget review", { minutes: null, screens: [], answers: [] })));
 writeFileSync(path.join(dir, "meetings", "notes.txt"), "not a meeting");
 
-const { defaultLibraryDir, libraryDir, libraryInfo, openFolder, setLibraryDir } = await import("../server/library.mjs");
+const { defaultLibraryDir, isFullPath, leavesRoot, libraryDir, libraryInfo, openFolder, setLibraryDir } = await import("../server/library.mjs");
 const { getMeeting, listMeetings, migrateMeetings } = await import("../server/history.mjs");
 const { createApp } = await import("../server/app.mjs");
 const server = await new Promise((resolve) => {
@@ -127,29 +128,38 @@ test("The save location: the environment first, then the chosen folder, then Doc
   }
 });
 
-test("Opening a folder starts the file manager with the path alone, and only inside the library", { skip: process.platform === "win32" && "needs a shell script" }, async () => {
-  const log = path.join(dir, "opened.log");
-  const opener = path.join(dir, "opener.sh");
-  writeFileSync(opener, `#!/bin/sh\nprintf '%s|%s\\n' "$#" "$1" >> "${log}"\n`);
-  chmodSync(opener, 0o755);
-  process.env.GLOSS_FILE_MANAGER = opener;
-  const wait = async (lines) => {
-    for (let i = 0; i < 50 && (!existsSync(log) || readFileSync(log, "utf8").split("\n").filter(Boolean).length < lines); i++)
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    return readFileSync(log, "utf8").split("\n").filter(Boolean);
+/** Sets the fake file manager for one test; returns what it was asked to open, once there are `lines`. */
+function useFileManager(name) {
+  const manager = fakeFileManager(dir, name);
+  const before = Object.fromEntries(Object.keys(manager.env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, manager.env);
+  return {
+    wait: async (lines) => {
+      for (let i = 0; i < 100 && manager.opened().length < lines; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      return manager.opened();
+    },
+    restore: () => {
+      for (const [key, value] of Object.entries(before)) value === undefined ? delete process.env[key] : (process.env[key] = value);
+    },
   };
+}
+
+test("Opening a folder starts the file manager with the path alone, and only inside the library", async () => {
+  const { wait, restore } = useFileManager("opened");
   try {
     assert.equal((await post("/api/library/open", {})).status, 200);
-    assert.deepEqual(await wait(1), [`1|${path.resolve(library)}`]);
+    // The server opens the real path (no short or linked names), so it is compared with that.
+    assert.deepEqual(await wait(1), [`1|${realpathSync(library)}`]);
     const one = await post("/api/library/open", { id: "mtg_old_one" });
     assert.equal(one.status, 200);
-    assert.deepEqual((await wait(2))[1], `1|${path.join(path.resolve(library), "2026-10-12 1430 Pilot kickoff")}`);
+    assert.deepEqual((await wait(2))[1], `1|${path.join(realpathSync(library), "2026-10-12 1430 Pilot kickoff")}`);
     assert.equal((await post("/api/library/open", { id: "mtg_nobody" })).status, 404);
-    // Names with spaces, quotes and shell characters arrive as one argument.
-    const odd = path.join(library, `odd "name"; echo $(whoami) & more`);
+    // Names with spaces, quotes and shell characters arrive as one argument
+    // (Windows allows no double quotes in names, so cmd's own characters there).
+    const odd = path.join(library, process.platform === "win32" ? `odd 'name'; %PATH% ^ & more` : `odd "name"; echo $(whoami) & more`);
     mkdirSync(odd);
     await openFolder(odd);
-    assert.equal((await wait(3))[2], `1|${odd}`);
+    assert.equal((await wait(3))[2], `1|${realpathSync(odd)}`);
     // Nothing outside the library, however the path is written.
     await assert.rejects(openFolder(dir), /只能打开会议库里的文件夹/);
     await assert.rejects(openFolder(path.join(library, "..", "settings.json")), /只能打开会议库里的文件夹/);
@@ -161,7 +171,7 @@ test("Opening a folder starts the file manager with the path alone, and only ins
     assert.equal(failed.status, 400);
     assert.match(failed.body.error, /打不开文件管理器/);
   } finally {
-    delete process.env.GLOSS_FILE_MANAGER;
+    restore();
   }
 });
 
@@ -237,7 +247,7 @@ test("A question about one meeting only reads that meeting", async () => {
   assert.match((await stream({ question: "pilot", meetingId: "mtg_nobody" })).at(-1).error, /这场会议不存在/);
 });
 
-test("Documents for one meeting are filed with it and leave when the next meeting begins", async () => {
+test("Documents for one meeting are filed with it and leave when it is saved or discarded", async () => {
   const del = send("DELETE");
   // Documents of the tests above are out of the way first.
   for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
@@ -262,12 +272,15 @@ test("Documents for one meeting are filed with it and leave when the next meetin
   const folder = path.join(library, saved.body.folder);
   assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Agenda Q4 pricing.md"]);
   assert.equal(readFileSync(path.join(folder, "documents", "Agenda Q4 pricing.md"), "utf8"), "1. Pricing\n2. Rollout plan");
-  assert.deepEqual(getMeeting("mtg_papers_001").documents, [{ name: "Agenda: Q4 / pricing?", file: "documents/Agenda Q4 pricing.md", chars: 26 }]);
+  assert.deepEqual(getMeeting("mtg_papers_001").documents, [{ id: today.body.id, name: "Agenda: Q4 / pricing?", file: "documents/Agenda Q4 pricing.md", chars: 26 }]);
   // Saving again does not file it twice.
   await post("/api/meetings", { id: "mtg_papers_001", session });
   assert.deepEqual(readdirSync(path.join(folder, "documents")), ["Agenda Q4 pricing.md"]);
 
-  // The next meeting begins: only the documents kept for every meeting remain.
+  // Saved, so out of the next meeting already: only the documents kept for every meeting remain.
+  assert.deepEqual((await get("/api/documents")).body.map((d) => d.name), ["Company facts", "Draft offer", "Sample"]);
+  // Clearing them when a meeting is discarded unsaved.
+  await post("/api/documents", { name: "Scratch", text: "Notes nobody keeps.", scope: "meeting" });
   assert.equal((await del("/api/documents")).status, 400, "never every document at once");
   assert.deepEqual((await del("/api/documents?scope=meeting")).body, { removed: 1 });
   assert.deepEqual((await get("/api/documents")).body.map((d) => d.name), ["Company facts", "Draft offer", "Sample"]);
@@ -313,4 +326,87 @@ test("UNC network paths are rejected for the library and path-traversal screen I
   assert.equal(meeting.screens[0].n, 1);
   assert.equal(meeting.screens[0].image, undefined);
   assert.equal(existsSync(path.join(library, saved.body.folder, "screens", "001.jpg")), false);
+});
+
+test("Two documents with one name are both filed, the number before the extension", async () => {
+  const del = send("DELETE");
+  for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
+  const meetingId = "mtg_twins_0001";
+  for (const [name, text] of [
+    ["agenda.txt", "Agenda from the shared drive."],
+    ["agenda.txt", "Agenda from the email thread."],
+    ["Agenda.TXT", "Agenda typed by hand, upper case."],
+    ["Q1 Plan.pdf", "First plan for the quarter."],
+    ["Q1 Plan.pdf", "Second plan for the quarter."],
+  ])
+    assert.equal((await post("/api/documents", { name, text, scope: "meeting", meetingId })).status, 200);
+  const at = Date.now() - 30_000;
+  const session = { title: "Twins", utterances: [{ at, en: "Two agendas today.", status: "final" }], screens: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  const saved = await post("/api/meetings", { id: meetingId, session });
+  assert.equal(saved.body.documents, 5);
+  const folder = path.join(library, saved.body.folder, "documents");
+  assert.deepEqual(readdirSync(folder).sort(), ["Agenda (3).md", "Q1 Plan (2).md", "Q1 Plan.md", "agenda (2).md", "agenda.md"]);
+  assert.deepEqual(
+    getMeeting(meetingId).documents.map((d) => readFileSync(path.join(library, saved.body.folder, d.file), "utf8")),
+    ["Agenda from the shared drive.", "Agenda from the email thread.", "Agenda typed by hand, upper case.", "First plan for the quarter.", "Second plan for the quarter."],
+  );
+  await post("/api/meetings", { id: meetingId, session });
+  assert.equal(readdirSync(folder).length, 5, "saving again files nothing twice");
+});
+
+test("A meeting's documents are used in that meeting only, and leave with it when it is saved", async () => {
+  const del = send("DELETE");
+  for (const doc of (await get("/api/documents")).body) await del(`/api/documents/${doc.id}`);
+  await post("/api/documents", { name: "Company facts", text: "Northline has 140 support agents." });
+  // Left over from the meeting before: clearing them at the start of this one failed.
+  await post("/api/documents", { name: "Old agenda", text: "Last week: the pilot budget.", scope: "meeting", meetingId: "mtg_before_0001" });
+  await post("/api/documents", { name: "New agenda", text: "Today: the rollout plan.", scope: "meeting", meetingId: "mtg_today_00001" });
+  const sources = async (route, body) => {
+    const res = await fetch(base + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const events = (await res.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+    return (events.find((p) => p.type === "sources")?.sources ?? []).map((s) => s.title.replace(/^\[D\d+\] /, ""));
+  };
+  const asked = await sources("/api/ask", { question: "What is the plan?", memory: [], meetingId: "mtg_today_00001" });
+  assert.deepEqual(asked.sort(), ["Company facts", "New agenda"]);
+  const briefed = await sources("/api/brief", { topic: "rollout plan pilot budget support agents", meetingId: "mtg_today_00001" });
+  assert.ok(!briefed.includes("Old agenda"), briefed.join(", "));
+
+  // Saving the meeting takes its documents out in the same request.
+  const at = Date.now() - 30_000;
+  const session = { title: "Today", utterances: [{ at, en: "The rollout plan is ready.", status: "final" }], screens: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  const saved = await post("/api/meetings", { id: "mtg_today_00001", session });
+  assert.equal(saved.body.documents, 1);
+  assert.deepEqual((await get("/api/documents")).body.map((d) => d.name).sort(), ["Company facts", "Old agenda"]);
+});
+
+
+test("A full path on Windows starts with a drive or is a network share; elsewhere it starts at /", () => {
+  for (const good of ["C:\\Users\\Ana\\Meetings", "d:/meetings", "\\\\server\\share\\Gloss", "//server/share/Gloss"]) assert.equal(isFullPath(good, "win32"), true, good);
+  for (const bad of ["/meetings", "\\meetings", "C:meetings", "meetings", ".\\here", "\\\\server"]) assert.equal(isFullPath(bad, "win32"), false, bad);
+  for (const good of ["/home/ana/Meetings", "/Volumes/Shared/Gloss"]) assert.equal(isFullPath(good, "linux"), true, good);
+  for (const bad of ["meetings", "./here", "~/Documents", "C:\\Users"]) assert.equal(isFullPath(bad, "darwin"), false, bad);
+});
+
+test("Only a step up leaves the library; a folder whose name starts with two dots is inside", () => {
+  assert.equal(leavesRoot("..", path.posix), true);
+  assert.equal(leavesRoot("../settings.json", path.posix), true);
+  assert.equal(leavesRoot("..notes", path.posix), false);
+  assert.equal(leavesRoot("..notes/2026", path.posix), false);
+  assert.equal(leavesRoot("2026-10-12 1430 Pilot", path.posix), false);
+  assert.equal(leavesRoot("", path.posix), false, "the library itself");
+  assert.equal(leavesRoot("..\\data", path.win32), true);
+  assert.equal(leavesRoot("..notes\\a", path.win32), false);
+  assert.equal(leavesRoot("D:\\elsewhere", path.win32), true, "another drive");
+});
+
+test("A folder in the library whose name starts with two dots can be opened", async () => {
+  const folder = path.join(library, "..notes");
+  mkdirSync(folder, { recursive: true });
+  const { wait, restore } = useFileManager("opened-dots");
+  try {
+    await openFolder(folder);
+    assert.deepEqual(await wait(1), [`1|${realpathSync(folder)}`]);
+  } finally {
+    restore();
+  }
 });

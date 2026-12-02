@@ -2,8 +2,9 @@
 // in its folder, the library that lists them, and reading one again.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
+import { fakeFileManager } from "../fake-file-manager.mjs";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss, tempDir } from "./helpers.mjs";
 
 const browser = await launchBrowser(speechWav());
@@ -41,14 +42,11 @@ async function demoMeeting(page) {
   await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
 }
 
-test("Settings → Save location: the folder is shown, opened, and changed by typing a path", { skip: skip || (process.platform === "win32" && "needs a shell script"), timeout: 60_000 }, async () => {
+test("Settings → Save location: the folder is shown, opened, and changed by typing a path", { skip, timeout: 60_000 }, async () => {
   // No fixed location here: the default is under a Documents folder of the test's own.
   const documents = tempDir("documents");
-  const opened = path.join(tempDir("opened"), "log");
-  const opener = path.join(path.dirname(opened), "opener.sh");
-  writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${opened}"\n`);
-  chmodSync(opener, 0o755);
-  await withApp({}, { env: { GLOSS_LIBRARY_DIR: "", GLOSS_DOCUMENTS_DIR: documents, GLOSS_FILE_MANAGER: opener } }, async ({ gloss, page }) => {
+  const manager = fakeFileManager(tempDir("opened"));
+  await withApp({}, { env: { GLOSS_LIBRARY_DIR: "", GLOSS_DOCUMENTS_DIR: documents, ...manager.env } }, async ({ gloss, page }) => {
     await page.locator("header").getByRole("button", { name: "设置" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.locator("aside").getByRole("button", { name: "保存位置" }).click();
@@ -58,8 +56,8 @@ test("Settings → Save location: the folder is shown, opened, and changed by ty
     assert.equal(await dialog.locator("[data-library-synced]").count(), 0);
 
     await dialog.locator('[data-action="open-library"]').click();
-    await until(() => existsSync(opened), "the file manager was not started");
-    assert.equal(readFileSync(opened, "utf8").trim(), path.join(documents, "Gloss"));
+    await until(() => manager.opened().length > 0, "the file manager was not started");
+    assert.deepEqual(manager.opened(), [`1|${realpathSync(path.join(documents, "Gloss"))}`]);
 
     // A path that is not complete is refused and nothing changes.
     await dialog.locator('[data-action="change-library"]').click();
@@ -311,4 +309,164 @@ test("A narrow window reaches the library from More; the brief is on the new-mee
     await page.getByRole("menuitem", { name: "回到当前会议" }).click();
     await page.getByRole("heading", { name: "新会议" }).waitFor();
   });
+});
+
+test("A meeting with only a question and its answer is saved; one with nothing to keep says so", { skip, timeout: 90_000 }, async () => {
+  await withApp({ checkpoints: false }, {}, async ({ gloss, page }) => {
+    await page.getByRole("textbox", { name: "向 Gloss 提问" }).fill("标准 SLA 是多少？");
+    await page.keyboard.press("Enter");
+    await page.locator("[data-answer]").filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator('[data-end-meeting] [data-action="save-meeting"]').click();
+    const [saved] = await until(async () => {
+      const meetings = await gloss.api("/api/meetings");
+      return meetings.length === 1 ? meetings : null;
+    }, "the meeting with only an answer was not saved");
+    assert.deepEqual([saved.lines, saved.answers], [0, 1]);
+    // Cleared only once it was saved.
+    await until(async () => (await page.locator("[data-answer]").count()) === 0, "the meeting was not cleared");
+  });
+  // A question that was stopped before it was answered is all there is.
+  const at = Date.now() - 60_000;
+  const session = { utterances: [], answers: [{ id: "ans_cancel_01", at, question: "Hello?", raw: "", sources: [], status: "cancelled", mode: "reply", typed: true }], screens: [], checkpoints: [], minutes: null, speakers: {}, meetingId: "mtg_nothing_01" };
+  await withApp({ checkpoints: false }, { extraFiles: { "session.json": session } }, async ({ gloss, page }) => {
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    const end = page.locator("[data-end-meeting]");
+    await end.getByText(/没有可保存的内容/).waitFor();
+    assert.equal(await end.locator('[data-action="save-meeting"]').count(), 0, "nothing to save, so no Save");
+    await end.getByRole("button", { name: "清空", exact: true }).click();
+    await until(async () => (await gloss.api("/api/session"))?.answers?.length === 0, "the meeting was not cleared");
+    assert.deepEqual(await gloss.api("/api/meetings"), []);
+  });
+});
+
+test("A screenshot that cannot be copied keeps the meeting open, and trying again saves it", { skip, timeout: 90_000 }, async () => {
+  const at = Date.now() - 120_000;
+  const session = {
+    title: "Copy test",
+    utterances: [{ id: "utt_copy_01", at, en: "Here is the plan.", zh: "这是计划。", status: "final", speaker: "them" }],
+    answers: [],
+    screens: [{ id: "scr_copy_e2e01", n: 1, at: at + 1000, status: "ready", raw: "", title: "Plan", summary: "The plan", points: ["Step one"], source: "screen" }],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId: "mtg_copy_e2e_01",
+  };
+  await withApp({ checkpoints: false, autoMinutes: false }, { extraFiles: { "session.json": session, "screens/scr_copy_e2e01.jpg": "jpeg bytes" } }, async ({ gloss, page }) => {
+    // Saved once without pictures (its folder is there), then something in
+    // the way where the picture would go: its copy fails.
+    const first = await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: session.meetingId, session }) });
+    const blocker = path.join(gloss.library, (await first.json()).folder, "screens", "001.jpg.tmp");
+    mkdirSync(blocker, { recursive: true });
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    const end = page.locator("[data-end-meeting]");
+    await end.getByText(/保存本场画面截图（1 张/).waitFor();
+    await end.locator("[data-save-screens]").check();
+    await end.locator('[data-action="save-meeting"]').click();
+    await page.getByText("有 1 张截图没能存进会议文件夹。会议和截图都还在这里。").waitFor();
+    assert.equal((await gloss.api("/api/session")).utterances.length, 1, "the meeting is still here");
+    rmSync(blocker, { recursive: true });
+    await page.getByRole("button", { name: "重试" }).click();
+    await until(async () => (await gloss.api("/api/session"))?.utterances?.length === 0, "the meeting was not cleared after it was saved");
+    const [saved] = await gloss.api("/api/meetings");
+    assert.deepEqual([saved.screens, saved.images], [1, 1]);
+  });
+});
+
+test("A search hit in the meeting in progress is marked and leads back to that sentence", { skip, timeout: 90_000 }, async () => {
+  const at = Date.now() - 120_000;
+  const session = {
+    utterances: [
+      { id: "utt_cur_01", at, en: "Welcome, everyone.", status: "final", speaker: "them" },
+      { id: "utt_cur_02", at: at + 30_000, en: "The quarterly budget is still open.", status: "final", speaker: "them" },
+    ],
+    answers: [],
+    screens: [],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId: "mtg_in_progress1",
+  };
+  await withApp({ checkpoints: false }, { extraFiles: { "session.json": session } }, async ({ page }) => {
+    await page.locator("[data-utterance]").first().waitFor();
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("quarterly budget");
+    await search.getByRole("button", { name: "搜索原话" }).click();
+    const hit = search.locator('[data-search-hit][data-current="true"]');
+    await hit.waitFor();
+    assert.match(await hit.innerText(), /本场/);
+    await hit.click();
+    await page.locator('[data-utterance="utt_cur_02"][data-focused="true"]').waitFor();
+    assert.equal(await page.getByText("这场会议不存在").count(), 0);
+  });
+});
+
+test("A search hit on a screen opens the replay at that screen, with or without a transcript", { skip, timeout: 90_000 }, async () => {
+  const silent = { ...OLD, id: "mtg_silent_001", title: "Slides only", utterances: [], answers: [], checkpoints: [], minutes: null, speakers: {} };
+  await withApp({}, { extraFiles: { "meetings/mtg_old_format1.json": OLD, "meetings/mtg_silent_001.json": silent } }, async ({ page }) => {
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const search = page.locator("[data-library-search]");
+    for (const id of ["mtg_old_format1", "mtg_silent_001"]) {
+      await search.getByRole("textbox").fill("Three regions");
+      await search.getByRole("button", { name: "搜索原话" }).click();
+      await search.locator(`[data-search-hit][data-meeting="${id}"]`).first().click();
+      const replay = page.locator(`[data-replay="${id}"]`);
+      await replay.waitFor();
+      await until(async () => (await replay.locator("[data-replay-strip]").getAttribute("data-screen")) === "1", `${id}: not at screen 1`);
+      await replay.locator('[data-action="back-to-library"]').click();
+    }
+  });
+});
+
+test("Changing the save location from the library shows the new folder, its meetings and fresh search results", { skip, timeout: 90_000 }, async () => {
+  const documents = tempDir("documents-move");
+  const elsewhere = path.join(tempDir("elsewhere"), "Meetings");
+  await withApp({}, { env: { GLOSS_LIBRARY_DIR: "", GLOSS_DOCUMENTS_DIR: documents }, extraFiles: { "meetings/mtg_old_format1.json": OLD } }, async ({ page }) => {
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    await page.locator('[data-library-row="mtg_old_format1"]').waitFor();
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("review the numbers");
+    await search.getByRole("button", { name: "搜索原话" }).click();
+    await search.locator("[data-search-hit]").first().waitFor();
+
+    await page.locator("[data-library-list]").getByRole("button", { name: "更改", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('[data-action="change-library"]').click();
+    await dialog.locator('[data-field="library-path"]').fill(elsewhere);
+    await dialog.locator('[data-action="use-folder"]').click();
+    await until(async () => (await dialog.locator("[data-library-dir]").innerText()) === elsewhere, "the folder did not change");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+
+    await until(async () => (await page.locator("[data-library-list] [data-library-dir]").innerText()) === elsewhere, "the library page still shows the old folder");
+    await page.locator("[data-library-empty]").waitFor();
+    assert.equal(await page.locator("[data-library-row]").count(), 0);
+    await until(async () => (await search.locator("[data-search-hit]").count()) === 0, "the old folder's search results are still shown");
+  });
+});
+
+test("In English, search results name the speaker and the screen in English", { skip, timeout: 90_000 }, async () => {
+  const gloss = await startGloss(await fakeProvider(), {}, { extraFiles: { "meetings/mtg_old_format1.json": OLD } });
+  const app = await openApp(browser, gloss.url, { uiLang: "en" });
+  try {
+    const { page } = app;
+    await page.locator("header").getByRole("radio", { name: "Library" }).click();
+    const search = page.locator("[data-library-search]");
+    await search.getByRole("textbox").fill("pilot Singapore");
+    await search.getByRole("button", { name: "Find quotes" }).click();
+    const hits = search.locator("[data-search-hit]");
+    await hits.first().waitFor();
+    const labels = await hits.locator("p:first-child").allInnerTexts();
+    assert.ok(labels.length >= 2, labels.join(" | "));
+    for (const label of labels) assert.doesNotMatch(label, /[一-鿿]/, label);
+    assert.ok(labels.some((l) => /· Sophie$/.test(l)), labels.join(" | "));
+    assert.ok(labels.some((l) => /· Screen 1$/.test(l)), labels.join(" | "));
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
 });

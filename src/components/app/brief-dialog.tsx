@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FileText, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,12 +15,21 @@ export function BriefDialog() {
   const { tr: t } = useTr();
   const open = useGlossStore((s) => s.briefOpen);
   const brief = useGlossStore((s) => s.brief);
+  const meetingId = useGlossStore((s) => s.meetingId);
   const [topic, setTopic] = useState(brief?.topic ?? "");
   const [people, setPeople] = useState(brief?.participants ?? "");
+  // Each time it opens, and when another meeting begins, it shows the brief of
+  // this meeting (or nothing), not what was typed for an earlier one.
+  useEffect(() => {
+    if (!open) return;
+    const current = useGlossStore.getState().brief;
+    setTopic(current?.topic ?? "");
+    setPeople(current?.participants ?? "");
+  }, [open, meetingId]);
   const pending = brief?.status === "pending";
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ briefOpen: v })}>
-      <DialogContent className="flex max-h-[86dvh] max-w-2xl flex-col overflow-hidden" data-brief>
+      <DialogContent className="flex max-h-[calc(86dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden" data-brief>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="size-5 text-muted" />

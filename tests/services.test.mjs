@@ -175,8 +175,8 @@ test("Checking a service asks only for its model list, with the key being tried"
   assert.equal(ok.models, 5);
   assert.deepEqual(ok.caps, { text: true, vision: true, stt: true, embed: true });
   assert.deepEqual(ok.lists.stt, ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"]);
-  // Speech, vision and embedding models are guessed from the list; the text model is the user's choice.
-  assert.deepEqual(ok.suggested, { vision: "Qwen/Qwen3-VL-32B", stt: "FunAudioLLM/SenseVoiceSmall", embed: "BAAI/bge-m3" });
+  // Every model is guessed from the list, the text model by a name it recognizes.
+  assert.deepEqual(ok.suggested, { chat: "Qwen/Qwen3-32B", vision: "Qwen/Qwen3-VL-32B", stt: "FunAudioLLM/SenseVoiceSmall", embed: "BAAI/bge-m3" });
   assert.deepEqual(upstream.calls.map((c) => [c.method, c.url]), [["GET", "https://api.siliconflow.cn/v1/models"]]);
 
   const denied = (await post("/api/providers/check", { ...draft, key: "sk-wrong-0000000" })).body;
@@ -427,4 +427,48 @@ test("GEMINI_API_KEY and OPENAI_API_KEY bind strictly to official preset URLs an
     if (prevOpenai === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevOpenai;
   }
+});
+
+test("Checking a service that is not saved yet never borrows the key of one that is", async () => {
+  upstream.reply = () => Response.json({ data: [{ id: "deepseek-chat" }] });
+  const first = await post("/api/providers", {
+    preset: "deepseek",
+    kind: "openai",
+    baseUrl: "https://api.deepseek.com",
+    key: "sk-deepseek-first-0000000aaaa",
+    defaults: { chat: "deepseek-chat" },
+  });
+  assert.equal(first.status, 200);
+  upstream.calls.length = 0;
+  // A second DeepSeek-style service at another address, key left empty.
+  const second = (await post("/api/providers/check", { preset: "deepseek", kind: "openai", baseUrl: "https://relay.example.com/v1" })).body;
+  assert.deepEqual([second.ok, second.code], [false, "auth"]);
+  // The same with OpenRouter: the saved one's key, and the proxy set for it in the environment, stay with it.
+  process.env.OPENROUTER_BASE_URL = "https://proxy.example.com/api/v1";
+  try {
+    await post("/api/providers/check", { preset: "openrouter", kind: "openrouter", baseUrl: "https://relay2.example.com/api/v1" });
+  } finally {
+    delete process.env.OPENROUTER_BASE_URL;
+  }
+  const leaked = upstream.calls.filter((c) => /sk-deepseek-first|sk-or-v1-saved/.test(c.authorization ?? ""));
+  assert.deepEqual(leaked, [], "no saved key went to a new address");
+  assert.ok(upstream.calls.every((c) => !c.url.startsWith("https://proxy.example.com")), "the proxy is the saved service's only");
+  assert.ok(upstream.calls.some((c) => c.url.startsWith("https://relay2.example.com/api/v1/models")), "the address being checked was asked");
+  // The saved service is still checked with its own key.
+  upstream.calls.length = 0;
+  await post("/api/providers/check", { id: "deepseek" });
+  assert.equal(upstream.calls[0]?.authorization, "Bearer sk-deepseek-first-0000000aaaa");
+  await del("/api/providers/deepseek");
+});
+
+test("A service with several text models has a common one picked; names it does not know are left to the user", async () => {
+  const check = async (ids) => {
+    upstream.reply = () => Response.json({ data: ids.map((id) => ({ id })) });
+    return (await post("/api/providers/check", { kind: "openai", name: "X", baseUrl: "https://x.example.com/v1", key: "sk-good-00000000" })).body.suggested.chat;
+  };
+  assert.equal(await check(["deepseek-reasoner", "deepseek-chat"]), "deepseek-chat");
+  assert.equal(await check(["gpt-4o-audio-preview", "gpt-4.1-mini", "o3"]), "gpt-4.1-mini");
+  assert.equal(await check(["glm-4v-plus", "glm-4-flash"]), "glm-4-flash");
+  assert.equal(await check(["my-model-a", "my-model-b"]), undefined, "not recognized: left empty");
+  assert.equal(await check(["only-one"]), "only-one", "a single text model is taken");
 });

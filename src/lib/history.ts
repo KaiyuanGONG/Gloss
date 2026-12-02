@@ -52,18 +52,34 @@ export type SavedMeeting = {
   speakers: Record<string, { name?: string }>;
   speechUsage?: ReturnType<typeof normalizeSpeechUsage>;
 };
-export type SearchHit = {
+/**
+ * Where a passage of a meeting comes from, as fields the page puts into
+ * words: what it is (a sentence, a screen, a decision…), who said it, which
+ * screen, and whether it is the meeting in progress.
+ */
+export type PassageLabel = { kind?: string; speaker?: "me" | "them"; spk?: string; name?: string; n?: number; current?: boolean };
+export type SearchHit = PassageLabel & {
   meetingId: string;
   meetingTitle: string;
   startedAt: number;
   kind: string;
   at: number;
   time: string;
-  who: string;
   text: string;
   translation?: string;
 };
-export type HistorySource = SourceHit & { meetingId?: string; at?: number };
+export type HistorySource = SourceHit & PassageLabel & { meetingId?: string; at?: number; startedAt?: number; time?: string };
+
+/** What the library would keep of a meeting: a line, a screen that was read, or a finished answer. */
+export const hasSavableContent = (s: { utterances: unknown[]; screens: { status: string }[]; answers: { status: string; raw?: string }[] }) =>
+  s.utterances.length > 0 || s.screens.some((c) => c.status === "ready") || s.answers.some((a) => a.status === "ready" && !!a.raw);
+
+/**
+ * "saved": in the library; "pictures": saved, but `failed` screenshots could
+ * not be copied (the meeting stays, to try again or keep the text only);
+ * "failed": not saved; "empty": nothing to save.
+ */
+export type SaveResult = { status: "saved" | "failed" | "empty" } | { status: "pictures"; failed: number };
 
 /** Wait for the specified work in one meeting. Changing meetings, abort, or timeout releases the waiter. */
 export function waitForMeeting(
@@ -96,21 +112,24 @@ export function waitForMeeting(
   });
 }
 
-/** Write the finalized meeting snapshot. Keep the active draft if the write fails. */
+/**
+ * Saves the meeting to the library (its screenshots too when asked). The
+ * meeting is only to be cleared once this says "saved": that is the server's
+ * answer, not a guess.
+ */
 export async function saveMeetingToHistory({
   saveScreens = false,
   skipMinutes = false,
   signal,
-}: { saveScreens?: boolean; skipMinutes?: boolean; signal?: AbortSignal } = {}) {
+}: { saveScreens?: boolean; skipMinutes?: boolean; signal?: AbortSignal } = {}): Promise<SaveResult> {
   const s = useGlossStore.getState();
-  if (!s.utterances.length && !s.screens.some((c) => c.status === "ready") &&
-      !s.answers.some((a) => a.status === "ready" && a.raw)) return true;
-  if (signal?.aborted) return false;
+  if (!hasSavableContent(s)) return { status: "empty" };
+  if (signal?.aborted) return { status: "failed" };
   const utterances = s.utterances.map((u) =>
     u.status === "translating" ? { ...u, zh: undefined } : u,
   );
   try {
-    await api("/api/meetings", {
+    const saved = await api<{ failedScreens?: number }>("/api/meetings", {
       method: "POST",
       signal,
       body: JSON.stringify({
@@ -130,17 +149,18 @@ export async function saveMeetingToHistory({
         },
       }),
     });
+    if (saved.failedScreens) return { status: "pictures", failed: saved.failedScreens };
     toast.success(tr("这场会议已存入会议库，可以随时回放、搜索和提问。", "Saved to the meeting library, to replay, search and ask about."));
-    return true;
+    return { status: "saved" };
   } catch (error) {
-    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return false;
+    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return { status: "failed" };
     toast.error(
       tr(
         `保存到会议库失败：${error instanceof Error ? error.message : "请重试"}`,
         `Failed to save meeting: ${error instanceof Error ? error.message : "Please retry"}`,
       ),
     );
-    return false;
+    return { status: "failed" };
   }
 }
 
@@ -188,7 +208,7 @@ export async function generateBrief(topic: string, participants: string) {
   try {
     await streamWithSources(
       "/api/brief",
-      { topic, participants },
+      { topic, participants, meetingId: useGlossStore.getState().meetingId },
       ({ raw, ...rest }) => update({ ...rest, ...(raw !== undefined ? { text: raw } : {}) }),
       controller.signal,
     );

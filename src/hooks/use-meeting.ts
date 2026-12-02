@@ -323,7 +323,7 @@ export function useMeeting() {
       if (
         source === target ||
         mode === "off" ||
-        (config?.privacy && !config.localModel && !config.localTranslate)
+        (config?.privacy && !config.resolved.translate && !config.localTranslate)
       ) {
         state.updateUtterance(id, { status: "final", zh: undefined });
         continue;
@@ -548,6 +548,7 @@ export function useMeeting() {
             .map(({ from, to, title, points }) => ({ from, to, title, points })),
           participants: participants(store.speakers),
           brief: store.brief?.status === "ready" ? store.brief.text : undefined,
+          meetingId: store.meetingId,
           screen: shown
             ? { id: shown.id, n: picked?.n, text: screenMemoryText(shown) }
             : undefined,
@@ -904,6 +905,12 @@ export function useMeeting() {
         controller.signal.removeEventListener("abort", onAbort);
       });
     };
+    const finishSave = async (skip: boolean) => {
+      if (id !== useGlossStore.getState().meetingId) return false;
+      const result = await saveMeetingToHistory({ saveScreens, skipMinutes: skip, signal: saveSignal() });
+      if (result.status === "saved" || result.status === "empty") return "saved" as const;
+      return result.status === "pictures" ? result : false;
+    };
     try {
       if (forcePartial) {
         translationQueue.current = [];
@@ -913,11 +920,7 @@ export function useMeeting() {
         minutesRequest.current?.abort();
         audioRequests.current.forEach((c) => c.abort());
         void stop();
-        return id === useGlossStore.getState().meetingId && await saveMeetingToHistory({
-          saveScreens,
-          skipMinutes: true,
-          signal: saveSignal(),
-        });
+        return await finishSave(true);
       }
       const stopped = await Promise.race([
         stop().then((ok): "ok" | "failed" => (ok ? "ok" : "failed")),
@@ -959,8 +962,7 @@ export function useMeeting() {
         { timeoutMs: 15_000, signal: controller.signal },
       ))
         return false;
-      if (id !== useGlossStore.getState().meetingId || controller.signal.aborted) return false;
-      return await saveMeetingToHistory({ saveScreens, skipMinutes, signal: saveSignal() });
+      return await finishSave(skipMinutes);
     } catch (error) {
       toast.error(errorText(error));
       return false;
@@ -1649,6 +1651,20 @@ export function useMeeting() {
         }
       }),
     [screen, stop],
+  );
+  // Privacy mode switched on mid-meeting: whatever was hearing the meeting
+  // (the browser's recognizer, a service) may send audio out, so it stops at
+  // once, uploads in flight included, and starts again only when asked to.
+  useEffect(
+    () =>
+      useGlossStore.subscribe((s, prev) => {
+        if (!s.config?.privacy || prev.config?.privacy || !prev.config) return;
+        if (!wantListen.current && !s.listening && !s.starting) return;
+        stop();
+        audioRequests.current.forEach((c) => c.abort());
+        toast.info(tr("隐私模式已开启，请重新开始聆听。", "Privacy mode is on. Start listening again."));
+      }),
+    [stop],
   );
 
   useEffect(() => {

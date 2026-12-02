@@ -85,10 +85,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Email({ data }: { data: MinutesData }) {
+/** The languages a meeting was held and translated in; "" when not known. */
+export type MinutesLangs = { meeting: string; target: string };
+function Email({ data, langs }: { data: MinutesData; langs?: MinutesLangs }) {
   const { lang, tr: t } = useTr();
-  const meetingLang = useGlossStore((s) => s.config?.meetingLang ?? "en");
-  const targetLang = useGlossStore((s) => s.config?.targetLang ?? "zh");
+  // A saved meeting says its own languages; today's settings may differ.
+  const configMeeting = useGlossStore((s) => s.config?.meetingLang ?? "en");
+  const configTarget = useGlossStore((s) => s.config?.targetLang ?? "zh");
+  const meetingLang = langs ? langs.meeting || "auto" : configMeeting;
+  const targetLang = langs ? langs.target : configTarget;
   const same = data.emailTranslation.body === data.email.body || !data.emailTranslation.body;
   const [which, setWhich] = useState<"original" | "translation">("original");
   const mail = which === "translation" && !same ? data.emailTranslation : data.email;
@@ -110,7 +115,10 @@ function Email({ data }: { data: MinutesData }) {
                   `To send (${meetingLang === "auto" ? "meeting language" : langLabel(meetingLang, lang)})`,
                 ),
               },
-              { value: "translation", label: t(`对照（${langLabel(targetLang, lang)}）`, `Reference (${langLabel(targetLang, lang)})`) },
+              {
+                value: "translation",
+                label: targetLang ? t(`对照（${langLabel(targetLang, lang)}）`, `Reference (${langLabel(targetLang, lang)})`) : t("对照", "Reference"),
+              },
             ]}
           />
         )}
@@ -133,7 +141,7 @@ function Email({ data }: { data: MinutesData }) {
 }
 
 /** The minutes as they are read; `onLine` finds the sentence an action item points at. */
-export function MinutesBody({ data, onLine = focusLine }: { data: MinutesData; onLine?: (time: string) => void }) {
+export function MinutesBody({ data, onLine = focusLine, langs }: { data: MinutesData; onLine?: (time: string) => void; langs?: MinutesLangs }) {
   const { lang, tr: t } = useTr();
   return (
     <div className="grid gap-5">
@@ -207,7 +215,7 @@ export function MinutesBody({ data, onLine = focusLine }: { data: MinutesData; o
       )}
       {data.email.body && (
         <Section title={t("跟进邮件", "Follow-up email")}>
-          <Email data={data} />
+          <Email data={data} langs={langs} />
         </Section>
       )}
     </div>
@@ -226,7 +234,7 @@ export function MinutesDialog() {
   const data = minutes?.data;
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ minutesOpen: v })}>
-      <DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col overflow-hidden">
+      <DialogContent className="flex max-h-[calc(90dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{data?.title || t("会后整理", "Minutes")}</DialogTitle>
           <DialogDescription>

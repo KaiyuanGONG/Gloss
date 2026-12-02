@@ -51,10 +51,12 @@ test("Adding a service: a wrong key is refused, the right one connects, and its 
 
     await next.click();
     assert.equal(await flow.getAttribute("data-add-service"), "3");
-    // Vision and speech models were guessed from the list; the text model is the user's to pick.
+    // Every model was guessed from the list; the text model by a name Gloss knows.
+    assert.equal(await flow.locator('[data-slot="chat"]').inputValue(), "deepseek-chat");
     assert.equal(await flow.locator('[data-slot="vision"]').inputValue(), "qwen-vl-max");
     assert.equal(await flow.locator('[data-slot="stt"]').inputValue(), "FunAudioLLM/SenseVoiceSmall");
     const save = flow.locator('[data-action="save-service"]');
+    await flow.locator('[data-slot="chat"]').fill("");
     assert.ok(await save.isDisabled(), "a text model is required");
     await flow.locator('[data-slot="chat"]').fill("deepseek-chat");
     await save.click();
@@ -132,6 +134,118 @@ test("Only a service that cannot transcribe: Listening is not ready and says the
     assert.match(await dialog.locator('[data-job="screen"]').innerText(), /未就绪.*都不能看图/s);
     assert.deepEqual(await dialog.locator('[data-service="deepseek"] [data-cap]').allInnerTexts(), ["文字"]);
   });
+});
+
+test("In English, a service added from the list keeps its English name", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI({ models: ["Qwen/Qwen3-32B"] });
+  const gloss = await startGloss(await fakeProvider(), { providers: [], roles: {} }, { key: false });
+  const app = await openApp(browser, gloss.url, { uiLang: "en" });
+  const dialog = app.page.getByRole("dialog");
+  try {
+    await app.page.locator('[data-action="add-first-service"]').click();
+    const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="siliconflow"]').click();
+    await flow.getByRole("button", { name: "Advanced" }).click();
+    await flow.locator('[data-field="baseUrl"]').fill(fake.url);
+    await flow.locator('[data-field="key"]').fill(fake.key);
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="ok"]').waitFor();
+    await flow.locator('[data-action="next"]').click();
+    await flow.locator('[data-slot="chat"]').fill("Qwen/Qwen3-32B");
+    await flow.locator('[data-action="save-service"]').click();
+    await dialog.locator('[data-service="siliconflow"]').waitFor();
+    assert.equal((await gloss.api("/api/config")).providers[0].name, "SiliconFlow");
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+});
+
+test("Adding OpenRouter and then saving the settings keeps the deep model it set", { skip, timeout: 90_000 }, async () => {
+  const provider = await fakeProvider();
+  const gloss = await startGloss(provider, { providers: [], roles: {} }, { key: false });
+  const app = await openApp(browser, gloss.url);
+  const { page } = app;
+  const dialog = page.getByRole("dialog");
+  try {
+    await page.locator('[data-action="add-first-service"]').click();
+    const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="openrouter"]').click();
+    await flow.getByRole("button", { name: "高级" }).click();
+    await flow.locator('[data-field="baseUrl"]').fill(provider.url);
+    await flow.locator('[data-field="key"]').fill(`sk-or-v1-${"1".repeat(64)}`);
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="ok"]').waitFor();
+    await flow.locator('[data-action="next"]').click();
+    await flow.locator('[data-action="save-service"]').click();
+    await dialog.locator('[data-service="openrouter"]').waitFor();
+    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::anthropic/claude-sonnet-5.5", "set when the service was added");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::anthropic/claude-sonnet-5.5", "still there after Save");
+  } finally {
+    await app.close();
+    await gloss.stop();
+  }
+});
+
+test("Privacy mode with two local services: the one that has a model translates, and nothing says none is chosen", { skip, timeout: 60_000 }, async () => {
+  const lmstudio = await fakeOpenAI({ key: "sk-local-lmstudio-000000", models: ["qwen3:8b"] });
+  const at = Date.now() - 60_000;
+  const session = { utterances: [{ id: "utt_priv_01", at, en: "Good morning.", status: "final", speaker: "them", lang: "en", tl: "zh" }], answers: [], screens: [], checkpoints: [], minutes: null, speakers: {}, meetingId: "mtg_two_locals1" };
+  await withApp(
+    {
+      privacy: true,
+      meetingLang: "en",
+      checkpoints: false,
+      providers: [
+        // The first local service has no model chosen yet.
+        { id: "ollama", name: "Ollama", kind: "local", baseUrl: "http://127.0.0.1:9/v1", defaults: {} },
+        { id: "lmstudio", name: "LM Studio", kind: "local", baseUrl: lmstudio.url, defaults: { chat: "qwen3:8b" } },
+      ],
+      roles: {},
+    },
+    { key: false, keys: { lmstudio: lmstudio.key }, extraFiles: { "session.json": session } },
+    async ({ gloss, page }) => {
+      const config = await gloss.api("/api/config");
+      assert.equal(config.resolved.translate.ref, "lmstudio::qwen3:8b");
+      await page.locator("[data-utterance]").first().waitFor();
+      assert.equal(await page.getByText(/还没有选本机模型/).count(), 0, "no banner saying no local model is chosen");
+      const box = page.getByPlaceholder("补一句会上的原话…");
+      await box.fill("We can start the pilot next week.");
+      await page.keyboard.press("Enter");
+      await page.locator("[data-utterance]").filter({ hasText: "我们可以下周开始试点" }).waitFor({ timeout: 20_000 });
+      assert.ok(lmstudio.to("/chat/completions").length >= 1);
+    },
+  );
+});
+
+test("Privacy mode: a cloud service is never checked, and its Check button says why", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI();
+  await withApp(
+    { providers: [compat("deepseek", "DeepSeek", fake, { chat: "deepseek-chat" })], roles: {}, privacy: true },
+    { key: false, keys: { deepseek: fake.key } },
+    async ({ page, dialog }) => {
+      await page.locator("header").getByRole("button", { name: "设置" }).click();
+      await dialog.locator("aside").getByRole("button", { name: "AI 服务" }).click();
+      const row = dialog.locator('[data-service="deepseek"]');
+      await row.waitFor();
+      const rowCheck = row.getByRole("button", { name: "检测 DeepSeek" });
+      assert.ok(await rowCheck.isDisabled(), "the list's Check is off in privacy mode");
+      assert.match(await row.innerText(), /隐私模式开启，不使用/);
+      // Opening the form used to ask the service for its model list on its own.
+      await row.getByRole("button", { name: "「DeepSeek」的更多操作" }).click();
+      await page.getByRole("menuitem", { name: "编辑" }).click();
+      const form = dialog.locator('[data-edit-service="deepseek"]');
+      await form.waitFor();
+      const formCheck = form.getByRole("button", { name: "检测", exact: true });
+      assert.ok(await formCheck.isDisabled());
+      await form.locator("[data-check-blocked]").waitFor();
+      assert.match(await form.locator("[data-check-blocked]").innerText(), /隐私模式/);
+      await page.waitForTimeout(800);
+      assert.deepEqual(fake.requests, [], "nothing was sent to the cloud service");
+    },
+  );
 });
 
 test("A second service hears a Chinese meeting through multipart uploads", { skip, timeout: 90_000 }, async () => {

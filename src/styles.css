@@ -4,6 +4,84 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
+ * Breakpoints at the width the page really has. The interface size zooms
+ * <html> (src/lib/ui-scale.mjs), and media queries see the window, so each
+ * breakpoint is restated for every size: at 125% the page is 860px wide
+ * when the window is 1075px. Ordered smallest first, as Tailwind's are;
+ * :where() keeps the specificity of a plain breakpoint.
+ *   one: under 860px (one column)   two: 860px and up (two columns)
+ *   w460 / w480 / w1180: those widths and up
+ * Tailwind emits the new names after its own, so one element should not set
+ * a property with both kinds (sm:… and two:… on the same property).
+ */
+@custom-variant one {
+  :where(:root:not([data-ui-scale])) & { @media (width < 860px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width < 774px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width < 946px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width < 1075px) { @slot; } }
+}
+@custom-variant max-sm {
+  :where(:root:not([data-ui-scale])) & { @media (width < 640px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width < 576px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width < 704px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width < 800px) { @slot; } }
+}
+@custom-variant w460 {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 460px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 414px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 506px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 575px) { @slot; } }
+}
+@custom-variant w480 {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 480px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 432px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 528px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 600px) { @slot; } }
+}
+@custom-variant sm {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 640px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 576px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 704px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 800px) { @slot; } }
+}
+@custom-variant md {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 768px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 691.2px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 844.8px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 960px) { @slot; } }
+}
+@custom-variant two {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 860px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 774px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 946px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 1075px) { @slot; } }
+}
+@custom-variant lg {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 1024px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 921.6px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 1126.4px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 1280px) { @slot; } }
+}
+@custom-variant w1180 {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 1180px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 1062px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 1298px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 1475px) { @slot; } }
+}
+@custom-variant xl {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 1280px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 1152px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 1408px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 1600px) { @slot; } }
+}
+@custom-variant 2xl {
+  :where(:root:not([data-ui-scale])) & { @media (width >= 1536px) { @slot; } }
+  :where(:root[data-ui-scale="90"]) & { @media (width >= 1382.4px) { @slot; } }
+  :where(:root[data-ui-scale="110"]) & { @media (width >= 1689.6px) { @slot; } }
+  :where(:root[data-ui-scale="125"]) & { @media (width >= 1920px) { @slot; } }
+}
+
+/*
  * Gloss design tokens. A macOS-like neutral family (window gray, white
  * content, hairline separators) with one accent, the system blue. Status
  * colors mean status only: green ready, orange a question or an alert,
@@ -731,7 +809,8 @@
 /* The first-run tour (driver.js), in the app's own type and colors. */
 .driver-popover.gloss-tour {
   --driver-popover-font-family: var(--font-sans);
-  max-width: min(340px, calc(100vw - 24px));
+  /* Its box is at the window's scale (see the interface size below): grown with the page here. */
+  max-width: min(calc(340px * var(--ui-zoom, 1)), calc(100vw - 24px));
   border-radius: var(--radius-lg);
   background: var(--elevated);
   color: var(--fg);
@@ -798,4 +877,24 @@
 }
 .driver-popover.gloss-tour .driver-popover-arrow-side-bottom {
   border-bottom-color: var(--elevated);
+}
+
+/*
+ * The interface size: everything is zoomed together. Viewport units would be
+ * zoomed too and overflow the window, so sizes taken from the viewport are
+ * divided by the zoom where they are used (--ui-zoom). Menus, popovers and
+ * the tour are placed by scripts in window pixels: their positioned box is
+ * zoomed back to 1 so those pixels land where they were meant, and what is
+ * inside it is zoomed again to match the page.
+ */
+:root {
+  zoom: var(--ui-zoom, 1);
+}
+[data-radix-popper-content-wrapper],
+.driver-popover {
+  zoom: calc(1 / var(--ui-zoom, 1));
+}
+[data-radix-popper-content-wrapper] > *,
+.driver-popover > * {
+  zoom: var(--ui-zoom, 1);
 }

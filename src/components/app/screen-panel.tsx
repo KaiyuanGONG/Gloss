@@ -299,7 +299,9 @@ const ScreenItem = memo(function ScreenItem({
           )}
         >
           <Undo2 className="size-3.5 shrink-0 text-screen" />
-          <span className="truncate">{t(`回到画面 ${shown.n}「${shown.title}」`, `Back to screen ${shown.n}, "${shown.title}"`)}</span>
+          <span className="truncate" title={shown.title}>
+            {t(`回到画面 ${shown.n}「${shown.title}」`, `Back to screen ${shown.n}, "${shown.title}"`)}
+          </span>
           <time className="ml-auto shrink-0 font-mono text-[12px] text-faint">{formatClock(card.at)}</time>
         </button>
       </li>
@@ -454,7 +456,7 @@ export function ImageViewer({ card, onClose }: { card: ScreenCard | null; onClos
             src={src}
             alt={card.title}
             onError={() => setFailed(true)}
-            className="max-h-[70dvh] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]"
+            className="max-h-[calc(70dvh/var(--ui-zoom,1))] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]"
           />
         )}
       </DialogContent>

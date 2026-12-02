@@ -38,6 +38,7 @@ import {
   streamWithSources,
   type HistorySource,
   type MeetingSummary,
+  type PassageLabel,
   type SearchHit,
 } from "@/lib/history";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
@@ -51,11 +52,37 @@ export const meetingDay = (at: number, lang: UiLang) =>
 export const meetingMinutes = (m: { startedAt: number; endedAt: number }) => Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000));
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
-/** A moment in a meeting: the saved one opens in the library, the one in progress is under it. */
-export function openMoment(meetingId: string, at?: number) {
-  if (!meetingId.startsWith("current")) return openReplay(meetingId, at);
+/** What a passage is, in the interface's language: "Me", "Sophie", "Them B", "Screen 3", "Decision"… */
+export function passageLabel(p: PassageLabel, t: (zh: string, en: string) => string) {
+  switch (p.kind) {
+    case "screen":
+      return t(`画面 ${p.n ?? ""}`, `Screen ${p.n ?? ""}`).trim();
+    case "note":
+      return t("小结", "Note");
+    case "decision":
+      return t("决定", "Decision");
+    case "action":
+      return t("行动项", "Action item");
+    case "open":
+      return t("待解决", "Open question");
+  }
+  if (p.speaker === "me") return t("我", "Me");
+  if (p.name) return p.name;
+  if (p.spk) return t(`对方 ${p.spk}`, `Them ${p.spk}`);
+  return p.speaker === "them" ? t("对方", "Them") : "";
+}
+
+/**
+ * A moment in a meeting: a saved one opens in the library at that sentence or
+ * screen; the meeting in progress is under it, at that sentence.
+ */
+export function openMoment(meetingId: string, at?: number, where: PassageLabel = {}) {
+  if (!where.current && !meetingId.startsWith("current")) return openReplay(meetingId, at, where.kind);
   showMeeting();
-  toast.message(tr("这是正在进行的会议。", "This is the meeting in progress."));
+  const lines = useGlossStore.getState().utterances;
+  if (at === undefined || !lines.length) return;
+  const nearest = lines.reduce((best, u) => (Math.abs(u.at - at) < Math.abs(best.at - at) ? u : best));
+  useGlossStore.setState({ focusUtteranceId: nearest.id });
 }
 
 /** Downloads a saved meeting as one Markdown file. */
@@ -84,10 +111,18 @@ export function showFolder(id?: string) {
   void openLibraryFolder(id).catch((e) => toast.error(errorText(e, tr("打不开", "Could not open it"))));
 }
 
+const openSource = (s: HistorySource) => s.meetingId && openMoment(s.meetingId, s.at, s);
 /** Where an answer or a brief found its material; each one opens that moment. */
-export function Sources({ sources, onOpen = openMoment }: { sources: HistorySource[]; onOpen?: (meetingId: string, at?: number) => void }) {
-  const { tr: t } = useTr();
+export function Sources({ sources, onOpen = openSource }: { sources: HistorySource[]; onOpen?: (source: HistorySource) => void }) {
+  const { lang, tr: t } = useTr();
   if (!sources.length) return null;
+  // A passage of a meeting is labelled here; a document's title is its own.
+  const title = (s: HistorySource) =>
+    s.meetingId && s.startedAt !== undefined
+      ? [s.current ? t(`${s.title}（本场）`, `${s.title} (this meeting)`) : s.title, `${meetingDay(s.startedAt, lang)} ${s.time?.slice(0, 5) ?? ""}`.trim(), passageLabel(s, t)]
+          .filter(Boolean)
+          .join(" · ")
+      : s.title;
   return (
     <details className="mt-3 text-[13px] text-faint" open={sources.length <= 6}>
       <summary className="cursor-pointer">{t(`出处 ${sources.length} 条`, `${sources.length} source${sources.length === 1 ? "" : "s"}`)}</summary>
@@ -97,11 +132,11 @@ export function Sources({ sources, onOpen = openMoment }: { sources: HistorySour
             <button
               type="button"
               disabled={!s.meetingId}
-              onClick={() => s.meetingId && onOpen(s.meetingId, s.at)}
+              onClick={() => s.meetingId && onOpen(s)}
               className="w-full rounded-lg px-2 py-1.5 text-left transition-colors enabled:hover:bg-surface-2"
             >
               <span className="text-muted">
-                [{i + 1}] {s.title}
+                [{i + 1}] {title(s)}
               </span>
               <span className="mt-0.5 line-clamp-2 block leading-5 text-fg/80">{s.excerpt}</span>
             </button>
@@ -130,6 +165,18 @@ function SearchAndAsk() {
       toast.error(errorText(e, t("搜索失败", "Search failed")));
     }
   }
+  // Another save location holds other meetings: results of the old one go,
+  // and a search that was on screen runs again there.
+  const libraryVersion = useGlossStore((s) => s.libraryVersion);
+  const shownHits = useRef(false);
+  shownHits.current = !!hits;
+  useEffect(() => {
+    if (!libraryVersion) return;
+    request.current?.abort();
+    setAnswer(null);
+    if (shownHits.current && query.trim()) void search();
+    else setHits(null);
+  }, [libraryVersion]);
   async function ask() {
     if (!query.trim()) return;
     request.current?.abort();
@@ -159,12 +206,13 @@ function SearchAndAsk() {
           void search();
         }}
       >
-        <label className="relative min-w-48 flex-1">
+        {/* The field takes a row of its own before its hint is cut; the buttons go below. */}
+        <label className="relative flex-1 basis-[18rem]">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("例如：Acme 上次对折扣怎么说的？", "e.g. What did Acme say about discounts last time?")}
+            placeholder={t("例如：Acme 上次对折扣怎么说的？", "e.g. Acme on discounts last time")}
             aria-label={t("搜索或提问所有会议", "Search or ask across meetings")}
             className="h-8 pl-8"
           />
@@ -214,18 +262,21 @@ function SearchAndAsk() {
             </article>
           )}
           {hits && (
-            <ul className="grid max-h-[50dvh] gap-1 overflow-y-auto">
+            <ul className="grid max-h-[calc(50dvh/var(--ui-zoom,1))] gap-1 overflow-y-auto">
               {!hits.length && <p className="py-4 text-center text-[15px] text-muted">{t("没有找到。换个词试试，或者直接「提问」。", "Nothing found. Try other words, or Ask.")}</p>}
               {hits.map((h, i) => (
                 <li key={i}>
                   <button
                     type="button"
                     data-search-hit
-                    onClick={() => openMoment(h.meetingId, h.at)}
+                    data-meeting={h.meetingId}
+                    data-current={h.current ? "true" : undefined}
+                    onClick={() => openMoment(h.meetingId, h.at, h)}
                     className="w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-surface-2"
                   >
                     <p className="text-[12px] text-faint">
-                      {h.meetingTitle} · {meetingDay(h.startedAt, lang)} {h.time.slice(0, 5)} · {h.who}
+                      {h.current && <span className="mr-1.5 rounded bg-brand/10 px-1 py-px font-medium text-brand">{t("本场", "This meeting")}</span>}
+                      {[h.meetingTitle, `${meetingDay(h.startedAt, lang)} ${h.time.slice(0, 5)}`, passageLabel(h, t)].filter(Boolean).join(" · ")}
                     </p>
                     <p className="mt-0.5 text-[15px]">{h.text}</p>
                     {h.translation && <p className="text-[15px] text-muted">{h.translation}</p>}
@@ -271,21 +322,26 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
   return (
     <li data-library-row={m.id} className="flex items-center gap-2 rounded-xl px-3 py-3 transition-colors hover:bg-surface-2/60">
       <button type="button" className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:shadow-focus" onClick={() => openReplay(m.id)}>
-        <p className="truncate text-[15px] font-semibold tracking-[-0.01em]">{m.title}</p>
+        <p className="truncate text-[15px] font-semibold tracking-[-0.01em]" title={m.title}>
+          {m.title}
+        </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted">
-          <span className="text-fg/80 tabular-nums">
-            {meetingDay(m.startedAt, lang)} {formatClock(m.startedAt).slice(0, 5)}
+          <span className="whitespace-nowrap text-fg/80 tabular-nums">
+            {meetingDay(m.startedAt, lang)} {formatClock(m.startedAt).slice(0, 5)} ·
           </span>
+          {/* The dot ends each item, so a wrapped line never starts with one. */}
           {facts.map((fact) => (
-            <span key={fact}>· {fact}</span>
+            <span key={fact} className="whitespace-nowrap">
+              {fact} ·
+            </span>
           ))}
-          <span className={cn("inline-flex items-center gap-1", m.hasMinutes ? "text-brand" : "text-faint")} data-has-minutes={m.hasMinutes}>
-            · {m.hasMinutes && <NotebookPen className="size-3" />}
+          <span className={cn("inline-flex items-center gap-1 whitespace-nowrap", m.hasMinutes ? "text-brand" : "text-faint")} data-has-minutes={m.hasMinutes}>
+            {m.hasMinutes && <NotebookPen className="size-3" />}
             {m.hasMinutes ? t("有会后整理", "Minutes") : t("无会后整理", "No minutes")}
           </span>
         </p>
         {m.participants.length > 0 && (
-          <p className="mt-0.5 truncate text-[13px] text-faint">
+          <p className="mt-0.5 truncate text-[13px] text-faint" title={m.participants.join(t("、", ", "))}>
             {t("参会人：", "With ")}
             {m.participants.join(t("、", ", "))}
           </p>
@@ -328,15 +384,17 @@ function List() {
     listMeetings()
       .then(setList)
       .catch(() => setList([]));
-  // Read again whenever the list comes back into view (a meeting may have been saved or deleted).
+  // Read again whenever the list comes back into view (a meeting may have
+  // been saved or deleted), and when meetings are saved somewhere else.
   const replaying = useGlossStore((s) => !!s.replay);
+  const libraryVersion = useGlossStore((s) => s.libraryVersion);
   useEffect(() => {
     if (replaying) return;
     void load();
     void readLibrary()
       .then(setInfo)
       .catch(() => {});
-  }, [replaying]);
+  }, [replaying, libraryVersion]);
   return (
     <div className={cn("min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", replaying && "hidden")} data-library-list>
       <div className="mx-auto grid w-full max-w-[900px] grid-cols-[minmax(0,1fr)] gap-5 px-4 py-6 md:px-8">
@@ -431,7 +489,7 @@ export function LibraryView() {
   const replay = useGlossStore((s) => s.replay);
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface" data-library>
-      {replay && <ReplayView key={replay.id} id={replay.id} at={replay.at} />}
+      {replay && <ReplayView key={`${replay.id}-${replay.at ?? ""}`} id={replay.id} at={replay.at} kind={replay.kind} />}
       {/* Stays mounted under a replay, so search results survive coming back. */}
       <List />
     </div>

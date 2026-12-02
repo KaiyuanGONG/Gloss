@@ -44,7 +44,7 @@ import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { bitmapFromSvg, blobToBase64, encodeJpeg } from "@/lib/image";
 import { useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
-import { makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
+import { ROLES, makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
 import { speechSupported as browserSpeech } from "@/lib/speech";
 import { isElectron } from "@/lib/platform";
 import { saveConfig } from "@/lib/config-client";
@@ -52,6 +52,7 @@ import { LOCAL_STT_MODELS, loadLocalStt, useLocalStt } from "@/lib/local-stt";
 import { useGlossStore } from "@/lib/store";
 import { warmOnDeviceTranslator } from "@/lib/on-device-translate";
 import { cn } from "@/lib/utils";
+import { UI_SCALES } from "@/lib/ui-scale.mjs";
 
 const RECOMMENDED_MODELS: Record<Role, readonly string[]> = {
   stt: ["qwen/qwen3-asr-0.6b", "nvidia/parakeet-tdt-0.6b-v3", "gpt-transcribe"],
@@ -129,7 +130,7 @@ function Fold({ id, title, summary, children }: { id: string; title: string; sum
       >
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="text-[15px] font-semibold">{title}</span>
-          <span className="truncate text-[13px] text-faint">{summary}</span>
+          <span className="text-[13px] text-faint">{summary}</span>
         </span>
         <ChevronRight className={cn("size-4 shrink-0 text-faint transition-transform duration-300", open && "rotate-90")} />
       </button>
@@ -165,6 +166,34 @@ export function SettingsDialog() {
   const [inviteUsage, setInviteUsage] = useState<InviteUsage | null>(null);
   const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
+  // Narrow windows: whether more section tabs are off to the right.
+  const tabs = useRef<HTMLElement>(null);
+  const [moreTabs, setMoreTabs] = useState(false);
+  const updateMoreTabs = useCallback(() => {
+    const el = tabs.current;
+    setMoreTabs(!!el && el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    // The section shown is the tab in view.
+    requestAnimationFrame(() => {
+      tabs.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      updateMoreTabs();
+    });
+    window.addEventListener("resize", updateMoreTabs);
+    return () => window.removeEventListener("resize", updateMoreTabs);
+  }, [open, section, updateMoreTabs]);
+  // A model list opened inside the page is brought into view once it has unfolded.
+  useEffect(() => {
+    if (!picking) return;
+    const timer = setTimeout(
+      () => document.querySelector(`[data-job="${picking}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+      320,
+    );
+    return () => clearTimeout(timer);
+  }, [picking]);
+  // Jobs whose model was changed in this dialog; the others follow the server.
+  const touched = useRef(new Set<Role>());
   const loadModels = useCallback(() => {
     setCatalogState("loading");
     api<ModelCatalog>("/api/models")
@@ -176,6 +205,7 @@ export function SettingsDialog() {
   }, [t]);
   useEffect(() => {
     if (open) {
+      touched.current.clear();
       setDraft(config);
       loadModels();
       if (isSection(requested)) setSection(requested);
@@ -190,15 +220,22 @@ export function SettingsDialog() {
     }
     // Only when the dialog opens; saving keys reloads the list itself.
   }, [open]);
-  // Services are saved the moment they change; the draft follows them, and a
-  // job that pointed at a deleted service goes back to automatic.
+  // Services are saved the moment they change; the draft follows them. Jobs
+  // not changed here take what the server now has (adding OpenRouter sets a
+  // deep model there, and Save must not undo it), and a job that pointed at a
+  // deleted service goes back to automatic.
   useEffect(() => {
     if (!config) return;
     setDraft((d) => {
       if (!d) return d;
       const ids = new Set(config.providers.map((p) => p.id));
+      const merged: Partial<Record<Role, string>> = {};
+      for (const role of ROLES as Role[]) {
+        const ref = touched.current.has(role) ? d.roles[role] : config.roles[role];
+        if (ref !== undefined) merged[role] = ref;
+      }
       const roles = Object.fromEntries(
-        Object.entries(d.roles).flatMap(([role, ref]) => {
+        Object.entries(merged).flatMap(([role, ref]) => {
           const parsed = parseRef(ref);
           if (!parsed || ids.has(parsed.id)) return [[role, ref]];
           return role === "deep" || role === "notes" || role === "embed" ? [] : [[role, "auto"]];
@@ -249,7 +286,8 @@ export function SettingsDialog() {
     setTesting(kind);
     setTested(kind);
     setResult(t("正在连接模型…", "Connecting to the model…"));
-    let content = "";
+    let content = "",
+      notice = "";
     const ttft = (ms?: number) => `${t("首字", "First token")} ${((ms || 0) / 1000).toFixed(2)}s`;
     try {
       let image: string | undefined;
@@ -267,13 +305,15 @@ export function SettingsDialog() {
             content = "";
             setResult(t("输出异常，正在重新翻译…", "Odd output; translating again…"));
           }
+          // Said above the result: e.g. a model that cannot see images was given text instead.
+          if (p.type === "notice" && p.notice) notice = `${p.notice}\n\n`;
           if (p.type === "delta") {
             content += p.delta || "";
-            setResult(`${ttft(p.firstTokenMs)}\n\n${content}`);
+            setResult(`${notice}${ttft(p.firstTokenMs)}\n\n${content}`);
           }
           if (p.type === "done")
             setResult(
-              `${ttft(p.firstTokenMs)} · ${t("完整", "Total")} ${((p.totalMs || 0) / 1000).toFixed(2)}s${p.usage?.cost !== undefined ? ` · ${p.usage.estimated ? "≈" : ""}${formatCost(p.usage.cost)}` : ""}\n\n${content.replace(/---(REPLY|EN)---/, t("\n可以这样说：", "\nYou could say:"))}`,
+              `${notice}${ttft(p.firstTokenMs)} · ${t("完整", "Total")} ${((p.totalMs || 0) / 1000).toFixed(2)}s${p.usage?.cost !== undefined ? ` · ${p.usage.estimated ? "≈" : ""}${formatCost(p.usage.cost)}` : ""}\n\n${content.replace(/---(REPLY|EN)---/, t("\n可以这样说：", "\nYou could say:"))}`,
             );
         },
         controller.signal,
@@ -296,6 +336,7 @@ export function SettingsDialog() {
     // Optional jobs have no value of their own when they follow another.
     if (ref === "auto" && (role === "deep" || role === "notes" || role === "embed")) delete roles[role];
     else roles[role] = ref;
+    touched.current.add(role);
     set({ roles });
   };
   const chatNote = t(
@@ -325,7 +366,7 @@ export function SettingsDialog() {
     deep: { cap: "text", options: models.chat, note: chatNote },
     screen: { cap: "vision", options: models.chat.filter((m) => m.vision), note: chatNote },
     notes: { cap: "text", options: models.chat, note: chatNote },
-    embed: { cap: "embed", options: models.embed, note: t("换向量模型后，之前加入的资料仍按关键词检索，重新加入才会用新模型。", "After changing it, documents added earlier are still found by keywords; add them again to use the new model.") },
+    embed: { cap: "embed", options: models.embed, note: t("换向量模型后，之前加入的资料先按关键词检索；在资料库里点「重建索引」就会用新模型。", "After changing it, documents added earlier are found by keywords until you choose Index again for them in the documents.") },
   };
   /**
    * One job: what it actually uses (service · model), Change, and the list of
@@ -429,7 +470,7 @@ export function SettingsDialog() {
           <Row label={t("我的语言", "My language")} hint={t("译文、要点、解释和会后整理都用它。", "Translations, notes, explanations and minutes are written in it.")}>
             <select
               aria-label={t("我的语言", "My language")}
-              className={cn(selectClass, "w-48")}
+              className={cn(selectClass, "w-auto max-w-full min-w-48 [field-sizing:content]")}
               value={draft.targetLang}
               onChange={(e) => set({ targetLang: e.target.value })}
             >
@@ -733,7 +774,8 @@ export function SettingsDialog() {
                       : t("在「AI 服务 → 用途 → 听写」里更改模型。", "Change the model under AI services → Jobs → Listening.")
                 }
               >
-                <span className="max-w-56 truncate text-[13px] text-muted">
+                {/* A model ID can be long: it breaks anywhere rather than being cut. */}
+                <span className="min-w-0 text-[13px] text-muted [overflow-wrap:anywhere]">
                   {engineLabel(engine)}
                   {engine === "cloud" && effectiveStt ? <span className="font-mono"> · {effectiveStt}</span> : null}
                 </span>
@@ -884,7 +926,7 @@ export function SettingsDialog() {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="h-[min(760px,calc(100dvh-2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
+        className="h-[min(760px,calc(100dvh/var(--ui-zoom,1)-2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
         onEscapeKeyDown={(e) => {
           // Esc closes an open model list before the whole dialog.
           if (picking) {
@@ -893,7 +935,13 @@ export function SettingsDialog() {
           }
         }}
       >
-        <aside className="flex gap-1 overflow-x-auto border-b border-line bg-bg px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-b-0 sm:px-3 sm:pt-5 sm:pb-3">
+        {/* Narrow: the sections are a row of tabs that scrolls sideways, kept clear of the close button, with a fade while more are off to the right. */}
+        <div className="relative min-w-0 border-b border-line bg-bg max-sm:pr-12 sm:contents">
+        <aside
+          ref={tabs}
+          onScroll={updateMoreTabs}
+          className="flex gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-line sm:bg-bg sm:px-3 sm:pt-5 sm:pb-3"
+        >
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
             {t("基础：语言、AI 服务、保存位置、隐私、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, save location, privacy, name and alerts, appearance. Everything else is under Advanced.")}
@@ -905,6 +953,7 @@ export function SettingsDialog() {
                 <button
                   key={s.id}
                   type="button"
+                  data-section={s.id}
                   aria-current={section === s.id ? "page" : undefined}
                   onClick={() => {
                     setSection(s.id);
@@ -925,6 +974,12 @@ export function SettingsDialog() {
             </div>
           ))}
         </aside>
+        {moreTabs && (
+          <span aria-hidden data-more-tabs className="pointer-events-none absolute inset-y-0 right-12 flex w-10 items-center justify-end bg-gradient-to-l from-bg to-transparent pr-1 text-faint sm:hidden">
+            <ChevronRight className="size-4" />
+          </span>
+        )}
+        </div>
         <div className="min-h-0 overflow-y-auto">
           <div key={section} className="swap-in mx-auto grid max-w-[640px] gap-5 px-5 py-6 sm:px-8 sm:pt-7">
             {content[section]}
@@ -971,7 +1026,7 @@ function langOption(code: string, lang: UiLang) {
   return native === label ? native : `${native} · ${label}`;
 }
 
-type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string };
+type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string; code?: "address" };
 type OcrInfo = { supported: boolean; languages: string[]; platform: string };
 /** What the text recognition of this computer can do; none when it cannot be asked. */
 const readOcr = () =>
@@ -1065,7 +1120,9 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
   const chatReady = !status ? null : status.reachable && !!chosen;
   const chatText = !status
     ? t("正在检查…", "Checking…")
-    : !status.reachable
+    : status.code === "address"
+      ? t(`${status.baseUrl} 不是本机或局域网地址，不会使用。请改成本机地址，例如 http://127.0.0.1:11434/v1。`, `${status.baseUrl} is not on this computer or the local network, so it is not used. Change it to a local address, e.g. http://127.0.0.1:11434/v1.`)
+      : !status.reachable
       ? t(`连不上本机模型服务（${status.baseUrl}）。请先启动 Ollama 或 LM Studio。`, `Cannot reach the local model server (${status.baseUrl}). Start Ollama or LM Studio first.`)
       : !localModel
         ? t("服务已连接，还没有选本机模型。", "The server is connected; no local model is chosen yet.")
@@ -1192,6 +1249,7 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
 function InterpreterSettings({ targetLang }: { targetLang: string }) {
   const { lang, tr: t } = useTr();
   const prefs = useInterpreter();
+  const privacy = useGlossStore((s) => !!s.config?.privacy);
   const [voices, setVoices] = useState(() => voicesFor(targetLang));
   useEffect(() => {
     if (!speechSupported) return;
@@ -1199,7 +1257,9 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
     load();
     speechSynthesis.addEventListener("voiceschanged", load);
     return () => speechSynthesis.removeEventListener("voiceschanged", load);
-  }, [targetLang]);
+  }, [targetLang, privacy]);
+  // Privacy mode reads only with voices on this computer; with none there is nothing to read with.
+  const blocked = privacy && !voices.length;
   if (!speechSupported) return null;
   return (
     <Group
@@ -1208,14 +1268,26 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
         "Each of their lines is read aloud with a system voice once translated; older lines are skipped if it falls behind. The headphones button in the transcript toggles it. Wear headphones, or the meeting will hear it (Gloss ignores its own voice coming back). Kept in this browser only.",
       )}
     >
-      <Row label={t("在耳机里读出对方的译文", "Read their translations aloud")}>
-        <Switch checked={prefs.on} onCheckedChange={(on) => prefs.set({ on })} aria-label={t("同传朗读", "Spoken translation")} />
+      <Row
+        label={t("在耳机里读出对方的译文", "Read their translations aloud")}
+        hint={
+          blocked
+            ? t(
+                `隐私模式下只用这台电脑上的系统语音，这里没有本机的${langLabel(targetLang, lang)}语音，所以朗读已停用。`,
+                `Privacy mode only uses voices on this computer, and there is no local ${langLabel(targetLang, lang)} voice, so reading aloud is off.`,
+              )
+            : undefined
+        }
+      >
+        <Switch checked={prefs.on && !blocked} disabled={blocked} onCheckedChange={(on) => prefs.set({ on })} aria-label={t("同传朗读", "Spoken translation")} />
       </Row>
       <Row
         label={t(`声音（${langLabel(targetLang, lang)}）`, `Voice (${langLabel(targetLang, lang)})`)}
         hint={
           !voices.length
-            ? t(`这台电脑没有${langLabel(targetLang, lang)}语音，可以在系统的语音设置里添加。`, `This computer has no ${langLabel(targetLang, lang)} voice; add one in the system's speech settings.`)
+            ? privacy
+              ? t(`隐私模式下不用在线语音。可以在系统的语音设置里添加本机的${langLabel(targetLang, lang)}语音。`, `Online voices are not used in privacy mode. Add a local ${langLabel(targetLang, lang)} voice in the system's speech settings.`)
+              : t(`这台电脑没有${langLabel(targetLang, lang)}语音，可以在系统的语音设置里添加。`, `This computer has no ${langLabel(targetLang, lang)} voice; add one in the system's speech settings.`)
             : undefined
         }
       >
@@ -1241,7 +1313,7 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
         <Switch checked={prefs.onlyThem} onCheckedChange={(on) => prefs.set({ onlyThem: on })} aria-label={t("只读对方的话", "Only their lines")} />
       </Row>
       <Row label={t("试听", "Preview")}>
-        <Button size="sm" variant="secondary" onClick={() => interpreter.say(VOICE_SAMPLE[targetLang] ?? VOICE_SAMPLE.en, targetLang)}>
+        <Button size="sm" variant="secondary" disabled={blocked} onClick={() => interpreter.say(VOICE_SAMPLE[targetLang] ?? VOICE_SAMPLE.en, targetLang)}>
           <Volume2 />
           {t("播放一句", "Play a line")}
         </Button>
@@ -1428,9 +1500,26 @@ function Appearance() {
   const theme = useAppearance((s) => s.theme),
     scale = useAppearance((s) => s.captionScale),
     display = useAppearance((s) => s.display),
+    uiScale = useAppearance((s) => s.uiScale),
     set = useAppearance((s) => s.set);
   return (
     <Group>
+      <Row
+        label={t("界面大小", "Interface size")}
+        hint={t("整个界面一起放大或缩小。字幕字号在此之上另算。", "The whole interface grows or shrinks together. The caption size applies on top of it.")}
+      >
+        <Segmented
+          size="sm"
+          label={t("界面大小", "Interface size")}
+          value={String(uiScale)}
+          onChange={(v) => set({ uiScale: Number(v) })}
+          options={UI_SCALES.map((s, i) => ({
+            value: String(s),
+            label: [t("小", "Small"), t("标准", "Standard"), t("大", "Large"), t("特大", "Extra large")][i],
+            title: `${Math.round(s * 100)}%`,
+          }))}
+        />
+      </Row>
       <Row label={t("深浅色", "Light or dark")}>
         <Segmented<ThemePref>
           label={t("深浅色", "Light or dark")}

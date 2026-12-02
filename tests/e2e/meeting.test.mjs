@@ -404,6 +404,50 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
   });
 });
 
+test("Privacy mode switched on while the browser's recognizer listens: listening stops and never restarts", { skip, timeout: 60_000 }, async () => {
+  await meeting({ sttEngine: "browser", checkpoints: false }, async ({ page, at }) => {
+    // A recognizer that only counts: the real one would send audio to its maker.
+    await page.addInitScript(() => {
+      window.__recognizers = [];
+      class CountingRecognition {
+        constructor() {
+          this.starts = 0;
+          window.__recognizers.push(this);
+        }
+        start() {
+          this.starts++;
+        }
+        stop() {
+          setTimeout(() => this.onend?.(), 0);
+        }
+        abort() {
+          this.stop();
+        }
+      }
+      window.SpeechRecognition = CountingRecognition;
+      window.webkitSpeechRecognition = CountingRecognition;
+    });
+    await page.reload({ waitUntil: "networkidle" });
+    await at.startStop.click();
+    await page.locator("header").getByRole("button", { name: "停止聆听" }).waitFor();
+    await until(() => page.evaluate(() => window.__recognizers[0]?.starts === 1), "the recognizer started");
+
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("aside").getByRole("button", { name: "隐私" }).click();
+    await dialog.getByRole("switch", { name: "本地隐私模式" }).click();
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    await page.getByText("隐私模式已开启，请重新开始聆听").waitFor();
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor();
+    // Whatever the recognizer does next, nothing starts it again.
+    await page.evaluate(() => window.__recognizers.forEach((r) => r.onend?.()));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await page.evaluate(() => window.__recognizers.map((r) => r.starts)), [1]);
+  });
+});
+
 test("A dialog opened from More closes with Escape and gives the page back", { skip, timeout: 60_000 }, async () => {
   await meeting({}, async ({ page, at }) => {
     for (const item of ["快捷键", "术语表", "会议记忆"]) {
@@ -422,5 +466,339 @@ test("A dialog opened from More closes with Escape and gives the page back", { s
     assert.equal(await page.evaluate(() => document.body.style.pointerEvents), "");
     await page.locator("header").getByRole("button", { name: "设置" }).click({ timeout: 5000 });
     await page.getByRole("dialog").locator("aside").waitFor();
+  });
+});
+
+const WITH_A_SCREEN = (meetingId) => {
+  const at = Date.now() - 120_000;
+  return {
+    utterances: [{ id: "utt_narrow_1", at, en: "Here is the plan for the pilot.", zh: "这是试点计划。", status: "final", speaker: "them", lang: "en", tl: "zh" }],
+    answers: [{ id: "ans_narrow_1", at: at + 5000, question: "What is the plan?", raw: "- 先试点\n---REPLY---\nWe pilot first.", sources: [], status: "ready", mode: "reply", typed: true }],
+    screens: [{ id: "scr_narrow_01", n: 1, at: at + 1000, status: "ready", raw: "", title: "Pilot plan for three regions", summary: "Singapore first, then London and Austin.", points: ["Singapore first"], source: "screen" }],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId,
+  };
+};
+
+test("After stopping, the bar says Paused; the library has no Start or Share screen", { skip, timeout: 60_000 }, async () => {
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    const status = page.locator("header [role=status]");
+    await page.locator("[data-utterance]").first().waitFor();
+    assert.equal(await status.getAttribute("data-status"), "paused");
+    assert.match(await status.innerText(), /已暂停/);
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    await page.locator("[data-library]").waitFor();
+    for (const name of ["开始聆听", "共享画面"]) assert.equal(await page.locator("header").getByRole("button", { name }).count(), 0, name);
+    await page.locator("header").getByRole("radio", { name: "当前会议" }).click();
+    assert.equal(await page.locator("header").getByRole("button", { name: "开始聆听" }).count(), 1);
+  }, { extraFiles: { "session.json": WITH_A_SCREEN("mtg_paused_001") } });
+});
+
+test("A narrow window: privacy mode stays in sight, and opening the answers folds This page to one row", { skip, timeout: 60_000 }, async () => {
+  await meeting({ checkpoints: false, privacy: true }, async ({ page }) => {
+    const strip = page.locator("[data-page-strip]");
+    await strip.waitFor();
+    assert.ok(await page.locator("header [data-privacy-badge]").isVisible(), "the privacy badge is visible");
+    assert.equal(await strip.getAttribute("data-slim"), null);
+    await page.locator('[data-answer-sheet="folded"]').getByRole("button", { name: /^回答 ·/ }).click();
+    await page.locator('[data-answer-sheet="open"]').waitFor();
+    await until(async () => (await strip.getAttribute("data-slim")) === "true", "This page did not fold");
+    const height = (await strip.boundingBox()).height;
+    assert.ok(height <= 56, `one row: ${height}px`);
+  }, { extraFiles: { "session.json": WITH_A_SCREEN("mtg_narrow_001") }, window: { width: 400, height: 760 } });
+});
+
+test("Small details: key endings in the list, whole stats, untruncated language, single-column wording", { skip, timeout: 90_000 }, async () => {
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    // The new meeting page in one column says where replies appear.
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
+    assert.doesNotMatch(await page.locator("main, body").first().innerText(), /右侧给出回复建议/);
+    assert.match(await page.locator("body").innerText(), /下方的「回答」里给出回复建议/);
+    // Each service says which key it holds.
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('[data-section="ai"]').click();
+    assert.equal(await dialog.locator('[data-service="openrouter"] [data-key-hint]').innerText(), "密钥 …0000");
+  }, { window: { width: 420, height: 760 } });
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    await page.locator("header").getByRole("button", { name: "Settings" }).click();
+    const select = page.getByRole("dialog").getByRole("combobox", { name: "My language" });
+    await select.selectOption("zh");
+    // Wide enough for "中文 · Simplified Chinese".
+    const fits = await select.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.cssText = `font:${getComputedStyle(el).font};position:absolute;visibility:hidden;white-space:nowrap`;
+      probe.textContent = el.selectedOptions[0].textContent;
+      document.body.append(probe);
+      const wide = probe.getBoundingClientRect().width;
+      probe.remove();
+      // The text, the left padding and room for the arrow.
+      return wide + parseFloat(getComputedStyle(el).paddingLeft) + 18 <= el.getBoundingClientRect().width;
+    });
+    assert.ok(fits, "the chosen language is shown whole");
+  }, { window: { width: 1280, height: 800, uiLang: "en" } });
+  // An answer's figures do not break apart; a saved meeting's facts never start a line with a dot.
+  const at = Date.now() - 60_000;
+  const session = {
+    utterances: [{ id: "utt_d_1", at, en: "Hello.", status: "final", speaker: "them" }],
+    answers: [{ id: "ans_d_1", at: at + 1000, question: "What is the SLA?", raw: "- 99.9%", sources: [], status: "ready", mode: "reply", typed: true, firstTokenMs: 820, usage: { input: 900, output: 40, cached: 0, cost: 0.00021 } }],
+    screens: [],
+    checkpoints: [],
+    minutes: null,
+    speakers: {},
+    meetingId: "mtg_details_01",
+  };
+  await meeting({ checkpoints: false }, async ({ page, gloss }) => {
+    const stats = page.locator('[data-answer="ans_d_1"] footer .font-mono');
+    await stats.waitFor({ state: "attached" });
+    assert.equal(await stats.evaluate((el) => getComputedStyle(el).whiteSpace), "nowrap");
+    await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "mtg_details_01", session }) });
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "会议库" }).click();
+    const facts = page.locator('[data-library-row="mtg_details_01"] p').nth(1);
+    await facts.waitFor();
+    for (const item of await facts.locator(":scope > span").allInnerTexts()) assert.doesNotMatch(item, /^\s*·/, item);
+  }, { extraFiles: { "session.json": session }, window: { width: 380, height: 700 } });
+});
+
+test("Interface size: chosen in Appearance, the whole page zooms, captions keep their own size, nothing overflows", { skip, timeout: 180_000 }, async () => {
+  const session = WITH_A_SCREEN("mtg_scale_0001");
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    const caption = page.locator("[data-utterance] .caption-target").first();
+    await caption.waitFor();
+    const before = await caption.evaluate((el) => getComputedStyle(el).fontSize);
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('[data-section="look"]').click();
+    await dialog.getByRole("radiogroup", { name: "界面大小" }).getByRole("radio", { name: "特大" }).click();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).zoom), "1.25");
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.uiScale), "125");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("gloss-appearance")).uiScale), 1.25);
+    await page.keyboard.press("Escape");
+    // The caption's own size is unchanged: the two multiply.
+    assert.equal(await caption.evaluate((el) => getComputedStyle(el).fontSize), before);
+    // Kept for the next visit, from the first paint.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).zoom), "1.25");
+  }, { extraFiles: { "session.json": session } });
+
+  for (const scale of [0.9, 1, 1.1, 1.25])
+    for (const [width, height] of [[1440, 900], [760, 1000]])
+      await meeting({ checkpoints: false }, async ({ page }) => {
+        await page.evaluate((scale) => {
+          const saved = JSON.parse(localStorage.getItem("gloss-appearance") || "{}");
+          localStorage.setItem("gloss-appearance", JSON.stringify({ ...saved, uiScale: scale }));
+        }, scale);
+        await page.reload({ waitUntil: "networkidle" });
+        await page.locator("[data-utterance]").first().waitFor();
+        const fit = await page.evaluate(() => ({
+          wide: document.documentElement.scrollWidth,
+          tall: document.documentElement.scrollHeight,
+          w: document.documentElement.clientWidth,
+          h: document.documentElement.clientHeight,
+        }));
+        assert.ok(fit.wide <= fit.w, `${scale} at ${width}×${height}: ${fit.wide} > ${fit.w} wide`);
+        assert.ok(fit.tall <= fit.h + 1, `${scale} at ${width}×${height}: ${fit.tall} > ${fit.h} tall`);
+        // Two columns only where the zoomed page is 860px wide.
+        const columns = (await page.locator("[data-answer-sheet]").count()) ? 1 : 2;
+        assert.equal(columns, width / scale >= 860 ? 2 : 1, `${scale} at ${width}×${height}`);
+      }, { extraFiles: { "session.json": session }, window: { width, height } });
+});
+
+test("In English: a French meeting is heard and translated, a question answered, and the meeting saved and replayed", { skip, timeout: 120_000 }, async () => {
+  await meeting({ ...CLOUD_MIC, meetingLang: "fr", targetLang: "en" }, async ({ provider, gloss, page }) => {
+    provider.transcribe = (n) => ({ json: { text: `On peut lancer le pilote la semaine prochaine, partie ${n}.` } });
+    const header = page.locator("header");
+    await page.getByRole("heading", { name: "New meeting" }).waitFor();
+    await header.getByRole("button", { name: "Start listening" }).click();
+    const first = page.locator("[data-utterance]").first();
+    await first.waitFor({ timeout: 30_000 });
+    await until(async () => /We can start the pilot next week/.test(await first.innerText()), "the translation never appeared");
+    assert.match(await first.innerText(), /On peut lancer le pilote/);
+    assert.equal(provider.to("/audio/transcriptions")[0].body.language, "fr");
+    await header.getByRole("button", { name: "Stop listening" }).click();
+    await until(async () => /Paused/.test(await header.locator("[role=status]").innerText()), "the bar does not say Paused");
+
+    await page.getByRole("textbox", { name: "Ask Gloss" }).fill("What is the standard SLA?");
+    await page.keyboard.press("Enter");
+    await page.locator("[data-answer]").filter({ hasText: "Our standard SLA is 99.9 percent" }).first().waitFor({ timeout: 20_000 });
+
+    await header.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: /End and save/ }).click();
+    const end = page.locator("[data-end-meeting]");
+    await end.getByRole("heading", { name: "End this meeting?" }).waitFor();
+    await end.locator('[data-action="save-meeting"]').click();
+    await page.getByRole("heading", { name: "New meeting" }).waitFor({ timeout: 30_000 });
+    const [saved] = await until(async () => {
+      const meetings = await gloss.api("/api/meetings");
+      return meetings.length === 1 ? meetings : null;
+    }, "the meeting was not saved");
+    assert.ok(saved.lines >= 1 && saved.answers === 1, JSON.stringify(saved));
+
+    await header.getByRole("radio", { name: "Library" }).click();
+    const row = page.locator(`[data-library-row="${saved.id}"]`);
+    await row.waitFor();
+    await row.getByRole("button").first().click();
+    const replay = page.locator(`[data-replay="${saved.id}"]`);
+    await replay.waitFor();
+    assert.match(await replay.locator("[data-replay-line]").first().innerText(), /On peut lancer le pilote[\s\S]*We can start the pilot next week/);
+    assert.match(await replay.locator("[data-replay-answer]").first().innerText(), /What is the standard SLA\?/);
+  }, { window: { width: 1280, height: 800, uiLang: "en" } });
+});
+
+/** What does not fit the window: sideways scrolling, anything past its right edge, text under 12px. */
+const misfits = () => {
+  const width = document.documentElement.clientWidth;
+  const found = new Set();
+  if (document.documentElement.scrollWidth > width + 1) found.add(`the page scrolls sideways (${document.documentElement.scrollWidth} > ${width})`);
+  const name = (el) => `${el.tagName.toLowerCase()} "${(el.innerText || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40)}"`;
+  for (const el of document.querySelectorAll("body *")) {
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (!box.width || !box.height || style.visibility === "hidden" || el.closest("[aria-hidden=true], .sr-only, [inert]")) continue;
+    if (box.right > width + 1) {
+      // Inside something that clips or scrolls within the window, it does not stick out.
+      let clipped = false;
+      for (let parent = el.parentElement; parent && !clipped; parent = parent.parentElement)
+        clipped = /(hidden|auto|scroll|clip)/.test(getComputedStyle(parent).overflowX) && parent.getBoundingClientRect().right <= width + 1;
+      if (!clipped) found.add(`past the right edge by ${Math.round(box.right - width)}px: ${name(el)}`);
+    }
+    // Cut short with an ellipsis: only what says it in full on hover may be.
+    if (style.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1 && !el.closest("[title]")) found.add(`cut short: ${name(el)}`);
+    // A hint in an empty field that is cut off mid-sentence.
+    if (el.matches("input[placeholder]") && !el.value) {
+      const canvas = document.createElement("canvas").getContext("2d");
+      // The shorthand can read back empty for a field; the parts always do.
+      canvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (canvas.measureText(el.placeholder).width > room + 1) found.add(`hint cut off: input "${el.placeholder}"`);
+    }
+    const text = [...el.childNodes].find((node) => node.nodeType === 3 && node.textContent.trim());
+    if (!text) continue;
+    if (parseFloat(style.fontSize) < 11.95) found.add(`text ${style.fontSize}: ${name(el)}`);
+    // A button or a label broken over two lines reads as two words.
+    if (el.matches("button, [role=radio], [role=tab], [role=menuitem], .rounded-full") && text.textContent.trim().length <= 30) {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      if (new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1) found.add(`broken over two lines: ${name(el)}`);
+    }
+  }
+  return [...found];
+};
+
+/** The meeting with a screen, and a question put to the user by name: the busiest line header. */
+const withAQuestion = (meetingId) => {
+  const session = WITH_A_SCREEN(meetingId);
+  const at = session.utterances[0].at + 8000;
+  session.utterances.push({ id: "utt_narrow_2", at, en: "Alex, what do you think: could we start with a pilot in Singapore?", zh: "Alex，你怎么看——我们能先在新加坡试点吗？", status: "final", speaker: "them", lang: "en", tl: "zh", isQuestion: true, addressed: true });
+  return session;
+};
+
+test("At 380 pixels wide, in both languages: nothing runs off the window and no text is under 12px", { skip, timeout: 240_000 }, async () => {
+  for (const uiLang of ["zh", "en"]) {
+    const tr = (zh, en) => (uiLang === "zh" ? zh : en);
+    const fits = async (page, where) => assert.deepEqual(await page.evaluate(misfits), [], `${uiLang} ${where}`);
+    const fromMore = async (page, name) => {
+      await page.locator("header").getByRole("button", { name: tr("更多", "More") }).click();
+      await page.getByRole("menuitem", { name }).click();
+    };
+    // Before the meeting, and every part of Settings.
+    await meeting({ checkpoints: false }, async ({ page }) => {
+      await page.getByRole("heading", { name: tr("新会议", "New meeting") }).waitFor();
+      await fits(page, "new meeting");
+      const settings = page.locator("header").getByRole("button", { name: tr("设置", "Settings") });
+      if (await settings.count()) await settings.click();
+      else await fromMore(page, new RegExp(`^${tr("设置", "Settings")}`));
+      const dialog = page.getByRole("dialog");
+      for (const section of ["language", "ai", "library", "privacy", "me", "look", "advanced"]) {
+        await dialog.locator(`[data-section="${section}"]`).click();
+        await page.waitForTimeout(150);
+        // Everything under Advanced unfolded.
+        const folded = dialog.locator("[data-fold] > button[aria-expanded=false]");
+        if (section === "advanced") while (await folded.count()) await folded.first().click();
+        await fits(page, `settings ${section}`);
+      }
+      // The list of services to add, in two narrow columns.
+      await dialog.locator('[data-section="ai"]').click();
+      await dialog.getByRole("button", { name: tr("添加服务", "Add a service") }).first().click();
+      await dialog.locator('[data-preset="other"]').waitFor();
+      await fits(page, "settings, adding a service");
+    }, { window: { width: 380, height: 700, uiLang } });
+    // During a meeting, with the answers open; the library and a replay.
+    const id = `mtg_380_${uiLang}_001`;
+    await meeting({ checkpoints: false }, async ({ page, gloss }) => {
+      await page.locator("[data-utterance]").first().waitFor();
+      await fits(page, "meeting");
+      await page.locator('[data-answer-sheet="folded"]').getByRole("button", { name: new RegExp(`^${tr("回答", "Answers")} ·`) }).click();
+      await page.locator('[data-answer-sheet="open"]').waitFor();
+      await page.waitForTimeout(400);
+      await fits(page, "meeting with the answers open");
+      await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, session: WITH_A_SCREEN(id) }) });
+      await fromMore(page, new RegExp(tr("会议库", "library"), "i"));
+      const row = page.locator(`[data-library-row="${id}"]`);
+      await row.waitFor();
+      await fits(page, "library");
+      await row.getByRole("button").first().click();
+      await page.locator(`[data-replay="${id}"]`).waitFor();
+      await page.waitForTimeout(300);
+      await fits(page, "replay");
+    }, { extraFiles: { "session.json": withAQuestion(`mtg_380_${uiLang}_live`) }, window: { width: 380, height: 700, uiLang } });
+  }
+});
+
+test("Small fixes: a screen without points still opens, the brief shows this meeting's, a replay's email names its own languages", { skip, timeout: 120_000 }, async () => {
+  // A screen with a summary but no key points can be opened all the same.
+  const plain = WITH_A_SCREEN("mtg_small_0001");
+  plain.screens[0].points = [];
+  plain.brief = { topic: "Pilot in Singapore", participants: "Marc", text: "- Pilot first", at: Date.now() - 60_000, status: "ready" };
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    const expand = page.locator('[data-page-strip] [data-action="expand-page"]');
+    await expand.waitFor();
+    assert.equal(await expand.innerText(), "展开");
+    await expand.click();
+    await page.locator("[data-page-strip] .disclosure[data-open=true]").waitFor({ state: "attached" });
+    assert.equal(await expand.getAttribute("aria-expanded"), "true");
+
+    // The brief: what was typed and left is not kept; it shows this meeting's brief each time it opens.
+    const openBrief = async () => {
+      await page.locator("header").getByRole("button", { name: "更多" }).click();
+      await page.getByRole("menuitem", { name: "会前简报" }).click();
+      return page.locator("[data-brief]");
+    };
+    let brief = await openBrief();
+    const topic = brief.getByRole("textbox", { name: "会议主题" });
+    assert.equal(await topic.inputValue(), "Pilot in Singapore");
+    await topic.fill("Something else");
+    await page.keyboard.press("Escape");
+    await brief.waitFor({ state: "detached" });
+    brief = await openBrief();
+    assert.equal(await brief.getByRole("textbox", { name: "会议主题" }).inputValue(), "Pilot in Singapore");
+    assert.equal(await brief.getByRole("textbox", { name: "参会人" }).inputValue(), "Marc");
+  }, { extraFiles: { "session.json": plain } });
+
+  // A meeting held in French and read in English, replayed with today's settings English → Chinese.
+  const at = Date.now() - 3_600_000;
+  const french = {
+    utterances: [{ id: "utt_fr_1", at, en: "Bonjour à tous.", zh: "Hello everyone.", status: "final", speaker: "them", lang: "fr", tl: "en" }],
+    answers: [],
+    screens: [],
+    checkpoints: [],
+    minutes: { status: "ready", data: { title: "Point", summary: ["Résumé."], decisions: [], actions: [], open: [], email: { subject: "Suivi", body: "Merci." }, emailTranslation: { subject: "Follow-up", body: "Thank you." } } },
+    speakers: {},
+    meetingId: "mtg_small_fr01",
+  };
+  await meeting({ checkpoints: false, meetingLang: "en", targetLang: "zh" }, async ({ page, gloss }) => {
+    await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "mtg_small_fr01", session: french }) });
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const row = page.locator('[data-library-row="mtg_small_fr01"]');
+    await row.waitFor();
+    await row.getByRole("button").first().click();
+    await page.locator('[data-replay="mtg_small_fr01"]').waitFor();
+    await page.getByRole("tab", { name: /会后整理/ }).click();
+    const email = page.getByRole("radiogroup", { name: "邮件语言" });
+    await email.waitFor();
+    assert.deepEqual(await email.getByRole("radio").allInnerTexts(), ["发送用（法语）", "对照（英语）"]);
   });
 });

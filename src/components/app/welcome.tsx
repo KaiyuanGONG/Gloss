@@ -8,6 +8,7 @@ import { LibraryLocation } from "./library-location";
 import { GlossMark } from "./gloss-mark";
 import { api } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
+import { readLibrary } from "@/lib/library";
 import { useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
 import { useGlossStore } from "@/lib/store";
@@ -32,6 +33,11 @@ export function Welcome() {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const asked = useRef(false);
+  // Set by GLOSS_LIBRARY_DIR: shown, but not offered for change.
+  const [fixedLibrary, setFixedLibrary] = useState(false);
+  useEffect(() => {
+    if (open) void readLibrary().then((info) => setFixedLibrary(info.fixed)).catch(() => {});
+  }, [open]);
   useEffect(() => {
     if (!loaded || !config || asked.current) return;
     asked.current = true;
@@ -62,7 +68,7 @@ export function Welcome() {
       <DialogContent
         hideClose
         data-welcome={step + 1}
-        className="max-h-[calc(100dvh-2rem)] max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0"
+        className="max-h-[calc(100dvh/var(--ui-zoom,1)-2rem)] max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0"
         // The guide is left by its own buttons, not by a stray click or key.
         onEscapeKeyDown={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
@@ -89,7 +95,7 @@ export function Welcome() {
               </p>
               <Group>
                 <Row label={t("你的语言", "Your language")} hint={t("译文、要点和会后整理都用它。", "Translations, notes and minutes are written in it.")}>
-                  <select aria-label={t("你的语言", "Your language")} className={cn(selectClass, "w-52")} value={config.targetLang} onChange={(e) => save({ targetLang: e.target.value })}>
+                  <select aria-label={t("你的语言", "Your language")} className={cn(selectClass, "w-auto max-w-full min-w-52 [field-sizing:content]")} value={config.targetLang} onChange={(e) => save({ targetLang: e.target.value })}>
                     {TARGET_LANGS.map((code) => (
                       <option key={code} value={code}>
                         {optionLabel(code, lang)}
@@ -98,7 +104,7 @@ export function Welcome() {
                   </select>
                 </Row>
                 <Row label={t("常开会的语言", "Language of most meetings")} hint={t("之后每场会都可以在新会议页改。", "It can be changed for each meeting on the New meeting page.")}>
-                  <select aria-label={t("常开会的语言", "Language of most meetings")} className={cn(selectClass, "w-52")} value={config.meetingLang} onChange={(e) => save({ meetingLang: e.target.value })}>
+                  <select aria-label={t("常开会的语言", "Language of most meetings")} className={cn(selectClass, "w-auto max-w-full min-w-52 [field-sizing:content]")} value={config.meetingLang} onChange={(e) => save({ meetingLang: e.target.value })}>
                     {MEETING_LANGS.map((code) => (
                       <option key={code} value={code}>
                         {code === "auto" ? t("自动识别", "Auto-detect") : optionLabel(code, lang)}
@@ -120,7 +126,10 @@ export function Welcome() {
           {step === 2 && (
             <div className="grid gap-4">
               <p className="text-[15px] leading-relaxed text-muted">
-                {t("会议结束并保存后，每场会议是这里的一个文件夹：转写、会后整理和回答都是可以直接打开的 Markdown 文件。想放在别处，现在就可以改，之后也可以在「设置 → 保存位置」里改。", "When a meeting is ended and saved, it becomes a folder here: the transcript, minutes and answers are Markdown files you can open directly. Choose another place now if you like, or later under Settings → Save location.")}
+                {t("会议结束并保存后，每场会议是这里的一个文件夹：转写、会后整理和回答都是可以直接打开的 Markdown 文件。", "When a meeting is ended and saved, it becomes a folder here: the transcript, minutes and answers are Markdown files you can open directly.")}{" "}
+                {fixedLibrary
+                  ? t("这个位置由环境变量 GLOSS_LIBRARY_DIR 指定。", "This place is set by the GLOSS_LIBRARY_DIR environment variable.")
+                  : t("想放在别处，现在就可以改，之后也可以在「设置 → 保存位置」里改。", "Choose another place now if you like, or later under Settings → Save location.")}
               </p>
               <LibraryLocation />
             </div>
@@ -136,8 +145,9 @@ export function Welcome() {
                 {t("上一步", "Back")}
               </Button>
             )}
+            {/* Straight to the example: meetings go to the default place until changed in Settings. */}
             {step === 1 && (
-              <Button variant="secondary" size="sm" data-action="see-example" onClick={() => setStep(2)}>
+              <Button variant="secondary" size="sm" data-action="see-example" onClick={finish}>
                 {t("先看看示例", "See the example first")}
               </Button>
             )}

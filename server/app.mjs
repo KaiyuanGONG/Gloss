@@ -59,9 +59,11 @@ import {
   publicDocs,
   addDocument,
   deleteDocument,
+  documentsFor,
   dropMeetingDocuments,
   keepDocument,
   meetingDocuments,
+  reindexDocument,
   retrieve,
 } from "./knowledge.mjs";
 import {
@@ -78,8 +80,8 @@ import {
 import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.mjs";
 import { extractPdf } from "./pdf-text.mjs";
 import { englishBody, wantsEnglish } from "./messages.mjs";
-import { describeError, fail } from "./errors.mjs";
-import { localModels } from "./local.mjs";
+import { describeError, fail, redact } from "./errors.mjs";
+import { isLocalUrl, localModels } from "./local.mjs";
 import {
   localScreen,
   ocrPrompt,
@@ -106,6 +108,14 @@ const upload = multer({
 });
 const translations = new Map();
 const LOCAL_URL = "http://127.0.0.1:11434/v1";
+/** What text recognition reads off the slide the screen test shows, for models that cannot see it. */
+const SAMPLE_SCREEN_TEXT = [
+  "Northline · Enterprise plan",
+  "140 support agents in 3 regions",
+  "Budget cap: $190k per year",
+  "Standard SLA 99.9% · service credits if missed",
+  "Pilot: 6 weeks, then rollout",
+].join("\n");
 const NO_STT_MESSAGE =
   "已连接的 AI 服务都不能听写。请在 设置 → AI 服务 里添加一个能听写的服务，或把听写方式改成「本机 Whisper」。";
 const text = (value, max) =>
@@ -168,7 +178,7 @@ const streamRoute = (handler) => async (req, res) => {
   const signal = requestSignal(res),
     send = sse(res);
   try {
-    await handler(req.body, send, signal);
+    await handler(req.body, send, signal, { ui: res.locals.english ? "en" : "zh" });
   } catch (error) {
     if (!signal.aborted)
       send({ type: "error", ...describeError(error, `${req.method} ${req.path}`).body });
@@ -401,7 +411,8 @@ export function createApp() {
       .slice(-6)
       .map((e) => e.text)
       .join(" ");
-    const allDocs = documents();
+    // The documents kept for every meeting, and this meeting's own.
+    const allDocs = documentsFor(text(body.meetingId, 64));
     const referenceDocs = body.allowBuiltin === true
       ? allDocs
       : allDocs.filter((d) => !d.builtin);
@@ -659,6 +670,9 @@ export function createApp() {
     const raw = settings({ raw: true });
     const local = raw.providers.find((p) => p.kind === "local");
     const baseUrl = local?.baseUrl ?? LOCAL_URL;
+    // An address saved before addresses were checked is never asked.
+    if (!isLocalUrl(baseUrl))
+      return res.json({ baseUrl, reachable: false, models: [], code: "address", error: "本机模型地址必须是本机或局域网地址。" });
     try {
       const models = await localModels({ ...local, baseUrl, key: local ? providerKey(local.id, local) : "" });
       res.json({ baseUrl, reachable: true, models });
@@ -667,7 +681,7 @@ export function createApp() {
         baseUrl,
         reachable: false,
         models: [],
-        error: error.name === "TimeoutError" || error.message === "fetch failed" ? "连接不上" : error.message,
+        error: error.name === "TimeoutError" || error.message === "fetch failed" ? "连接不上" : redact(error.message),
       });
     }
   });
@@ -783,6 +797,7 @@ export function createApp() {
         String(req.body.text || ""),
         req.body.builtin === true,
         req.body.scope === "meeting" ? "meeting" : "library",
+        text(req.body.meetingId, 64),
       ),
     );
   });
@@ -814,7 +829,10 @@ export function createApp() {
       if (content.includes("�"))
         content = new TextDecoder("gb18030").decode(req.file.buffer);
     } else throw new Error("支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。");
-    res.json({ ...(await addDocument(name, content, false, req.body?.scope === "meeting" ? "meeting" : "library")), ...scan });
+    res.json({
+      ...(await addDocument(name, content, false, req.body?.scope === "meeting" ? "meeting" : "library", text(req.body?.meetingId, 64))),
+      ...scan,
+    });
   });
   // "Keep for every meeting": a document of this meeting joins the library ones.
   app.put("/api/documents/:id", (req, res) => {
@@ -830,21 +848,43 @@ export function createApp() {
     gone.forEach(forgetDocument);
     res.json({ removed: gone.length });
   });
+  // Indexes a document again with the embedding model now in use.
+  app.post("/api/documents/:id/index", async (req, res) => {
+    const doc = await reindexDocument(req.params.id);
+    if (!doc) return res.status(404).json({ error: "这份资料不存在。" });
+    res.json(doc);
+  });
   app.delete("/api/documents/:id", (req, res) => {
     deleteDocument(req.params.id);
     forgetDocument(req.params.id);
     res.json({ ok: true });
   });
   // Past meetings: list, search, read, delete, keep the current one.
-  const withCurrent = () => {
+  const withCurrent = (ui = "zh") => {
     const saved = allMeetings();
-    const current = currentMeeting();
+    const current = currentMeeting(ui);
     return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
   };
   const dateOf = (at) => new Date(at).toLocaleDateString("en-CA");
+  // A passage of a meeting as a source: what the page needs to label it in
+  // its own language and to open it (a sentence, a screen, the meeting in progress).
+  const passageSource = (h, excerpt) => ({
+    title: h.meetingTitle,
+    excerpt,
+    meetingId: h.meetingId,
+    at: h.at,
+    kind: h.kind,
+    startedAt: h.startedAt,
+    time: h.time,
+    ...(h.current ? { current: true } : {}),
+    ...(h.speaker ? { speaker: h.speaker } : {}),
+    ...(h.spk ? { spk: h.spk } : {}),
+    ...(h.name ? { name: h.name } : {}),
+    ...(h.n ? { n: h.n } : {}),
+  });
   app.get("/api/meetings", (_, res) => res.json(listMeetings()));
   app.get("/api/meetings/search", (req, res) =>
-    res.json(searchMeetings(text(req.query.q, 300), { limit: 40, meetings: withCurrent() })),
+    res.json(searchMeetings(text(req.query.q, 300), { limit: 40, meetings: withCurrent(res.locals.english ? "en" : "zh") })),
   );
   app.get("/api/meetings/:id", (req, res) => {
     const meeting = getMeeting(req.params.id);
@@ -857,16 +897,20 @@ export function createApp() {
   });
   // Keeps the meeting that is ending (the browser sends its latest state),
   // with its screenshots when asked to.
-  app.post("/api/meetings", (req, res) =>
-    res.json(
-      archiveMeeting(req.body?.session ?? {}, text(req.body?.id, 64), {
-        saveScreens: req.body?.saveScreens === true,
-        ui: res.locals.english ? "en" : "zh",
-        // What was added for this meeting only is filed with it.
-        documents: meetingDocuments().map(({ name, text }) => ({ name, text })),
-      }),
-    ),
-  );
+  app.post("/api/meetings", (req, res) => {
+    const id = text(req.body?.id, 64);
+    const summary = archiveMeeting(req.body?.session ?? {}, id, {
+      saveScreens: req.body?.saveScreens === true,
+      ui: res.locals.english ? "en" : "zh",
+      // What was added for this meeting only is filed with it.
+      documents: meetingDocuments(id).map(({ id: docId, name, text }) => ({ id: docId, name, text })),
+    });
+    // Filed, so no longer this meeting's: out of the next one in the same
+    // step, not left to a later request that may not come. A save that kept
+    // some pictures back leaves the meeting open, documents included.
+    if (!summary.failedScreens) dropMeetingDocuments(id).forEach(forgetDocument);
+    res.json(summary);
+  });
   // A screenshot kept with a saved meeting.
   app.get("/api/meetings/:id/screens/:file", (req, res) => {
     const folder = meetingFolder(req.params.id);
@@ -910,23 +954,15 @@ export function createApp() {
   });
   app.post(
     "/api/meetings/ask",
-    streamRoute(async (body, send, signal) => {
+    streamRoute(async (body, send, signal, { ui }) => {
       const question = text(body.question, 1000);
       if (!question) throw new Error("请输入问题。");
       const started = performance.now();
       // A question about one meeting only reads that meeting.
       const only = body.meetingId ? getMeeting(text(body.meetingId, 64)) : null;
       if (body.meetingId && !only) throw new Error("这场会议不存在。");
-      const hits = searchMeetings(question, { limit: 14, meetings: only ? [only] : withCurrent() });
-      send({
-        type: "sources",
-        sources: hits.map((h) => ({
-          title: `${h.meetingTitle} · ${dateOf(h.startedAt)} ${h.time} · ${h.who}`,
-          excerpt: h.translation ? `${h.text}\n${h.translation}` : h.text,
-          meetingId: h.meetingId,
-          at: h.at,
-        })),
-      });
+      const hits = searchMeetings(question, { limit: 14, meetings: only ? [only] : withCurrent(ui) });
+      send({ type: "sources", sources: hits.map((h) => passageSource(h, h.translation ? `${h.text}\n${h.translation}` : h.text)) });
       if (!hits.length) {
         const none = only
           ? "在这场会议里没有找到相关内容。换个说法，或用会议里出现过的词再问一次。"
@@ -972,18 +1008,13 @@ export function createApp() {
         ),
         ...(m.minutes?.open ?? []).map((q) => `[${m.title}, ${dateOf(m.startedAt)}] open question: ${q}`),
       ]);
-      const allDocs = documents();
+      const allDocs = documentsFor(text(body.meetingId, 64));
       const docs = body.allowBuiltin === true ? allDocs : allDocs.filter((d) => !d.builtin);
       const { hits: docHits } = await retrieve(docs, topic, people, signal);
       send({
         type: "sources",
         sources: [
-          ...hits.map((h) => ({
-            title: `${h.meetingTitle} · ${dateOf(h.startedAt)} ${h.time} · ${h.who}`,
-            excerpt: h.text,
-            meetingId: h.meetingId,
-            at: h.at,
-          })),
+          ...hits.map((h) => passageSource(h, h.text)),
           ...docHits.map((d, i) => ({ ...d, title: `[D${i + 1}] ${d.title}` })),
         ],
       });
@@ -1070,13 +1101,20 @@ export function createApp() {
         });
       else if (body.kind === "screen") {
         const image = decodeJpeg(body.image, 6_000_000);
+        // A model that cannot see images is tested the way a meeting uses
+        // it: with the text read off the screen, not with a picture it would
+        // refuse or make something up about.
+        const sees = supportsVision(model);
+        if (!sees) send({ type: "notice", notice: "这个模型不能看图，开会时收到的是识别出的文字。" });
         result = await chat({
           model,
-          system: screenSystem(config.targetLang),
-          parts: [
-            { type: "image", mime: "image/jpeg", data: image.toString("base64") },
-            { type: "text", text: screenUser([]) },
-          ],
+          system: screenSystem(config.targetLang, sees ? undefined : "text"),
+          parts: sees
+            ? [
+                { type: "image", mime: "image/jpeg", data: image.toString("base64") },
+                { type: "text", text: screenUser([]) },
+              ]
+            : [{ type: "text", text: `${screenUser([])}\n\nSCREEN TEXT:\n${SAMPLE_SCREEN_TEXT}` }],
           maxTokens: 700,
           timeoutMs: 45_000,
           signal,
@@ -1116,7 +1154,7 @@ export function createApp() {
   app.use("/api", (_, res) => res.status(404).json({ error: "接口不存在。" }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
-    console.warn(`${req.method} ${req.path}: ${error.message}`);
+    console.warn(redact(`${req.method} ${req.path}: ${error.message}`));
     const { status, body } = describeError(error, `${req.method} ${req.path}`);
     res.status(status).json(body);
   });

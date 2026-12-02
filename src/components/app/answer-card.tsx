@@ -262,8 +262,9 @@ export const AnswerCard = memo(function AnswerCard({
               {grounds.join(t("、", ", "))}
             </span>
           )}
+          {/* Each figure stays whole when the row wraps. */}
           {meta.length > 0 && (
-            <span className="ml-auto font-mono tabular-nums" title={detail}>
+            <span className="ml-auto font-mono whitespace-nowrap tabular-nums" title={detail}>
               {meta.join(" · ")}
             </span>
           )}

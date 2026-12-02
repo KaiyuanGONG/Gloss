@@ -39,8 +39,15 @@ export type KnowledgeDoc = {
   builtin?: boolean;
   /** "meeting": added for the meeting in progress only, and filed with it when it ends. */
   scope?: "meeting";
+  /** The meeting a "meeting" document belongs to. */
+  meetingId?: string;
   indexWarning?: string;
+  /** Indexed by another embedding model than the one in use: searched by keywords until indexed again. */
+  indexStale?: boolean;
 };
+/** The documents this meeting uses: every meeting's, and its own (one left from a meeting before is not). */
+const ofThisMeeting = (docs: KnowledgeDoc[], meetingId: string) =>
+  docs.filter((d) => d.scope !== "meeting" || !d.meetingId || d.meetingId === meetingId);
 export type Utterance = Timing &
   Partial<Origin> & {
     id: string;
@@ -185,7 +192,10 @@ type State = Session & {
   /** The meeting in progress, or the library of saved ones over it. */
   view: "meeting" | "library";
   /** The saved meeting being read again in the library, and the moment to show first. */
-  replay: { id: string; at?: number } | null;
+  /** A saved meeting being read again, opened at a moment (a sentence, or a screen when `kind` says so). */
+  replay: { id: string; at?: number; kind?: string } | null;
+  /** Counts changes of where meetings are saved, so the library reads it again. */
+  libraryVersion: number;
   aiAvailable: boolean | null;
   config: AiConfig | null;
   /** The checks of the current (or last failed) start; null when there is nothing to show. */
@@ -272,6 +282,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   briefOpen: false,
   view: "meeting",
   replay: null,
+  libraryVersion: 0,
   aiAvailable: null,
   config: null,
   error: null,
@@ -418,7 +429,8 @@ export const useGlossStore = create<State>()((set, get) => ({
     });
   },
   reloadDocs: async () => {
-    set({ docs: await api<KnowledgeDoc[]>("/api/documents") });
+    const docs = await api<KnowledgeDoc[]>("/api/documents");
+    set({ docs: ofThisMeeting(docs, get().meetingId) });
   },
   setGlossary: (state) => set({ glossary: state.entries }),
 }));
@@ -454,7 +466,7 @@ export async function hydrateGlossStore() {
   useGlossStore.setState({
     config,
     aiAvailable: config.available,
-    docs,
+    docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
     glossary: glossary.entries,
     loaded: true,
     ...(session
@@ -614,8 +626,8 @@ export function showLibrary() {
   useGlossStore.setState({ view: "library", replay: null, briefOpen: false });
 }
 /** Reads a saved meeting again, at a moment in it when one is given. */
-export function openReplay(id: string, at?: number) {
-  useGlossStore.setState({ view: "library", replay: { id, at }, briefOpen: false });
+export function openReplay(id: string, at?: number, kind?: string) {
+  useGlossStore.setState({ view: "library", replay: { id, at, kind }, briefOpen: false });
 }
 /** Back to the meeting in progress, which went on underneath. */
 export function showMeeting() {

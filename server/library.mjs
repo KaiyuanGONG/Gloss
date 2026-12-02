@@ -43,6 +43,24 @@ export function libraryInfo() {
   };
 }
 
+/**
+ * Whether `dir` names a folder completely on `platform`: on Windows a drive
+ * ("C:\\…") or a network share ("\\\\server\\share…"); "/meetings" there
+ * would quietly mean the root of whichever drive is current. Elsewhere it
+ * starts at "/". Takes the platform so it can be checked on any system.
+ */
+export function isFullPath(dir, platform = process.platform) {
+  if (platform === "win32") return /^[a-zA-Z]:[\\/]/.test(dir) || /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+/.test(dir);
+  return path.posix.isAbsolute(dir);
+}
+/**
+ * Whether a path relative to the library leads out of it: "..", or ".."
+ * followed by a separator, or another drive. "..notes" is a folder inside.
+ */
+export function leavesRoot(relative, paths = path) {
+  return relative === ".." || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative);
+}
+
 /** Makes `dir` the place for saved meetings, after checking it can be written to. */
 export function setLibraryDir(value) {
   if (fromEnv()) throw fail("config", "保存位置由环境变量 GLOSS_LIBRARY_DIR 指定，不能在这里更改。");
@@ -50,7 +68,7 @@ export function setLibraryDir(value) {
   // "" goes back to the default place.
   if (dir && isNetworkPath(dir))
     throw new Error("会议库不支持网络共享路径，请选择本机文件夹。");
-  if (dir && (!path.isAbsolute(dir) || dir.length > 1000 || dir.includes("\0")))
+  if (dir && (!isFullPath(dir) || dir.length > 1000 || dir.includes("\0")))
     throw new Error("请填写完整的文件夹路径（从盘符或 / 开始）。");
   const target = dir ? path.normalize(dir) : defaultLibraryDir();
   if (dir && isNetworkPath(target))
@@ -81,8 +99,7 @@ export async function openFolder(folder) {
   mkdirSync(root, { recursive: true });
   const target = folder ?? root;
   if (!existsSync(target)) throw new Error("这个文件夹已经不在了。");
-  const inside = path.relative(realpathSync(root), realpathSync(target));
-  if (inside.startsWith("..") || path.isAbsolute(inside)) throw fail("input", "只能打开会议库里的文件夹。");
+  if (leavesRoot(path.relative(realpathSync(root), realpathSync(target)))) throw fail("input", "只能打开会议库里的文件夹。");
   const program =
     process.env.GLOSS_FILE_MANAGER?.trim() ||
     (process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open");

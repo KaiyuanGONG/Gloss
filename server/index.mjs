@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createApp } from "./app.mjs";
 import { root } from "./config.mjs";
 import { modelCatalog } from "./llm.mjs";
+import { redact } from "./errors.mjs";
 
 const app = createApp();
 if (process.argv.includes("--dev")) {
@@ -29,5 +30,5 @@ app.listen(port, "127.0.0.1", () =>
 );
 // Model capabilities decide request parameters; until loaded, defaults apply.
 modelCatalog().catch((error) =>
-  console.error(`Model catalog unavailable: ${error.message}`),
+  console.error(redact(`Model catalog unavailable: ${error.message}`)),
 );

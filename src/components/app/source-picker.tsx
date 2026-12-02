@@ -56,7 +56,7 @@ export function SourcePicker() {
   );
   return (
     <Dialog open={!!request} onOpenChange={(open) => !open && close(null)}>
-      <DialogContent className="max-h-[88dvh] max-w-3xl overflow-y-auto">
+      <DialogContent className="max-h-[calc(88dvh/var(--ui-zoom,1))] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("选择要共享给 Gloss 的内容", "Choose what to share with Gloss")}</DialogTitle>
           <DialogDescription>

@@ -221,7 +221,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
     return () => clearTimeout(timer);
   }, [alert]);
   return (
-    <div data-floating-layout="full" className={cn("flex h-dvh flex-col bg-bg text-fg", flash && "attention-flash")}>
+    <div data-floating-layout="full" className={cn("flex h-[calc(100dvh/var(--ui-zoom,1))] flex-col bg-bg text-fg", flash && "attention-flash")}>
       <FloatingHeader onStart={onStart} />
       {screen && (
         <button

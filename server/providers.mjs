@@ -1,5 +1,6 @@
 // Adding, changing and removing AI services, and checking that one answers.
 import {
+  envKey,
   providerKey,
   providerUsable,
   saveProviderKey,
@@ -10,6 +11,8 @@ import { anthropicModels } from "./anthropic.mjs";
 import { compatModels } from "./openai-compat.mjs";
 import { localModels } from "./local.mjs";
 import { listModels } from "./openrouter.mjs";
+import { guardProvider } from "./llm.mjs";
+import { redact } from "./errors.mjs";
 import {
   KINDS,
   OPENROUTER_MODELS,
@@ -23,6 +26,8 @@ import {
 } from "../src/lib/providers.mjs";
 
 const MODEL_ID = /^[a-zA-Z0-9_./:~@-]{1,160}$/;
+const PRIVATE_CHECK_MESSAGE =
+  "本地隐私模式开启时，不连接也不检测云端服务。要检测它，请先在 设置 → 隐私 里关闭隐私模式。";
 const URL_SHAPE = /^https?:\/\/[^\s/]+(\/\S*)?$/;
 const SLOTS = ["chat", "vision", "stt", "embed"];
 const CAPS = ["text", "vision", "stt", "embed"];
@@ -143,12 +148,33 @@ export function deleteProvider(id) {
 
 // Speech models worth suggesting first, when a service lists several.
 const STT_ORDER = [/sensevoice/i, /whisper-large-v3-turbo/i, /transcribe/i, /whisper/i];
-const firstBy = (list, order) => {
+// Everyday text models by name, the usual first choice of each family first.
+// Models made for something else (reasoning, code, pictures, audio) are not
+// suggested for translating and answering on the fly.
+const CHAT_ORDER = [
+  /^deepseek-chat$/i,
+  /deepseek-v3/i,
+  /qwen3?-(plus|turbo|max)/i,
+  /qwen3?-\d+b/i,
+  /gpt-4\.1-mini/i,
+  /gpt-4o-mini/i,
+  /gpt-4\.1|gpt-4o|gpt-5/i,
+  /gemini-[\d.]+-flash/i,
+  /claude-.*(sonnet|haiku)/i,
+  /glm-4/i,
+  /moonshot-v1|kimi/i,
+  /doubao/i,
+  /llama-?3/i,
+  /mistral|gemma/i,
+];
+const NOT_EVERYDAY = /reason|r1\b|coder|math|vl\b|-vl|vision|4v|audio|realtime|search|tts|embed|o1|o3|o4/i;
+/** The first id matching the earliest pattern; else the first id, or none when `orNone`. */
+const firstBy = (list, order, orNone = false) => {
   for (const pattern of order) {
     const hit = list.find((id) => pattern.test(id));
     if (hit) return hit;
   }
-  return list[0];
+  return orNone ? undefined : list[0];
 };
 
 /**
@@ -161,22 +187,31 @@ export async function checkProvider(body) {
   const raw = settings({ raw: true });
   const saved = raw.providers.find((p) => p.id === body.id);
   const kind = saved?.kind ?? body.kind;
-  if (raw.privacy && kind !== "local") return { ok: false, code: "other", message: "本地隐私模式已开启，仅可检测本机服务。" };
   if (saved?.inviteExpiresAt && Date.parse(saved.inviteExpiresAt) <= Date.now())
     return { ok: false, code: "auth", message: "七天邀请已到期。请使用新邀请码续期。" };
   if (!KINDS.includes(kind)) throw new Error("不认识这种服务。");
+  // In privacy mode a cloud service is never asked, not even for its model list.
+  if (raw.privacy && kind !== "local") guardProvider({ kind }, true, PRIVATE_CHECK_MESSAGE);
   const preset = presetOf(saved?.preset ?? body.preset);
+  const baseUrl = cleanUrl(body.baseUrl ?? saved?.baseUrl, kind);
+  const typed = typeof body.key === "string" ? body.key.trim() : "";
+  // An address and its key are found together, never one from here and one
+  // from there. A saved service has its own key. One being added has only
+  // the key typed for it; the environment's key of its preset counts only
+  // while no service of that preset is saved, and only at the preset's own
+  // address. "new" also keeps OPENROUTER_BASE_URL (for the saved
+  // "openrouter" service) away from it.
+  let key = typed;
+  if (!key && saved && baseUrl === saved.baseUrl) key = providerKey(saved.id, saved);
+  else if (!key && !saved && preset && !raw.providers.some((p) => p.preset === preset.id || p.id === preset.id) && baseUrl === cleanUrl(preset.baseUrl, kind))
+    key = envKey(preset.id, { ...preset, baseUrl });
   const provider = {
-    id: saved?.id ?? preset?.id ?? "new",
+    id: saved?.id ?? "new",
     name: saved?.name ?? body.name ?? preset?.name ?? "",
     kind,
-    baseUrl: cleanUrl(body.baseUrl ?? saved?.baseUrl, kind),
-    key: typeof body.key === "string" ? body.key.trim() : "",
+    baseUrl,
+    key,
   };
-  // A service being added under a preset's id may have its key in the environment.
-  if (!provider.key && saved && provider.baseUrl === saved.baseUrl) provider.key = providerKey(saved.id, saved);
-  if (!provider.key && !saved && preset && provider.baseUrl === preset.baseUrl && !raw.providers.some(p => p.id === preset.id))
-    provider.key = providerKey(preset.id, { ...preset, baseUrl: provider.baseUrl });
   let models,
     noList = false;
   try {
@@ -199,14 +234,14 @@ export async function checkProvider(body) {
     }
   } catch (error) {
     const status = Number(error?.status);
-    if (status === 401 || status === 403) return { ok: false, code: "auth", message: error.message };
+    if (status === 401 || status === 403) return { ok: false, code: "auth", message: redact(error.message) };
     // No model list (404, or a page that is not a list): its models are typed in.
     if (status === 404 || status === 405 || error instanceof SyntaxError) {
       models = [];
       noList = true;
     } else if (error?.name === "TimeoutError" || error?.name === "AbortError" || error?.message === "fetch failed" || error?.kind === "network")
-      return { ok: false, code: "network", message: error.message };
-    else return { ok: false, code: "other", message: error?.message || "请求失败" };
+      return { ok: false, code: "network", message: redact(error.message) };
+    else return { ok: false, code: "other", message: redact(error?.message) || "请求失败" };
   }
   // An address that answers with something other than a list has none either.
   if (!models.length && kind === "openai") noList = true;
@@ -222,7 +257,13 @@ export async function checkProvider(body) {
   const suggested = preset?.defaults
     ? { ...preset.defaults }
     : {
-        ...(lists.chat.length === 1 ? { chat: lists.chat[0] } : {}),
+        // One text model is the one; of several, a common one if a name is known, else the user picks.
+        ...(lists.chat.length === 1
+          ? { chat: lists.chat[0] }
+          : (() => {
+              const chat = firstBy(lists.chat.filter((id) => !NOT_EVERYDAY.test(id)), CHAT_ORDER, true);
+              return chat ? { chat } : {};
+            })()),
         ...(caps.vision && lists.vision.length ? { vision: lists.vision[0] } : {}),
         ...(caps.stt && lists.stt.length ? { stt: firstBy(lists.stt, STT_ORDER) } : {}),
         ...(caps.embed && lists.embed.length ? { embed: lists.embed[0] } : {}),

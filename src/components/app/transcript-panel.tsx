@@ -22,7 +22,7 @@ import { ImageViewer, RouteTag, useThumb } from "./screen-panel";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { CAPTION_SCALES, useAppearance, type DisplayMode } from "@/lib/appearance";
-import { speechSupported, useInterpreter } from "@/lib/interpreter";
+import { readAloudBlocked, speechSupported, useInterpreter } from "@/lib/interpreter";
 import { formatCost } from "@/lib/ai";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
@@ -39,6 +39,7 @@ import {
   isRunawayTranslation,
   invalidTranslationMessage,
 } from "@/lib/translation-guard.mjs";
+import { enCount } from "@/lib/count.mjs";
 
 /** Moves to a screen card (transcript markers, answer chips). */
 export function focusScreen(id: string) {
@@ -198,7 +199,7 @@ export function TranscriptPanel() {
               lastNote?.status === "pending"
                 ? t("正在小结…", "Summarizing…")
                 : unsummarized
-                  ? t(`把最近 ${unsummarized} 句写成小结`, `Summarize the last ${unsummarized} lines`)
+                  ? t(`把最近 ${unsummarized} 句写成小结`, `Summarize the last ${enCount(unsummarized, "line")}`)
                   : t("没有新内容可小结", "Nothing new to summarize")
             }
             disabled={!unsummarized || lastNote?.status === "pending"}
@@ -290,6 +291,14 @@ function InterpretButton() {
       aria-pressed={on}
       className={cn(on && "bg-live/10 text-live hover:bg-live/15 hover:text-live")}
       onClick={() => {
+        const target = useGlossStore.getState().config?.targetLang ?? "zh";
+        if (!on && readAloudBlocked(target))
+          return void toast.message(
+            t(
+              "隐私模式下只用这台电脑上的系统语音，这里没有本机的语音，不能朗读。",
+              "Privacy mode only uses voices on this computer, and there is none here, so nothing can be read aloud.",
+            ),
+          );
         useInterpreter.getState().set({ on: !on });
         if (!on)
           toast.message(
@@ -358,12 +367,12 @@ function EmptyTranscript({ listening }: { listening: boolean }) {
   const starting = useGlossStore((s) => s.starting);
   if (starting && !listening)
     return (
-      <div className="flex min-h-[50vh] items-center justify-center text-[15px] text-muted">
+      <div className="flex min-h-[calc(50vh/var(--ui-zoom,1))] items-center justify-center text-[15px] text-muted">
         <span className="shimmer-text">{t("正在连接麦克风和识别服务", "Connecting the microphone and recognition")}</span>
       </div>
     );
   return (
-    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-2 px-6 text-center">
+    <div className="flex min-h-[calc(50vh/var(--ui-zoom,1))] flex-col items-center justify-center gap-2 px-6 text-center">
       <p className="flex items-center gap-2 text-[15px] font-medium text-fg">
         {listening && <span className="live-dot size-2 rounded-full bg-rec" />}
         {listening ? t("正在听", "Listening") : t("还没有内容", "Nothing yet")}
@@ -437,6 +446,8 @@ const ScreenMarker = memo(function ScreenMarker({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="group inline-flex h-8 max-w-[80%] items-center gap-2 rounded-full pr-3 pl-1.5 text-[13px] text-screen transition-colors hover:bg-screen/8"
+        // A long title is cut to one line here; the whole of it on hover.
+        title={shown.title ? t(`画面 ${s.n} · ${shown.title}`, `Screen ${s.n} · ${shown.title}`) : undefined}
       >
         {thumb ? (
           <img src={thumb} alt="" className="h-5 w-9 shrink-0 rounded-[4px] object-cover shadow-[0_0_0_1px_var(--line)]" />
@@ -466,7 +477,9 @@ const ScreenMarker = memo(function ScreenMarker({
             </button>
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-2 text-[12px] text-faint">
-                <span className="min-w-0 truncate text-[15px] font-semibold text-fg">{shown.title}</span>
+                <span className="min-w-0 truncate text-[15px] font-semibold text-fg" title={shown.title}>
+                  {shown.title}
+                </span>
                 <RouteTag card={shown} />
               </p>
               {shown.summary && <p className="mt-0.5 text-[13px] leading-[1.45] text-muted">{shown.summary}</p>}
@@ -511,7 +524,7 @@ const UtteranceRow = memo(function UtteranceRow({
         <button
           type="button"
           onClick={() => translateAnyway(u.id)}
-          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
+          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
         >
           <Languages className="size-3.5" />
           {t("翻译这句", "Translate")}
@@ -521,7 +534,7 @@ const UtteranceRow = memo(function UtteranceRow({
         type="button"
         onClick={() => answerNow(u.id)}
         className={cn(
-          "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] transition-[opacity,background-color,color] focus-visible:opacity-100",
+          "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap transition-[opacity,background-color,color] focus-visible:opacity-100",
           u.isQuestion && !u.answered
             ? "font-medium text-brand hover:bg-brand/10"
             : "text-muted opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
@@ -535,6 +548,7 @@ const UtteranceRow = memo(function UtteranceRow({
   return (
     <li
       data-utterance={u.id}
+      data-focused={focused || undefined}
       className={cn(
         "group relative -mx-3 rounded-xl px-3 transition-colors duration-200",
         fresh && "arrive",
@@ -548,18 +562,19 @@ const UtteranceRow = memo(function UtteranceRow({
       {follows ? (
         <div className="absolute top-1 right-3 flex">{action}</div>
       ) : (
-        <div className="flex min-h-6 items-center gap-2 text-[12px]">
+        // Wraps on narrow windows, so the reply button moves down a line instead of breaking.
+        <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
           <SpeakerChip u={u} />
           <time className="font-mono text-faint tabular-nums" dateTime={new Date(u.at).toISOString()}>
             {formatClock(u.at)}
           </time>
           {u.addressed && (
-            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium text-brand">
+            <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-brand">
               {t("叫到你", "To you")}
             </span>
           )}
           {u.isQuestion && (
-            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium text-warn">
+            <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-warn">
               {t("问题", "Question")}
             </span>
           )}

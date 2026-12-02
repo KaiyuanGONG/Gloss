@@ -15,6 +15,7 @@ import { api, formatCost } from "@/lib/ai";
 import { foldSameLength } from "@/lib/glossary.mjs";
 import { tr, useTr } from "@/lib/i18n";
 import { useGlossStore, type GlossaryEntry } from "@/lib/store";
+import { enCount } from "@/lib/count.mjs";
 
 type GlossaryState = { entries: GlossaryEntry[]; version: number };
 type Draft = { term: string; translation: string; aliases: string; definition: string };
@@ -159,7 +160,7 @@ export function GlossaryDialog() {
         if (!v) setEditing(null);
       }}
     >
-      <DialogContent className="flex max-h-[88dvh] max-w-2xl flex-col overflow-hidden">
+      <DialogContent className="flex max-h-[calc(88dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("术语表", "Glossary")}</DialogTitle>
           <DialogDescription>
@@ -175,7 +176,7 @@ export function GlossaryDialog() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t(`搜索 ${entries.length} 个术语`, `Search ${entries.length} terms`)}
+              placeholder={t(`搜索 ${entries.length} 个术语`, `Search ${enCount(entries.length, "term")}`)}
               aria-label={t("搜索术语", "Search terms")}
               className="h-8 pl-8"
             />

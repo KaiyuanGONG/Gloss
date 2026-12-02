@@ -6,10 +6,13 @@ import { isLocalUrl, namedChat, namedEmbed, namedStt, namedVision } from "../src
 import { fail } from "./errors.mjs";
 import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
 import { parsePacket, transcriptionResult } from "./openrouter.mjs";
+import { localFetch } from "./local.mjs";
 
 // The address is used as the user wrote it, with or without /v1.
 const base = (provider) => String(provider.baseUrl ?? "").replace(/\/+$/, "");
 const auth = (provider) => (provider.key ? { Authorization: `Bearer ${provider.key}` } : {});
+/** A local service's requests never follow a redirect (local.mjs). */
+const fetchFor = (provider) => (provider.kind === "local" ? localFetch : fetch);
 /** A service of this kind needs an address, and a key unless it is a local one. */
 function ready(provider) {
   if (!base(provider)) throw fail("config", `「${provider.name}」还没有填接口地址，请在设置 → AI 服务中填写。`);
@@ -33,7 +36,7 @@ function refused(provider, status, detail) {
 export async function compatModels(provider, signal) {
   ready(provider);
   const timed = AbortSignal.timeout(8000);
-  const response = await fetch(`${base(provider)}/models`, {
+  const response = await fetchFor(provider)(`${base(provider)}/models`, {
     headers: auth(provider),
     signal: signal ? AbortSignal.any([signal, timed]) : timed,
   });
@@ -97,7 +100,6 @@ export async function compatChatStream({
     { role: "system", content: system },
     { role: "user", content },
   ];
-
   const buildBody = (withStreamOptions, reasoningMode) => {
     const body = {
       model,
@@ -129,7 +131,7 @@ export async function compatChatStream({
   };
 
   const send = async (body) =>
-    fetch(`${url}/chat/completions`, {
+    fetchFor(provider)(`${url}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...auth(provider) },
       signal: AbortSignal.any([
@@ -227,7 +229,7 @@ export async function compatTranscribe(provider, audioBase64, model, signal, lan
     if (language) form.append("language", language);
     if (hint) form.append("prompt", hint.slice(0, 800));
     form.append("temperature", "0");
-    const response = await fetch(`${url}/audio/transcriptions`, {
+    const response = await fetchFor(provider)(`${url}/audio/transcriptions`, {
       method: "POST",
       headers: auth(provider),
       signal: AbortSignal.any([
@@ -256,11 +258,11 @@ export async function compatTranscribe(provider, audioBase64, model, signal, lan
 }
 
 /** Standard /embeddings client, for every kind of service that has one. */
-export async function compatEmbed({ baseUrl, key, model, inputs, signal }) {
+export async function compatEmbed({ baseUrl, key, model, inputs, signal, local = false }) {
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const headers = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Bearer ${key}`;
-  const response = await fetch(`${cleanBase}/embeddings`, {
+  const response = await (local ? localFetch : fetch)(`${cleanBase}/embeddings`, {
     method: "POST",
     headers,
     ...(isLocalUrl(cleanBase) ? { redirect: "error" } : {}),

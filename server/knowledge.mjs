@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readJson, saveJson, providerKey, settings } from "./config.mjs";
-import { isLocalUrl } from "./local.mjs";
-import { registerCloudAbort } from "./llm.mjs";
+import { allowed, registerCloudAbort } from "./llm.mjs";
 import { compatEmbed } from "./openai-compat.mjs";
 import { openrouterBase } from "./openrouter.mjs";
 
@@ -54,26 +53,36 @@ export function chunkText(text, size = 1000, overlap = 150) {
 export function documents() {
   return readJson("documents.json", []);
 }
+/**
+ * Documents for the page, without their vectors. `indexStale`: indexed by
+ * another embedding model than the one in use, so searched by keywords until
+ * it is indexed again.
+ */
 export function publicDocs() {
-  return documents().map(({ vectors, ...doc }) => doc);
+  const tag = embedConfig()?.tag;
+  return documents().map(({ vectors, index, ...doc }) => ({
+    ...doc,
+    ...(tag && vectors?.length && index !== tag ? { indexStale: true } : {}),
+  }));
 }
 
 // The service and model that turn text into vectors, if any: the one set
 // for it, else the first service that has an embedding model.
 function embedConfig() {
-  const found = settings().resolved.embed;
+  const config = settings();
+  const found = config.resolved.embed;
   if (!found || found.provider.kind === "anthropic") return null;
   const { provider, model } = found;
-  if (provider.kind === "local" && !isLocalUrl(provider.baseUrl)) return null;
+  if (!allowed(provider, config.privacy)) return null;
   const baseUrl = provider.kind === "openrouter" ? openrouterBase(provider) : provider.baseUrl;
-  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id, provider), model, isLocal: provider.kind === "local" };
+  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id, provider), model, local: provider.kind === "local" };
 }
 
 async function embed(inputs, signal) {
   const cfg = embedConfig();
   if (!cfg) return null;
-  if (!cfg.isLocal && settings({ raw: true }).privacy) return null;
-  const cloud = cfg.isLocal ? null : registerCloudAbort(signal);
+  if (!cfg.local && settings({ raw: true }).privacy) return null;
+  const cloud = cfg.local ? null : registerCloudAbort(signal);
   try {
     return {
       tag: cfg.tag,
@@ -84,12 +93,49 @@ async function embed(inputs, signal) {
   }
 }
 
+const MEETING_ID = /^[a-z0-9_]{6,64}$/i;
+
+/** The vectors of a text's chunks by the embedding model in use, and which model that was. */
+async function indexOf(text) {
+  const cfg = embedConfig();
+  if (!cfg) return {};
+  const chunks = chunkText(text);
+  try {
+    const vectors = [];
+    for (let i = 0; i < chunks.length; i += 64) {
+      const res = await embed(chunks.slice(i, i + 64).map((c) => c.excerpt));
+      if (!res) return {};
+      vectors.push(...res.vectors);
+    }
+    return { vectors, index: cfg.tag };
+  } catch {
+    return { indexWarning: "语义索引暂不可用，已保存全文并启用关键词检索。" };
+  }
+}
+
+/** Builds a document's index again with the embedding model in use; returns it as the page sees it. */
+export async function reindexDocument(id) {
+  const doc = documents().find((d) => d.id === id);
+  if (!doc) return null;
+  const { vectors, index, indexWarning } = await indexOf(doc.text);
+  // Read again after the (slow) embedding, so changes made meanwhile stay.
+  const all = documents();
+  const current = all.find((d) => d.id === id);
+  if (!current) return null;
+  delete current.vectors;
+  delete current.index;
+  delete current.indexWarning;
+  Object.assign(current, vectors ? { vectors, index } : {}, indexWarning ? { indexWarning } : {});
+  saveJson("documents.json", all);
+  return publicDocs().find((d) => d.id === id);
+}
 /**
  * @param {"meeting" | "library"} [scope] "meeting": only for the meeting in
  *   progress, filed with it when it ends; "library" (the default, and every
  *   document from before scopes existed): used in every meeting.
+ * @param {string} [meetingId] the meeting a "meeting" document belongs to
  */
-export async function addDocument(name, text, builtin = false, scope = "library") {
+export async function addDocument(name, text, builtin = false, scope = "library", meetingId = "") {
   if (text.length > MAX_DOC_CHARS)
     throw new Error(
       `文档超过 ${MAX_DOC_CHARS.toLocaleString()} 字，请拆成多个文件。`,
@@ -98,35 +144,18 @@ export async function addDocument(name, text, builtin = false, scope = "library"
     throw new Error("没有提取到足够的文字。扫描版 PDF 请先进行 OCR。");
   if (documents().length >= 32)
     throw new Error("已达到 32 份资料，请先删除不再使用的文档。");
-  const chunks = chunkText(text);
-  let vectors, indexWarning;
   // Pay the document embedding cost once, at import, not on every question.
-  if (embedConfig()) {
-    try {
-      vectors = [];
-      for (let i = 0; i < chunks.length; i += 10) {
-        const batch = chunks.slice(i, i + 10);
-        const res = await embed(batch.map((c) => c.excerpt));
-        if (!res || res.vectors.length !== batch.length || res.vectors.some((v) => !Array.isArray(v) || !v.length)) {
-          vectors = undefined;
-          indexWarning = "语义索引暂不可用，已保存全文并启用关键词检索。";
-          break;
-        }
-        vectors.push(...res.vectors);
-      }
-    } catch {
-      vectors = undefined;
-      indexWarning = "语义索引暂不可用，已保存全文并启用关键词检索。";
-    }
-  }
+  const { vectors, index, indexWarning } = await indexOf(text);
   const doc = {
     id: randomUUID(),
     name,
     text,
     builtin,
-    ...(scope === "meeting" && !builtin ? { scope: "meeting" } : {}),
+    ...(scope === "meeting" && !builtin ? { scope: "meeting", ...(MEETING_ID.test(meetingId) ? { meetingId } : {}) } : {}),
     addedAt: Date.now(),
     vectors,
+    // Which service and model made the vectors: only they can be compared.
+    ...(index ? { index } : {}),
     indexWarning,
   };
   // Re-read after embedding to preserve concurrent imports/deletions.
@@ -146,13 +175,19 @@ export function keepDocument(id) {
   const { vectors: _, ...visible } = doc;
   return visible;
 }
-/** The documents added for the meeting in progress only. */
-export const meetingDocuments = () => documents().filter((d) => d.scope === "meeting");
-/** Takes this meeting's documents out when a new meeting begins; returns their ids. */
-export function dropMeetingDocuments() {
-  const gone = meetingDocuments().map((d) => d.id);
-  if (gone.length) saveJson("documents.json", documents().filter((d) => d.scope !== "meeting"));
-  return gone;
+// A document of one meeting carries that meeting's id, so one left behind
+// (its meeting ended, the clean-up did not get through) is never used in the
+// next. Documents from before ids were kept count for whichever meeting is on.
+const ofMeeting = (doc, meetingId) => doc.scope === "meeting" && (!doc.meetingId || !meetingId || doc.meetingId === meetingId);
+/** The documents added for one meeting (without an id: every meeting's). */
+export const meetingDocuments = (meetingId) => documents().filter((d) => ofMeeting(d, meetingId));
+/** What a meeting may draw on: the documents kept for every meeting, and its own. */
+export const documentsFor = (meetingId) => documents().filter((d) => d.scope !== "meeting" || ofMeeting(d, meetingId));
+/** Takes a meeting's documents out (without an id: every meeting's); returns their ids. */
+export function dropMeetingDocuments(meetingId) {
+  const gone = new Set(meetingDocuments(meetingId).map((d) => d.id));
+  if (gone.size) saveJson("documents.json", documents().filter((d) => !gone.has(d.id)));
+  return [...gone];
 }
 export function deleteDocument(id) {
   saveJson(
@@ -161,7 +196,8 @@ export function deleteDocument(id) {
   );
 }
 
-export function lexicalHits(docs, query) {
+/** `tag`: the embedding model in use; vectors made by another are left out. */
+export function lexicalHits(docs, query, tag) {
   const lower = query.toLowerCase();
   const expanded =
     query +
@@ -176,7 +212,7 @@ export function lexicalHits(docs, query) {
       ...c,
       title: d.name,
       docId: d.id,
-      vector: d.vectors?.[i],
+      vector: tag && d.index === tag ? d.vectors?.[i] : undefined,
     })),
   );
   const sets = chunks.map((c) => new Set(tokenize(`${c.title} ${c.excerpt}`)));
@@ -223,9 +259,9 @@ export async function retrieve(docs, question, transcript = "", signal, embeddin
       mode: "full",
     };
   }
-  const hits = lexicalHits(docs, question + " " + transcript.slice(-300));
-  let mode = "keyword";
   const cfg = embedConfig();
+  const hits = lexicalHits(docs, question + " " + transcript.slice(-300), cfg?.tag);
+  let mode = "keyword";
   if (hits.some((h) => h.vector) && cfg) {
     try {
       const cacheKey = `${cfg.tag}:${question}`;

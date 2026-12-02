@@ -107,6 +107,7 @@ const MINUTES = {
 /** What the fake chat model says, chosen by the system prompt of the request. */
 function chatReply(body) {
   const system = String(body.messages?.[0]?.content ?? "");
+  if (/literal .*-to-English translator/.test(system)) return "We can start the pilot next week.";
   if (/literal .*translator/.test(system)) return "我们可以下周开始试点。";
   if (/eyes of a live meeting assistant/.test(system))
     return "TITLE: 企业版方案\nSUMMARY: 这一页介绍方案和关键数字。\n- 140 名坐席\n- 预算上限每年 19 万美元";
@@ -357,8 +358,17 @@ export async function openApp(browser, url, { uiLang = "zh", width = 1440, heigh
     locale: uiLang === "zh" ? "zh-CN" : "en-US",
     permissions: ["microphone"],
   });
+  // Merged into what the page saved, so a reload keeps the page's own choices.
   await context.addInitScript(
-    ([theme, lang]) => localStorage.setItem("gloss-appearance", JSON.stringify({ theme, uiLang: lang })),
+    ([theme, lang]) => {
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem("gloss-appearance") || "{}");
+      } catch {
+        /* start over */
+      }
+      localStorage.setItem("gloss-appearance", JSON.stringify({ ...saved, theme, uiLang: lang }));
+    },
     [theme, uiLang],
   );
   const page = await context.newPage();

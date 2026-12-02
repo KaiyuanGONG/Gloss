@@ -128,7 +128,10 @@ export function migrateSettings() {
   const oldSettings = stored ? isV1Settings(stored) : true,
     oldSecrets = keys ? isV1Secrets(keys) : !keys;
   if (!oldSettings && !(keys && oldSecrets)) return false;
-  const migrated = migrateV1(oldSettings ? (stored ?? {}) : {}, keys && oldSecrets ? keys : {}, process.env);
+  // Keys already in the new form (written by a later version) are the keys
+  // to set the services up with; the file itself stays as it is.
+  const keyMap = keys ? (oldSecrets ? keys : (keys.providers ?? {})) : {};
+  const migrated = migrateV1(oldSettings ? (stored ?? {}) : {}, keyMap, process.env);
   // A fresh folder with nothing in the environment stays empty.
   if (!stored && !keys && !migrated.settings.providers.length) return false;
   if (stored && oldSettings) {
@@ -175,17 +178,37 @@ const envNames = (id, provider) => {
   }
   return [];
 };
+const ENV_KEYS = {
+  openrouter: ["OPENROUTER_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY"],
+  openai: ["OPENAI_API_KEY"],
+  gemini: ["GEMINI_API_KEY"],
+  custom: ["OPENAI_COMPAT_API_KEY", "OPENAI_API_KEY"],
+};
 const resolveProvider = (id, provider) =>
   provider ?? readJson("settings.json", {}).providers?.find((p) => p.id === id);
-const envKey = (id, provider) => {
+const envKeyFor = (id, provider) => {
   for (const name of envNames(id, provider)) if (process.env[name]?.trim()) return process.env[name].trim();
   return "";
 };
+export const envKey = (id, provider) => {
+  const names = provider !== undefined ? envNames(id, provider) : (ENV_KEYS[id] ?? []);
+  for (const name of names) if (process.env[name]?.trim()) return process.env[name].trim();
+  return "";
+};
+/** Every key Gloss knows of, saved or in the environment, to keep them out of messages and logs. */
+export function knownKeys() {
+  const saved = Object.values(readJson("secrets.json", {}).providers ?? {});
+  const env = Object.values(ENV_KEYS)
+    .flat()
+    .map((name) => process.env[name]?.trim());
+  return [...new Set([...saved, ...env].filter((key) => typeof key === "string" && key.length >= 8))];
+}
 /** The key of a service: saved in the app, else from the environment (bound to expected service). */
-export const providerKey = (id, provider) => secrets()[id]?.trim() || envKey(id, resolveProvider(id, provider));
+export const providerKey = (id, provider) => secrets()[id]?.trim() || envKeyFor(id, resolveProvider(id, provider));
 /** "app", "env" or null: where a service's key comes from. */
 export const keySource = (id, provider) =>
-  secrets()[id]?.trim() ? "app" : envKey(id, resolveProvider(id, provider)) ? "env" : null;
+  secrets()[id]?.trim() ? "app" : envKeyFor(id, resolveProvider(id, provider)) ? "env" : null;
 export function saveProviderKey(id, value) {
   const all = readJson("secrets.json", {});
   const next = { ...(all.providers ?? {}) };
@@ -277,6 +300,8 @@ function applyLocalFields(next, body) {
     const url = body.localBaseUrl.trim().replace(/\/+$/, "");
     if (url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(url))
       throw new Error("本机模型地址格式不正确，例如 http://127.0.0.1:11434/v1");
+    // Privacy mode trusts this service with everything; it must really be local.
+    if (url && !isLocalUrl(url)) throw new Error("本机模型地址必须是本机或局域网地址。");
     if ((url || LOCAL_URL) !== view.localBaseUrl) patch.baseUrl = url || LOCAL_URL;
   }
   for (const [field, slot, message] of [

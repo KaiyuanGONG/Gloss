@@ -37,11 +37,6 @@ function slideUrls(session: Session) {
 }
 
 let own: Session | null = null;
-let timers: ReturnType<typeof setTimeout>[] = [];
-const stopPlaying = () => {
-  timers.forEach(clearTimeout);
-  timers = [];
-};
 const EMPTY = { utterances: [], answers: [], screens: [], checkpoints: [], minutes: null, speakers: {}, brief: null };
 
 /**
@@ -70,32 +65,29 @@ export function enterSample(lang: UiLang) {
 }
 
 /**
- * Plays the example: its lines, screens, notes and answers appear in the
- * order they happened, a few a second. Resolves when everything is shown.
+ * Shows the whole example at once: every line, screen, note and answer. The
+ * tour lights parts of it one after another and each must already be there,
+ * however quickly the stops are clicked through.
  */
-export function playSample(lang: UiLang, stepMs = 260) {
-  stopPlaying();
+export function showSample(lang: UiLang) {
   const session = sampleSession(lang);
-  type Event = { at: number; show: () => void };
-  const add = <K extends "utterances" | "screens" | "answers" | "checkpoints">(key: K, item: Session[K][number], front = false) =>
-    useGlossStore.setState((s) => (s.sample ? ({ [key]: front ? [item, ...s[key]] : [...s[key], item] } as Partial<Session>) : {}));
-  const events: Event[] = [
-    ...session.utterances.map((u) => ({ at: u.at, show: () => add("utterances", u) })),
-    ...session.screens.map((c) => ({ at: c.at, show: () => add("screens", c) })),
-    ...session.checkpoints.map((n) => ({ at: n.to, show: () => add("checkpoints", n) })),
-    // Answers are kept newest first.
-    ...session.answers.map((a) => ({ at: a.at, show: () => add("answers", a, true) })),
-  ].sort((a, b) => a.at - b.at);
-  useGlossStore.setState((s) => (s.sample ? { ...EMPTY, speakers: session.speakers, minutes: session.minutes } : {}));
-  return new Promise<void>((resolve) => {
-    events.forEach((event, i) => timers.push(setTimeout(event.show, 60 + i * stepMs)));
-    timers.push(setTimeout(resolve, 80 + events.length * stepMs));
-  });
+  useGlossStore.setState((s) =>
+    s.sample
+      ? {
+          utterances: session.utterances,
+          screens: session.screens,
+          checkpoints: session.checkpoints,
+          // Answers are kept newest first.
+          answers: [...session.answers].sort((a, b) => b.at - a.at),
+          speakers: session.speakers,
+          minutes: session.minutes,
+        }
+      : {},
+  );
 }
 
 /** Takes the example away and brings back the user's own meeting. */
 export function leaveSample() {
-  stopPlaying();
   const state = useGlossStore.getState();
   if (!state.sample) return;
   Object.values(state.thumbs).forEach((url) => URL.revokeObjectURL(url));

@@ -3,7 +3,7 @@ import "driver.js/dist/driver.css";
 import { resolvedUiLang, useAppearance } from "./appearance";
 import { saveConfig } from "./config-client";
 import { tr } from "./i18n";
-import { enterSample, leaveSample, playSample } from "./sample-meeting";
+import { enterSample, leaveSample, showSample } from "./sample-meeting";
 import { useGlossStore } from "./store";
 
 // The first-run tour: four stops on the built-in example meeting, one part of
@@ -20,6 +20,7 @@ export function startTour() {
   if (tourRunning()) return true;
   const lang = resolvedUiLang(useAppearance.getState().uiLang);
   if (!enterSample(lang)) return false;
+  showSample(lang);
   // The tour's stops are on the meeting, not in the library.
   useGlossStore.setState({ view: "meeting" });
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -59,16 +60,11 @@ export function startTour() {
         popover: {
           title: tr("从这里开始", "Start here"),
           description: tr(
-            "点「开始」，Gloss 就开始听会。听什么、会上说什么语言、要不要翻译，都在这一页选好。",
-            "Press Start and Gloss begins to listen. What to listen to, the language spoken and whether to translate are chosen on this page.",
+            "点「开始」，Gloss 就开始听会。听什么、会上说什么语言、要不要翻译，在开始前的新会议页选好。下面是一场示例会议。",
+            "Press Start and Gloss begins to listen. What to listen to, the language spoken and whether to translate are chosen on the New meeting page before that. Below is an example meeting.",
           ),
           side: "bottom",
           align: "end",
-          // The example plays as the tour moves on to it.
-          onNextClick: (_, __, { driver: current }) => {
-            void playSample(lang);
-            current.moveNext();
-          },
         },
       },
       {

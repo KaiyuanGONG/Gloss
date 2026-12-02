@@ -48,11 +48,12 @@ export function Row({
     <div
       className={cn(
         "px-3.5 py-2.5",
-        stack ? "grid gap-2" : "flex min-h-11 items-center gap-4",
+        // Side by side while the label keeps a readable width; below it otherwise.
+        stack ? "grid gap-2" : "flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2",
         className,
       )}
     >
-      <Label htmlFor={htmlFor} className={cn("grid min-w-0 gap-0.5", !stack && "flex-1")}>
+      <Label htmlFor={htmlFor} className={cn("grid min-w-0 gap-0.5", !stack && "flex-1 basis-[12rem]")}>
         <span className="text-[15px] text-fg">{label}</span>
         {hint && <span className="text-[13px] leading-[1.45] text-faint">{hint}</span>}
       </Label>

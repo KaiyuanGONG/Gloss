@@ -7,6 +7,7 @@ import {
   OPENROUTER_MODELS,
   PRESETS,
   capsOf,
+  isLocalUrl,
   isRef,
   makeRef,
   parseRef,
@@ -232,4 +233,52 @@ test("Version 1 settings: a key in the environment counts, the browser microphon
   assert.deepEqual(migrateV1({ privacy: true }, {}).settings.providers.map((p) => [p.id, p.name, p.baseUrl]), [["local", "Ollama", "http://127.0.0.1:11434/v1"]]);
   // An OpenAI key in the environment alone says nothing about where to send it.
   assert.deepEqual(migrateV1({}, {}, { OPENAI_API_KEY: "sk-env-000000000000" }).settings.providers, []);
+});
+
+test("Only this computer and private IPv4 addresses count as local; look-alike names do not", () => {
+  for (const url of [
+    "http://127.0.0.1:11434/v1",
+    "http://192.168.1.20:1234/v1",
+    "http://localhost:1234/v1",
+    "http://[::1]:8080/v1",
+    "http://10.0.0.5/v1",
+    "http://172.16.0.1/v1",
+    "http://172.31.255.254:9000",
+  ])
+    assert.equal(isLocalUrl(url), true, url);
+  for (const url of [
+    "https://127.evil.com/v1",
+    "https://10.evil.com/v1",
+    "https://192.168.evil.com/v1",
+    "https://127.0.0.1.nip.io/v1",
+    "http://172.32.0.1/v1",
+    "http://172.15.0.1/v1",
+    "http://192.169.0.1/v1",
+    "http://localhost.evil.com/v1",
+    "https://api.openai.com/v1",
+    "ftp://127.0.0.1/v1",
+    "not a url",
+    "",
+  ])
+    assert.equal(isLocalUrl(url), false, url);
+});
+
+test("Version 1 settings: deep and notes models are kept on their own, whatever became of the answer model", () => {
+  // No answer model was ever written: the default one answered.
+  const noAnswer = migrateV1({ deepModel: "claude-sonnet-5-5", notesModel: "custom/deepseek-chat", customBaseUrl: "https://api.deepseek.com" }, { anthropic: "sk-ant-0000000000", custom: "sk-ds-000000000000" });
+  assert.equal(noAnswer.settings.roles.answer, "auto");
+  assert.equal(noAnswer.settings.roles.deep, "anthropic::claude-sonnet-5-5");
+  assert.equal(noAnswer.settings.roles.notes, "custom::deepseek-chat");
+  // The answer model's service had no key, so it was not created; the others were.
+  const keyless = migrateV1(
+    { qaModel: "google/gemini-3.5-flash-lite", deepModel: "claude-sonnet-5-5", notesModel: "custom/deepseek-chat", customBaseUrl: "https://api.deepseek.com" },
+    { anthropic: "sk-ant-0000000000", custom: "sk-ds-000000000000" },
+  );
+  assert.equal(keyless.settings.providers.some((p) => p.id === "openrouter"), false);
+  assert.equal(keyless.settings.roles.answer, "auto");
+  assert.equal(keyless.settings.roles.deep, "anthropic::claude-sonnet-5-5");
+  assert.equal(keyless.settings.roles.notes, "custom::deepseek-chat");
+  // The same model as the answer needs no role of its own.
+  const same = migrateV1({ qaModel: "claude-sonnet-5-5", deepModel: "claude-sonnet-5-5" }, { anthropic: "sk-ant-0000000000" });
+  assert.equal(same.settings.roles.deep, undefined);
 });

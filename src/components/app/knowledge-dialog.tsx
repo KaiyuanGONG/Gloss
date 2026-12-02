@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { BookA, ChevronRight, FileText, Plus, Trash2, Upload, LoaderCircle } from "lucide-react";
-import { DOCUMENT_TYPES, addTextDocument, keepDocument, removeDocument, uploadDocument } from "./document-actions";
+import { DOCUMENT_TYPES, addTextDocument, keepDocument, reindexDocument, removeDocument, uploadDocument } from "./document-actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
   const { tr: t } = useTr();
   const [open, setOpen] = useState(false);
+  const [indexing, setIndexing] = useState(false);
   return (
     <li className="group arrive">
       <div className="flex items-start gap-3 px-3.5 py-3">
@@ -51,6 +52,23 @@ function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
               {t("预览", "Preview")}
             </button>
           </p>
+          {doc.indexStale && (
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-5 text-warn" data-index-stale>
+              <span>{t("向量模型换过了，这份资料现在按关键词检索。", "The embedding model has changed; this document is searched by keywords for now.")}</span>
+              <button
+                type="button"
+                disabled={busy || indexing}
+                onClick={() => {
+                  setIndexing(true);
+                  void reindexDocument(doc.id).finally(() => setIndexing(false));
+                }}
+                className="inline-flex items-center gap-1 rounded px-1 font-medium underline-offset-2 hover:underline"
+              >
+                {indexing && <LoaderCircle className="size-3 animate-spin" />}
+                {t("重建索引", "Index again")}
+              </button>
+            </p>
+          )}
           <div className="disclosure" data-open={open}>
             <div>
               <p className="mt-2 max-h-36 overflow-y-auto rounded-lg bg-bg px-3 py-2 text-[13px] leading-6 whitespace-pre-wrap text-muted">
@@ -101,7 +119,7 @@ export function KnowledgeDialog() {
   }
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.getState().setKnowledgeOpen(v)}>
-      <DialogContent className="max-h-[88dvh] max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
+      <DialogContent className="max-h-[calc(88dvh/var(--ui-zoom,1))] max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("资料库", "Documents")}</DialogTitle>
           <DialogDescription>

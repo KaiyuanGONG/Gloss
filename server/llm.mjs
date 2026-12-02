@@ -2,7 +2,7 @@
 // service's kind picks the adapter: OpenRouter, any OpenAI-compatible API,
 // the Anthropic SDK, or a local model server.
 import { providerKey, providerUsable, settings } from "./config.mjs";
-import { fail, withKind } from "./errors.mjs";
+import { fail, redact, withKind } from "./errors.mjs";
 import { scheduleProvider, waitForRetry } from "./provider-queue.mjs";
 import { localModels, localStream, localVision } from "./local.mjs";
 import {
@@ -16,10 +16,34 @@ import {
 import { anthropicModels, anthropicStream, directVision } from "./anthropic.mjs";
 import { compatChatStream, compatModels, compatTranscribe } from "./openai-compat.mjs";
 import { FALLBACK_STT, sttModelFor } from "../src/lib/languages.mjs";
-import { OPENROUTER_MODELS, makeRef, namedVision, parseRef } from "../src/lib/providers.mjs";
+import { OPENROUTER_MODELS, isLocalUrl, makeRef, namedVision, parseRef } from "../src/lib/providers.mjs";
 
 const NO_SERVICE_MESSAGE = "还没有能做这件事的 AI 服务。请在 设置 → AI 服务 里添加一个，或给已有的服务选一个模型。";
 const PRIVATE_MESSAGE = "本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。";
+const LOCAL_ADDRESS_MESSAGE = "本机模型地址必须是本机或局域网地址。";
+
+/**
+ * Whether a request may go to this service at all. Every way out to a model
+ * service (chat, speech, screens, embeddings, model lists, checks) asks here,
+ * so privacy mode has one rule to keep: only local services, and a "local"
+ * service only at an address on this computer or the local network.
+ * @param {{ kind?: string, baseUrl?: string } | undefined} provider
+ * @param {boolean} privacy
+ * @param {string} [privateMessage] what to say when privacy mode refuses it
+ */
+export function guardProvider(provider, privacy, privateMessage = PRIVATE_MESSAGE) {
+  if (privacy && provider?.kind !== "local") throw fail("config", privateMessage);
+  if (provider?.kind === "local" && !isLocalUrl(provider.baseUrl)) throw fail("config", LOCAL_ADDRESS_MESSAGE);
+}
+/** guardProvider as a yes or no. */
+export function allowed(provider, privacy) {
+  try {
+    guardProvider(provider, privacy);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The service (with its key) and the model a reference points to. Throws,
@@ -30,7 +54,8 @@ export function target(ref) {
   const parsed = parseRef(ref);
   const found = parsed && raw.providers.find((p) => p.id === parsed.id);
   // Privacy mode: nothing may reach a cloud service, whatever asked for it.
-  if (raw.privacy && found?.kind !== "local") throw fail("config", PRIVATE_MESSAGE);
+  if (raw.privacy && !found) throw fail("config", PRIVATE_MESSAGE);
+  if (found) guardProvider(found, raw.privacy);
   if (!parsed) throw fail("config", NO_SERVICE_MESSAGE);
   if (!found)
     throw fail("config", `模型 ${parsed.model} 所属的 AI 服务已经不在了，请在 设置 → AI 服务 里重新选择。`);
@@ -259,7 +284,7 @@ export async function modelCatalog() {
   const raw = settings({ raw: true });
   // Privacy mode stays offline: never touch cloud catalogs.
   const providers = raw.providers
-    .filter((p) => !raw.privacy || p.kind === "local")
+    .filter((p) => allowed(p, raw.privacy))
     .map((p) => ({ ...p, key: providerKey(p.id, p) }));
   const loaded = await Promise.allSettled(
     providers.map((p) => (providerUsable(p) ? serviceModels(p) : Promise.resolve({ chat: [], stt: [], embed: [] }))),
@@ -285,7 +310,7 @@ export async function modelCatalog() {
       usable: providerUsable(provider),
       count: models.chat.length + models.stt.length,
       // A service without a model list is not an error; its models are typed in.
-      ...(result.status === "rejected" && result.reason?.status !== 404 ? { error: result.reason.message } : {}),
+      ...(result.status === "rejected" && result.reason?.status !== 404 ? { error: redact(result.reason.message) } : {}),
     });
   });
   return out;

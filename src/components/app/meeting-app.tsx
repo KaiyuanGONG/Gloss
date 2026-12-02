@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { CropDialog } from "./crop-dialog";
-import { dropMeetingDocuments } from "./document-actions";
+import { dropMeetingDocuments, refreshDocuments } from "./document-actions";
 import { EndMeetingDialog } from "./end-meeting-dialog";
 import { FloatingWindow } from "./floating-window";
 import { GlossaryDialog } from "./glossary-dialog";
@@ -39,10 +39,12 @@ import {
   useGlobalShortcuts,
   useMediaQuery,
   useShortcuts,
+  useWindowWidth,
 } from "@/hooks/use-shortcuts";
+import { RIGHT_MIN, SCREENS_MIN, columnWidths } from "@/lib/columns.mjs";
 import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
-import { useTr } from "@/lib/i18n";
+import { tr, useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { addService, openSettings, showMeeting, useGlossStore } from "@/lib/store";
@@ -90,12 +92,55 @@ export function MeetingApp() {
     }
   }, [meeting, confirmClear]);
   const onStart = useCallback(() => void start(), [start]);
-  // The documents added for the meeting that ends go with it.
-  const newMeeting = useCallback(async () => {
+  // The documents added for the meeting that ends go with it: a saved
+  // meeting's were taken out by the server as it was saved.
+  const newMeeting = useCallback(async (saved = false) => {
+    if (saved) {
+      meeting.clear();
+      void refreshDocuments();
+      return true;
+    }
     if (!await dropMeetingDocuments()) return false;
     meeting.clear();
     return true;
   }, [meeting]);
+  // Cleared only once the server says it is saved; screenshots that could
+  // not be copied keep the meeting here, to try again or keep the text.
+  const saveAndStartNew = useCallback(
+    async function save(saveScreens: boolean, skipMinutes = false, forcePartial = false): Promise<boolean> {
+      const result = await meeting.save(saveScreens, skipMinutes, forcePartial);
+      if (result === "saved") return true;
+      if (typeof result === "object" && result.status === "pictures") {
+        toast.error(
+          tr(
+            `有 ${result.failed} 张截图没能存进会议文件夹。会议和截图都还在这里。`,
+            `${result.failed === 1 ? "1 screenshot" : `${result.failed} screenshots`} could not be copied into the meeting's folder. The meeting and its screenshots are still here.`,
+          ),
+          {
+            duration: Infinity,
+            action: {
+              label: tr("重试", "Try again"),
+              onClick: () => {
+                void save(true, skipMinutes, forcePartial).then(async (ok) => {
+                  if (ok && await newMeeting(true)) setConfirmClear(false);
+                });
+              },
+            },
+            cancel: {
+              label: tr("只保存文字", "Save the text only"),
+              onClick: () => {
+                void save(false, skipMinutes, forcePartial).then(async (ok) => {
+                  if (ok && await newMeeting(true)) setConfirmClear(false);
+                });
+              },
+            },
+          },
+        );
+      }
+      return false;
+    },
+    [meeting, newMeeting],
+  );
   const showHelp = useCallback(() => setHelp(true), []);
   useShortcuts(meeting, onStart, showHelp);
   useGlobalShortcuts(meeting, onStart);
@@ -103,7 +148,7 @@ export function MeetingApp() {
   return (
     <MeetingContext.Provider value={meeting}>
       <TooltipProvider>
-        <div className="flex h-dvh min-h-0 flex-col bg-bg text-fg">
+        <div className="flex h-[calc(100dvh/var(--ui-zoom,1))] min-h-0 flex-col bg-bg text-fg">
           <TopBar
             onStart={onStart}
             preparing={preparing}
@@ -127,7 +172,7 @@ export function MeetingApp() {
           <EndMeetingDialog
             open={confirmClear}
             onOpenChange={setConfirmClear}
-            onSave={meeting.save}
+            onSave={saveAndStartNew}
             onCancelSave={meeting.cancelSave}
             onDiscard={newMeeting}
           />
@@ -183,6 +228,7 @@ function Banners({ onStart }: { onStart: () => void }) {
   const error = useGlossStore((s) => s.error);
   const config = useGlossStore((s) => s.config);
   const serviceDown = useGlossStore((s) => s.serviceDown);
+  const sample = useGlossStore((s) => s.sample);
   const link = "mx-0.5 font-medium underline underline-offset-2";
   const dismiss = () => useGlossStore.getState().setError(null);
   // The next step depends on what went wrong.
@@ -242,7 +288,8 @@ function Banners({ onStart }: { onStart: () => void }) {
           </span>
         </Banner>
       )}
-      {config && !config.available && (
+      {/* Not over the example the tour is showing. */}
+      {config && !config.available && !sample && (
         <Banner tone="warn" icon={<AlertTriangle />}>
           {t("还没有连接 AI 服务，翻译和回答都用不了。", "No AI service is connected yet, so translation and answers cannot work.")}
           <button type="button" data-action="add-first-service" className={cn(link, "ml-1.5")} onClick={addService}>
@@ -250,7 +297,8 @@ function Banners({ onStart }: { onStart: () => void }) {
           </button>
         </Banner>
       )}
-      {config?.privacy && !config.localModel && (
+      {/* What the jobs resolve to counts, whichever local service it is. */}
+      {config?.privacy && !config.resolved.translate && !config.resolved.answer && (
         <Banner tone="warn" icon={<ShieldAlert />}>
           {t("本地隐私模式已开启，但还没有选本机模型。到", "Privacy mode is on but no local model is chosen. Pick one in")}
           <button type="button" className={link} onClick={() => openSettings("privacy")}>
@@ -263,10 +311,8 @@ function Banners({ onStart }: { onStart: () => void }) {
   );
 }
 
-const RIGHT_MIN = 340;
-// The right-hand column follows the window until it is dragged.
-const RIGHT_DEFAULT = "clamp(340px, 38%, 600px)";
-const SCREENS_MIN = 300;
+// The right-hand columns follow the window until dragged, and are worked
+// out again for every window size (src/lib/columns.mjs).
 /** Drag handle on the left edge of a right-hand column; double-click restores its default width. */
 function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
   const { tr: t } = useTr();
@@ -284,11 +330,13 @@ function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
         e.currentTarget.setPointerCapture(e.pointerId);
         setActive(true);
         const startX = e.clientX;
+        // Widths are kept in the page's own pixels; the pointer moves in the window's.
+        const scale = useAppearance.getState().uiScale;
         // The column this handle belongs to is the next element.
-        const startWidth = e.currentTarget.nextElementSibling?.getBoundingClientRect().width ?? min;
-        const max = Math.max(min, window.innerWidth * 0.5);
+        const startWidth = (e.currentTarget.nextElementSibling as HTMLElement | null)?.offsetWidth ?? min;
+        const max = Math.max(min, (window.innerWidth / scale) * 0.5);
         const move = (ev: PointerEvent) => {
-          const next = Math.round(Math.min(max, Math.max(min, startWidth - (ev.clientX - startX))));
+          const next = Math.round(Math.min(max, Math.max(min, startWidth - (ev.clientX - startX) / scale)));
           useAppearance.getState().set({ [pref]: next });
         };
         const up = () => {
@@ -437,7 +485,8 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
   const hasScreens = useGlossStore((s) => s.screens.length > 0);
   const pinned = useAppearance((s) => s.screensColumn) && ultra && (screenControls || hasScreens);
   const screensOpen = useGlossStore((s) => s.screensOpen);
-  const right = rightWidth ? `${rightWidth}px` : RIGHT_DEFAULT;
+  const width = useWindowWidth();
+  const columns = columnWidths({ width, right: rightWidth, screens: screensWidth, pinned });
 
   if (two)
     return (
@@ -445,8 +494,8 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
         className="grid min-h-0 flex-1 bg-surface"
         style={{
           gridTemplateColumns: pinned
-            ? `minmax(0,1fr) 1px ${screensWidth}px 1px ${right}`
-            : `minmax(0,1fr) 1px ${right}`,
+            ? `minmax(0,1fr) 1px ${columns.screens}px 1px ${columns.right}px`
+            : `minmax(0,1fr) 1px ${columns.right}px`,
         }}
       >
         <Stage onStart={onStart} preparing={preparing} />

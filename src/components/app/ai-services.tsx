@@ -27,6 +27,7 @@ import {
 } from "@/lib/providers-client";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { enCount } from "@/lib/count.mjs";
 
 type T = (zh: string, en: string) => string;
 type Preset = (typeof PRESETS)[number];
@@ -44,7 +45,18 @@ function checkSummary(result: CheckResult, t: T, lang: "zh" | "en") {
   const caps = CAPS.filter((c) => result.caps[c.cap]).map((c) => (lang === "en" ? c.en.toLowerCase() : c.zh));
   return t(
     `连接成功 · ${result.models} 个模型${caps.length ? ` · 能做：${caps.join("、")}` : ""}`,
-    `Connected · ${result.models} models${caps.length ? ` · can do: ${caps.join(", ")}` : ""}`,
+    `Connected · ${enCount(result.models, "model")}${caps.length ? ` · can do: ${caps.join(", ")}` : ""}`,
+  );
+}
+
+/** Privacy mode keeps cloud services unasked, so their Check waits until it is off. */
+const useCheckBlocked = (kind: ProviderKind) => useGlossStore((s) => !!s.config?.privacy) && kind !== "local";
+function CheckBlocked() {
+  const { tr: t } = useTr();
+  return (
+    <span data-check-blocked className="text-[13px] leading-5 text-muted">
+      {t("隐私模式开启时不检测云端服务。要检测，先在「隐私」里关掉隐私模式。", "Privacy mode is on, so cloud services are not checked. Turn it off under Privacy to check this one.")}
+    </span>
   );
 }
 
@@ -224,11 +236,13 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
     try { inviteHost = new URL(invite.trim()).host; } catch { /* incomplete while typing */ }
   }
   const local = kind === "local";
+  const blocked = useCheckBlocked(kind);
   const label = preset ? (lang === "en" ? preset.nameEn : preset.name) : name.trim() || t("这个服务", "this service");
 
   function choose(next: Preset | null) {
     setPreset(next);
-    setName(next ? next.name : "");
+    // The name it is saved under is in the interface's language.
+    setName(next ? (lang === "en" ? next.nameEn : next.name) : "");
     setBaseUrl(next?.baseUrl ?? "");
     setKey("");
     setResult(null);
@@ -350,8 +364,9 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
                 onClick={() => choose(p)}
                 className="grid min-h-14 content-center gap-0.5 rounded-xl bg-surface px-3 py-2 text-left shadow-[0_0_0_1px_var(--line)] transition-colors hover:bg-surface-2 dark:bg-white/[0.04]"
               >
-                <span className="truncate text-[15px] font-medium text-fg">{lang === "en" ? p.nameEn : p.name}</span>
-                <span className="truncate text-[12px] text-faint">
+                {/* Names wrap rather than lose their ends in two narrow columns. */}
+                <span className="text-[15px] leading-snug font-medium text-fg">{lang === "en" ? p.nameEn : p.name}</span>
+                <span className="text-[12px] leading-snug text-faint">
                   {added.some((a) => a.preset === p.id)
                     ? t("已添加", "Already added")
                     : p.kind === "local"
@@ -368,8 +383,8 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
               onClick={() => choose(null)}
               className="grid min-h-14 content-center gap-0.5 rounded-xl bg-surface px-3 py-2 text-left shadow-[0_0_0_1px_var(--line)] transition-colors hover:bg-surface-2 dark:bg-white/[0.04]"
             >
-              <span className="truncate text-[15px] font-medium text-fg">{t("其他（OpenAI 兼容）", "Other (OpenAI-compatible)")}</span>
-              <span className="truncate text-[12px] text-faint">{t("填地址和密钥", "Enter an address and a key")}</span>
+              <span className="text-[15px] leading-snug font-medium text-fg">{t("其他（OpenAI 兼容）", "Other (OpenAI-compatible)")}</span>
+              <span className="text-[12px] leading-snug text-faint">{t("填地址和密钥", "Enter an address and a key")}</span>
             </button>
           </div>
         </>
@@ -402,12 +417,14 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
               </Row>
             )}
             <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5">
-              <Button variant="secondary" size="sm" data-action="check" disabled={checking || (!preset && !baseUrl)} onClick={() => void check()}>
+              <Button variant="secondary" size="sm" data-action="check" disabled={checking || blocked || (!preset && !baseUrl)} onClick={() => void check()}>
                 {checking && <LoaderCircle className="animate-spin" />}
                 {t("检测", "Check")}
               </Button>
               <span className="min-w-0 flex-1">
-                {result ? (
+                {blocked ? (
+                  <CheckBlocked />
+                ) : result ? (
                   <CheckLine result={result} />
                 ) : (
                   <span className="text-[13px] text-faint">{t("只读取模型列表，不产生费用。", "Only the model list is read; nothing is charged.")}</span>
@@ -462,10 +479,11 @@ function EditService({ provider, onDone }: { provider: Provider; onDone: () => v
   const [defaults, setDefaults] = useState<ProviderDefaults>(provider.defaults);
   const [result, setResult] = useState<CheckResult | null>(null);
   const [busy, setBusy] = useState<"" | "check" | "save">("");
-  // The model lists to suggest from, without a click.
+  const blocked = useCheckBlocked(provider.kind);
+  // The model lists to suggest from, without a click (never a cloud service in privacy mode).
   useEffect(() => {
-    if (provider.usable) void checkService({ id: provider.id }).then((found) => found.ok && setResult(found)).catch(() => {});
-  }, [provider.id]);
+    if (provider.usable && !blocked) void checkService({ id: provider.id }).then((found) => found.ok && setResult(found)).catch(() => {});
+  }, [provider.id, blocked]);
   async function check() {
     setBusy("check");
     try {
@@ -522,13 +540,11 @@ function EditService({ provider, onDone }: { provider: Provider; onDone: () => v
           <Input data-field="baseUrl" aria-label={t("接口地址", "Address")} value={baseUrl} spellCheck={false} placeholder={provider.kind === "anthropic" ? t("默认", "Default") : ""} onChange={(e) => setBaseUrl(e.target.value.trim())} />
         </Row>
         <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5">
-          <Button variant="secondary" size="sm" disabled={!!busy} onClick={() => void check()}>
+          <Button variant="secondary" size="sm" disabled={!!busy || blocked} onClick={() => void check()}>
             {busy === "check" && <LoaderCircle className="animate-spin" />}
             {t("检测", "Check")}
           </Button>
-          <span className="min-w-0 flex-1">
-            <CheckLine result={result} />
-          </span>
+          <span className="min-w-0 flex-1">{blocked ? <CheckBlocked /> : <CheckLine result={result} />}</span>
         </div>
       </Group>
       <Group title={t("默认模型", "Default models")}>
@@ -563,6 +579,7 @@ function ServiceRow({
   const [result, setResult] = useState<CheckResult | null>(null);
   const [checking, setChecking] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const blocked = useCheckBlocked(provider.kind);
   async function check() {
     setChecking(true);
     try {
@@ -574,19 +591,27 @@ function ServiceRow({
       setChecking(false);
     }
   }
-  const status = result
+  const status = blocked
+    ? { ok: false, text: t("隐私模式开启，不使用也不检测", "Privacy mode is on: not used or checked") }
+    : result
     ? { ok: result.ok, text: checkSummary(result, t, lang) }
     : !provider.usable
       ? { ok: false, text: provider.kind === "local" ? t("地址不是本机或局域网", "Not a local address") : t("缺少密钥", "No key yet") }
       : state?.error
         ? { ok: false, text: state.error }
-        : { ok: true, text: state?.count ? t(`已连接 · ${state.count} 个模型`, `Connected · ${state.count} models`) : t("已连接", "Connected") };
+        : { ok: true, text: state?.count ? t(`已连接 · ${state.count} 个模型`, `Connected · ${enCount(state.count, "model")}`) : t("已连接", "Connected") };
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5" data-service={provider.id} data-service-ok={String(status.ok)}>
       <div className="grid min-w-0 flex-1 gap-1">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="truncate text-[15px] font-medium text-fg">{provider.name}</span>
           <CapTags provider={provider} />
+          {/* Which key it is, by its last four characters (all that leaves the server). */}
+          {provider.key && (
+            <span data-key-hint className="font-mono text-[12px] text-faint" title={provider.keySource === "env" ? t("来自 .env", "From .env") : undefined}>
+              {t("密钥", "Key")} {provider.key}
+            </span>
+          )}
         </span>
         <span className={cn("flex items-start gap-1.5 text-[13px] leading-[1.45]", status.ok ? "text-live" : "text-warn")}>
           <span className={cn("mt-[7px] size-1.5 shrink-0 rounded-full", status.ok ? "bg-live" : "bg-warn")} />
@@ -594,7 +619,14 @@ function ServiceRow({
         </span>
         {provider.inviteExpiresAt && <time dateTime={provider.inviteExpiresAt} className="text-[13px] text-muted">{t("有效期至 ", "Expires ")}{new Date(provider.inviteExpiresAt).toLocaleString(lang)}</time>}
       </div>
-      <Button variant="secondary" size="sm" disabled={checking} aria-label={t(`检测 ${provider.name}`, `Check ${provider.name}`)} onClick={() => void check()}>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={checking || blocked}
+        title={blocked ? t("隐私模式开启时不检测云端服务", "Cloud services are not checked in privacy mode") : undefined}
+        aria-label={t(`检测 ${provider.name}`, `Check ${provider.name}`)}
+        onClick={() => void check()}
+      >
         {checking && <LoaderCircle className="animate-spin" />}
         {t("检测", "Check")}
       </Button>

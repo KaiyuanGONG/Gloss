@@ -32,7 +32,8 @@ import { IconButton } from "./icon-button";
 import { addScreensToDocuments, exportMeeting, meetingDay, meetingMinutes, showFolder, Sources } from "./library-view";
 import { MinutesBody } from "./minutes-dialog";
 import { voiceColor, voiceLabel } from "./speaker-chip";
-import { useMediaQuery } from "@/hooks/use-shortcuts";
+import { useMediaQuery, useWindowWidth } from "@/hooks/use-shortcuts";
+import { columnWidths } from "@/lib/columns.mjs";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { useAppearance } from "@/lib/appearance";
 import { readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
@@ -41,6 +42,7 @@ import { langLabel } from "@/lib/languages.mjs";
 import { nearestIndex, pictureOf, screenAt, screenEvents, timeline } from "@/lib/replay.mjs";
 import { showLibrary, showMeeting } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
+import { enCount } from "@/lib/count.mjs";
 
 /** A question asked now about the meeting being read; it is not saved with it. */
 type Asked = { at: number; question: string; raw: string; sources: HistorySource[]; pending: boolean };
@@ -71,25 +73,26 @@ function Strip({
       aria-label={t("这一页", "This page")}
       className="@container shrink-0 overflow-hidden border-b border-line bg-bg/60 px-4 py-2 [scrollbar-gutter:stable] md:px-8"
     >
-      <div className="mx-auto flex w-full max-w-[836px] items-center gap-3">
+      {/* As the meeting's strip: narrow windows get a smaller picture and the buttons on a row of their own. */}
+      <div className="mx-auto flex w-full max-w-[836px] flex-wrap items-center gap-x-3 gap-y-1">
         {src ? (
           <button
             type="button"
             onClick={() => setViewing(true)}
             aria-label={t(`查看画面 ${shown!.n} 大图`, `View screen ${shown!.n} larger`)}
-            className="h-[63px] w-28 shrink-0 overflow-hidden rounded-md bg-surface-2 shadow-[0_0_0_1px_var(--line)]"
+            className="h-[45px] w-20 shrink-0 overflow-hidden rounded-md bg-surface-2 shadow-[0_0_0_1px_var(--line)] @md:h-[63px] @md:w-28"
           >
             <img src={src} alt="" className="size-full object-cover" />
           </button>
         ) : (
           <span
-            className="flex h-[63px] w-28 shrink-0 items-center justify-center rounded-md bg-surface-2 text-screen shadow-[0_0_0_1px_var(--line)]"
+            className="flex h-[45px] w-20 shrink-0 items-center justify-center rounded-md bg-surface-2 text-screen shadow-[0_0_0_1px_var(--line)] @md:h-[63px] @md:w-28"
             title={shown ? t("这场会议没有保存截图", "No screenshots were kept for this meeting") : undefined}
           >
             <MonitorPlay className="size-5" />
           </span>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-[160px]">
           {shown ? (
             <>
               <p className={cn("text-[15px] leading-snug text-fg", !open && "line-clamp-2")}>
@@ -108,7 +111,7 @@ function Strip({
             </>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {facts && (
             <Button size="sm" variant="ghost" className="px-2" aria-expanded={open} onClick={() => setOpen(!open)}>
               <ChevronRight className={cn("transition-transform duration-300", open && "rotate-90")} />
@@ -126,7 +129,7 @@ function Strip({
       {shown && (
         <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && facts}>
           <div>
-            <div className="grid max-h-[40vh] gap-2 overflow-y-auto pt-2 pb-1 pl-[124px]">
+            <div className="grid max-h-[calc(40vh/var(--ui-zoom,1))] gap-2 overflow-y-auto pt-2 pb-1 @md:pl-[124px]">
               {points > 0 && (
                 <ul className="grid gap-1 text-[15px] leading-relaxed text-fg/90">
                   {shown.points.map((p, i) => (
@@ -158,7 +161,7 @@ function Strip({
               {shown ? formatClock(shown.at) : ""} {shown?.summary}
             </DialogDescription>
           </DialogHeader>
-          {src && <img src={src} alt={shown?.title ?? ""} className="max-h-[70dvh] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]" />}
+          {src && <img src={src} alt={shown?.title ?? ""} className="max-h-[calc(70dvh/var(--ui-zoom,1))] w-full rounded-xl bg-surface-2 object-contain shadow-[0_0_0_1px_var(--line)]" />}
         </DialogContent>
       </Dialog>
     </section>
@@ -247,6 +250,8 @@ function Marker({ screen, back, at, selected, picture, onSelect }: { screen: Sav
           "group inline-flex h-8 max-w-[80%] items-center gap-2 rounded-full pr-3 pl-1.5 text-[13px] text-screen transition-colors hover:bg-screen/8",
           selected && "bg-screen/12",
         )}
+        // A long title is cut to one line here; the whole of it on hover.
+        title={screen.title ? t(`画面 ${screen.n} · ${screen.title}`, `Screen ${screen.n} · ${screen.title}`) : undefined}
       >
         {picture ? (
           <img src={picture} alt="" loading="lazy" className="h-5 w-9 shrink-0 rounded-[4px] object-cover shadow-[0_0_0_1px_var(--line)]" />
@@ -344,10 +349,11 @@ function Answer({ a, i, nearest, meetingLang, onScreen }: { a: SavedAnswer; i: n
  * with nothing live in them. Clicking a line or a screen marker shows the
  * screen that was up then and the answer closest to it.
  */
-export function ReplayView({ id, at }: { id: string; at?: number }) {
+export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: string }) {
   const { lang, tr: t } = useTr();
   const two = useMediaQuery("(min-width: 860px)");
   const rightWidth = useAppearance((s) => s.rightWidth);
+  const width = useWindowWidth();
   const display = useAppearance((s) => s.display);
   const [meeting, setMeeting] = useState<SavedMeeting | null>(null);
   const [error, setError] = useState("");
@@ -367,8 +373,17 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
       .then((m) => {
         setMeeting(m);
         if (!m.answers.length && m.minutes) setTab("minutes");
-        // Opened from a search result: at the sentence closest to that moment.
-        if (at === undefined || !m.utterances.length) return;
+        // Opened from a search result: at that screen when it was one (or when
+        // there is no transcript), else at the sentence closest to that moment.
+        if (at === undefined) return;
+        const screens = screenEvents(m);
+        if ((kind === "screen" || !m.utterances.length) && screens.length) {
+          const hit = screens.find((e) => e.at === at) ?? screens[nearestIndex(screens, at)];
+          setMoment({ at: hit.at, key: `screen-${hit.at}` });
+          requestAnimationFrame(() => left.current?.querySelector(`[data-at="${hit.at}"]`)?.scrollIntoView({ block: "center" }));
+          return;
+        }
+        if (!m.utterances.length) return;
         const i = nearestIndex(m.utterances, at);
         setMoment({ at: m.utterances[i].at, key: `line-${i}` });
         requestAnimationFrame(() => left.current?.querySelector(`[data-replay-line="${i}"]`)?.scrollIntoView({ block: "center" }));
@@ -461,8 +476,8 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
   const facts = [
     `${meetingDay(meeting.startedAt, lang)} ${formatClock(meeting.startedAt).slice(0, 5)}`,
     t(`${meetingMinutes(meeting)} 分钟`, `${meetingMinutes(meeting)} min`),
-    t(`${meeting.utterances.length} 句`, `${meeting.utterances.length} lines`),
-    t(`${meeting.screens.length} 个画面`, `${meeting.screens.length} screens`),
+    t(`${meeting.utterances.length} 句`, enCount(meeting.utterances.length, "line")),
+    t(`${meeting.screens.length} 个画面`, enCount(meeting.screens.length, "screen")),
   ];
 
   const transcript = (
@@ -602,8 +617,14 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
               )}
               <Sources
                 sources={a.sources}
-                onOpen={(_, time) => {
-                  if (time === undefined || !meeting.utterances.length) return;
+                onOpen={(source) => {
+                  const time = source.at;
+                  if (time === undefined) return;
+                  if (source.kind === "screen" || !meeting.utterances.length) {
+                    if (!events.length) return;
+                    const hit = events.find((e) => e.at === time) ?? events[nearestIndex(events, time)];
+                    return goTo(hit.at, `screen-${hit.at}`, `[data-at="${hit.at}"]`);
+                  }
                   const i = nearestIndex(meeting.utterances, time);
                   goTo(meeting.utterances[i].at, `line-${i}`, `[data-replay-line="${i}"]`);
                 }}
@@ -615,6 +636,7 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
           {meeting.minutes ? (
             <MinutesBody
               data={meeting.minutes}
+              langs={{ meeting: meetingLang, target: first?.tl ?? "" }}
               onLine={(time) => {
                 const i = meeting.utterances.findIndex((u) => formatClock(u.at) === time || formatClock(u.at).slice(0, 5) === time.slice(0, 5));
                 if (i >= 0) goTo(meeting.utterances[i].at, `line-${i}`, `[data-replay-line="${i}"]`);
@@ -639,9 +661,15 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
           <h1 className="truncate text-[17px] leading-6 font-semibold tracking-[-0.01em]" title={meeting.title}>
             {meeting.title}
           </h1>
-          <p className="truncate text-[13px] text-muted">
-            <span className="mr-1.5 rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium">{t("回放", "Replay")}</span>
-            {facts.join(" · ")}
+          {/* Wraps on narrow windows; the dot ends each item, so no line starts with one. */}
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-muted">
+            <span className="rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium">{t("回放", "Replay")}</span>
+            {facts.map((fact, i) => (
+              <span key={fact} className="whitespace-nowrap">
+                {fact}
+                {i < facts.length - 1 && " ·"}
+              </span>
+            ))}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -672,7 +700,7 @@ export function ReplayView({ id, at }: { id: string; at?: number }) {
         </div>
       </div>
       {two ? (
-        <div className="grid min-h-0 flex-1 bg-surface" style={{ gridTemplateColumns: `minmax(0,1fr) 1px ${rightWidth ? `${rightWidth}px` : "clamp(340px, 38%, 600px)"}` }}>
+        <div className="grid min-h-0 flex-1 bg-surface" style={{ gridTemplateColumns: `minmax(0,1fr) 1px ${columnWidths({ width, right: rightWidth }).right}px` }}>
           {transcript}
           <div className="bg-line" />
           <div className="min-h-0 min-w-0">{side}</div>
