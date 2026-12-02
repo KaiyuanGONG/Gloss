@@ -37,6 +37,10 @@ The Windows app uses Vosk for provisional English captions. The packaged worker 
 |---|---|---|---|
 | `express` | Local HTTP server | Yes | https://github.com/expressjs/express |
 | `multer` | File uploads | Yes | https://github.com/expressjs/multer |
+| `onnxruntime-web` | Running the PaddleOCR models that read scanned documents and pictures (WebAssembly, in the local server) | Yes | https://github.com/microsoft/onnxruntime |
+| `paddleocr` | The PaddleOCR detection and recognition steps for scanned documents and pictures | Yes | https://github.com/x3zvawq/paddleocr.js |
+| `@napi-rs/canvas` | Decoding pictures and drawing scanned PDF pages for text recognition. Its prebuilt binaries include Skia (BSD-3-Clause). | Yes | https://github.com/Brooooooklyn/canvas |
+| `jszip` | Reading PowerPoint and Excel files. Dual-licensed MIT OR GPL-3.0-or-later; Gloss uses it under the MIT License. | Yes | https://github.com/Stuk/jszip |
 | `react`, `react-dom` | User interface | Yes | https://github.com/react/react |
 | `@radix-ui/react-dialog`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-slot`, `@radix-ui/react-switch`, `@radix-ui/react-tabs`, `@radix-ui/react-tooltip` | Accessible dialog, menu, switch, tab and tooltip primitives | Yes | https://github.com/radix-ui/primitives |
 | `zustand` | App state | Yes | https://github.com/pmndrs/zustand |
@@ -58,10 +62,8 @@ The Windows app uses Vosk for provisional English captions. The packaged worker 
 
 | Package | License | Pulled in by | Notes |
 |---|---|---|---|
-| `onnxruntime-web` | MIT | `@huggingface/transformers` | Its WebAssembly runtime is bundled into `dist/assets/` for speech recognition in the browser. https://github.com/microsoft/onnxruntime |
-| `jszip` | MIT OR GPL-3.0-or-later | `mammoth` | Dual-licensed; Gloss uses it under the MIT License. |
+| `onnxruntime-web` | MIT | `@huggingface/transformers` (and a direct dependency) | Its WebAssembly runtime is bundled into `dist/assets/` for speech recognition in the browser. https://github.com/microsoft/onnxruntime |
 | `pako` | MIT AND Zlib | `jszip` | |
-| `@napi-rs/canvas` | MIT | `pdfjs-dist` (optional) | |
 | `sharp` and `@img/sharp-*` | Apache-2.0; the prebuilt libvips binaries are LGPL-3.0-or-later | `@huggingface/transformers` | Installed for development only. It is not part of the browser bundle or the desktop app. |
 
 All other indirect dependencies that Gloss ships are under permissive licenses (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD or Unlicense). Run `npm ls --omit=dev --all` to list them.
@@ -81,6 +83,7 @@ The desktop app includes Electron, which contains Chromium, Node.js, FFmpeg and 
 - **Whisper speech models** (on-device speech recognition) are downloaded from Hugging Face (`onnx-community/whisper-*`) or the mirror you set, and cached in the browser. Each model is subject to the license on its model card.
 - **Models you choose** through the AI services you connect (OpenRouter, Anthropic, any OpenAI-compatible service) or a local model server (such as Ollama or LM Studio) are governed by those providers' terms and the models' licenses.
 - **Text recognition on Windows** uses the OCR engine built into Windows (`Windows.Media.Ocr`, `Windows.Data.Pdf`) through Windows PowerShell. Gloss does not include or redistribute it.
+- **PaddleOCR text recognition models** (PP-OCRv6 small detection and recognition, by PaddlePaddle, Apache License 2.0) read scanned documents and pictures. They are downloaded the first time they are needed from Hugging Face (`PaddlePaddle/PP-OCRv6_small_det_onnx`, `PaddlePaddle/PP-OCRv6_small_rec_onnx`, at fixed revisions checked against SHA-256) or the mirror you set, and kept in the data folder.
 
 ## Acknowledgements
 
