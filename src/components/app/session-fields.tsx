@@ -1,4 +1,4 @@
-import { Headphones, Mic, MonitorUp, Play } from "lucide-react";
+import { Headphones, ImagePlus, Mic, MonitorPlay, Play } from "lucide-react";
 import { toast } from "sonner";
 import { selectClass } from "@/components/ui/form-list";
 import { Segmented } from "@/components/ui/segmented";
@@ -12,22 +12,20 @@ import { isElectron } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
 import { SCENES } from "@/lib/scenes.mjs";
 import { speechSupported } from "@/lib/speech";
-import { openSettings, useGlossStore, type CaptureSource } from "@/lib/store";
+import { openSettings, useGlossStore, type CaptureSource, type MeetingSetup } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 // What is decided for each meeting, as pieces the start screen and the
 // toolbar's session popover both use.
 
-export const SOURCES: { value: CaptureSource; zh: string; en: string; icon: typeof Mic }[] = [
-  { value: "mic", zh: "麦克风", en: "Mic", icon: Mic },
-  { value: "tab", zh: "电脑声音", en: "System", icon: MonitorUp },
-  { value: "both", zh: "两路", en: "Both", icon: Headphones },
-  { value: "demo", zh: "演示", en: "Demo", icon: Play },
-];
-export const sourceLabel = (value: CaptureSource, lang: UiLang) => {
-  const s = SOURCES.find((x) => x.value === value) ?? SOURCES[0];
-  return lang === "en" ? s.en : s.zh;
+const SOURCE_LABELS = {
+  mic: { zh: "麦克风", en: "Mic" },
+  tab: { zh: "电脑声音", en: "System" },
+  both: { zh: "两路", en: "Both" },
+  demo: { zh: "演示", en: "Demo" },
 };
+export const sourceLabel = (value: CaptureSource, lang: UiLang) =>
+  (SOURCE_LABELS[value] ?? SOURCE_LABELS.mic)[lang];
 
 /** Saves a setting, saying so when it fails. */
 export function saveSetting(patch: Partial<AiConfig>) {
@@ -42,8 +40,8 @@ type Translate = (zh: string, en: string) => string;
 function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
   if (source === "tab")
     return t(
-      "共享时选「整个屏幕」并勾选共享系统音频；网页会议也可以只共享会议标签页。",
-      "When sharing, pick Entire Screen and turn on system audio, or share just the browser tab of a web meeting.",
+      "浏览器会通过共享窗口取得电脑声音。请选择会议标签页，或选「整个屏幕」并勾选系统音频。",
+      "The browser asks what to share to capture computer audio. Choose the meeting tab, or Entire Screen with system audio enabled.",
     );
   if (source === "both")
     return t(
@@ -71,32 +69,48 @@ function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
 
 const hintClass = "text-[13px] leading-[1.5] text-faint";
 
-/** What to listen to: the microphone, the computer's sound, both, or the demo. */
+/** An attendance choice configures audio and optional screen capture together. */
 export function SourceField({ busy }: { busy: boolean }) {
-  const { lang, tr: t } = useTr();
+  const { tr: t } = useTr();
+  const { stopScreen } = useActions();
   const source = useGlossStore((s) => s.source);
+  const screenOn = useGlossStore((s) => s.screenOn);
   const config = useGlossStore((s) => s.config);
   if (!config) return null;
+  const online = source === "tab" || source === "both";
+  const setup: MeetingSetup = online ? (screenOn ? "online-slides" : "online-audio") : source === "demo" ? "demo" : "in-person";
   return (
     <div className="grid gap-1.5">
       <Segmented
         stretch
-        label={t("收音方式", "Audio source")}
-        value={source}
+        className="grid grid-cols-2"
+        label={t("参会方式", "How you are attending")}
+        value={setup}
         disabled={busy}
-        onChange={(v) => useGlossStore.getState().setSource(v)}
-        options={SOURCES.map((s) => ({
-          value: s.value,
-          label: (
-            <>
-              <s.icon />
-              {lang === "en" ? s.en : s.zh}
-            </>
-          ),
-          title: s.value === "both" ? t("麦克风 + 电脑声音", "Microphone + computer audio") : undefined,
-        }))}
+        onChange={(v: MeetingSetup) => {
+          if (useGlossStore.getState().screenState !== "off") stopScreen();
+          useGlossStore.getState().setMeetingSetup(v);
+        }}
+        options={[
+          { value: "in-person", label: <><Mic />{t("线下会议", "In person")}</> },
+          { value: "online-audio", label: <><Headphones />{t("线上 · 只听声音", "Online · audio only")}</> },
+          { value: "online-slides", label: <><MonitorPlay />{t("线上 · 声音和画面", "Online · audio + screen")}</> },
+          { value: "demo", label: <><Play />{t("演示", "Demo")}</> },
+        ]}
       />
-      <p className={hintClass}>{sourceHint(t, source, config)}</p>
+      {online && (
+        <label className="flex items-center justify-between gap-3 py-1.5 text-[14px]">
+          {t("也收我的麦克风", "Include my microphone")}
+          <Switch checked={source === "both"} disabled={busy} aria-label={t("也收我的麦克风", "Include my microphone")}
+            onCheckedChange={(on) => useGlossStore.getState().setSource(on ? "both" : "tab")} />
+        </label>
+      )}
+      <p className={hintClass}>
+        {source === "mic" && (screenOn
+          ? t("已为这场会议开启读屏。", "Screen reading is enabled for this meeting. ")
+          : t("只听麦克风，无需共享屏幕。", "Microphone only. Screen sharing is off. "))}
+        {sourceHint(t, source, config)}
+      </p>
     </div>
   );
 }
@@ -209,18 +223,22 @@ export function useChangeScene() {
       .catch(() => {});
 }
 
-/** "Read the shared screen" and "Answer automatically". */
-export function SessionSwitches({ className }: { className?: string }) {
-  const { startScreen, stopScreen, toggleQa } = useActions();
+/** The example tour demonstrates sharing, even when the real meeting uses only the mic. */
+export function useScreenControls() {
+  return useGlossStore((s) => s.source !== "mic" || s.sample || s.screenState !== "off");
+}
+
+const row = "flex items-center gap-3 px-3.5 py-3";
+
+function ScreenSwitches() {
+  const { startScreen, stopScreen, addScreenImage } = useActions();
   const { tr: t } = useTr();
   const source = useGlossStore((s) => s.source),
     listening = useGlossStore((s) => s.listening),
     screenOn = useGlossStore((s) => s.screenOn),
-    screenState = useGlossStore((s) => s.screenState),
-    qaMode = useGlossStore((s) => s.qaMode);
-  const row = "flex items-center gap-3 px-3.5 py-3";
+    screenState = useGlossStore((s) => s.screenState);
   return (
-    <div className={cn("divide-y divide-line", className)}>
+    <>
       <label className={row}>
         <span className="grid flex-1 gap-0.5">
           <span className="text-[15px] text-fg">{t("读共享画面", "Read the shared screen")}</span>
@@ -239,6 +257,30 @@ export function SessionSwitches({ className }: { className?: string }) {
           }}
         />
       </label>
+      <label className={cn(row, "relative cursor-pointer text-[14px] text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand")}>
+        <ImagePlus className="size-4" />
+        {t("添加单张图片", "Add one picture")}
+        <input type="file" accept="image/*" aria-label={t("添加单张图片", "Add one picture")}
+          className="absolute inset-0 w-full cursor-pointer opacity-0"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (file) void addScreenImage(file);
+          }} />
+      </label>
+    </>
+  );
+}
+
+/** Per-meeting controls in the setup card and the session popover. */
+export function SessionSwitches({ className }: { className?: string }) {
+  const { tr: t } = useTr();
+  const { toggleQa } = useActions();
+  const showScreen = useScreenControls();
+  const qaMode = useGlossStore((s) => s.qaMode);
+  return (
+    <div className={cn("divide-y divide-line", className)}>
+      {showScreen && <ScreenSwitches />}
       <label className={row}>
         <span className="grid flex-1 gap-0.5">
           <span className="text-[15px] text-fg">{t("自动回答", "Answer automatically")}</span>

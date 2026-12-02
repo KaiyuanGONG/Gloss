@@ -206,6 +206,9 @@ test("Without a key the checks stop at speech recognition and say where to fix i
       assert.ok(await at.newMeeting.isVisible());
       assert.equal(provider.to("/audio/transcriptions").length, 0);
       assert.equal(provider.to("/chat/completions").length, 0);
+      // Hovering the error toast pauses its dismissal while it covers the link.
+      await page.mouse.move(0, 0);
+      await page.locator('[data-sonner-toast][data-type="error"]').waitFor({ state: "hidden" });
       await at.check("stt").getByRole("button", { name: /打开设置/ }).click();
       await page.getByRole("dialog").getByText("OpenRouter").first().waitFor();
     },
@@ -294,7 +297,7 @@ test("The new meeting page: translation, meeting type, background and documents 
     await types.getByRole("radio", { name: /客户电话/ }).click();
     await until(async () => (await config()).scene === "client", "the meeting type was not saved");
     await until(async () => (await auto.getAttribute("aria-checked")) === "true", "a client call did not turn automatic answers on");
-    const background = page.getByRole("textbox", { name: "会议背景（可选）" });
+    const background = page.getByRole("textbox", { name: /^会议背景/ });
     await background.fill("我代表 Northline 和 Acme 谈企业版报价。");
     await background.blur();
     await until(async () => (await config()).sceneNote.includes("Northline"), "the background was not saved");
@@ -387,7 +390,7 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     assert.ok((await folds.count()) >= 7);
     for (const state of await folds.evaluateAll((list) => list.map((b) => b.getAttribute("aria-expanded")))) assert.equal(state, "false");
     await dialog.locator("[data-fold='screen'] > button").click();
-    await dialog.getByRole("radio", { name: "只在翻页时" }).click();
+    await dialog.getByRole("radio", { name: "较大变化" }).click();
     await dialog.locator("[data-fold='endpoints'] > button").click();
     await dialog.getByRole("switch", { name: "下载慢？用国内镜像" }).click();
     assert.equal(await dialog.getByRole("textbox", { name: "镜像地址" }).inputValue(), "https://hf-mirror.com");

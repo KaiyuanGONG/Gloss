@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { tr } from "./i18n";
 import { to16k, wavSamples } from "./voiceprint.mjs";
+import { createWhisperClient } from "./whisper-client";
 
 // Speech recognition on this computer (privacy mode): Whisper in a worker.
 
@@ -47,73 +48,32 @@ export const useLocalStt = create<{
   error: string;
 }>()(() => ({ status: "idle", model: "", progress: 0, device: "", error: "" }));
 
-type Pending = { resolve: (v: { text: string; totalMs: number }) => void; reject: (e: Error) => void };
-let worker: Worker | null = null;
-let seq = 0;
-const pending = new Map<number, Pending>();
 const files = new Map<string, number>();
-
-function getWorker() {
-  if (worker) return worker;
-  worker = new Worker(new URL("./whisper-worker.ts", import.meta.url), { type: "module" });
-  worker.onmessage = (event) => {
-    const m = event.data as {
-      id: number;
-      type: string;
-      text?: string;
-      totalMs?: number;
-      error?: string;
-      device?: string;
-      status?: string;
-      file?: string;
-      progress?: number;
-    };
-    if (m.type === "progress") {
-      // Overall download progress across the model's files.
-      if (m.file && typeof m.progress === "number") files.set(m.file, m.progress);
+const localStt = createWhisperClient(
+  () => new Worker(new URL("./whisper-worker.ts", import.meta.url), { type: "module" }),
+  {
+    loading(model) {
+      files.clear();
+      useLocalStt.setState({ model, status: "loading", progress: 0, device: "", error: "" });
+    },
+    progress({ file, progress }) {
+      if (!file || typeof progress !== "number") return;
+      files.set(file, progress);
       const values = [...files.values()];
-      const progress = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
-      useLocalStt.setState((s) => (s.status === "ready" ? {} : { status: "loading", progress: Math.round(progress) }));
-      return;
-    }
-    if (m.device) useLocalStt.setState({ device: m.device });
-    const job = pending.get(m.id);
-    if (!job) return;
-    pending.delete(m.id);
-    if (m.type === "error") {
-      useLocalStt.setState((s) => (s.status === "ready" ? {} : { status: "error", error: m.error ?? tr("加载失败", "Load failed") }));
-      job.reject(new Error(tr(`本机语音识别失败：${m.error}`, `Local STT failed: ${m.error}`)));
-    } else {
-      useLocalStt.setState({ status: "ready", progress: 100, error: "" });
-      job.resolve({ text: m.text ?? "", totalMs: m.totalMs ?? 0 });
-    }
-  };
-  worker.onerror = (event) => {
-    const error = new Error(tr(`本机语音识别无法启动：${event.message}`, `Local STT failed to start: ${event.message}`));
-    for (const job of pending.values()) job.reject(error);
-    pending.clear();
-    useLocalStt.setState({ status: "error", error: error.message });
-    worker = null;
-  };
-  return worker;
-}
-
-function send(message: Record<string, unknown>, transfer: Transferable[] = []) {
-  const id = ++seq;
-  return new Promise<{ text: string; totalMs: number }>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    getWorker().postMessage({ ...message, id }, transfer);
-  });
-}
+      useLocalStt.setState({ progress: Math.round(values.reduce((a, b) => a + b, 0) / values.length) });
+    },
+    ready(device) {
+      useLocalStt.setState({ status: "ready", device, progress: 100, error: "" });
+    },
+    error(message) {
+      useLocalStt.setState({ status: "error", device: "", error: tr(`本机语音识别失败：${message}`, `Local STT failed: ${message}`) });
+    },
+  },
+);
 
 /** Downloads (first time) and loads the model, reporting progress in useLocalStt. */
 export function loadLocalStt(model: string, mirror?: string) {
-  const state = useLocalStt.getState();
-  if (state.model !== model) {
-    files.clear();
-    useLocalStt.setState({ model, status: "loading", progress: 0, error: "" });
-  }
-  return send({ type: "load", model, mirror });
+  return localStt.load(model, mirror);
 }
 
 /** Text of one speech segment (a 16-bit WAV). */
@@ -121,9 +81,5 @@ export async function transcribeLocally(wav: ArrayBuffer, model: string, lang?: 
   const parsed = wavSamples(wav);
   if (!parsed) return { text: "", totalMs: 0 };
   const audio = to16k(parsed.samples, parsed.rate);
-  if (useLocalStt.getState().model !== model) void loadLocalStt(model, mirror);
-  return send(
-    { type: "transcribe", model, mirror, audio, language: lang ? WHISPER_LANG[lang] : undefined },
-    [audio.buffer],
-  );
+  return localStt.transcribe(model, mirror, audio, lang ? WHISPER_LANG[lang] : undefined);
 }

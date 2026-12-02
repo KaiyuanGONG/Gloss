@@ -1,7 +1,9 @@
+// 64 ms at the capture context's 16 kHz.
+const PACKET_SAMPLES = 1024;
 class PcmCapture extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.buffer = new Float32Array(2048);
+    this.buffer = new Float32Array(PACKET_SAMPLES);
     this.offset = 0;
     this.stopped = false;
     this.port.onmessage = (event) => {
@@ -22,7 +24,7 @@ class PcmCapture extends AudioWorkletProcessor {
       this.buffer[this.offset++] = sample / channels.length;
       if (this.offset === this.buffer.length) {
         this.port.postMessage(this.buffer, [this.buffer.buffer]);
-        this.buffer = new Float32Array(2048);
+        this.buffer = new Float32Array(PACKET_SAMPLES);
         this.offset = 0;
       }
     }

@@ -41,6 +41,11 @@ export async function createService(draft: ServiceDraft) {
   keep(next);
   return next.created ?? "";
 }
+export async function activateInvitation(invitation: string) {
+  const next = await send("/api/invites/redeem", "POST", { invitation });
+  keep(next);
+  return next.created ?? "";
+}
 export const updateService = async (id: string, patch: Partial<ServiceDraft>) =>
   keep(await send(`/api/providers/${encodeURIComponent(id)}`, "PUT", patch));
 export const deleteService = async (id: string) => keep(await send(`/api/providers/${encodeURIComponent(id)}`, "DELETE"));

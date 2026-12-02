@@ -16,6 +16,7 @@ import { useTr } from "@/lib/i18n";
 import { PRESETS } from "@/lib/providers.mjs";
 import {
   CAPS,
+  activateInvitation,
   capsOfProvider,
   checkService,
   createService,
@@ -208,6 +209,7 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
   const added = useGlossStore((s) => s.config?.providers ?? []);
   const [step, setStep] = useState(0);
   const [preset, setPreset] = useState<Preset | null>(null);
+  const [invite, setInvite] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [key, setKey] = useState("");
@@ -217,6 +219,10 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
   const [caps, setCaps] = useState<ProviderCaps>({ text: true, vision: false, stt: false, embed: false });
   const [defaults, setDefaults] = useState<ProviderDefaults>({});
   const kind: ProviderKind = preset?.kind ?? "openai";
+  let inviteHost = "";
+  if (invite?.trim().match(/^https?:\/\//i)) {
+    try { inviteHost = new URL(invite.trim()).host; } catch { /* incomplete while typing */ }
+  }
   const local = kind === "local";
   const label = preset ? (lang === "en" ? preset.nameEn : preset.name) : name.trim() || t("这个服务", "this service");
 
@@ -290,6 +296,31 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
     </Row>
   );
 
+  if (invite !== null) return (
+    <form className="grid gap-3" onSubmit={async (event) => {
+      event.preventDefault();
+      if (saving || !invite.trim()) return;
+      setSaving(true);
+      try {
+        const id = await activateInvitation(invite.trim());
+        toast.success(t("七天会议服务已启用", "Seven-day meeting access activated"));
+        onDone(id);
+      } catch (e) {
+        toast.error(errorText(e, t("兑换失败", "Could not redeem invitation")));
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <Row stack label={t("邀请码或邀请链接", "Invitation code or link")} hint={t("从首次兑换起可用七天。听写、翻译、读屏和回答将使用邀请方提供的服务。", "Valid for seven days from redemption. Speech, translation, screen reading and answers will use the issuer’s service.")}>
+        <Input autoFocus type="password" autoComplete="off" aria-label={t("邀请码或邀请链接", "Invitation code or link")} value={invite} onChange={e => setInvite(e.target.value)} />
+      </Row>
+      {inviteHost && <p className="break-all text-[13px] text-muted">{t("邀请服务地址", "Invitation host")} · {inviteHost}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={saving || !invite.trim()}>{saving && <LoaderCircle className="animate-spin" />}{t("兑换并使用", "Redeem and use")}</Button>
+        <Button type="button" variant="ghost" disabled={saving} onClick={() => setInvite(null)}>{t("返回", "Back")}</Button>
+      </div>
+    </form>
+  );
   return (
     <div className="grid gap-4" data-add-service={step + 1}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -307,6 +338,10 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
             {t("选一个你有密钥的服务。只连一个也能用：Gloss 会把它能做的事都交给它。", "Choose a service you have a key for. One is enough: Gloss gives it every job it can do.")}
           </p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <button type="button" onClick={() => setInvite("")} className="grid min-h-14 content-center rounded-xl border border-line px-3 py-2 text-left hover:bg-surface-2">
+              <span className="text-[15px] font-medium">{t("使用邀请码", "Use an invitation")}</span>
+              <span className="text-[12px] text-faint">{t("七天会议服务", "Seven days of meeting access")}</span>
+            </button>
             {PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -555,8 +590,9 @@ function ServiceRow({
         </span>
         <span className={cn("flex items-start gap-1.5 text-[13px] leading-[1.45]", status.ok ? "text-live" : "text-warn")}>
           <span className={cn("mt-[7px] size-1.5 shrink-0 rounded-full", status.ok ? "bg-live" : "bg-warn")} />
-          <span className="min-w-0 break-words">{status.text}</span>
+          <span className="min-w-0 break-words">{provider.inviteExpiresAt && !provider.usable ? t("邀请已到期", "Invitation expired") : status.text}</span>
         </span>
+        {provider.inviteExpiresAt && <time dateTime={provider.inviteExpiresAt} className="text-[13px] text-muted">{t("有效期至 ", "Expires ")}{new Date(provider.inviteExpiresAt).toLocaleString(lang)}</time>}
       </div>
       <Button variant="secondary" size="sm" disabled={checking} aria-label={t(`检测 ${provider.name}`, `Check ${provider.name}`)} onClick={() => void check()}>
         {checking && <LoaderCircle className="animate-spin" />}
@@ -569,10 +605,10 @@ function ServiceRow({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onEdit}>
+          {!provider.inviteExpiresAt && <DropdownMenuItem onSelect={onEdit}>
             <Pencil />
             {t("编辑", "Edit")}
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => setConfirm(true)}>
             <Trash2 />
             {t("删除", "Delete")}

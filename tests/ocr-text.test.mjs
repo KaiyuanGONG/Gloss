@@ -11,10 +11,26 @@ import {
   ocrText,
   screenRoute,
 } from "../src/lib/ocr-text.mjs";
-import { pickOcrLanguage } from "../server/ocr.mjs";
+import { latinScreenLine, mergeEnglishScreenLines, pickOcrLanguage } from "../server/ocr.mjs";
 import { parseScreen } from "../src/lib/screen-format.mjs";
 
 const line = (t, x, y, w = 200, h = 20) => ({ t, x, y, w, h });
+
+test("CJK screens use English OCR only for Latin-heavy cells with a matching reading", () => {
+  const native = [
+    line("试 点 会 议", 10, 10), line("组", 10, 40, 35), line("42", 80, 40, 35),
+    line("API 状 态", 10, 70), line("Owne 匚 AIex Chen", 10, 100),
+    line("No match", 300, 100),
+  ];
+  assert.equal(native.slice(0, 4).some(latinScreenLine), false);
+  assert.equal(native.some(latinScreenLine), true);
+  const result = mergeEnglishScreenLines(native, [
+    line("nonsense", 10, 10), line("Owner: Alex Chen", 12, 100, 195),
+  ]);
+  assert.deepEqual(result.map((l) => l.t), [
+    "试 点 会 议", "组", "42", "API 状 态", "Owner: Alex Chen", "No match",
+  ]);
+});
 // The table slide from bench/screens, as Windows OCR reads it.
 const table = [
   line("Where we are today", 72, 83, 500, 46),
@@ -52,6 +68,23 @@ test("Chinese lines from the Chinese engine replace what the English engine misr
   assert.equal(pickOcrLanguage(["zh"], ["en-US", "zh-Hans-CN"]), "zh-Hans-CN");
   assert.equal(pickOcrLanguage(["fr", "en"], ["en-US", "zh-Hans-CN"]), "en-US");
   assert.equal(pickOcrLanguage(["fr"], ["ja"]), "ja");
+});
+
+test("a primary CJK engine produces readable screen text, summaries and table cells", () => {
+  const rows = ocrRows([
+    line("试 点 会 议", 30, 10, 240, 40),
+    line("预 算 ： ５ ０ ％", 30, 100),
+    line("API Tools 12 34", 320, 100),
+    line("本 周 使 用 ＡＰＩ Ｔｏｏｌｓ", 30, 170),
+    line("テ ス ト 会 議", 30, 240),
+    line("이번 회의 일정", 30, 310),
+  ]);
+  const text = ocrText(rows);
+  assert.equal(text, "试点会议\n预算：50% | API Tools 12 34\n本周使用 API Tools\nテスト会議\n이번 회의 일정");
+  assert.match(ocrPrompt(rows, 720), /预算：50% \| API Tools 12 34/);
+  const parsed = parseScreen(localScreen(rows, 720));
+  assert.equal(parsed.title, "试点会议");
+  assert.equal(parsed.points[0], "预算：50% | API Tools 12 34");
 });
 
 const grid = (paint) => {

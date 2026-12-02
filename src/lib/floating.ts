@@ -14,19 +14,66 @@ export const floatingSupported =
   typeof window !== "undefined" &&
   (isElectron || "documentPictureInPicture" in window);
 
+export type FloatingLayout = "compact" | "full";
+export const compactFloatingSupported = isElectron && !!native?.setFloatingLayout;
+const layoutPreference = "gloss-floating-layout";
+const initialCompactHeight = 154;
+function preferredLayout(): FloatingLayout {
+  if (!compactFloatingSupported) return "full";
+  try { return localStorage.getItem(layoutPreference) === "full" ? "full" : "compact"; }
+  catch { return "compact"; }
+}
+
 export const useFloating = create<{
   win: Window | null;
+  layout: FloatingLayout;
   /** Desktop app: clicks go through to the meeting app below. */
   clickThrough: boolean;
   opacity: number;
 }>()(() => ({
   win: null,
+  layout: preferredLayout(),
   clickThrough: false,
   opacity: 1,
 }));
 
 /** Desktop app only (a browser window cannot let clicks through). */
 export const clickThroughSupported = isElectron && !!native?.setClickThrough;
+
+let detailOpen = false;
+let contentHeight = initialCompactHeight;
+let lastHeight = 0;
+
+function fitCompact() {
+  const { win, layout } = useFloating.getState();
+  if (!win || layout !== "compact") return;
+  const height = Math.max(100, Math.min(detailOpen ? 450 : 276, Math.ceil(contentHeight)));
+  if (height === lastHeight) return;
+  lastHeight = height;
+  native?.setFloatingLayout?.("compact", height);
+}
+
+export function setFloatingContentHeight(height: number) {
+  if (!Number.isFinite(height) || height <= 0) return;
+  contentHeight = height;
+  fitCompact();
+}
+
+export function setFloatingDetailOpen(open: boolean) {
+  detailOpen = open;
+  fitCompact();
+}
+
+export function setFloatingLayout(layout: FloatingLayout) {
+  if (!compactFloatingSupported || useFloating.getState().layout === layout) return;
+  detailOpen = false;
+  contentHeight = initialCompactHeight;
+  lastHeight = 0;
+  useFloating.setState({ layout });
+  try { localStorage.setItem(layoutPreference, layout); } catch { /* use the choice for this session */ }
+  if (layout === "compact") fitCompact();
+  else native?.setFloatingLayout?.("full");
+}
 
 export function setClickThrough(on: boolean) {
   if (!clickThroughSupported || !useFloating.getState().win) return;
@@ -79,14 +126,18 @@ function mirrorRoot(target: Document) {
   return () => observer.disconnect();
 }
 
-/** Opens (or focuses) the floating window. Call from a click: browsers require it. */
+/** Browser PiP requires a user gesture. Desktop assist can update the window
+ * while typing continues in the meeting app. */
 export async function openFloating() {
   const current = useFloating.getState().win;
   if (current && !current.closed) {
-    current.focus();
+    if (!isElectron) current.focus();
     return current;
   }
-  const size = { width: 420, height: 640 };
+  detailOpen = false;
+  contentHeight = initialCompactHeight;
+  lastHeight = 0;
+  const size = { width: 420, height: useFloating.getState().layout === "compact" ? initialCompactHeight : 640 };
   const pip = (window as unknown as { documentPictureInPicture?: PipApi })
     .documentPictureInPicture;
   let win: Window | null;
@@ -95,7 +146,7 @@ export async function openFloating() {
     win = window.open(
       "about:blank",
       "gloss-floating",
-      `popup,width=${size.width},height=${size.height}`,
+      `popup,width=${size.width},height=${size.height}${useFloating.getState().layout === "compact" ? ",glosscompact=1" : ""}`,
     );
   if (!win) throw new Error(tr("浏览器阻止了悬浮窗，请允许弹出窗口后重试。", "Popup blocked. Allow popups for this site and try again."));
   const doc = win.document;
@@ -113,6 +164,7 @@ export async function openFloating() {
       useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
   });
   useFloating.setState({ win });
+  fitCompact();
   return win;
 }
 

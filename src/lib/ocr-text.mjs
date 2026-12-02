@@ -20,8 +20,10 @@ const overlap = (a, b) => {
   return w > 0 && h > 0 ? (w * h) / Math.min(a.w * a.h, b.w * b.h || 1) : 0;
 };
 
+// Chinese and Japanese typically write without spaces. Korean uses spaces
+// between words, so Hangul must not be joined like individual Han characters.
 const WIDE =
-  "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
+  "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー\\u3000-\\u303f\\uff01-\\uff20\\uff3b-\\uff40\\uff5b-\\uff65";
 const BETWEEN_WIDE = new RegExp(`(?<=[${WIDE}]) +(?=[${WIDE}])`, "gu");
 const WIDE_DIGIT = new RegExp(`(?<=[${WIDE}]) +(?=\\d)|(?<=\\d) +(?=[${WIDE}])`, "gu");
 
@@ -33,7 +35,7 @@ export function tidyCjk(text) {
   return text
     .replace(BETWEEN_WIDE, "")
     .replace(WIDE_DIGIT, "")
-    .replace(/(?<=\d) (?=\d)/g, "")
+    .replace(/\b\d(?: +\d)+\b/g, (digits) => digits.replaceAll(" ", ""))
     .replace(/[０-９Ａ-Ｚａ-ｚ．％]/g, (c) => c.normalize("NFKC"))
     .trim();
 }
@@ -83,7 +85,9 @@ export function ocrRows(lines) {
   return rows.sort((a, b) => a.y - b.y);
 }
 
-const rowText = (row) => row.cells.map((c) => c.t.trim()).join(" | ");
+// A CJK meeting can use its native OCR engine directly, without mergeOcr.
+// Clean one cell at a time to retain the separation between table columns.
+const rowText = (row) => row.cells.map(({ t }) => CJK_CHAR.test(t) ? tidyCjk(t) : t.trim()).join(" | ");
 
 /** Plain text of a screen, one row per line. */
 export function ocrText(rows) {

@@ -58,14 +58,16 @@ function cleanName(value) {
   if (!name) throw new Error("请给这个服务起个名字。");
   return name;
 }
-/** An unused id: the preset's, else one made from the name. */
+const RESERVED_ENV_IDS = new Set(["openrouter", "anthropic", "openai", "gemini", "custom"]);
+/** An unused id: the preset's, else one made from the name (never claims reserved env IDs). */
 function newId(list, preset, name) {
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 24);
-  const stem = preset?.id ?? (slug.length >= 2 ? slug : "service");
+  const baseStem = preset?.id ?? (slug.length >= 2 ? slug : "service");
+  const stem = !preset && RESERVED_ENV_IDS.has(baseStem) ? `svc-${baseStem}` : baseStem;
   let id = stem;
   for (let n = 2; list.some((p) => p.id === id); n++) id = `${stem}-${n}`;
   return id;
@@ -76,6 +78,7 @@ export function createProvider(body) {
   if (raw.providers.length >= 12) throw new Error("最多添加 12 个服务，请先删除不用的。");
   if (!KINDS.includes(body.kind)) throw new Error("不认识这种服务。");
   const preset = presetOf(body.preset);
+  if (preset && preset.kind !== body.kind) throw new Error("服务类型与所选预设不匹配。");
   const name = cleanName(body.name ?? preset?.name);
   const id = newId(raw.providers, preset, name);
   const caps = cleanCaps(body.caps);
@@ -104,9 +107,12 @@ export function updateProvider(id, body) {
   const raw = settings({ raw: true });
   const current = raw.providers.find((p) => p.id === id);
   if (!current) throw new Error("这个服务不存在。");
+  if (current.inviteExpiresAt) throw new Error("邀请服务由管理员配置，请使用新邀请码续期。");
   const next = { ...current };
   if (body.name !== undefined) next.name = cleanName(body.name);
   if (body.baseUrl !== undefined) next.baseUrl = cleanUrl(body.baseUrl, current.kind);
+  if (next.baseUrl !== current.baseUrl && current.kind !== "local" && providerKey(id, current) && !body.key?.trim())
+    throw new Error("更改服务地址时，请重新输入这个地址的密钥。");
   if (body.defaults !== undefined) next.defaults = cleanDefaults(body.defaults);
   if (body.caps !== undefined) {
     const caps = cleanCaps(body.caps);
@@ -152,8 +158,12 @@ const firstBy = (list, order) => {
  * @returns {Promise<{ ok: true, noList?: boolean, models: number, lists: Record<string, string[]>, caps: Record<string, boolean>, suggested: Record<string, string> } | { ok: false, code: "auth" | "network" | "other", message: string }>}
  */
 export async function checkProvider(body) {
-  const saved = settings({ raw: true }).providers.find((p) => p.id === body.id);
+  const raw = settings({ raw: true });
+  const saved = raw.providers.find((p) => p.id === body.id);
   const kind = saved?.kind ?? body.kind;
+  if (raw.privacy && kind !== "local") return { ok: false, code: "other", message: "本地隐私模式已开启，仅可检测本机服务。" };
+  if (saved?.inviteExpiresAt && Date.parse(saved.inviteExpiresAt) <= Date.now())
+    return { ok: false, code: "auth", message: "七天邀请已到期。请使用新邀请码续期。" };
   if (!KINDS.includes(kind)) throw new Error("不认识这种服务。");
   const preset = presetOf(saved?.preset ?? body.preset);
   const provider = {
@@ -161,10 +171,12 @@ export async function checkProvider(body) {
     name: saved?.name ?? body.name ?? preset?.name ?? "",
     kind,
     baseUrl: cleanUrl(body.baseUrl ?? saved?.baseUrl, kind),
-    key: (typeof body.key === "string" && body.key.trim()) || (saved ? providerKey(saved.id) : ""),
+    key: typeof body.key === "string" ? body.key.trim() : "",
   };
   // A service being added under a preset's id may have its key in the environment.
-  if (!provider.key && !saved && preset) provider.key = providerKey(preset.id);
+  if (!provider.key && saved && provider.baseUrl === saved.baseUrl) provider.key = providerKey(saved.id, saved);
+  if (!provider.key && !saved && preset && provider.baseUrl === preset.baseUrl && !raw.providers.some(p => p.id === preset.id))
+    provider.key = providerKey(preset.id, { ...preset, baseUrl: provider.baseUrl });
   let models,
     noList = false;
   try {

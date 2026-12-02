@@ -218,3 +218,22 @@ test("Translation follows the meeting and target languages", async () => {
   await post("/api/translate", { text: "On commence lundi.", source: "fr", target: "en" });
   assert.match(seen.at(-1).body.messages[0].content, /into English/);
 });
+
+test("Built-in sample documents are excluded from real-meeting Q&A unless allowBuiltin is true", async () => {
+  await put("/api/config", { roles: { answer: "openrouter::google/gemini-3.5-flash-lite" } });
+  const added = await nativeFetch(`${local}/api/documents`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Sample Price Sheet", text: "Built-in demo price: $999 per seat.", builtin: true }),
+  });
+  assert.equal(added.status, 200);
+  const realAsk = await post("/api/ask", { question: "What is our price?", mode: "reply", memory: [] });
+  assert.deepEqual(realAsk.find((p) => p.type === "sources").sources, []);
+  const demoAsk = await post("/api/ask", { question: "What is our price?", mode: "reply", memory: [], allowBuiltin: true });
+  assert.equal(demoAsk.find((p) => p.type === "sources").sources.length, 1);
+
+  const briefReal = await post("/api/brief", { topic: "price", participants: "Buyer" });
+  assert.deepEqual(briefReal.find((p) => p.type === "sources").sources, []);
+  const briefDemo = await post("/api/brief", { topic: "price", participants: "Buyer", allowBuiltin: true });
+  assert.equal(briefDemo.find((p) => p.type === "sources").sources.length, 1);
+});

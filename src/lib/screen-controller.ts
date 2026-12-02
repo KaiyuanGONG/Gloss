@@ -16,6 +16,8 @@ import { uid } from "./utils";
 
 const MAX_ACTIVE = 2;
 const MAX_WAITING = 6;
+const MAX_RETRY = 20;
+type ScreenJob = { card: ScreenCard; shot: Shot; manual: boolean };
 const bytesToBase64 = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes));
 const errorText = (error: unknown) =>
@@ -53,15 +55,16 @@ const nextNumber = (screens: ScreenCard[]) =>
 export class ScreenController {
   private watcher: ScreenWatcher | null = null;
   private ownStream: MediaStream | null = null;
+  private trackEvents: AbortController | null = null;
   /** Video of a share that computer audio also uses: paused, not stopped. */
   private sharedTrack: MediaStreamTrack | null = null;
   /** Samples of described screens, newest first, to spot a screen shown again. */
   private samples: { key: string; sample: Uint8Array }[] = [];
   private matcher = new ChangeTracker();
-  private waiting: { card: ScreenCard; shot: Shot }[] = [];
+  private waiting: ScreenJob[] = [];
   private failed = new Map<string, Shot>();
-  private active = 0;
-  private requests = new Set<AbortController>();
+  private requests = new Map<AbortController, ScreenCard>();
+  private captureEpoch = 0;
   private epoch = 0;
 
   get watching() {
@@ -70,54 +73,90 @@ export class ScreenController {
 
   /** Watch the video of `stream` (shared with computer audio), or ask for a new share. */
   async start(stream?: MediaStream) {
-    if (this.watcher) return;
     const store = useGlossStore.getState();
+    if (this.watcher || store.screenState === "starting") return;
+    const capture = ++this.captureEpoch;
     useGlossStore.setState({ screenState: "starting" });
-    // Start local text recognition now, so the first screen does not wait for it.
-    if (store.config?.screenMode !== "image") void api("/api/ocr").catch(() => {});
     try {
-      const source = stream ?? (this.ownStream = await requestScreen());
+      const source = stream ?? (await requestScreen());
+      if (capture !== this.captureEpoch) {
+        if (!stream) source.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (!stream) this.ownStream = source;
       const track = source.getVideoTracks()[0];
       if (!track || track.readyState === "ended")
         throw new Error(tr("共享的内容里没有画面。", "No video track in the shared source."));
       track.enabled = true;
       const own = !stream;
       if (!own) this.sharedTrack = track;
+      this.trackEvents = new AbortController();
       track.addEventListener("ended", () => {
-        if (!this.watcher) return;
+        if (capture !== this.captureEpoch) return;
         this.stop();
         if (own) toast.message(tr("屏幕共享已结束，画面识别已停止。", "Screen sharing ended; screen watcher stopped."));
-      });
+      }, { once: true, signal: this.trackEvents.signal });
       this.matcher.setSensitivity(store.config?.screenSensitivity ?? "normal");
       this.watcher = new ScreenWatcher(
         track,
-        (shot, manual) => this.accept(shot, "screen", manual),
+        (shot, manual) => {
+          if (capture === this.captureEpoch) this.accept(shot, "screen", manual);
+        },
         {
           sensitivity: store.config?.screenSensitivity,
           crop: store.crop,
         },
       );
       this.watcher.start();
+      if (store.config?.screenMode !== "image") void api("/api/ocr").catch(() => {});
       useGlossStore.setState({
+        screenOn: true,
         screenState: "on",
         screenStream: new MediaStream([track]),
       });
     } catch (error) {
-      this.ownStream?.getTracks().forEach((t) => t.stop());
-      this.ownStream = null;
-      useGlossStore.setState({ screenState: "off", screenStream: null });
+      if (capture !== this.captureEpoch) return;
+      this.stop();
       throw error;
     }
   }
 
   stop() {
+    this.captureEpoch++;
+    this.trackEvents?.abort();
+    this.trackEvents = null;
     this.watcher?.stop();
     this.watcher = null;
     this.ownStream?.getTracks().forEach((t) => t.stop());
     this.ownStream = null;
     if (this.sharedTrack) this.sharedTrack.enabled = false;
     this.sharedTrack = null;
-    useGlossStore.setState({ screenState: "off", screenStream: null });
+    useGlossStore.setState({ screenOn: false, screenState: "off", screenStream: null });
+    // A manually imported picture is independent of the sharing permission.
+    const cancelled = new Set<string>();
+    this.waiting = this.waiting.filter(({ card }) => {
+      if (card.source === "paste") return true;
+      cancelled.add(card.id);
+      return false;
+    });
+    for (const [controller, card] of this.requests) {
+      if (card.source === "paste") continue;
+      cancelled.add(card.id);
+      controller.abort();
+      this.requests.delete(controller);
+    }
+    if (cancelled.size) {
+      const state = useGlossStore.getState();
+      const removed = new Set(state.screens.filter((s) => cancelled.has(s.id) && s.status === "pending").map((s) => s.id));
+      const thumbs = { ...state.thumbs };
+      for (const id of removed) {
+        if (thumbs[id]) URL.revokeObjectURL(thumbs[id]);
+        delete thumbs[id];
+      }
+      this.samples = this.samples.filter((s) => !removed.has(s.key));
+      useGlossStore.setState({ screens: state.screens.filter((s) => !removed.has(s.id)), thumbs });
+    }
+    this.pump();
   }
 
   async captureNow() {
@@ -134,15 +173,20 @@ export class ScreenController {
 
   /** A pasted or dropped screenshot. */
   async addImage(file: Blob) {
-    this.accept(await shotFromFile(file), "paste", true);
+    const epoch = this.epoch;
+    const shot = await shotFromFile(file);
+    if (epoch === this.epoch) this.accept(shot, "paste", true);
   }
   /** A demo slide, as if it had just been shared. */
   async showSlide(svg: string) {
+    if (!useGlossStore.getState().screenOn) return;
+    const capture = this.captureEpoch;
     if (!this.samples.length && useGlossStore.getState().config?.screenMode !== "image")
       void api("/api/ocr").catch(() => {});
     const bitmap = await bitmapFromSvg(svg);
     try {
-      this.accept(await shotFromBitmap(bitmap), "demo", true);
+      const shot = await shotFromBitmap(bitmap);
+      if (capture === this.captureEpoch) this.accept(shot, "demo", true);
     } finally {
       bitmap.close();
     }
@@ -156,8 +200,7 @@ export class ScreenController {
     useGlossStore
       .getState()
       .updateScreen(id, { status: "pending", error: undefined, raw: "" });
-    this.waiting.push({ card, shot });
-    this.pump();
+    this.enqueue({ card, shot, manual: true });
     return true;
   }
   canRetry = (id: string) => this.failed.has(id);
@@ -165,11 +208,11 @@ export class ScreenController {
   /** Cancel recognition and forget the screens (clearing the meeting). */
   reset() {
     this.epoch++;
-    this.requests.forEach((c) => c.abort());
+    this.captureEpoch++;
+    for (const controller of this.requests.keys()) controller.abort();
     this.requests.clear();
     this.waiting = [];
     this.failed.clear();
-    this.active = 0;
     this.samples = [];
     void api("/api/screens", { method: "DELETE" }).catch(() => {});
   }
@@ -215,35 +258,47 @@ export class ScreenController {
       thumbs: { ...s.thumbs, [card.id]: URL.createObjectURL(shot.thumb) },
     }));
     store.addScreen(card);
-    this.waiting.push({ card, shot });
-    // Slides flipping faster than recognition: skip the oldest waiting ones.
-    while (this.waiting.length > MAX_WAITING) {
-      const dropped = this.waiting.shift()!;
-      this.failed.set(dropped.card.id, dropped.shot);
+    this.enqueue({ card, shot, manual: manual && source !== "demo" });
+  }
+
+  private rememberForRetry(card: ScreenCard, shot: Shot) {
+    this.failed.set(card.id, shot);
+    if (this.failed.size > MAX_RETRY)
+      this.failed.delete(this.failed.keys().next().value!);
+  }
+
+  private enqueue(job: ScreenJob) {
+    // Serve explicit pictures and retries first, in the order they were asked for.
+    const firstAutomatic = this.waiting.findIndex((waiting) => !waiting.manual);
+    if (job.manual && firstAutomatic >= 0) this.waiting.splice(firstAutomatic, 0, job);
+    else this.waiting.push(job);
+    if (this.waiting.length > MAX_WAITING) {
+      // Prefer the latest automatic slides. If every queued picture was chosen
+      // by the user, offer a retry for the newest one without evicting another.
+      const oldestAutomatic = this.waiting.findIndex((waiting) => !waiting.manual);
+      const index = oldestAutomatic < 0 ? this.waiting.length - 1 : oldestAutomatic;
+      const [dropped] = this.waiting.splice(index, 1);
+      this.rememberForRetry(dropped.card, dropped.shot);
       useGlossStore.getState().updateScreen(dropped.card.id, {
         status: "error",
-        error: tr("画面切换太快，已跳过。", "Slides changed too fast; skipped."),
+        error: tr("等待识别的画面过多，可以稍后重试。", "Too many pictures waiting. Retry this one later."),
       });
     }
     this.pump();
   }
 
   private pump() {
-    while (this.active < MAX_ACTIVE && this.waiting.length) {
+    while (this.requests.size < MAX_ACTIVE && this.waiting.length) {
       const job = this.waiting.shift()!;
-      const epoch = this.epoch;
-      this.active++;
-      void this.recognize(job.card, job.shot).finally(() => {
-        if (epoch !== this.epoch) return;
-        this.active--;
-        this.pump();
+      const controller = new AbortController();
+      this.requests.set(controller, job.card);
+      void this.recognize(job.card, job.shot, controller).finally(() => {
+        if (this.requests.delete(controller)) this.pump();
       });
     }
   }
 
-  private async recognize(card: ScreenCard, shot: Shot) {
-    const controller = new AbortController();
-    this.requests.add(controller);
+  private async recognize(card: ScreenCard, shot: Shot, controller: AbortController) {
     const update = (patch: Partial<ScreenCard>) =>
       useGlossStore.getState().updateScreen(card.id, patch);
     let raw = "";
@@ -252,6 +307,7 @@ export class ScreenController {
         blobToBase64(shot.full),
         blobToBase64(shot.thumb),
       ]);
+      if (controller.signal.aborted) return;
       const previous = useGlossStore
         .getState()
         .screens.filter((s) => s.status === "ready" && !s.repeatOf)
@@ -289,13 +345,9 @@ export class ScreenController {
       );
     } catch (error) {
       if (!controller.signal.aborted) {
-        this.failed.set(card.id, shot);
-        if (this.failed.size > 20)
-          this.failed.delete(this.failed.keys().next().value!);
+        this.rememberForRetry(card, shot);
         update({ status: "error", error: errorText(error) });
       }
-    } finally {
-      this.requests.delete(controller);
     }
   }
 }

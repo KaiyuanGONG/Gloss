@@ -15,12 +15,18 @@ export function defaultLibraryDir() {
   const documents = path.join(os.homedir(), "Documents");
   return path.join(existsSync(documents) ? documents : os.homedir(), "Gloss");
 }
+const hasNetworkPrefix = (dir) => typeof dir === "string" && /^(\\\\|\/\/)/.test(dir.trim());
+const isNetworkPath = (dir) => {
+  if (typeof dir !== "string") return false;
+  const trimmed = dir.trim();
+  return hasNetworkPrefix(trimmed) || hasNetworkPrefix(path.normalize(trimmed));
+};
 const fromEnv = () => process.env.GLOSS_LIBRARY_DIR?.trim();
 export function libraryDir() {
   const env = fromEnv();
   if (env) return path.resolve(env);
   const chosen = settings({ raw: true }).libraryDir;
-  return typeof chosen === "string" && path.isAbsolute(chosen) ? chosen : defaultLibraryDir();
+  return typeof chosen === "string" && path.isAbsolute(chosen) && !isNetworkPath(chosen) ? chosen : defaultLibraryDir();
 }
 
 // Folders that sync services keep in step with their servers.
@@ -42,9 +48,13 @@ export function setLibraryDir(value) {
   if (fromEnv()) throw fail("config", "保存位置由环境变量 GLOSS_LIBRARY_DIR 指定，不能在这里更改。");
   const dir = typeof value === "string" ? value.trim() : "";
   // "" goes back to the default place.
+  if (dir && isNetworkPath(dir))
+    throw new Error("会议库不支持网络共享路径，请选择本机文件夹。");
   if (dir && (!path.isAbsolute(dir) || dir.length > 1000 || dir.includes("\0")))
     throw new Error("请填写完整的文件夹路径（从盘符或 / 开始）。");
   const target = dir ? path.normalize(dir) : defaultLibraryDir();
+  if (dir && isNetworkPath(target))
+    throw new Error("会议库不支持网络共享路径，请选择本机文件夹。");
   try {
     mkdirSync(target, { recursive: true });
   } catch (error) {

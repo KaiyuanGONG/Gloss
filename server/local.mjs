@@ -14,7 +14,7 @@ export const localVision = (model) => namedVision(model, "local");
 /** Models the local server offers; [] when its address is not a local one. */
 export async function localModels(provider) {
   if (!isLocalUrl(base(provider))) return [];
-  const response = await fetch(`${base(provider)}/models`, { headers: auth(provider), signal: AbortSignal.timeout(1500) });
+  const response = await fetch(`${base(provider)}/models`, { headers: auth(provider), redirect: "error", signal: AbortSignal.timeout(1500) });
   if (!response.ok) throw new Error(`本机模型服务返回 ${response.status}`);
   const data = await response.json();
   return (data.data ?? data.models ?? [])
@@ -63,6 +63,7 @@ export async function localStream({
     response = await fetch(`${base(provider)}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...auth(provider) },
+      redirect: "error",
       signal: AbortSignal.any([
         signal || new AbortController().signal,
         // Local models load into memory on first use.
@@ -94,9 +95,13 @@ export async function localStream({
   }
   let text = "",
     firstTokenMs = null,
-    finishReason = null;
+    finishReason = null,
+    ended = false;
   for await (const line of readSSE(response.body)) {
-    if (line === "[DONE]") break;
+    if (line === "[DONE]") {
+      ended = true;
+      break;
+    }
     const packet = parsePacket(line);
     if (packet.error) throw new Error(packet.error.message || "本机模型出错。");
     const choice = packet.choices?.[0];
@@ -108,12 +113,16 @@ export async function localStream({
       await onDelta?.(delta, { firstTokenMs, model });
     }
   }
-  if (!text.trim()) throw new Error("本机模型返回了空内容。");
   if (finishReason === "length") {
     const error = new Error("模型输出超过长度限制，已显示的内容可能不完整。");
     error.code = "OUTPUT_LIMIT";
     throw error;
   }
+  if (finishReason === "content_filter" || finishReason === "refusal")
+    throw new Error("本机模型拒绝生成此内容。");
+  if (!ended && !finishReason)
+    throw new Error("连接提前断开，内容可能不完整，请重试。");
+  if (!text.trim()) throw new Error("本机模型返回了空内容。");
   return {
     text,
     firstTokenMs,

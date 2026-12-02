@@ -43,11 +43,12 @@ async function capsFor(provider, model) {
 export const directVision = (model) => caps.get(model)?.vision;
 
 /** Claude models available to this key, for the model picker. */
-export async function anthropicModels(provider) {
+export async function anthropicModels(provider, signal) {
   if (!provider.key) return [];
   const out = [];
   try {
-    for await (const model of sdk(provider).models.list()) {
+    for await (const model of sdk(provider).models.list(undefined, signal ? { signal } : undefined)) {
+      signal?.throwIfAborted();
       if (model.lifecycle === "retired") continue;
       const c = readCaps(model);
       caps.set(model.id, c);
@@ -145,7 +146,7 @@ export async function anthropicStream({
     const message = await stream.finalMessage();
     if (message.stop_reason === "refusal")
       throw new Error("模型拒绝生成此内容。");
-    if (message.stop_reason === "max_tokens") {
+    if (["max_tokens", "model_context_window_exceeded"].includes(message.stop_reason)) {
       const error = new Error("模型输出超过长度限制，已显示的内容可能不完整。");
       error.code = "OUTPUT_LIMIT";
       throw error;
@@ -166,7 +167,7 @@ export async function anthropicStream({
 function friendly(error) {
   if (error instanceof Anthropic.APIUserAbortError) return error;
   const wrapped = describe(error);
-  if (error instanceof Anthropic.APIError) wrapped.status = error.status;
+  if (error instanceof Anthropic.APIError || typeof error?.status === "number") wrapped.status = error.status;
   return wrapped;
 }
 function describe(error) {

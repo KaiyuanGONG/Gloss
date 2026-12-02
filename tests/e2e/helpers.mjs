@@ -302,8 +302,10 @@ export async function startGloss(provider, settings = {}, { key = true, keys = {
   // Saved meetings go to a folder of the test's own, never the real Documents.
   const library = tempDir("library");
   const env = { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir, GLOSS_LIBRARY_DIR: library, ...extraEnv };
+  // The server loads the project's .env on startup. Explicit empty values
+  // keep it from restoring developer credentials or a proxy in this fixture.
   for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"])
-    if (!(name in extraEnv)) delete env[name];
+    if (!(name in extraEnv)) env[name] = "";
   const child = spawn(process.execPath, [path.join(root, "server", "index.mjs")], { cwd: root, env, stdio: "ignore" });
   const stop = () =>
     new Promise((resolve) => {

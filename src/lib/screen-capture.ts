@@ -18,6 +18,7 @@ type FrameProcessor = new (init: { track: MediaStreamTrack }) => {
 export class ScreenWatcher {
   private tracker: ChangeTracker;
   private stopped = false;
+  private lifecycle = new AbortController();
   private busy = false;
   private lastSample = 0;
   private clone: MediaStreamTrack | null = null;
@@ -66,6 +67,7 @@ export class ScreenWatcher {
 
   stop() {
     this.stopped = true;
+    this.lifecycle.abort();
     clearInterval(this.timer);
     clearTimeout(this.quiet);
     void this.reader?.cancel().catch(() => {});
@@ -90,11 +92,20 @@ export class ScreenWatcher {
 
   /** Capture the current screen right away, whether or not it changed. */
   async captureNow() {
+    if (this.stopped) return;
     const video = this.ensureVideo();
-    if (video.readyState < 2)
-      await new Promise((resolve) =>
-        video.addEventListener("loadeddata", resolve, { once: true }),
-      );
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          video.removeEventListener("loadeddata", finish);
+          this.lifecycle.signal.removeEventListener("abort", finish);
+          resolve();
+        };
+        video.addEventListener("loadeddata", finish, { once: true });
+        this.lifecycle.signal.addEventListener("abort", finish, { once: true });
+      });
+    }
+    if (this.stopped) return;
     const { sx, sy, sw, sh } = this.region(video.videoWidth, video.videoHeight);
     const sample = sampleOf(video, sx, sy, sw, sh);
     this.tracker.candidate = { sample, since: -Infinity };
@@ -179,6 +190,10 @@ export class ScreenWatcher {
       if (decision !== "same") {
         // Keep the newest frame of the candidate; it is what gets recognized.
         const bitmap = await this.copy(source, sx, sy, sw, sh);
+        if (this.stopped) {
+          bitmap.close();
+          return;
+        }
         this.snapshot?.close();
         this.snapshot = bitmap;
       }
@@ -216,7 +231,9 @@ export class ScreenWatcher {
 
   private async emit(bitmap: ImageBitmap, manual: boolean) {
     try {
-      this.onShot(await shotFromBitmap(bitmap), manual);
+      if (this.stopped) return;
+      const shot = await shotFromBitmap(bitmap);
+      if (!this.stopped) this.onShot(shot, manual);
     } finally {
       bitmap.close();
     }

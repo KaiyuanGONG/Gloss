@@ -3,6 +3,7 @@ import en from "../../scripts/fixtures/readme-meeting.en.json";
 import { DEMO_SLIDES } from "./demo-slides";
 import type { UiLang } from "./i18n";
 import { sessionOf, useGlossStore, type Session } from "./store";
+import { normalizeSpeechUsage } from "./speech-usage.mjs";
 
 // The built-in example meeting: a finished meeting with its transcript,
 // translations, screens, notes and answers, shown without a single request.
@@ -17,6 +18,7 @@ export function sampleSession(lang: UiLang): Session {
   return {
     ...session,
     meetingId: "sample_meeting",
+    speechUsage: normalizeSpeechUsage(),
     utterances: session.utterances.map(later),
     screens: session.screens.map((screen) => ({ ...later(screen), readyAt: (screen.readyAt ?? screen.at) + shift })),
     answers: session.answers.map(later),

@@ -275,3 +275,42 @@ test("Documents for one meeting are filed with it and leave when the next meetin
   // What was filed stays with the meeting.
   assert.equal(existsSync(path.join(folder, "documents", "Agenda Q4 pricing.md")), true);
 });
+
+test("UNC network paths are rejected for the library and path-traversal screen IDs are rejected on archive", async () => {
+  const prev = process.env.GLOSS_LIBRARY_DIR;
+  delete process.env.GLOSS_LIBRARY_DIR;
+  try {
+    for (const dirInput of ["\\\\fileserver\\share\\gloss", "/\\fileserver\\share\\gloss"]) {
+      const unc = await put("/api/library", { dir: dirInput });
+      assert.equal(unc.status, 400);
+      assert.match(unc.body.error, /网络共享路径/);
+    }
+  } finally {
+    process.env.GLOSS_LIBRARY_DIR = prev;
+  }
+
+  const saved = await post("/api/meetings", {
+    id: "mtg_sec_screens_01",
+    saveScreens: true,
+    session: {
+      title: "Screen bounds",
+      utterances: [
+        { at: Date.now(), en: "Check screen bounds.", zh: "检查屏幕边界。", status: "final" },
+        { at: Date.now() + 1000, en: "Drafting translation.", zh: "半截未定", status: "translating" },
+      ],
+      screens: [
+        { id: "../secrets", n: 1, status: "ready", title: "Bad", summary: "Bad", points: [] },
+        { id: "scr_valid_001", n: "../../bad", status: "ready", title: "BadN", summary: "BadN", points: [] },
+      ],
+      answers: [], checkpoints: [], minutes: null, speakers: {},
+    },
+  });
+  assert.equal(saved.status, 200);
+  const meeting = getMeeting("mtg_sec_screens_01");
+  assert.equal(meeting.utterances[0].zh, "检查屏幕边界。");
+  assert.equal(meeting.utterances[1].zh, undefined);
+  assert.equal(meeting.screens.length, 1);
+  assert.equal(meeting.screens[0].n, 1);
+  assert.equal(meeting.screens[0].image, undefined);
+  assert.equal(existsSync(path.join(library, saved.body.folder, "screens", "001.jpg")), false);
+});

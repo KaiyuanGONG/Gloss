@@ -30,6 +30,7 @@ import {
   formatCost,
   type AiConfig,
   type Effort,
+  type InviteUsage,
   type ModelCatalog,
   type ModelOption,
   type ProviderCaps,
@@ -52,36 +53,19 @@ import { useGlossStore } from "@/lib/store";
 import { warmOnDeviceTranslator } from "@/lib/on-device-translate";
 import { cn } from "@/lib/utils";
 
-// Models measured in 测速与验收.md, as OpenRouter lists them.
-const TESTED_CHAT = [
-  "google/gemini-2.5-flash-lite",
-  "google/gemini-3.5-flash-lite",
-  "openai/gpt-4.1-mini",
-  "meta-llama/llama-3.3-70b-instruct",
-  "google/gemini-3.1-flash-lite",
-  "google/gemini-2.5-flash",
-  "openai/gpt-4.1-nano",
-  "qwen/qwen3-30b-a3b-instruct-2507",
-];
-const SCREEN_SUGGESTED = [
-  "google/gemini-3.1-flash-lite",
-  "google/gemini-2.5-flash-lite",
-  "google/gemini-2.5-flash",
-  "anthropic/claude-haiku-5.5",
-  "qwen/qwen3-vl-30b-a3b-instruct",
-];
-const DEEP_SUGGESTED = [
-  "anthropic/claude-sonnet-5.5",
-  "anthropic/claude-opus-5.5",
-  "google/gemini-3.5-flash",
-  "openai/gpt-5.1",
-];
-const TESTED_STT = [
-  "nvidia/parakeet-tdt-0.6b-v3",
-  "openai/gpt-4o-mini-transcribe",
-  "qwen/qwen3-asr-0.6b",
-  "openai/whisper-large-v3-turbo",
-];
+const RECOMMENDED_MODELS: Record<Role, readonly string[]> = {
+  stt: ["qwen/qwen3-asr-0.6b", "nvidia/parakeet-tdt-0.6b-v3", "gpt-transcribe"],
+  translate: ["gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite", "google/gemini-2.5-flash-lite"],
+  answer: ["gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite", "claude-haiku-5-5", "gpt-5.4-mini", "google/gemini-2.5-flash-lite"],
+  screen: ["gemini-3.5-flash-lite", "google/gemini-3.1-flash-lite", "gpt-5.4-mini"],
+  deep: ["claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"],
+  notes: ["gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite"],
+  embed: ["text-embedding-3-small", "openai/text-embedding-3-small"],
+};
+const MAINLAND_RECOMMENDATIONS: Partial<Record<Role, string>> = {
+  stt: "qwen/qwen3-asr-0.6b", translate: "qwen/qwen3.6-flash", answer: "qwen/qwen3.6-flash",
+  screen: "qwen/qwen3.6-flash", notes: "qwen/qwen3.6-flash", deep: "qwen/qwen3.6-plus",
+};
 const HF_MIRROR = "https://hf-mirror.com";
 // A sentence to try the interpreter voice with, in the language it reads.
 const VOICE_SAMPLE: Record<string, string> = {
@@ -178,6 +162,7 @@ export function SettingsDialog() {
     [result, setResult] = useState(""),
     [saving, setSaving] = useState(false);
   const [section, setSection] = useState<Section>("language");
+  const [inviteUsage, setInviteUsage] = useState<InviteUsage | null>(null);
   const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
   const loadModels = useCallback(() => {
@@ -219,9 +204,18 @@ export function SettingsDialog() {
           return role === "deep" || role === "notes" || role === "embed" ? [] : [[role, "auto"]];
         }),
       );
-      return { ...d, providers: config.providers, roles };
+      return { ...d, providers: config.providers, roles, inviteService: config.inviteService, inviteDeepModel: config.inviteDeepModel };
     });
   }, [config?.providers]);
+  useEffect(() => {
+    setInviteUsage(null);
+    const inviteId = draft?.inviteService;
+    if (!open || section !== "ai" || !inviteId) return;
+    const abort = new AbortController();
+    api<InviteUsage | null>(`/api/invites/usage?service=${encodeURIComponent(inviteId)}`, { signal: abort.signal })
+      .then(setInviteUsage).catch(() => {});
+    return () => abort.abort();
+  }, [open, section, draft?.inviteService]);
   const errors = useMemo(
     () =>
       models.services
@@ -291,13 +285,12 @@ export function SettingsDialog() {
     }
   }
   // What each job would use with the choices in this dialog, saved or not.
-  const shown = resolveRoles({ providers: draft.providers, roles: draft.roles, privacy: draft.privacy });
-  const pool = draft.providers.filter((p) => !draft.privacy || p.kind === "local");
+  const shown = resolveRoles(draft);
+  const invitations = draft.providers.filter((p) => p.inviteExpiresAt);
+  const invite = !draft.privacy ? invitations.find((p) => p.id === draft.inviteService) : undefined;
+  const pool = draft.providers.filter((p) => !p.inviteExpiresAt && (!draft.privacy || p.kind === "local"));
   const servicesFor = (cap: keyof ProviderCaps): PickerService[] =>
     pool.filter((p) => p.caps[cap]).map((p) => ({ id: p.id, name: p.name, kind: p.kind }));
-  // The benchmarks were run through OpenRouter; they are suggested on services of that kind.
-  const benchmarked = (ids: string[]) =>
-    pool.filter((p) => p.kind === "openrouter").flatMap((p) => ids.map((id) => makeRef(p.id, id)));
   const setRole = (role: Role, ref: string) => {
     const roles = { ...draft.roles };
     // Optional jobs have no value of their own when they follow another.
@@ -325,14 +318,14 @@ export function SettingsDialog() {
   const engine = engines.system ?? engines.mic ?? "local";
   const engineLabel = (e: string) =>
     e === "cloud" ? t("云端模型", "Cloud model") : e === "browser" ? t("浏览器自带", "Built into the browser") : t("本机 Whisper", "On-device Whisper");
-  const JOBS: Record<Role, { cap: keyof ProviderCaps; options: ModelOption[]; tested: string[]; note: string; tag?: string }> = {
-    stt: { cap: "stt", options: models.stt, tested: benchmarked(TESTED_STT), note: sttNote },
-    translate: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
-    answer: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
-    deep: { cap: "text", options: models.chat, tested: benchmarked(DEEP_SUGGESTED), note: chatNote, tag: t("推荐", "Suggested") },
-    screen: { cap: "vision", options: models.chat.filter((m) => m.vision), tested: benchmarked(SCREEN_SUGGESTED), note: chatNote, tag: t("推荐", "Suggested") },
-    notes: { cap: "text", options: models.chat, tested: benchmarked(TESTED_CHAT), note: chatNote },
-    embed: { cap: "embed", options: models.embed, tested: [], note: t("换向量模型后，之前加入的资料仍按关键词检索，重新加入才会用新模型。", "After changing it, documents added earlier are still found by keywords; add them again to use the new model.") },
+  const JOBS: Record<Role, { cap: keyof ProviderCaps; options: ModelOption[]; note: string }> = {
+    stt: { cap: "stt", options: models.stt, note: sttNote },
+    translate: { cap: "text", options: models.chat, note: chatNote },
+    answer: { cap: "text", options: models.chat, note: chatNote },
+    deep: { cap: "text", options: models.chat, note: chatNote },
+    screen: { cap: "vision", options: models.chat.filter((m) => m.vision), note: chatNote },
+    notes: { cap: "text", options: models.chat, note: chatNote },
+    embed: { cap: "embed", options: models.embed, note: t("换向量模型后，之前加入的资料仍按关键词检索，重新加入才会用新模型。", "After changing it, documents added earlier are still found by keywords; add them again to use the new model.") },
   };
   /**
    * One job: what it actually uses (service · model), Change, and the list of
@@ -342,6 +335,18 @@ export function SettingsDialog() {
     const found = shown[role];
     const value = draft.roles[role] ?? "auto";
     const spec = JOBS[role];
+    const available = new Set(pool.filter((provider) => provider.usable !== false && provider.caps[spec.cap]).map((provider) => provider.id));
+    const options = spec.options.filter((option) => pool.some((provider) => provider.id === parseRef(option.id)?.id));
+    const domestic = options.filter((option) => {
+      const ref = parseRef(option.id);
+      return ref && ref.model === MAINLAND_RECOMMENDATIONS[role] && available.has(ref.id) && pool.some((p) => p.id === ref.id && p.kind === "openrouter");
+    }).map((option) => option.id);
+    const recommended = RECOMMENDED_MODELS[role].flatMap((model) =>
+      options.filter((option) => {
+        const ref = parseRef(option.id);
+        return ref?.model === model && available.has(ref.id);
+      }).map((option) => option.id),
+    );
     return (
       <div data-job={role} data-ready={String(!!found)} className="grid gap-2 px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -375,12 +380,12 @@ export function SettingsDialog() {
         <ModelPicker
           bare
           label={label}
-          tag={spec.tag}
           value={value}
           onChange={(ref) => setRole(role, ref)}
-          options={spec.options}
+          options={options}
           services={servicesFor(spec.cap)}
-          tested={spec.tested}
+          recommended={recommended}
+          domestic={domestic}
           note={spec.note}
           errors={errors}
           auto={{
@@ -458,6 +463,49 @@ export function SettingsDialog() {
         <Services catalog={models} onChanged={loadModels} adding={adding} setAdding={setAdding} onView={setServiceView} />
         {serviceView === "list" && !adding && (
           <>
+            {invitations.length > 0 && !draft.privacy && (
+              <Group>
+                <Row label={t("模型服务", "Model service")}>
+                  <select className={selectClass} aria-label={t("模型服务", "Model service")} value={draft.inviteService ?? ""}
+                    onChange={(e) => set({ inviteService: e.target.value || null, inviteDeepModel: "" })}>
+                    <option value="">{t("自己配置服务", "Use my own services")}</option>
+                    {invitations.map((p) => <option key={p.id} value={p.id}>{p.invite?.profile === "mainland" ? t("邀请码试用 · 大陆", "Invitation trial · Mainland China") : p.invite?.profile === "direct" ? t("邀请码试用 · 直连优先", "Invitation trial · Direct APIs first") : t("邀请码试用", "Invitation trial")}</option>)}
+                  </select>
+                </Row>
+              </Group>
+            )}
+            {invite && (
+              <Group title={t("由邀请配置", "Configured by invitation")}
+                footer={`${t("到期", "Expires")} ${new Date(invite.inviteExpiresAt!).toLocaleString(lang)}`}>
+                {([
+                  [t("听写", "Listening"), "stt"], [t("翻译", "Translation"), invite.defaults.translate ? "translate" : "chat"],
+                  [t("实时回答、会中小结", "Answers and meeting notes"), "chat"], [t("读屏", "Screen reading"), "vision"],
+                  [t("会后纪要", "Minutes"), invite.defaults.deep ? "deep" : "chat"],
+                ] as const).map(([label, slot]) => (
+                  <Row key={label} label={label}><span className="break-all text-[13px] text-muted">{[invite.invite?.sources[slot], invite.defaults[slot]].filter(Boolean).join(" · ")}</span></Row>
+                ))}
+                <Row label={t("深度回答", "Deep answers")}>
+                  <span className="text-[13px] text-muted">{shown.deep?.model ?? invite.defaults.deep ?? invite.defaults.chat}</span>
+                </Row>
+                {(invite.invite?.deepChoices.length ?? 0) > 1 && (inviteUsage?.deepAnswers ?? 1) > 0 && (
+                  <Row label={t("深度思考时换模型", "Choose a model for deep answers")}>
+                    <input type="checkbox" aria-label={t("深度思考时换模型", "Choose a model for deep answers")} checked={!!draft.inviteDeepModel}
+                      onChange={(e) => set({ inviteDeepModel: e.target.checked ? invite.invite!.deepChoices[0].model : "" })} />
+                    {draft.inviteDeepModel && <select className={selectClass} aria-label={t("深度回答模型", "Deep answer model")}
+                      value={draft.inviteDeepModel} onChange={(e) => set({ inviteDeepModel: e.target.value })}>
+                      {invite.invite!.deepChoices.map(({ model, source }) => <option key={model} value={model}>{source} · {model}</option>)}
+                    </select>}
+                  </Row>
+                )}
+                {inviteUsage && <Row label={t("剩余额度", "Remaining trial allowance")}><span className="text-[13px] text-muted">{[
+                  inviteUsage.speechMs === undefined ? null : t(`听写 ${Math.floor(inviteUsage.speechMs / 60_000)} 分钟`, `${Math.floor(inviteUsage.speechMs / 60_000)} listening minutes`),
+                  inviteUsage.answers === undefined ? null : t(`问答 ${inviteUsage.answers} 次`, `${inviteUsage.answers} answers`),
+                  inviteUsage.deepAnswers === undefined ? null : t(`深答 ${inviteUsage.deepAnswers} 次`, `${inviteUsage.deepAnswers} deep answers`),
+                  t(`总请求 ${inviteUsage.requests} 次`, `${inviteUsage.requests} requests`),
+                ].filter(Boolean).join(" · ")}</span></Row>}
+              </Group>
+            )}
+            {!invite && <>
             {(config?.privacy || draft.privacy) && (
               <Callout tone="ok">
                 <ShieldCheck />
@@ -546,6 +594,7 @@ export function SettingsDialog() {
                 missing: t("已连接的服务都不能看图。读屏会只用本机文字识别；想让模型看截图，添加一个能看图的服务，或在服务的「编辑」里填上看图模型。", "None of your services can read images, so screens are read by on-device text recognition only. To send screenshots, add a service that can, or enter a vision model under a service's Edit."),
               })}
             </Group>
+            </>}
           </>
         )}
       </>
@@ -757,19 +806,19 @@ export function SettingsDialog() {
               })}
             </Group>
           </Fold>
-          <Fold id="screen" title={t("画面", "Screens")} summary={t("怎么读、多久读一次、第三栏", "How they are read, how often, the third column")}>
+          <Fold id="screen" title={t("画面", "Screens")} summary={t("识别方式、变化灵敏度、第三栏", "Reading mode, change sensitivity, third column")}>
             <ScreenModeField draft={draft} set={set} />
             <Group>
-              <Row label={t("画面多久读一次", "How often screens are read")} hint={t("读得越勤，画面记录越全，费用也越高。", "The more often, the fuller the record of what was shown, and the higher the cost.")} stack>
+              <Row label={t("画面变化灵敏度", "Screen change sensitivity")} hint={t("画面停稳后，变化达到所选阈值才会读取。灵敏度越高，小变化越容易触发识别，云端费用也可能增加。", "Once the screen settles, Gloss reads it when the change reaches the selected threshold. Higher sensitivity picks up smaller changes and may increase cloud costs.")} stack>
                 <Segmented
                   stretch
-                  label={t("画面多久读一次", "How often screens are read")}
+                  label={t("画面变化灵敏度", "Screen change sensitivity")}
                   value={draft.screenSensitivity}
                   onChange={(v) => set({ screenSensitivity: v })}
                   options={[
-                    { value: "low", label: t("只在翻页时", "Only on a new page") },
+                    { value: "low", label: t("较大变化", "Larger changes") },
                     { value: "normal", label: t("标准", "Normal") },
-                    { value: "high", label: t("有新内容就读（更费）", "Whenever something is new (costs more)") },
+                    { value: "high", label: t("细微变化", "Smaller changes") },
                   ]}
                 />
               </Row>

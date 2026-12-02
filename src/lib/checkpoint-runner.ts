@@ -37,6 +37,12 @@ export class CheckpointRunner {
     return final && !this.cleared ? this.tick({ final: true }) : Promise.resolve();
   }
 
+  /** Aborts only the currently running checkpoint request, without permanently clearing the runner. */
+  abort() {
+    this.request?.abort();
+    this.request = null;
+  }
+
   /** The meeting is being cleared: forget everything in flight. */
   reset() {
     this.cleared = true;

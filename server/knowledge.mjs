@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readJson, saveJson, providerKey, settings } from "./config.mjs";
 import { isLocalUrl } from "./local.mjs";
+import { registerCloudAbort } from "./llm.mjs";
 import { compatEmbed } from "./openai-compat.mjs";
 import { openrouterBase } from "./openrouter.mjs";
 
@@ -65,16 +66,22 @@ function embedConfig() {
   const { provider, model } = found;
   if (provider.kind === "local" && !isLocalUrl(provider.baseUrl)) return null;
   const baseUrl = provider.kind === "openrouter" ? openrouterBase(provider) : provider.baseUrl;
-  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id), model };
+  return { tag: `${provider.id}:${baseUrl}:${model}`, baseUrl, key: providerKey(provider.id, provider), model, isLocal: provider.kind === "local" };
 }
 
 async function embed(inputs, signal) {
   const cfg = embedConfig();
   if (!cfg) return null;
-  return {
-    tag: cfg.tag,
-    vectors: await compatEmbed({ ...cfg, inputs, signal }),
-  };
+  if (!cfg.isLocal && settings({ raw: true }).privacy) return null;
+  const cloud = cfg.isLocal ? null : registerCloudAbort(signal);
+  try {
+    return {
+      tag: cfg.tag,
+      vectors: await compatEmbed({ ...cfg, inputs, signal: cloud ? cloud.signal : signal }),
+    };
+  } finally {
+    cloud?.release();
+  }
 }
 
 /**
@@ -97,10 +104,12 @@ export async function addDocument(name, text, builtin = false, scope = "library"
   if (embedConfig()) {
     try {
       vectors = [];
-      for (let i = 0; i < chunks.length; i += 64) {
-        const res = await embed(chunks.slice(i, i + 64).map((c) => c.excerpt));
-        if (!res) {
+      for (let i = 0; i < chunks.length; i += 10) {
+        const batch = chunks.slice(i, i + 10);
+        const res = await embed(batch.map((c) => c.excerpt));
+        if (!res || res.vectors.length !== batch.length || res.vectors.some((v) => !Array.isArray(v) || !v.length)) {
           vectors = undefined;
+          indexWarning = "语义索引暂不可用，已保存全文并启用关键词检索。";
           break;
         }
         vectors.push(...res.vectors);
@@ -201,7 +210,7 @@ function similarity(a, b) {
   return dot / Math.sqrt(aa * bb || 1);
 }
 const queryCache = new Map();
-export async function retrieve(docs, question, transcript = "", signal) {
+export async function retrieve(docs, question, transcript = "", signal, embeddingBudgetMs) {
   if (!docs.length) return { hits: [], mode: "empty" };
   if (docs.reduce((n, d) => n + d.text.length, 0) <= 14_000) {
     return {
@@ -222,7 +231,9 @@ export async function retrieve(docs, question, transcript = "", signal) {
       const cacheKey = `${cfg.tag}:${question}`;
       let vector = queryCache.get(cacheKey);
       if (!vector) {
-        const res = await embed([question], signal);
+        const deadline = embeddingBudgetMs ? AbortSignal.timeout(embeddingBudgetMs) : null;
+        const lookupSignal = deadline && signal ? AbortSignal.any([deadline, signal]) : deadline ?? signal;
+        const res = await embed([question], lookupSignal);
         vector = res?.vectors?.[0];
         if (vector) {
           if (queryCache.size >= 100) queryCache.clear();

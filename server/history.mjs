@@ -4,6 +4,7 @@
 // said, shown, noted and decided), for questions about earlier meetings and
 // for pre-meeting briefs.
 import {
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -18,16 +19,22 @@ import path from "node:path";
 import { dataDir, readJson, settings } from "./config.mjs";
 import { tokenize } from "./knowledge.mjs";
 import { libraryDir } from "./library.mjs";
-import { screenFile } from "./screens.mjs";
+import { screenFile, screensDir, validScreenId } from "./screens.mjs";
 import { meetingFiles } from "../src/lib/meeting-markdown.mjs";
 import { ownerLabel } from "../src/lib/minutes.mjs";
 import { screensToKeep } from "../src/lib/screen-keep.mjs";
+import { normalizeSpeechUsage } from "../src/lib/speech-usage.mjs";
 
 /** Where meetings were kept before they had folders: one JSON file each. */
 export const oldMeetingsDir = path.join(dataDir, "meetings");
 const MEETING_FILE = "meeting.json";
 const validId = (id) => typeof id === "string" && /^[a-z0-9_]{6,64}$/i.test(id);
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+const validScreenNum = (n) => Number.isInteger(n) && n >= 1 && n <= 99999;
+const withinDir = (dir, target) => {
+  const rel = path.relative(path.resolve(dir), path.resolve(target));
+  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
 
 /**
  * What a meeting keeps: its text, trimmed to what search, questions, briefs
@@ -40,7 +47,7 @@ export function compactMeeting(session, id) {
     .map((u) => ({
       at: u.at,
       en: str(u.en, 4000),
-      ...(u.zh ? { zh: str(u.zh, 4000) } : {}),
+      ...(u.zh && u.status !== "translating" ? { zh: str(u.zh, 4000) } : {}),
       ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
       ...(typeof u.spk === "string" && /^[A-H]$/.test(u.spk) ? { spk: u.spk } : {}),
       ...(u.lang ? { lang: str(u.lang, 8) } : {}),
@@ -49,7 +56,7 @@ export function compactMeeting(session, id) {
       ...(u.addressed ? { addressed: true } : {}),
     }));
   const screens = (session.screens ?? [])
-    .filter((s) => s?.status === "ready" && !s.repeatOf)
+    .filter((s) => s?.status === "ready" && !s.repeatOf && validScreenNum(s.n))
     .map((s) => ({
       at: s.at,
       n: s.n,
@@ -59,7 +66,7 @@ export function compactMeeting(session, id) {
       ...(s.ocr ? { ocr: str(s.ocr, 4000) } : {}),
     }));
   // Going back to an earlier screen: when, and to which one.
-  const numberOf = new Map((session.screens ?? []).map((s) => [s?.id, s?.n]));
+  const numberOf = new Map((session.screens ?? []).map((s) => [s?.id, validScreenNum(s?.n) ? s.n : undefined]));
   const returns = (session.screens ?? [])
     .filter((s) => s?.status === "ready" && s.repeatOf && numberOf.get(s.repeatOf))
     .map((s) => ({ at: s.at, n: numberOf.get(s.repeatOf) }));
@@ -85,6 +92,7 @@ export function compactMeeting(session, id) {
   const times = [
     ...utterances.map((u) => u.at),
     ...screens.map((s) => s.at),
+    ...(!utterances.length && !screens.length ? answers.map((a) => a.at) : []),
   ].filter(Number.isFinite);
   const minutes = session.minutes?.data ?? null;
   return {
@@ -96,6 +104,7 @@ export function compactMeeting(session, id) {
       screens[0]?.title ||
       utterances[0]?.zh?.slice(0, 40) ||
       utterances[0]?.en.slice(0, 60) ||
+      answers.at(-1)?.question.slice(0, 60) ||
       "会议",
     startedAt: times.length ? Math.min(...times) : Date.now(),
     endedAt: times.length ? Math.max(...times) : Date.now(),
@@ -108,6 +117,7 @@ export function compactMeeting(session, id) {
     minutes,
     answers,
     speakers,
+    ...(session.speechUsage ? { speechUsage: normalizeSpeechUsage(session.speechUsage) } : {}),
   };
 }
 
@@ -214,7 +224,7 @@ export const meetingFolder = (id) => (validId(id) ? (scan().find((found) => foun
 export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", documents = [] } = {}) {
   if (!validId(id)) throw new Error("无效的会议编号。");
   const meeting = { format: 2, ...compactMeeting(session, id) };
-  if (!meeting.utterances.length && !meeting.screens.length)
+  if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length)
     throw new Error("这场会议没有内容，不用保存。");
   const root = libraryDir();
   mkdirSync(root, { recursive: true });
@@ -226,23 +236,33 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
   // Pictures kept by an earlier save of this meeting stay.
   for (const old of existing?.entry.meeting.screens ?? []) {
     const screen = byNumber.get(old.n);
-    if (screen && typeof old.image === "string" && existsSync(path.join(folder, old.image))) screen.image = old.image;
+    if (screen && typeof old.image === "string" && /^screens\/\d{3,5}\.jpg$/.test(old.image) && existsSync(path.join(folder, old.image)))
+      screen.image = old.image;
     else if (screen && Number.isInteger(old.imageOf)) screen.imageOf = old.imageOf;
   }
   if (saveScreens) {
-    const cards = (session.screens ?? []).filter((s) => s && typeof s.id === "string");
+    const cards = (session.screens ?? []).filter((s) => s && validScreenId(s.id) && validScreenNum(s.n));
     const numberOf = new Map(cards.map((s) => [s.id, s.n]));
     const { keep, replacedBy } = screensToKeep(cards);
-    mkdirSync(path.join(folder, "screens"), { recursive: true });
+    const destDir = path.join(folder, "screens");
+    mkdirSync(destDir, { recursive: true });
     for (const screenId of keep) {
-      const screen = byNumber.get(numberOf.get(screenId));
-      const image = `screens/${String(screen?.n).padStart(3, "0")}.jpg`;
+      const n = numberOf.get(screenId);
+      const screen = byNumber.get(n);
+      if (!validScreenNum(n) || !validScreenId(screenId)) continue;
+      const image = `screens/${String(n).padStart(3, "0")}.jpg`;
+      const dest = path.join(folder, image);
+      if (!withinDir(destDir, dest)) continue;
+      const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
       try {
+        const src = screenFile(screenId);
+        if (!withinDir(screensDir, src)) continue;
         // The file made when the screen was captured, as it is.
-        copyFileSync(screenFile(screenId), path.join(folder, `${image}.tmp`));
-        renameSync(path.join(folder, `${image}.tmp`), path.join(folder, image));
+        copyFileSync(src, tmp, fsConstants.COPYFILE_EXCL);
+        renameSync(tmp, dest);
         if (screen) screen.image = image;
       } catch {
+        rmSync(tmp, { force: true });
         /* pasted screens and pruned ones have no file any more */
       }
     }
@@ -256,7 +276,10 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
     }
   }
   // The documents added for this meeting only are filed with it, as text.
-  const filed = existing?.entry.meeting.documents?.filter((d) => existsSync(path.join(folder, String(d?.file)))) ?? [];
+  const docsRoot = path.join(folder, "documents");
+  const filed = existing?.entry.meeting.documents?.filter(
+    (d) => typeof d?.file === "string" && withinDir(docsRoot, path.join(folder, d.file)) && existsSync(path.join(folder, d.file)),
+  ) ?? [];
   if (documents.length) mkdirSync(path.join(folder, "documents"), { recursive: true });
   for (const doc of documents) {
     const name = str(doc?.name, 200) || "document";

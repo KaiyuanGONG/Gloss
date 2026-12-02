@@ -3,32 +3,22 @@
 // in a worker so the page stays responsive. WebGPU when the computer has it,
 // WebAssembly otherwise. The model is downloaded once and cached by the browser.
 import { env, pipeline } from "@huggingface/transformers";
+import { isGpuInitError } from "./whisper-client";
 // The runtime ships with Gloss (no CDN): Vite serves and bundles these files.
 import ortMjs from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
 import ortWasm from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 
 type Request =
-  | { id: number; type: "load"; model: string; mirror?: string }
-  | { id: number; type: "transcribe"; model: string; mirror?: string; audio: Float32Array; language?: string };
+  | { id: number; type: "load"; model: string; mirror: string; wasmOnly: boolean }
+  | { id: number; type: "transcribe"; audio: Float32Array; language?: string };
 
 type Recognizer = (
   audio: Float32Array,
   options: Record<string, unknown>,
 ) => Promise<{ text: string } | { text: string }[]>;
 
-let loading: Promise<Recognizer> | null = null;
-let loaded = "";
-let device = "wasm";
-
-function runtimeFromGloss() {
-  const wasm = env.backends.onnx?.wasm;
-  if (wasm) wasm.wasmPaths = { mjs: ortMjs, wasm: ortWasm };
-}
-
-function applyMirror(mirror?: string) {
-  const host = mirror?.trim();
-  env.remoteHost = host ? (host.endsWith("/") ? host : `${host}/`) : "https://huggingface.co/";
-}
+let recognizer: Recognizer | undefined;
+let device: "wasm" | "webgpu" = "wasm";
 
 async function hasWebGpu() {
   try {
@@ -39,38 +29,30 @@ async function hasWebGpu() {
   }
 }
 
-function load(model: string, mirror: string | undefined, id: number) {
-  applyMirror(mirror);
-  const key = `${model}@${env.remoteHost}`;
-  if (loading && loaded === key) return loading;
-  loaded = key;
-  loading = (async () => {
-    runtimeFromGloss();
-    device = (await hasWebGpu()) ? "webgpu" : "wasm";
-    const asr = await pipeline("automatic-speech-recognition", model, {
-      device: device as "webgpu" | "wasm",
-      // Full-precision encoder on the GPU; 8-bit weights on the CPU.
-      dtype: device === "webgpu" ? { encoder_model: "fp32", decoder_model_merged: "q4" } : "q8",
-      progress_callback: (p: { status?: string; file?: string; loaded?: number; total?: number; progress?: number }) =>
-        self.postMessage({ id, type: "progress", status: p.status, file: p.file, progress: p.progress }),
-    });
-    return asr as unknown as Recognizer;
-  })();
-  loading.catch(() => {
-    loading = null;
-    loaded = "";
-  });
-  return loading;
-}
-
 self.onmessage = async (event: MessageEvent<Request>) => {
   const message = event.data;
   try {
-    const recognizer = await load(message.model, message.mirror, message.id);
     if (message.type === "load") {
+      const wasm = env.backends.onnx?.wasm;
+      if (wasm) {
+        wasm.wasmPaths = { mjs: ortMjs, wasm: ortWasm };
+        wasm.numThreads = self.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined"
+          ? Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2)))
+          : 1;
+      }
+      env.remoteHost = message.mirror;
+      device = !message.wasmOnly && (await hasWebGpu()) ? "webgpu" : "wasm";
+      const asr = await pipeline("automatic-speech-recognition", message.model, {
+        device,
+        dtype: device === "webgpu" ? { encoder_model: "fp32", decoder_model_merged: "q4" } : "q8",
+        progress_callback: (p: { status?: string; file?: string; progress?: number }) =>
+          self.postMessage({ id: message.id, type: "progress", file: p.file, progress: p.progress }),
+      });
+      recognizer = asr as unknown as Recognizer;
       self.postMessage({ id: message.id, type: "ready", device });
       return;
     }
+    if (!recognizer) throw new Error("Local speech model is not loaded");
     const began = performance.now();
     const output = await recognizer(message.audio, {
       task: "transcribe",
@@ -90,6 +72,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       id: message.id,
       type: "error",
       error: error instanceof Error ? error.message : String(error),
+      retryInWasm: message.type === "load" && device === "webgpu" && isGpuInitError(error),
     });
   }
 };

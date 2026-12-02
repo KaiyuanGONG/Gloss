@@ -3,8 +3,10 @@
 // the Anthropic SDK, or a local model server.
 import { providerKey, providerUsable, settings } from "./config.mjs";
 import { fail, withKind } from "./errors.mjs";
+import { scheduleProvider, waitForRetry } from "./provider-queue.mjs";
 import { localModels, localStream, localVision } from "./local.mjs";
 import {
+  canRetryOpenRouterBudget,
   chatStream,
   invalidateOpenrouterCatalog,
   modelInfo,
@@ -13,7 +15,7 @@ import {
 } from "./openrouter.mjs";
 import { anthropicModels, anthropicStream, directVision } from "./anthropic.mjs";
 import { compatChatStream, compatModels, compatTranscribe } from "./openai-compat.mjs";
-import { sttModelFor } from "../src/lib/languages.mjs";
+import { FALLBACK_STT, sttModelFor } from "../src/lib/languages.mjs";
 import { OPENROUTER_MODELS, makeRef, namedVision, parseRef } from "../src/lib/providers.mjs";
 
 const NO_SERVICE_MESSAGE = "还没有能做这件事的 AI 服务。请在 设置 → AI 服务 里添加一个，或给已有的服务选一个模型。";
@@ -32,7 +34,9 @@ export function target(ref) {
   if (!parsed) throw fail("config", NO_SERVICE_MESSAGE);
   if (!found)
     throw fail("config", `模型 ${parsed.model} 所属的 AI 服务已经不在了，请在 设置 → AI 服务 里重新选择。`);
-  return { provider: { ...found, key: providerKey(found.id) }, model: parsed.model };
+  if (found.inviteExpiresAt && Date.parse(found.inviteExpiresAt) <= Date.now())
+    throw fail("config", "七天邀请已到期。请在 AI 服务里使用新邀请码或选择自己的服务。");
+  return { provider: { ...found, key: providerKey(found.id, found) }, model: parsed.model };
 }
 /** The kind of service a reference goes to, or undefined. */
 export function kindOf(ref) {
@@ -82,6 +86,23 @@ export function summarizeUsage(kind, model, usage) {
 // Rate limits and overloaded providers are usually gone a moment later.
 const RETRY = new Set([429, 500, 502, 503, 529]);
 const STREAMS = { openrouter: chatStream, openai: compatChatStream, anthropic: anthropicStream, local: localStream };
+const activeCloud = new Set();
+
+/** Registers an abort controller for a cloud request so privacy mode cancels it immediately. */
+export function registerCloudAbort(signal) {
+  const controller = new AbortController();
+  activeCloud.add(controller);
+  return {
+    signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+    release: () => activeCloud.delete(controller),
+  };
+}
+
+/** Cancels all in-flight cloud model requests (e.g. when switching to privacy mode). */
+export function abortCloudRequests() {
+  for (const controller of activeCloud) controller.abort(fail("config", PRIVATE_MESSAGE));
+  activeCloud.clear();
+}
 
 /**
  * Streams a chat completion; `model` is a reference, the other options are
@@ -89,16 +110,26 @@ const STREAMS = { openrouter: chatStream, openai: compatChatStream, anthropic: a
  * busy and nothing has been streamed yet.
  */
 export async function chat(options) {
+  const id = parseRef(options.model)?.id ?? "";
+  const queued = performance.now();
+  return scheduleProvider(id, options.priority ?? "live", options.signal, () =>
+    runChat(options, Math.round(performance.now() - queued)));
+}
+
+async function runChat(options, queueMs) {
   const { provider, model } = target(options.model);
   const call = STREAMS[provider.kind];
+  const cloud = provider.kind !== "local" ? registerCloudAbort(options.signal) : null;
+  const combinedSignal = cloud ? cloud.signal : options.signal;
   let streamed = false;
   const tracked = {
     ...options,
+    signal: combinedSignal,
     provider,
     model,
     onDelta: (delta, info) => {
       streamed = true;
-      return options.onDelta?.(delta, info);
+      return options.onDelta?.(delta, { ...info, firstTokenMs: info.firstTokenMs + queueMs });
     },
   };
   let result;
@@ -106,16 +137,21 @@ export async function chat(options) {
     try {
       result = await call(tracked);
     } catch (error) {
-      if (streamed || !RETRY.has(error.status) || options.signal?.aborted) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      options.signal?.throwIfAborted();
-      result = await call(tracked);
+      const retryable = !/^INVITE_.*QUOTA_EXHAUSTED$/.test(error.code ?? "") && (RETRY.has(error.status) || canRetryOpenRouterBudget(error));
+      if (streamed || !retryable || combinedSignal?.aborted) throw error;
+      await waitForRetry(error, 1500, combinedSignal);
+      combinedSignal?.throwIfAborted();
+      const fresh = target(options.model);
+      result = await STREAMS[fresh.provider.kind]({ ...tracked, provider: fresh.provider, model: fresh.model });
     }
   } catch (error) {
     // Whatever a model call fails with and does not explain is the provider's.
     throw withKind(error, "provider");
+  } finally {
+    cloud?.release();
   }
-  return { ...result, usage: summarizeUsage(provider.kind, model, result.usage) };
+  return { ...result, queueMs, firstTokenMs: result.firstTokenMs == null ? result.firstTokenMs : result.firstTokenMs + queueMs,
+    totalMs: result.totalMs + queueMs, usage: summarizeUsage(provider.kind, model, result.usage) };
 }
 
 /**
@@ -124,17 +160,30 @@ export async function chat(options) {
  */
 export function sttTarget(ref, meetingLang) {
   const { provider, model } = target(ref);
-  return { provider, model: provider.kind === "openrouter" ? sttModelFor(meetingLang, model) : model };
+  return { provider, model: provider.kind === "openrouter" && !provider.inviteExpiresAt ? sttModelFor(meetingLang, model) : model };
 }
 
 export async function transcribeAudio(audioBase64, ref, signal, language, hint, meetingLang = language) {
   try {
-    const { provider, model } = sttTarget(ref, meetingLang);
-    if (provider.kind === "anthropic")
-      throw fail("config", `「${provider.name}」不提供语音识别。请在 设置 → AI 服务 里给「听写」换一个服务。`);
-    if (provider.kind === "openrouter")
-      return await transcribe(provider, audioBase64, model, signal, language, hint);
-    return await compatTranscribe(provider, audioBase64, model, signal, language, hint);
+    const queued = sttTarget(ref, meetingLang);
+    // Qwen can hit OpenRouter's in-flight budget on the second audio upload.
+    const serial = queued.provider.kind === "openrouter" && !queued.provider.inviteExpiresAt &&
+      queued.model === FALLBACK_STT;
+    return await scheduleProvider(queued.provider.id, "live", signal, async () => {
+      // Recheck the live settings after waiting, including privacy and keys.
+      const { provider, model } = sttTarget(ref, meetingLang);
+      if (provider.kind === "anthropic")
+        throw fail("config", `「${provider.name}」不提供语音识别。请在 设置 → AI 服务 里给「听写」换一个服务。`);
+      const recognize = provider.kind === "openrouter" ? transcribe : compatTranscribe;
+      const cloud = provider.kind !== "local" ? registerCloudAbort(signal) : null;
+      const combinedSignal = cloud ? cloud.signal : signal;
+      try {
+        const result = await recognize(provider, audioBase64, model, combinedSignal, language, hint);
+        return provider.kind === "local" ? { ...result, local: true } : result;
+      } finally {
+        cloud?.release();
+      }
+    }, { serial });
   } catch (error) {
     throw withKind(error, "provider");
   }
@@ -150,6 +199,7 @@ export function supportsVision(ref) {
   const { model } = parsed;
   // The model the user set for reading screens is taken at their word.
   if (provider.defaults?.vision === model) return true;
+  if (provider.inviteExpiresAt) return false;
   if (provider.kind === "local") return localVision(model);
   if (provider.kind === "openai") return namedVision(model);
   return (
@@ -167,31 +217,37 @@ export function invalidateCatalog() {
 
 /** What one service offers: { chat, stt, embed } with bare model IDs. */
 async function serviceModels(provider) {
-  if (provider.kind === "openrouter") {
-    const catalog = await openrouterCatalog(provider);
+  const cloud = provider.kind === "local" ? null : registerCloudAbort();
+  const signal = cloud?.signal;
+  try {
+    if (provider.kind === "openrouter") {
+      const catalog = await openrouterCatalog(provider, signal);
+      return {
+        at: catalog.at,
+        chat: catalog.chat,
+        stt: catalog.stt,
+        embed: provider.inviteExpiresAt ? [] : [{ id: OPENROUTER_MODELS.embed, name: OPENROUTER_MODELS.embed }],
+      };
+    }
+    if (provider.kind === "anthropic") {
+      if (!lists.has(provider.id)) lists.set(provider.id, await anthropicModels(provider, signal));
+      const models = lists.get(provider.id).map((m) => ({ ...m, ...priceOf("anthropic", m.id) }));
+      return { chat: models, stt: [], embed: [] };
+    }
+    let models;
+    if (provider.kind === "local") models = await localModels(provider);
+    else {
+      if (!lists.has(provider.id)) lists.set(provider.id, await compatModels(provider, signal));
+      models = lists.get(provider.id);
+    }
     return {
-      at: catalog.at,
-      chat: catalog.chat,
-      stt: catalog.stt,
-      embed: [{ id: OPENROUTER_MODELS.embed, name: OPENROUTER_MODELS.embed }],
+      chat: models.filter((m) => m.chat),
+      stt: models.filter((m) => m.stt),
+      embed: models.filter((m) => m.embed),
     };
+  } finally {
+    cloud?.release();
   }
-  if (provider.kind === "anthropic") {
-    if (!lists.has(provider.id)) lists.set(provider.id, await anthropicModels(provider));
-    const models = lists.get(provider.id).map((m) => ({ ...m, ...priceOf("anthropic", m.id) }));
-    return { chat: models, stt: [], embed: [] };
-  }
-  let models;
-  if (provider.kind === "local") models = await localModels(provider);
-  else {
-    if (!lists.has(provider.id)) lists.set(provider.id, await compatModels(provider));
-    models = lists.get(provider.id);
-  }
-  return {
-    chat: models.filter((m) => m.chat),
-    stt: models.filter((m) => m.stt),
-    embed: models.filter((m) => m.embed),
-  };
 }
 
 /**
@@ -204,7 +260,7 @@ export async function modelCatalog() {
   // Privacy mode stays offline: never touch cloud catalogs.
   const providers = raw.providers
     .filter((p) => !raw.privacy || p.kind === "local")
-    .map((p) => ({ ...p, key: providerKey(p.id) }));
+    .map((p) => ({ ...p, key: providerKey(p.id, p) }));
   const loaded = await Promise.allSettled(
     providers.map((p) => (providerUsable(p) ? serviceModels(p) : Promise.resolve({ chat: [], stt: [], embed: [] }))),
   );

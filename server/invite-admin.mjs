@@ -1,0 +1,143 @@
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { ADMIN_SESSION_MS } from "./invite-admin-auth.mjs";
+import { renderAdminPage } from "./invite-admin-ui/page.mjs";
+import { DEFAULT_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
+
+const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const invitationIdPattern = /^[a-f0-9]{24}$/;
+const maxAddition = { days: 30, speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, requests: 10_000, budgetCents: 100 };
+
+function loginAttempts() {
+  const failures = new Map();
+  return (req) => {
+    // The operator's Caddy proxy overwrites forwarded addresses from clients.
+    const peer = req.socket.remoteAddress;
+    const forwarded = req.get("X-Forwarded-For")?.split(",").at(-1)?.trim();
+    const client = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer) && isIP(forwarded || "") ? forwarded : peer;
+    const now = Date.now();
+    const item = failures.get(client);
+    const count = item?.until > now ? item.count : 0;
+    return {
+      limited: count >= 12,
+      failed() {
+        if (failures.size >= 4096 && !failures.has(client)) failures.delete(failures.keys().next().value);
+        failures.set(client, { count: count + 1, until: count ? item.until : now + 60_000 });
+      },
+      reset() { failures.delete(client); },
+    };
+  };
+}
+
+export function attachInviteAdmin(app, {
+  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, openRouterStatus, modelSummary,
+}) {
+  const base = new URL(publicAddress);
+  const secure = base.protocol === "https:";
+  if ((!secure && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))) ||
+      base.username || base.password || base.hash || base.search || !/^\/v1\/?$/.test(base.pathname))
+    throw new Error("Set a trusted public address for the invitation gateway.");
+  const share = linkAddress ? new URL(linkAddress) : base;
+  if (linkAddress && (share.protocol !== "https:" || share.username || share.password || share.hash || share.search || !/^\/v1\/?$/.test(share.pathname)))
+    throw new Error("GLOSS_INVITE_PUBLIC_LINK_URL must be an HTTPS URL ending in /v1.");
+  const cookie = secure ? "__Host-GlossInviteAdmin" : "GlossDevInviteAdmin";
+  const cookieOptions = { httpOnly: true, secure, sameSite: "strict", path: "/" };
+  const api = "/v1/admin/api";
+  const rate = loginAttempts();
+  function session(req) {
+    const value = (req.get("Cookie") || "").split(";").map(v => v.trim()).find(v => v.startsWith(cookie + "="));
+    return value?.slice(cookie.length + 1);
+  }
+  app.use("/v1/admin", (_req, res, next) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow", "Permissions-Policy": "microphone=(), camera=(), display-capture=()",
+      "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" });
+    next();
+  });
+  app.get("/v1/admin", (_req, res) => res.type("html").send(renderAdminPage({
+    mainlandEnabled, issueProfile, allowApplications: !!trialApplications, limits: { ...DEFAULT_TRIAL_LIMITS, requests: store.requestLimit },
+  })));
+  for (const name of ["app.mjs", "styles.css"]) {
+    app.get("/v1/admin/assets/" + name, (_req, res) =>
+      res.type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(fileURLToPath(new URL("./invite-admin-ui/" + name, import.meta.url))));
+  }
+  app.use(api, (req, res, next) => {
+    if (req.method === "POST") {
+      if (req.get("Origin") !== base.origin || !req.is("application/json"))
+        return res.status(403).json({ error: { message: "请在管理页面内操作。" } });
+    }
+    if (req.method === "POST" && req.path === "/login") return next();
+    const token = session(req);
+    if (!auth.authorized(token)) return res.status(401).json({ error: { message: "请先登录邀请管理。" } });
+    res.locals.adminToken = token;
+    next();
+  }, express.json({ limit: "2kb", inflate: false }));
+  trialApplications?.registerAdmin(app, api);
+  app.post(api + "/login", (req, res) => {
+    const attempt = rate(req);
+    if (attempt.limited) return res.status(429).set("Retry-After", "60").json({ error: { message: "请一分钟后再试。" } });
+    const token = auth.login(req.body?.password);
+    if (!token) {
+      attempt.failed();
+      return res.status(401).json({ error: { message: "管理登录码无效、已使用或已过期，请重新获取。" } });
+    }
+    attempt.reset();
+    const prior = session(req);
+    if (auth.authorized(prior)) auth.logout(prior);
+    res.cookie(cookie, token, { ...cookieOptions, maxAge: ADMIN_SESSION_MS }).json({ ok: true });
+  });
+  app.post(api + "/logout", (req, res) => {
+    auth.logout(res.locals.adminToken);
+    res.clearCookie(cookie, cookieOptions).json({ ok: true });
+  });
+  app.get(api + "/overview", async (_req, res) => res.json({ ...store.overview(), openrouter: await openRouterStatus() }));
+  app.get(api + "/invitations", (req, res) => {
+    const { before, q, profile, status } = req.query;
+    const result = store.listInvites({ before, q, profile, status, includeUsage: true });
+    const items = result.items.map(({ policy, ...item }) => ({ ...item, ...modelSummary(item.profile ?? "default", policy) }));
+    res.json({ ...result, items });
+  });
+  app.post(api + "/invitations", (req, res) => {
+    const { label = "", requestId, profile, limits, count = 1 } = req.body || {};
+    if (typeof requestId !== "string" || !requestIdPattern.test(requestId))
+      return res.status(400).json({ error: { message: "请刷新管理页后重试。" } });
+    if (!Number.isSafeInteger(count) || count < 1 || count > 20)
+      throw inviteError(400, "每次可签发 1 到 20 份邀请。");
+    if (profile !== undefined && profile !== "mainland") return res.status(400).json({ error: { message: "未知的邀请类型。" } });
+    if (profile === "mainland" && !mainlandEnabled) return res.status(503).json({ error: { message: "大陆邀请尚未启用。" } });
+    const scope = profile === "mainland" ? "gloss-issue-mainland-v1:" : "gloss-issue-v1:";
+    const codes = Array.from({ length: count }, (_, index) => {
+      const suffix = count === 1 ? "" : `:${count}:${index}`;
+      return "glinv_" + createHmac("sha256", res.locals.adminToken).update(scope + requestId.toLowerCase() + suffix).digest("hex").slice(0, 32);
+    });
+    const selected = profile ?? issueProfile;
+    const items = store.issueBatch(label, codes, selected, snapshot(selected, limits)).map(invite => {
+      const url = new URL(share);
+      url.hash = "invite=" + invite.code;
+      return { ...invite, invitation: url.href };
+    });
+    res.status(201).json(count === 1 ? items[0] : { items });
+  });
+  app.post(api + "/invitations/:id/adjust", (req, res) => {
+    const { id } = req.params;
+    const requestId = req.body?.requestId;
+    if (!invitationIdPattern.test(id) || typeof requestId !== "string" || !requestIdPattern.test(requestId))
+      throw inviteError(400, "无效的邀请或操作编号。");
+    const additions = {};
+    for (const [key, maximum] of Object.entries(maxAddition)) {
+      const amount = req.body[key] ?? 0;
+      if (!Number.isSafeInteger(amount) || amount < 0 || amount > maximum) throw inviteError(400, "额度超出允许范围。");
+      if (amount) additions[key] = amount;
+    }
+    if (!Object.keys(additions).length) throw inviteError(400, "至少填写一项追加额度或延期天数。");
+    store.adjust(id, requestId.toLowerCase(), additions);
+    res.json({ ok: true });
+  });
+  app.post(api + "/invitations/:id/revoke", (req, res) => {
+    if (!invitationIdPattern.test(req.params.id)) return res.status(400).json({ error: { message: "邀请编号无效。" } });
+    store.revoke(req.params.id);
+    res.json({ ok: true });
+  });
+}

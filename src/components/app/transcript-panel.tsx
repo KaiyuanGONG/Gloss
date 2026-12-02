@@ -93,8 +93,8 @@ export function TranscriptPanel() {
   const utterances = useGlossStore((s) => s.utterances);
   const screens = useGlossStore((s) => s.screens);
   const checkpoints = useGlossStore((s) => s.checkpoints);
-  const interim = useGlossStore((s) => s.interim);
-  const interimZh = useGlossStore((s) => s.interimZh);
+  const interim = useGlossStore((s) => s.cloudDraft || s.interim);
+  const interimZh = useGlossStore((s) => s.cloudDraft ? "" : s.interimZh);
   const listening = useGlossStore((s) => s.listening);
   const config = useGlossStore((s) => s.config);
   const display = useAppearance((s) => s.display);
@@ -249,7 +249,7 @@ export function TranscriptPanel() {
                       <span className="live-dot size-[7px] rounded-full bg-rec" />
                       {t("正在听", "Listening")}
                     </p>
-                    <p className="caption-source caret text-muted">{interim}</p>
+                    <p data-asr-draft="" className="caption-source caret text-muted">{interim}</p>
                     {interimZh ? <p className="caption-target mt-0.5 text-fg/70">{interimZh}</p> : null}
                   </li>
                 ) : null}

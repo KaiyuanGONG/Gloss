@@ -1,0 +1,23 @@
+{
+	admin off
+	default_sni {$GLOSS_INVITE_PUBLIC_IP}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$GLOSS_INVITE_PUBLIC_IP} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	@invite path /v1 /v1/*
+	handle @invite {
+		reverse_proxy 127.0.0.1:4387
+	}
+	handle {
+		respond 404
+	}
+}

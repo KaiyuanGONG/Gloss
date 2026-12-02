@@ -11,6 +11,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  screen,
   session,
   shell,
 } from "electron";
@@ -35,6 +36,9 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let main = null;
 /** @type {BrowserWindow | null} */
 let floating = null;
+let floatingLayout = "full";
+let fullSize = { width: 420, height: 640 };
+let compactWidth = 420;
 let origin = "";
 
 // Someone addressed the user: flash every window that is not in front.
@@ -60,6 +64,34 @@ ipcMain.handle("pick-folder", async (event, current) => {
 ipcMain.on("floating-opacity", (_, value) => {
   const v = Number(value);
   if (floating && !floating.isDestroyed() && v >= 0.3 && v <= 1) floating.setOpacity(v);
+});
+
+// Keep a window near the same edge when a slide opens or the layout changes.
+// Electron display work areas and window bounds both use device-independent pixels.
+ipcMain.on("floating-layout", (event, layout, requestedHeight) => {
+  if (event.sender !== main?.webContents || !floating || floating.isDestroyed()) return;
+  if (layout !== "compact" && layout !== "full") return;
+  if (layout === "compact" && !Number.isFinite(requestedHeight)) return;
+  const bounds = floating.getBounds();
+  const work = screen.getDisplayMatching(bounds).workArea;
+  if (layout !== floatingLayout) {
+    if (floatingLayout === "full") fullSize = { width: bounds.width, height: bounds.height };
+    else compactWidth = bounds.width;
+  }
+  const compact = layout === "compact";
+  const minHeight = Math.min(work.height, compact ? 100 : 360);
+  const width = Math.min(work.width, compact ? (floatingLayout === layout ? bounds.width : compactWidth) : fullSize.width);
+  const height = Math.min(work.height, Math.max(minHeight, compact ? Math.min(450, Math.ceil(requestedHeight)) : fullSize.height));
+  const right = work.x + work.width, bottom = work.y + work.height;
+  const x = right - (bounds.x + bounds.width) <= 24 ? bounds.x + bounds.width - width : bounds.x;
+  const y = bottom - (bounds.y + bounds.height) <= 24 ? bounds.y + bounds.height - height : bounds.y;
+  floating.setMinimumSize(Math.min(work.width, 320), minHeight);
+  floatingLayout = layout;
+  floating.setBounds({
+    x: Math.max(work.x, Math.min(x, right - width)),
+    y: Math.max(work.y, Math.min(y, bottom - height)),
+    width, height,
+  });
 });
 
 async function isGloss(url) {
@@ -177,15 +209,20 @@ function createWindow(url) {
   });
   // Not visible to screen sharing or to Gloss's own screen recognition.
   main.setContentProtection(true);
-  main.webContents.setWindowOpenHandler(({ url: target, frameName }) => {
-    if (frameName === "gloss-floating")
+  main.webContents.setWindowOpenHandler(({ url: target, frameName, features }) => {
+    if (frameName === "gloss-floating" && target === "about:blank") {
+      const compact = process.platform === "win32" && /\bglosscompact=1\b/i.test(features);
+      floatingLayout = compact ? "compact" : "full";
+      const work = screen.getDisplayMatching(main.getBounds()).workArea;
+      const width = Math.min(work.width, compact ? compactWidth : fullSize.width);
+      const height = Math.min(work.height, compact ? 154 : fullSize.height);
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: 420,
-          height: 640,
-          minWidth: 320,
-          minHeight: 360,
+          width, height,
+          ...(compact && { x: Math.max(work.x, work.x + work.width - width - 16), y: work.y + Math.min(16, work.height - height) }),
+          minWidth: Math.min(320, work.width),
+          minHeight: Math.min(work.height, compact ? 100 : 360),
           frame: false,
           alwaysOnTop: true,
           // Shown without taking focus from the meeting app (see below).
@@ -196,6 +233,7 @@ function createWindow(url) {
           webPreferences: { backgroundThrottling: false },
         },
       };
+    }
     if (/^https?:\/\//.test(target) && !target.startsWith(origin)) void shell.openExternal(target);
     return { action: "deny" };
   });

@@ -98,7 +98,7 @@ export function useShortcuts(
     };
     // Screenshots pasted anywhere become screens; text pastes are untouched.
     const onPaste = (e: ClipboardEvent) => {
-      if (useGlossStore.getState().sample || inLibrary(e)) return;
+      if (useGlossStore.getState().sample || inLibrary(e) || typing(e.target)) return;
       const images = [...(e.clipboardData?.files ?? [])].filter((f) =>
         f.type.startsWith("image/"),
       );

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+    issue|issue-direct|login) [ "$#" -eq 1 ] || exit 2 ;;
+    revoke) [ "$#" -eq 2 ] || exit 2 ;;
+    *) echo 'Usage: gloss-invite-admin login | issue | issue-direct | revoke <id>' >&2; exit 2 ;;
+esac
+. /etc/gloss-invite/gateway.conf
+exec sudo -n -u gloss-invite env \
+    GLOSS_INVITE_GATEWAY="$GLOSS_INVITE_GATEWAY" \
+    GLOSS_INVITE_DIRECT_CHAT_MODEL="${GLOSS_INVITE_DIRECT_CHAT_MODEL:-}" \
+    GLOSS_INVITE_DB=/var/lib/gloss-invite/access.sqlite \
+    /opt/gloss-invite/bin/node --experimental-sqlite /opt/gloss-invite/current/scripts/invite-gateway.mjs "$@"

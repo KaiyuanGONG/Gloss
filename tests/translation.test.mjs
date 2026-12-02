@@ -97,6 +97,17 @@ test("Truncated translations are reset; two failed attempts leave no bogus text"
   assert.equal(displayed, "");
 });
 
+test("Meeting context accompanies only the sentence as separate background data", async (t) => {
+  let messages;
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    messages = JSON.parse(options.body).messages;
+    return completion(["试点将于周一开始。"]);
+  });
+  await translateStream({ input: "The pilot starts on Monday.", context: "A product trial", model: "openrouter::test/model", send() {} });
+  assert.deepEqual(JSON.parse(messages[1].content), { source_text: "The pilot starts on Monday.", meeting_context: "A product trial" });
+  assert.doesNotMatch(messages[0].content, /A product trial/);
+});
+
 test("Normal translations need one request and cancellation never starts a fallback", async (t) => {
   let calls = 0;
   const abort = new AbortController();

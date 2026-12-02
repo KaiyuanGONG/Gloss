@@ -21,7 +21,7 @@ export const AnswerMarkdown = memo(function AnswerMarkdown({
 }) {
   return (
     <div className={`answer-markdown min-w-0 break-words ${className}`}>
-      <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}>
+      <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} disallowedElements={["img"]}>
         {normalizeMathMarkdown(text, pending)}
       </Markdown>
     </div>

@@ -12,6 +12,7 @@ import {
   readJson,
 } from "./config.mjs";
 import {
+  abortCloudRequests,
   chat,
   invalidateCatalog,
   modelCatalog,
@@ -20,6 +21,8 @@ import {
   transcribeAudio,
 } from "./llm.mjs";
 import { checkProvider, createProvider, deleteProvider, updateProvider } from "./providers.mjs";
+import { inviteUsage, redeemInvite } from "./redeem-invite.mjs";
+import { normalizeSpeechUsage } from "../src/lib/speech-usage.mjs";
 import { roleDefault } from "../src/lib/providers.mjs";
 import {
   askParts,
@@ -32,7 +35,7 @@ import {
   screenSystem,
   screenUser,
 } from "./prompts.mjs";
-import { completeJson } from "./tasks.mjs";
+import { completeJson, writeCheckpoint } from "./tasks.mjs";
 import {
   allMeetings,
   archiveMeeting,
@@ -49,7 +52,7 @@ import { screensToKeep } from "../src/lib/screen-keep.mjs";
 import { checkpointLine } from "../src/lib/checkpoints.mjs";
 import { cleanMinutes } from "../src/lib/minutes.mjs";
 import { cleanNotes } from "../src/lib/hard-words.mjs";
-import { sceneText } from "../src/lib/scenes.mjs";
+import { sceneLabel, sceneText } from "../src/lib/scenes.mjs";
 import { translateStream } from "./translation.mjs";
 import {
   documents,
@@ -241,6 +244,16 @@ export function createApp() {
   const app = express();
   app.use(interfaceLanguage);
   app.use(onlyThisComputer);
+  // The local Whisper worker can share WASM memory only on an isolated page.
+  // Apply the same policy to its script and the page that creates it.
+  app.use((req, res, next) => {
+    if (req.method === "GET" && !req.path.startsWith("/api/")) {
+      res.set("Cross-Origin-Opener-Policy", "same-origin");
+      res.set("Cross-Origin-Embedder-Policy", "credentialless");
+      res.set("Content-Security-Policy", "img-src 'self' data: blob:");
+    }
+    next();
+  });
   app.use(express.json({ limit: "16mb" }));
   app.get("/api/health", (_, res) =>
     res.json({ app: "gloss-local", ready: true }),
@@ -248,9 +261,16 @@ export function createApp() {
   app.get("/api/config", (_, res) => res.json(publicConfig()));
   app.put("/api/config", (req, res) => {
     updateSettings(req.body ?? {});
+    if (req.body?.privacy === true) abortCloudRequests();
     res.json(publicConfig());
   });
   // AI services: check one (its model list only), add, change, remove.
+  app.post("/api/invites/redeem", async (req, res) => {
+    const created = await redeemInvite(req.body?.invitation);
+    invalidateCatalog();
+    res.json({ ...publicConfig(), created });
+  });
+  app.get("/api/invites/usage", async (req, res) => res.json(await inviteUsage(req.query.service)));
   app.post("/api/providers/check", async (req, res) => res.json(await checkProvider(req.body ?? {})));
   app.post("/api/providers", (req, res) => {
     const created = createProvider(req.body ?? {});
@@ -281,7 +301,11 @@ export function createApp() {
       const source = isMeetingLang(body.source) ? body.source : config.meetingLang;
       const target = isLang(body.target) ? body.target : config.targetLang;
       const extra = glossaryInstructions(input, glossary().entries, config.myNames);
-      const cacheKey = `${model}:${source}>${target}:${extra}:${input}`;
+      const context = [
+        config.scene && config.scene !== "general" ? sceneLabel(config.scene, "en") : "",
+        config.sceneNote?.trim().slice(0, 320),
+      ].filter(Boolean).join("\n");
+      const cacheKey = JSON.stringify([model, source, target, extra, context, input]);
       const hit = translations.get(cacheKey);
       if (hit) {
         send({
@@ -305,6 +329,8 @@ export function createApp() {
         source,
         target,
         extra,
+        context,
+        preview: body.preview === true,
         signal,
         send,
       });
@@ -328,6 +354,7 @@ export function createApp() {
     if (hit) return res.json({ ...hit, cached: true, totalMs: 0 });
     const result = await completeJson({
       model: config.translateModel,
+      priority: "caption",
       system: hardWordsSystem({
         lang,
         userLang: config.targetLang,
@@ -375,14 +402,15 @@ export function createApp() {
       .map((e) => e.text)
       .join(" ");
     const allDocs = documents();
-    const referenceDocs = allDocs.some((d) => !d.builtin)
-      ? allDocs.filter((d) => !d.builtin)
-      : allDocs;
+    const referenceDocs = body.allowBuiltin === true
+      ? allDocs
+      : allDocs.filter((d) => !d.builtin);
     const { hits, mode: retrievalMode } = await retrieve(
       referenceDocs,
       question,
       recent,
       signal,
+      deep ? undefined : 300,
     );
     send({ type: "sources", sources: hits, retrievalMode });
     const screen =
@@ -410,9 +438,12 @@ export function createApp() {
     const retrievalMs = performance.now() - started;
     const result = await chat({
       model,
+      purpose: deep ? "deep" : "answer",
       effort: deep ? config.deepEffort : config.qaEffort,
+      priority: body.automatic === true ? "caption" : "live",
       system: askSystem({
         mode,
+        quick: !deep,
         userLang: config.targetLang,
         meetingLang: config.meetingLang,
         names: config.myNames,
@@ -462,7 +493,8 @@ export function createApp() {
       last = entries.at(-1).at;
     const stamp = (at) => new Date(at).toLocaleString("en-GB", { hour12: false });
     const result = await completeJson({
-      model: config.deepModel,
+      model: config.minutesModel,
+      purpose: "minutes",
       // Minutes need care, not long deliberation.
       effort: config.deepEffort === "none" ? "none" : "low",
       system: minutesSystem({
@@ -503,14 +535,16 @@ export function createApp() {
         ? body.previous.slice(-2).map((p) => text(p, 800)).filter(Boolean)
         : [];
       const config = settings();
-      const result = await chat({
+      const result = await writeCheckpoint({
         model: config.notesModel,
+        purpose: "notes",
+        priority: "background",
         system: checkpointSystem(config.targetLang),
         user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(memoryLine).join("\n")}`.trim(),
         maxTokens: 450,
         signal,
         onDelta: (delta, info) => send({ type: "delta", delta, ...info }),
-      });
+      }, entries, config.targetLang === "zh" ? "原文摘录" : "Transcript excerpts");
       send({ type: "done", ...result, text: undefined });
     }),
   );
@@ -562,6 +596,7 @@ export function createApp() {
         }
       }
       const rows = ocr ? ocrRows(ocr.lines) : [];
+      signal.throwIfAborted();
       // Privacy mode: a screenshot only goes to a local model that reads images.
       if (route === "image" && config.privacy && !supportsVision(config.screenModel)) {
         if (!ocr) throw fail("config", "本地隐私模式需要本机文字识别（Windows OCR）。");
@@ -589,6 +624,8 @@ export function createApp() {
       }
       const result = await chat({
         model: config.screenModel,
+        purpose: "screen",
+        priority: "background",
         system: screenSystem(config.targetLang, route),
         parts:
           route === "text"
@@ -623,7 +660,7 @@ export function createApp() {
     const local = raw.providers.find((p) => p.kind === "local");
     const baseUrl = local?.baseUrl ?? LOCAL_URL;
     try {
-      const models = await localModels({ ...local, baseUrl, key: local ? providerKey(local.id) : "" });
+      const models = await localModels({ ...local, baseUrl, key: local ? providerKey(local.id, local) : "" });
       res.json({ baseUrl, reachable: true, models });
     } catch (error) {
       res.json({
@@ -902,6 +939,7 @@ export function createApp() {
       const deep = body.deep === true;
       const result = await chat({
         model: deep ? config.deepModel : config.qaModel,
+        purpose: deep ? "deep" : "answer",
         effort: deep ? config.deepEffort : config.qaEffort,
         system: historySystem(config.targetLang),
         user: `PASSAGES:\n${hits
@@ -935,7 +973,7 @@ export function createApp() {
         ...(m.minutes?.open ?? []).map((q) => `[${m.title}, ${dateOf(m.startedAt)}] open question: ${q}`),
       ]);
       const allDocs = documents();
-      const docs = allDocs.some((d) => !d.builtin) ? allDocs.filter((d) => !d.builtin) : allDocs;
+      const docs = body.allowBuiltin === true ? allDocs : allDocs.filter((d) => !d.builtin);
       const { hits: docHits } = await retrieve(docs, topic, people, signal);
       send({
         type: "sources",
@@ -952,6 +990,7 @@ export function createApp() {
       const config = settings();
       const result = await chat({
         model: config.deepModel,
+        purpose: "deep",
         effort: config.deepEffort === "none" ? "none" : "low",
         system: briefSystem({ userLang: config.targetLang, meetingLang: config.meetingLang }),
         user: [
@@ -992,6 +1031,7 @@ export function createApp() {
     if (!Array.isArray(utterances) || !Array.isArray(answers))
       throw new Error("会议记录格式不正确。");
     saveJson("session.json", {
+      speechUsage: normalizeSpeechUsage(req.body.speechUsage),
       utterances: utterances.slice(-3000),
       answers: answers.slice(0, 100),
       screens: Array.isArray(screens) ? screens.slice(-400) : [],

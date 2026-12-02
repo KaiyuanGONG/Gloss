@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { api, streamRequest, type SourceHit, type Timing } from "./ai";
 import { tr } from "./i18n";
 import type { MinutesData } from "./minutes.mjs";
+import type { normalizeSpeechUsage } from "./speech-usage.mjs";
 import { useGlossStore } from "./store";
 
 export type MeetingSummary = {
@@ -49,6 +50,7 @@ export type SavedMeeting = {
   minutes: MinutesData | null;
   answers: SavedAnswer[];
   speakers: Record<string, { name?: string }>;
+  speechUsage?: ReturnType<typeof normalizeSpeechUsage>;
 };
 export type SearchHit = {
   meetingId: string;
@@ -63,33 +65,65 @@ export type SearchHit = {
 };
 export type HistorySource = SourceHit & { meetingId?: string; at?: number };
 
-/**
- * Saves the meeting to the library (its screenshots too when asked), waiting
- * for minutes that are still being written. Returns whether it was saved (or
- * had nothing to save).
- */
-export async function saveMeetingToHistory({ saveScreens = false }: { saveScreens?: boolean } = {}) {
-  const read = () => useGlossStore.getState();
-  if (read().minutes?.status === "pending") {
-    toast.message(tr("会后整理还在生成，等它完成再保存…", "Waiting for minutes to finish before saving…"));
-    for (let i = 0; i < 120 && read().minutes?.status === "pending"; i++)
-      await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  const s = read();
-  if (!s.utterances.length && !s.screens.some((c) => c.status === "ready")) return true;
+/** Wait for the specified work in one meeting. Changing meetings, abort, or timeout releases the waiter. */
+export function waitForMeeting(
+  id: string,
+  ready: (s: ReturnType<typeof useGlossStore.getState>) => boolean,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<boolean> {
+  const done = (s: ReturnType<typeof useGlossStore.getState>) => s.meetingId !== id || ready(s);
+  if (done(useGlossStore.getState())) return Promise.resolve(true);
+  if (options?.signal?.aborted) return Promise.resolve(false);
+  const timeoutMs = options?.timeoutMs ?? 15_000;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      unsubscribe();
+      options?.signal?.removeEventListener("abort", onAbort);
+      resolve(ok);
+    };
+    const onAbort = () => finish(false);
+    options?.signal?.addEventListener("abort", onAbort, { once: true });
+    if (timeoutMs > 0) timer = setTimeout(() => finish(false), timeoutMs);
+    unsubscribe = useGlossStore.subscribe((s) => {
+      if (done(s)) finish(true);
+    });
+  });
+}
+
+/** Write the finalized meeting snapshot. Keep the active draft if the write fails. */
+export async function saveMeetingToHistory({
+  saveScreens = false,
+  skipMinutes = false,
+  signal,
+}: { saveScreens?: boolean; skipMinutes?: boolean; signal?: AbortSignal } = {}) {
+  const s = useGlossStore.getState();
+  if (!s.utterances.length && !s.screens.some((c) => c.status === "ready") &&
+      !s.answers.some((a) => a.status === "ready" && a.raw)) return true;
+  if (signal?.aborted) return false;
+  const utterances = s.utterances.map((u) =>
+    u.status === "translating" ? { ...u, zh: undefined } : u,
+  );
   try {
     await api("/api/meetings", {
       method: "POST",
+      signal,
       body: JSON.stringify({
         id: s.meetingId,
         saveScreens,
         session: {
-          utterances: s.utterances,
+          utterances,
           screens: s.screens,
           checkpoints: s.checkpoints,
-          minutes: s.minutes,
+          minutes: skipMinutes ? null : s.minutes,
           speakers: s.speakers,
           answers: s.answers,
+          speechUsage: s.speechUsage,
           title: s.title,
           brief: s.brief,
           scene: s.config?.scene,
@@ -99,6 +133,7 @@ export async function saveMeetingToHistory({ saveScreens = false }: { saveScreen
     toast.success(tr("这场会议已存入会议库，可以随时回放、搜索和提问。", "Saved to the meeting library, to replay, search and ask about."));
     return true;
   } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return false;
     toast.error(
       tr(
         `保存到会议库失败：${error instanceof Error ? error.message : "请重试"}`,

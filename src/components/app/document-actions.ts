@@ -73,13 +73,17 @@ export async function keepDocument(id: string) {
 /** A new meeting begins: the documents of the last one are no longer used. */
 export async function dropMeetingDocuments() {
   const store = useGlossStore.getState();
-  if (!store.docs.some((d) => d.scope === "meeting")) return;
   try {
     await api("/api/documents?scope=meeting", { method: "DELETE" });
     await store.reloadDocs();
     store.setGlossary(await api("/api/glossary"));
-  } catch {
-    /* they stay until the next meeting ends */
+    return true;
+  } catch (error) {
+    toast.error(tr(
+      `本场资料尚未清理完成，已保留当前会议。请重试：${error instanceof Error ? error.message : "本地服务未响应"}`,
+      `The meeting is still open because its documents could not be cleared. Please retry: ${error instanceof Error ? error.message : "the local service did not respond"}`,
+    ));
+    return false;
   }
 }
 

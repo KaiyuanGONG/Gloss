@@ -11,6 +11,7 @@ const dir = mkdtempSync(path.join(tmpdir(), "gloss-compat-test-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 const { compatChatStream, compatEmbed, compatModels, compatTranscribe } = await import("../server/openai-compat.mjs");
+const { transcriptionResult } = await import("../server/openrouter.mjs");
 test.after(() => rmSync(dir, { recursive: true, force: true }));
 
 // A trailing slash, as people paste it.
@@ -249,4 +250,102 @@ test("The model list says what each model looks able to do; a rejected key and a
   t.mock.restoreAll();
   mockFetch(t, () => new Response("Not Found", { status: 404 }));
   await assert.rejects(compatModels(service), (error) => error.status === 404);
+});
+
+test("OpenAI GPT-5 and o3/o4 reasoning models use max_completion_tokens, omit temperature, and set reasoning_effort", async (t) => {
+  const calls = mockFetch(t, () => sse(["Answer"]));
+  const openai = { id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", key: "sk-openai-test" };
+  await compatChatStream({ provider: openai, model: "gpt-5", system: "s", user: "u", maxTokens: 200, effort: "none" });
+  await compatChatStream({ provider: openai, model: "o3-mini", system: "s", user: "u", maxTokens: 300, effort: "medium" });
+  await compatChatStream({ provider: openai, model: "o4-mini", system: "s", user: "u", maxTokens: 300, effort: "none" });
+
+  assert.equal("temperature" in calls[0].body, false);
+  assert.equal("max_tokens" in calls[0].body, false);
+  assert.equal(calls[0].body.max_completion_tokens, 200);
+  assert.equal(calls[0].body.reasoning_effort, "minimal");
+
+  assert.equal("temperature" in calls[1].body, false);
+  assert.equal("max_tokens" in calls[1].body, false);
+  assert.equal(calls[1].body.max_completion_tokens, 300 + 4096);
+  assert.equal(calls[1].body.reasoning_effort, "medium");
+
+  assert.equal("temperature" in calls[2].body, false);
+  assert.equal("reasoning_effort" in calls[2].body, false);
+  assert.equal(calls[2].body.max_completion_tokens, 300 + 1024);
+});
+
+test("Direct Gemini OpenAI-compatible thinking models disable thinking when effort is none and fall back to low on 400", async (t) => {
+  const gemini = {
+    id: "gemini",
+    name: "Google Gemini",
+    kind: "openai",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    key: "AIza-test",
+  };
+  let calls = mockFetch(t, () => sse(["译文"]));
+  await compatChatStream({ provider: gemini, model: "gemini-2.5-flash-lite", system: "s", user: "u", maxTokens: 120, effort: "none" });
+  await compatChatStream({ provider: gemini, model: "gemini-2.5-flash", system: "s", user: "u", maxTokens: 400, effort: "medium" });
+  assert.equal(calls[0].body.reasoning_effort, "none");
+  assert.equal(calls[0].body.temperature, 0);
+  assert.equal(calls[0].body.max_tokens, 120);
+  assert.equal(calls[1].body.reasoning_effort, "medium");
+  assert.equal("temperature" in calls[1].body, false);
+  assert.equal(calls[1].body.max_tokens, 400 + 4096);
+
+  t.mock.restoreAll();
+  calls = mockFetch(t, (_, n) =>
+    n === 1
+      ? Response.json({ error: { message: "thinking budget cannot be 0 for gemini-2.5-pro" } }, { status: 400 })
+      : sse(["Fallback OK"]),
+  );
+  const res = await compatChatStream({ provider: gemini, model: "gemini-2.5-pro", system: "s", user: "u", maxTokens: 256, effort: "none" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.reasoning_effort, "none");
+  assert.equal(calls[1].body.reasoning_effort, "low");
+  assert.equal(calls[1].body.max_tokens, 256 + 2048);
+  assert.equal("temperature" in calls[1].body, false);
+  assert.equal(res.text, "Fallback OK");
+});
+
+test("gpt-5.1 defaults to reasoning_effort none, empty length/refusal fail before empty check, and bad STT response shape is rejected", async (t) => {
+  const openai = { id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", key: "sk-openai-test" };
+  let calls = mockFetch(t, () => sse(["OK"]));
+  await compatChatStream({ provider: openai, model: "gpt-5.1", system: "s", user: "u", maxTokens: 100, effort: "none" });
+  assert.equal(calls[0].body.reasoning_effort, "none");
+
+  t.mock.restoreAll();
+  mockFetch(t, () => new Response('data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n', {
+    headers: { "Content-Type": "text/event-stream" },
+  }));
+  await assert.rejects(compatChatStream({ provider: service, model: "m", system: "s", user: "u" }), (e) => e.code === "OUTPUT_LIMIT");
+
+  t.mock.restoreAll();
+  mockFetch(t, () => new Response('data: {"choices":[{"delta":{"refusal":"Cannot help"}}]}\n\ndata: [DONE]\n\n', {
+    headers: { "Content-Type": "text/event-stream" },
+  }));
+  await assert.rejects(compatChatStream({ provider: service, model: "m", system: "s", user: "u" }), /拒绝生成/);
+
+  t.mock.restoreAll();
+  mockFetch(t, () => Response.json({ notText: 123 }));
+  await assert.rejects(compatTranscribe(service, "AAAA", "whisper-1"), /格式异常/);
+});
+
+test("Aborted finish_reason, non-string transcriptionResult text, and malformed compatEmbed outputs fail safely", async (t) => {
+  mockFetch(t, () => new Response('data: {"choices":[{"delta":{"content":"Partial"},"finish_reason":"aborted"}]}\n\n', {
+    headers: { "Content-Type": "text/event-stream" },
+  }));
+  await assert.rejects(compatChatStream({ provider: service, model: "m", system: "s", user: "u" }), /连接提前断开/);
+
+  assert.throws(() => transcriptionResult({ text: { nested: "bad" } }, "whisper-1", 0, "AAAA"), /格式异常/);
+  assert.equal(transcriptionResult({ text: "" }, "whisper-1", 0, "AAAA").text, "");
+
+  for (const payload of [
+    { data: [{ index: 0, embedding: [1, 0] }] },
+    { data: [{ index: 0, embedding: [1, 0] }, { index: 0, embedding: [0, 1] }] },
+    { data: [{ index: 0, embedding: [1, 0] }, { index: 1, embedding: [0, 1, 2] }] },
+  ]) {
+    t.mock.restoreAll();
+    mockFetch(t, () => Response.json(payload));
+    await assert.rejects(compatEmbed({ baseUrl: BASE, key: "k", model: "bge-m3", inputs: ["a", "b"] }), /语义索引不可用/);
+  }
 });

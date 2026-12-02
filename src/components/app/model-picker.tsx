@@ -38,7 +38,7 @@ function contextLabel(n: number) {
   return n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
 }
 
-function Tag({ tone, children }: { tone?: "live" | "warn" | "brand" | "screen"; children: ReactNode }) {
+function Tag({ tone, children }: { tone?: "live" | "warn" | "brand" | "screen" | "domestic"; children: ReactNode }) {
   return (
     <span
       className={cn(
@@ -51,7 +51,7 @@ function Tag({ tone, children }: { tone?: "live" | "warn" | "brand" | "screen"; 
               ? "bg-brand/12 text-brand"
               : tone === "screen"
                 ? "bg-screen/12 text-screen"
-                : "bg-surface-2 text-muted",
+                : tone === "domestic" ? "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300" : "bg-surface-2 text-muted",
       )}
     >
       {children}
@@ -63,17 +63,16 @@ function Tag({ tone, children }: { tone?: "live" | "warn" | "brand" | "screen"; 
  * What to know about a model. `brief` is for the chosen model while the list
  * is closed: where it runs and what it can do, without price or context size.
  */
-function ModelFacts({ m, tested, tag, brief = false }: { m: ModelOption; tested: boolean; tag: string; brief?: boolean }) {
+function ModelFacts({ m, recommended, domestic = false, brief = false }: { m: ModelOption; recommended: boolean; domestic?: boolean; brief?: boolean }) {
   const { lang, tr: t } = useTr();
   const price = brief ? "" : priceLabel(m, lang);
   return (
     <span className="flex shrink-0 flex-col items-end gap-1">
       {price && <span className="text-[12px] text-fg/80 tabular-nums">{price}</span>}
       <span className="flex flex-wrap justify-end gap-1">
-        {/* Closed, the service is the first thing to know; open, the group title says it. */}
-        {brief && m.serviceName && <Tag tone={m.kind === "local" ? "live" : "brand"}>{m.serviceName}</Tag>}
-        {!brief && m.kind === "local" && <Tag tone="live">{t("本机", "Local")}</Tag>}
-        {tested && <Tag tone="live">{tag}</Tag>}
+        {(brief || recommended) && m.serviceName && <Tag tone={m.kind === "local" ? "live" : "brand"}>{m.serviceName}</Tag>}
+        {!brief && !recommended && m.kind === "local" && <Tag tone="live">{t("本机", "Local")}</Tag>}
+        {domestic ? <Tag tone="domestic">{t("国内推荐", "Mainland recommendation")}</Tag> : recommended && <Tag tone="live">{t("推荐", "Recommended")}</Tag>}
         {m.vision && <Tag>{t("看图", "Vision")}</Tag>}
         {m.reasoning === "mandatory" && <Tag tone="warn">{t("强制推理", "Always reasons")}</Tag>}
         {m.context && !brief ? (
@@ -89,11 +88,11 @@ export function ModelPicker({
   value,
   onChange,
   options,
-  tested,
+  recommended,
+  domestic = [],
   note,
   open,
   onOpenChange,
-  tag,
   errors = [],
   hideLabel = false,
   services = [],
@@ -104,13 +103,12 @@ export function ModelPicker({
   value: string;
   onChange: (id: string) => void;
   options: ModelOption[];
-  /** Benchmarked models: listed first, and shown even before the catalog loads. */
-  tested: string[];
+  /** Available models to show first, in preference order. */
+  recommended: string[];
+  domestic?: string[];
   note: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Label for the models in `tested`. */
-  tag?: string;
   /** Services whose model lists could not be loaded. */
   errors?: { source: string; message: string }[];
   hideLabel?: boolean;
@@ -126,6 +124,7 @@ export function ModelPicker({
   const [sort, setSort] = useState<Sort>("recommended");
   const [activeId, setActiveId] = useState<string>();
   const listId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   // The list stays mounted while it folds away.
   const [mounted, setMounted] = useState(open);
@@ -134,40 +133,30 @@ export function ModelPicker({
     const timer = setTimeout(() => setMounted(false), 450);
     return () => clearTimeout(timer);
   }, [open]);
-  const testedTag = tag ?? t("已测速", "Benchmarked");
   const serviceOf = (ref: string) => services.find((s) => s.id === parseRef(ref)?.id);
-  // Groups in the order the services are listed, the benchmarked models first.
+  // Recommendations precede the groups for individual services.
   const order = useMemo(() => {
-    const ids = ["auto", "suggested", ...services.map((s) => s.id)];
+    const ids = ["auto", "suggested", "domestic", ...services.map((s) => s.id)];
     for (const m of options) if (m.service && !ids.includes(m.service)) ids.push(m.service);
     return ids;
   }, [services, options]);
   const groupLabel = (group: string) =>
     group === "suggested"
-      ? testedTag
+      ? t("推荐", "Recommended")
+      : group === "domestic" ? t("国内推荐", "Mainland recommendations")
       : (services.find((s) => s.id === group)?.name ?? options.find((m) => m.service === group)?.serviceName ?? group);
 
-  const all = useMemo<Row[]>(() => {
-    const known = new Set(options.map((m) => m.id));
-    const rows: ModelOption[] = [
-      ...options,
-      // Benchmarked models are listed before the catalog has loaded.
-      ...tested
-        .filter((id) => !known.has(id))
-        .map((id) => {
-          const service = serviceOf(id);
-          return { id, name: bareModel(id), service: service?.id, serviceName: service?.name, kind: service?.kind };
-        }),
-    ];
-    return rows.map((m) => ({ ...m, group: tested.includes(m.id) ? "suggested" : (m.service ?? parseRef(m.id)?.id ?? "") }));
-  }, [options, tested, services]);
+  const all = useMemo<Row[]>(() => options.map((m) => ({
+    ...m,
+    group: domestic.includes(m.id) ? "domestic" : recommended.includes(m.id) ? "suggested" : (m.service ?? parseRef(m.id)?.id ?? ""),
+  })), [options, recommended, domestic]);
   const grouped = sort === "recommended" && !query.trim();
   const rows = useMemo<Row[]>(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = all.filter((m) =>
       terms.every((term) => m.id.toLowerCase().includes(term) || modelName(m).toLowerCase().includes(term)),
     );
-    const rank = (id: string) => (tested.includes(id) ? tested.indexOf(id) : 1e9);
+    const rank = (id: string) => (recommended.includes(id) ? recommended.indexOf(id) : 1e9);
     const cost = (m: Row) => (m.input == null || m.output == null ? 1e9 : m.input + m.output);
     hits.sort(
       sort === "price"
@@ -197,7 +186,7 @@ export function ModelPicker({
         : [];
     const first: Row[] = auto && !typed ? [{ id: "auto", name: auto.label, group: "auto" }] : [];
     return [...first, ...extra, ...hits];
-  }, [all, tested, query, sort, services, order, auto?.label]);
+  }, [all, recommended, query, sort, services, order, auto?.label]);
   const activeIndex = Math.max(0, rows.findIndex((r) => r.id === activeId));
   const current =
     all.find((m) => m.id === value) ??
@@ -215,7 +204,7 @@ export function ModelPicker({
     }
     setActiveId(value);
     inputRef.current?.focus();
-    reveal(rows.findIndex((r) => r.id === value));
+    if (listRef.current) listRef.current.scrollTop = 0;
   }, [open]);
 
   function choose(id: string) {
@@ -249,7 +238,7 @@ export function ModelPicker({
             )
           )}
         </span>
-        {current && value !== "auto" && <ModelFacts m={current} tested={tested.includes(value)} tag={testedTag} brief />}
+        {current && value !== "auto" && <ModelFacts m={current} recommended={recommended.includes(value) || domestic.includes(value)} domestic={domestic.includes(value)} brief />}
         <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-300", open && "rotate-180")} />
       </button>}
       <div className="disclosure" data-open={open}>
@@ -314,7 +303,7 @@ export function ModelPicker({
                   <option value="newest">{t("最新", "Newest")}</option>
                 </select>
               </div>
-              <ul id={listId} role="listbox" aria-label={label} className="mt-2 max-h-72 overflow-y-auto">
+              <ul id={listId} ref={listRef} role="listbox" aria-label={label} className="mt-2 max-h-72 overflow-y-auto">
                 {rows.map((m, i) => (
                   <Fragment key={m.id}>
                     {grouped && !m.typed && m.group !== "auto" && (i === 0 || rows[i - 1].group !== m.group || rows[i - 1].typed) && (
@@ -326,6 +315,7 @@ export function ModelPicker({
                       id={`${listId}-${i}`}
                       role="option"
                       aria-selected={m.id === value}
+                      data-model-id={m.id}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseMove={() => m.id !== activeId && setActiveId(m.id)}
                       onClick={() => choose(m.id)}
@@ -348,7 +338,7 @@ export function ModelPicker({
                           )
                         )}
                       </span>
-                      {!m.typed && m.id !== "auto" && <ModelFacts m={m} tested={tested.includes(m.id)} tag={testedTag} />}
+                      {!m.typed && m.id !== "auto" && <ModelFacts m={m} recommended={m.group === "suggested" || m.group === "domestic"} domestic={m.group === "domestic"} />}
                       <Check className={cn("size-4 shrink-0 text-brand", m.id !== value && "invisible")} />
                     </li>
                   </Fragment>

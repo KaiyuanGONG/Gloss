@@ -9,6 +9,7 @@ import type { Checkpoint as CheckpointBase } from "./checkpoints.mjs";
 import type { MinutesData } from "./minutes.mjs";
 import type { HardWord } from "./hard-words.mjs";
 import { detectLang } from "./detect-lang.mjs";
+import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
 
 export type { GlossaryEntry };
 /** A running note: what was said between `from` and `to`, summarized. */
@@ -25,6 +26,7 @@ type GlossaryState = { entries: GlossaryEntry[]; version: number };
 
 /** "tab" is computer audio (a shared screen or tab); "both" adds the microphone. */
 export type CaptureSource = "mic" | "tab" | "both" | "demo";
+export type MeetingSetup = "in-person" | "online-audio" | "online-slides" | "demo";
 /** Set only when microphone and computer audio are captured together. */
 export type Origin = { channel: "mic" | "system"; speaker: "me" | "them" };
 /** Part of the shared screen to watch, as fractions of its width and height. */
@@ -144,6 +146,7 @@ export type PreflightItem = {
 export type ScreenState = "off" | "starting" | "on";
 
 export type Session = {
+  speechUsage: ReturnType<typeof normalizeSpeechUsage>;
   utterances: Utterance[];
   answers: AnswerCard[];
   screens: ScreenCard[];
@@ -171,6 +174,7 @@ type State = Session & {
   starting: boolean;
   startedAt: number | null;
   interim: string;
+  cloudDraft: string;
   interimZh: string;
   docs: KnowledgeDoc[];
   glossary: GlossaryEntry[];
@@ -215,10 +219,12 @@ type State = Session & {
   focusUtteranceId: string | null;
   alert: Alert | null;
   setSource: (source: CaptureSource) => void;
+  setMeetingSetup: (setup: MeetingSetup) => void;
   setListening: (listening: boolean) => void;
   setQaMode: (qaMode: boolean) => void;
   setInterim: (interim: string) => void;
   setInterimZh: (interimZh: string) => void;
+  recordSpeechUsage: (seconds: number, cost?: number) => void;
   setError: (error: AppError | string | null) => void;
   setKnowledgeOpen: (knowledgeOpen: boolean) => void;
   addFinal: (en: string, origin?: Origin, spk?: string) => Utterance;
@@ -248,6 +254,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   screenOn: false,
   crop: null,
   utterances: [],
+  speechUsage: normalizeSpeechUsage(),
   answers: [],
   screens: [],
   checkpoints: [],
@@ -256,6 +263,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   meetingId: uid("mtg"),
   brief: null,
   interim: "",
+  cloudDraft: "",
   interimZh: "",
   docs: [],
   glossary: [],
@@ -285,6 +293,11 @@ export const useGlossStore = create<State>()((set, get) => ({
   focusUtteranceId: null,
   alert: null,
   setSource: (source) => set({ source }),
+  setMeetingSetup: (setup) => set((s) => {
+    if (setup === "in-person") return { source: "mic", screenOn: false, crop: null };
+    if (setup === "demo") return { source: "demo", screenOn: false, crop: null };
+    return { source: s.source === "both" ? "both" : "tab", screenOn: setup === "online-slides" };
+  }),
   setListening: (listening) =>
     set((s) => ({
       listening,
@@ -294,6 +307,8 @@ export const useGlossStore = create<State>()((set, get) => ({
   setQaMode: (qaMode) => set({ qaMode }),
   setInterim: (interim) => set({ interim, interimZh: "" }),
   setInterimZh: (interimZh) => set({ interimZh }),
+  recordSpeechUsage: (seconds, cost) =>
+    set((state) => ({ speechUsage: addSpeechUsage(state.speechUsage, seconds, cost) })),
   setError: (error) => set({ error: typeof error === "string" ? { message: error } : error }),
   setKnowledgeOpen: (knowledgeOpen) => set({ knowledgeOpen }),
   addFinal: (en, origin, spk) => {
@@ -379,6 +394,7 @@ export const useGlossStore = create<State>()((set, get) => ({
     Object.values(get().thumbs).forEach((url) => URL.revokeObjectURL(url));
     set({
       utterances: [],
+      speechUsage: normalizeSpeechUsage(),
       answers: [],
       screens: [],
       checkpoints: [],
@@ -386,6 +402,9 @@ export const useGlossStore = create<State>()((set, get) => ({
       speakers: {},
       // A new meeting starts (the brief was for the one that ended).
       meetingId: uid("mtg"),
+      source: "mic",
+      screenOn: false,
+      crop: null,
       title: undefined,
       brief: null,
       thumbs: {},
@@ -393,6 +412,7 @@ export const useGlossStore = create<State>()((set, get) => ({
       focusScreenId: null,
       alert: null,
       interim: "",
+      cloudDraft: "",
       interimZh: "",
       error: null,
     });
@@ -440,8 +460,11 @@ export async function hydrateGlossStore() {
     ...(session
       ? {
           source: session.source || "mic",
+          speechUsage: normalizeSpeechUsage(session.speechUsage),
           qaMode: !!session.qaMode,
-          screenOn: !!session.screenOn,
+          // Resuming a saved meeting keeps its notes and audio source. Reading
+          // a new screen needs a fresh choice for this browser session.
+          screenOn: false,
           crop: session.crop ?? null,
           utterances: session.utterances.map((u) =>
             u.status === "translating"
@@ -485,6 +508,7 @@ export async function hydrateGlossStore() {
 }
 
 export const sessionOf = (s: State): Session => ({
+  speechUsage: s.speechUsage,
   utterances: s.utterances,
   answers: s.answers,
   screens: s.screens,
@@ -534,6 +558,7 @@ export function watchGlossStore() {
       // Coming back from it, the user's own meeting is saved as it is.
       (!prev.sample &&
         s.utterances === prev.utterances &&
+        s.speechUsage === prev.speechUsage &&
         s.answers === prev.answers &&
         s.screens === prev.screens &&
         s.checkpoints === prev.checkpoints &&

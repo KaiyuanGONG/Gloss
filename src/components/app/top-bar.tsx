@@ -62,15 +62,16 @@ import {
   TranslateSwitch,
   sourceLabel,
   useChangeScene,
+  useScreenControls,
 } from "./session-fields";
 
-/** Total spend of this meeting, from every request's usage. */
+/** Known costs for this meeting, including cloud transcription. */
 export function useSessionCost() {
   return useGlossStore((s) => {
     let total = 0;
     for (const list of [s.utterances, s.screens, s.answers, s.checkpoints])
       for (const item of list) total += item.usage?.cost ?? 0;
-    return total + (s.minutes?.usage?.cost ?? 0);
+    return total + (s.minutes?.usage?.cost ?? 0) + (s.brief?.usage?.cost ?? 0) + s.speechUsage.cost;
   });
 }
 
@@ -151,7 +152,7 @@ function SessionForm({ preparing }: { preparing: boolean }) {
     <div className="divide-y divide-line">
       <div className={row}>
         <div className="flex items-center justify-between gap-2">
-          <span className={label}>{t("听什么", "What to listen to")}</span>
+          <span className={label}>{t("参会方式", "How you are attending")}</span>
           {busy && <span className="text-[12px] text-faint">{t("停止后可改", "Stop to change")}</span>}
         </div>
         <SourceField busy={busy} />
@@ -230,6 +231,7 @@ function UsageSummary() {
   const utterances = useGlossStore((s) => s.utterances);
   const screens = useGlossStore((s) => s.screens);
   const answers = useGlossStore((s) => s.answers.length);
+  const speech = useGlossStore((s) => s.speechUsage);
   const cost = useSessionCost();
   const described = screens.filter((s) => s.status === "ready").length;
   const tokens = useMemo(
@@ -256,6 +258,12 @@ function UsageSummary() {
         {t("记忆", "Memory")} ≈ {tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens
         {cost > 0 ? ` · ${formatCost(cost)}` : ""}
       </p>
+      {speech.requests > 0 && (
+        <p className="text-[13px] text-muted tabular-nums">
+          {t(`云听写 ${speech.requests} 段 · ${Math.round(speech.seconds)} 秒`, `Cloud transcription · ${speech.requests} clips · ${Math.round(speech.seconds)} s`)}
+          {speech.unpriced > 0 && t(` · ${speech.unpriced} 段未返回费用`, ` · ${speech.unpriced} without a reported price`)}
+        </p>
+      )}
     </div>
   );
 }
@@ -350,7 +358,9 @@ export function TopBar({
   const floating = useFloating((s) => !!s.win);
   const dark = resolvedTheme(theme) === "dark";
   const busy = listening || starting;
+  const onReadyScreen = !library && !hasContent && !busy;
   const watching = screenOn || screenState !== "off";
+  const showScreen = useScreenControls();
   const toggleTheme = () => useAppearance.getState().set({ theme: dark ? "light" : "dark" });
   const toggleUiLang = () => useAppearance.getState().set({ uiLang: lang === "zh" ? "en" : "zh" });
   function exportMeeting() {
@@ -414,21 +424,25 @@ export function TopBar({
         </>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
-        <BarButton
-          data-tour="share"
-          label={t("共享画面", "Share screen")}
-          tip={watching ? t("停止读共享的画面", "Stop reading the shared screen") : t("读共享的画面", "Read the shared screen")}
-          icon={<MonitorPlay />}
-          aria-pressed={watching}
-          disabled={screenState === "starting"}
-          className={cn(watching && "bg-screen/10 text-screen hover:bg-screen/15 hover:text-screen")}
-          onClick={() => {
-            if (watching) stopScreen();
-            else if (listening && source !== "demo") void startScreen();
-            else useGlossStore.setState({ screenOn: true });
-          }}
-        />
-        <ShareHelp />
+        {showScreen && (
+          <>
+            <BarButton
+              data-tour="share"
+              label={t("共享画面", "Share screen")}
+              tip={watching ? t("停止读共享的画面", "Stop reading the shared screen") : t("读共享的画面", "Read the shared screen")}
+              icon={<MonitorPlay />}
+              aria-pressed={watching}
+              disabled={screenState === "starting"}
+              className={cn(watching && "bg-screen/10 text-screen hover:bg-screen/15 hover:text-screen")}
+              onClick={() => {
+                if (watching) stopScreen();
+                else if (listening && source !== "demo") void startScreen();
+                else useGlossStore.setState({ screenOn: true });
+              }}
+            />
+            <ShareHelp />
+          </>
+        )}
         {hasContent && (
           <BarButton
             label={t("会后整理", "Minutes")}
@@ -500,7 +514,7 @@ export function TopBar({
               <Download />
               {t("导出 Markdown", "Export Markdown")}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!hasContent} onSelect={onClear}>
+            <DropdownMenuItem disabled={!hasContent && !listening} onSelect={onClear}>
               <Archive />
               {t("结束并保存…", "End and save…")}
             </DropdownMenuItem>
@@ -532,7 +546,7 @@ export function TopBar({
         <Button
           data-tour="start"
           className="ml-1.5 h-9 rounded-full px-4 text-[15px]"
-          variant={busy ? "rec" : "brand"}
+          variant={busy ? "rec" : onReadyScreen ? "secondary" : "brand"}
           disabled={!loaded || preparing}
           aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
           title={busy ? t("停止（L）", "Stop (L)") : t("开始（L）", "Start (L)")}

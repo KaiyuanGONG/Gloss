@@ -28,7 +28,7 @@ export const SCENES = {
     hintEn: "You are the candidate: first-person STAR answers grounded strictly in your docs; auto-answers all questions.",
     autoAnswer: true,
     reply:
-      "This is a job interview and the user is the candidate. Replies are in the first person, confident and specific, structured as situation, task, action and result when telling an experience, and use only experience found in the REFERENCE DOCUMENTS (such as the user's CV); never invent employers, numbers or skills. 3-5 sentences.",
+      "This is a job interview and the user is the candidate. Replies are in the first person, confident and specific, structured as situation, task, action and result when telling an experience, and use only experience found in the REFERENCE DOCUMENTS (such as the user's CV); never invent employers, numbers or skills. Accuracy overrides format: if the documents do not support a specific example, price, SLA or date, never invent one — give a brief holding reply. 3-5 sentences.",
     email: "The email is a short thank-you note to the interviewers that recalls one or two points from the conversation.",
   },
   client: {
@@ -40,7 +40,7 @@ export const SCENES = {
     hintEn: "You represent your company: quote only documented prices/dates/commitments; auto-answers their questions.",
     autoAnswer: true,
     reply:
-      "This is a call with a client or prospect and the user represents their company. Be accurate and courteous: never offer discounts, dates, features or commitments that the documents do not support; when unsure, say the user will confirm after the call. 2-3 sentences.",
+      "This is a call with a client or prospect and the user represents their company. Be accurate and courteous: never offer discounts, dates, features or commitments that the documents do not support; when unsure, say the user will confirm after the call. Accuracy overrides format: if the documents do not support a specific price, SLA, commitment or date, never invent one — give a brief holding reply. 2-3 sentences.",
     email: "The email recaps what the client needs, what was agreed, the open questions and the next steps with dates.",
   },
   internal: {

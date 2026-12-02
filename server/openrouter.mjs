@@ -2,7 +2,9 @@
 // capabilities, reasoning settings per model, JSON audio transcription.
 // Every call takes the service it goes to ({ id, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
+import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget, openrouterBudgetMessage } from "../src/lib/openrouter-budget.mjs";
 import { fail } from "./errors.mjs";
+import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
 
 // OPENROUTER_BASE_URL redirects the service called "openrouter" (a proxy set in .env).
 export const openrouterBase = (provider) =>
@@ -18,18 +20,65 @@ const headers = (provider) => ({
   "X-Title": "Gloss Local",
 });
 const NO_KEY_MESSAGE = "尚未配置 OpenRouter API Key。";
-export function apiError(status, detail) {
+function budgetError(status, detail, metadata) {
+  const source = metadata?.limit_source;
+  const reason = metadata?.reason;
+  if (isOpenRouterInFlightBudget(status, metadata))
+    return fail("provider", openrouterBudgetMessage(), { status, code: OPENROUTER_IN_FLIGHT_BUDGET });
+  if (source === "openrouter_key_limit")
+    return fail("config", "这把 OpenRouter API Key 已达到用量上限。请检查该 Key 的限额及重置时间。", { status });
+  if (source === "openrouter_workspace_budget" || source === "openrouter_guardrail_budget")
+    return fail("config", "OpenRouter 的工作区预算已达到上限。请检查预算或联系管理员。", { status });
+  if (status !== 402) return undefined;
+  if (reason === "weight_exceeds_budget" || /requires more credits, or fewer max_tokens/i.test(detail ?? ""))
+    return fail("config", "这次请求的预估费用超过 OpenRouter 可用额度。请缩短输入、降低推理强度或选择费用更低的模型。", { status });
+  if (source === "openrouter_credits")
+    return fail("config", "OpenRouter 的账户余额无法覆盖这次请求。请检查余额或减少请求用量。", { status });
+  return fail("config", "OpenRouter 拒绝了这次请求（402）。请检查账户余额及 API Key 限额，或稍后重试。", { status });
+}
+
+export function canRetryOpenRouterBudget(error) {
+  return error?.code === OPENROUTER_IN_FLIGHT_BUDGET && Number.isFinite(error.retryAfterMs);
+}
+
+export function apiError(status, detail, metadata) {
+  if (status === 402 || status === 403) {
+    const budget = budgetError(status, detail, metadata);
+    if (budget) return budget;
+  }
   const error =
     status === 401
       ? new Error("OpenRouter API Key 无效，请在设置 → AI 服务中更新。")
-      : status === 402
-        ? new Error("OpenRouter 余额不足，请充值或更换 API Key。")
-        : status === 429
-          ? new Error("模型暂时限流，请换一个模型或稍后重试。")
-          : new Error(
-              `模型服务返回 ${status}：${String(detail || "请求失败").slice(0, 240)}`,
-            );
+      : status === 429
+        ? new Error("模型暂时限流，请换一个模型或稍后重试。")
+        : new Error(
+            `模型服务返回 ${status}：${String(detail || "请求失败").slice(0, 240)}`,
+          );
   error.status = status;
+  return error;
+}
+
+function modelError(provider, status, upstream) {
+  const trialLimits = {
+    INVITE_QUOTA_EXHAUSTED: "这份邀请的试用额度已用完。",
+    INVITE_SPEECH_QUOTA_EXHAUSTED: "这份邀请的听写额度已用完。",
+    INVITE_ANSWER_QUOTA_EXHAUSTED: "这份邀请的普通问答额度已用完。",
+    INVITE_DEEP_QUOTA_EXHAUSTED: "这份邀请的深度问答额度已用完。",
+  };
+  if (provider.inviteExpiresAt && Object.hasOwn(trialLimits, upstream?.code))
+    return fail("config", trialLimits[upstream.code], { status, code: upstream.code });
+  if (provider.inviteExpiresAt && status === 402 && upstream?.code === OPENROUTER_IN_FLIGHT_BUDGET)
+    return fail("provider", openrouterBudgetMessage(upstream.retryAfterSeconds), { status });
+  if (provider.inviteExpiresAt && [401, 402, 403].includes(status))
+    return fail("config", "邀请服务无法继续使用，请联系邀请方或选择自己的服务。", { status });
+  return apiError(status, upstream?.message, upstream?.metadata);
+}
+
+function responseError(provider, response, upstream) {
+  const error = withRetryAfter(modelError(provider, response.status, upstream), response);
+  if (canRetryOpenRouterBudget(error) && error.retryAfterMs > 0) {
+    error.message = openrouterBudgetMessage(Math.ceil(error.retryAfterMs / 1000));
+  }
   return error;
 }
 
@@ -134,6 +183,7 @@ export async function chatStream({
   signal,
   onDelta,
   extra = {},
+  purpose,
 }) {
   if (!provider.key) throw fail("config", NO_KEY_MESSAGE);
   const started = performance.now();
@@ -144,6 +194,7 @@ export async function chatStream({
   const response = await fetch(`${base(provider)}/chat/completions`, {
     method: "POST",
     headers: headers(provider),
+    ...(provider.inviteExpiresAt ? { redirect: "error" } : {}),
     signal: timedSignal,
     body: JSON.stringify({
       model,
@@ -156,11 +207,12 @@ export async function chatStream({
         { role: "user", content: parts ? toContent(parts, model) : user },
       ],
       ...extra,
+      ...(provider.inviteExpiresAt && purpose ? { gloss_purpose: purpose } : {}),
     }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw apiError(response.status, body.error?.message);
+    throw responseError(provider, response, body.error);
   }
   if (!response.body) throw new Error("模型没有返回数据流。");
   let text = "",
@@ -175,8 +227,14 @@ export async function chatStream({
       break;
     }
     const packet = parsePacket(line);
-    if (packet.error)
-      throw new Error(packet.error.message || "模型数据流中断。");
+    if (packet.error) {
+      const streamError = new Error(packet.error.message || "模型数据流中断。");
+      if (packet.error.code) streamError.code = packet.error.code;
+      const numericCode = Number(packet.error.code);
+      if (typeof packet.error.status === "number") streamError.status = packet.error.status;
+      else if (Number.isInteger(numericCode) && numericCode >= 400 && numericCode < 600) streamError.status = numericCode;
+      throw streamError;
+    }
     actualModel = packet.model || actualModel;
     if (packet.usage) usage = packet.usage;
     const choice = packet.choices?.[0];
@@ -188,22 +246,50 @@ export async function chatStream({
       await onDelta?.(delta, { firstTokenMs, model: actualModel });
     }
   }
-  if (!text.trim()) throw new Error("模型返回了空内容，请更换模型。");
-  if (!ended && !finishReason)
-    throw new Error("连接提前断开，内容可能不完整，请重试。");
+  if (finishReason === "content_filter" || finishReason === "refusal")
+    throw new Error("模型拒绝生成此内容。");
   if (finishReason === "length") {
     const error = new Error("模型输出超过长度限制，已显示的内容可能不完整。");
     error.code = "OUTPUT_LIMIT";
     throw error;
   }
-  if (finishReason === "content_filter")
-    throw new Error("模型拒绝生成此内容。");
+  if (!ended && !finishReason)
+    throw new Error("连接提前断开，内容可能不完整，请重试。");
+  if (!text.trim()) throw new Error("模型返回了空内容，请更换模型。");
   return {
     text,
     firstTokenMs,
     totalMs: Math.round(performance.now() - started),
     model: actualModel,
     usage,
+  };
+}
+
+const nonnegative = (value) => Number.isFinite(value) && value >= 0 ? value : undefined;
+
+// Gloss records mono PCM16 with a canonical 44-byte header. Recover the clip
+// duration locally when a relay returns text alone, without decoding its audio.
+function recordedSeconds(base64) {
+  const header = Buffer.from(base64.slice(0, 60), "base64");
+  if (header.length < 44 || header.toString("ascii", 0, 4) !== "RIFF" ||
+      header.toString("ascii", 8, 16) !== "WAVEfmt " || header.toString("ascii", 36, 40) !== "data" ||
+      header.readUInt16LE(20) !== 1 || header.readUInt16LE(22) !== 1 || header.readUInt16LE(34) !== 16)
+    return undefined;
+  const rate = header.readUInt32LE(24), size = header.readUInt32LE(40);
+  if (!rate || size !== Buffer.byteLength(base64, "base64") - 44) return undefined;
+  return size / (2 * rate);
+}
+
+export function transcriptionResult(data, model, started, audioBase64) {
+  if (typeof data?.text !== "string") throw new Error("语音转写返回格式异常。");
+  const seconds = nonnegative(data.usage?.seconds) ?? nonnegative(data.duration) ?? recordedSeconds(audioBase64);
+  const cost = nonnegative(data.usage?.cost);
+  return {
+    text: data.text.trim(),
+    totalMs: Math.round(performance.now() - started),
+    model,
+    ...(seconds !== undefined ? { seconds } : {}),
+    ...(cost !== undefined ? { cost } : {}),
   };
 }
 
@@ -218,6 +304,7 @@ export async function transcribe(provider, audioBase64, model, signal, language,
     const response = await fetch(`${base(provider)}/audio/transcriptions`, {
       method: "POST",
       headers: headers(provider),
+      ...(provider.inviteExpiresAt ? { redirect: "error" } : {}),
       signal: AbortSignal.any([
         signal || new AbortController().signal,
         AbortSignal.timeout(20_000),
@@ -231,7 +318,7 @@ export async function transcribe(provider, audioBase64, model, signal, language,
       }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw apiError(response.status, data.error?.message);
+    if (!response.ok) throw responseError(provider, response, data.error);
     if (data.error) throw new Error(data.error.message || "语音转写失败。");
     return data;
   };
@@ -241,28 +328,27 @@ export async function transcribe(provider, audioBase64, model, signal, language,
   } catch (error) {
     // A dropped connection or a busy provider: one more try, a moment later.
     const transient =
-      error.message === "fetch failed" || [429, 500, 502, 503].includes(error.status);
+      error.message === "fetch failed" || [429, 500, 502, 503].includes(error.status) ||
+      canRetryOpenRouterBudget(error);
     if (!transient || signal?.aborted) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await waitForRetry(error, 800, signal);
     data = await once();
   }
-  return {
-    text: String(data.text || "").trim(),
-    totalMs: Math.round(performance.now() - started),
-    model,
-  };
+  return transcriptionResult(data, model, started, audioBase64);
 }
 
-export async function listModels(provider, modality) {
+export async function listModels(provider, modality, signal) {
+  const timed = AbortSignal.timeout(12_000);
   const response = await fetch(
     `${base(provider)}/models${modality ? `?output_modalities=${modality}` : ""}`,
     {
       // The list is public; the key only matters to relays that ask for it.
       headers: provider.key ? { Authorization: `Bearer ${provider.key}` } : {},
-      signal: AbortSignal.timeout(12_000),
+      ...(provider.inviteExpiresAt ? { redirect: "error" } : {}),
+      signal: signal ? AbortSignal.any([signal, timed]) : timed,
     },
   );
-  if (!response.ok) throw apiError(response.status);
+  if (!response.ok) throw modelError(provider, response.status);
   return (await response.json()).data;
 }
 
@@ -279,13 +365,13 @@ const catalogs = new Map();
 export function invalidateOpenrouterCatalog() {
   catalogs.clear();
 }
-export async function openrouterCatalog(provider) {
+export async function openrouterCatalog(provider, signal) {
   const address = base(provider);
   const cached = catalogs.get(address);
   if (cached && Date.now() - cached.at < 3600_000) return cached;
   const [chat, stt] = await Promise.all([
-    listModels(provider),
-    listModels(provider, "transcription"),
+    listModels(provider, undefined, signal),
+    listModels(provider, "transcription", signal),
   ]);
   const usable = chat.filter(
     (m) =>

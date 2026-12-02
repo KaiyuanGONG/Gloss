@@ -112,7 +112,7 @@ export function Welcome() {
           {step === 1 && (
             <div className="grid gap-4">
               <p className="text-[15px] leading-relaxed text-muted">
-                {t("翻译和回答由你自己的 AI 服务完成：连接一个，填上密钥。还没有密钥也没关系，可以先看示例，之后在「设置 → AI 服务」里添加。", "Translation and answers come from an AI service of your own: connect one and enter its key. No key yet? Look at the example first and add a service later under Settings → AI services.")}
+                {t("使用七天邀请码或连接自己的 AI 服务，即可听写、翻译和回答。也可以先看示例，之后在「设置 → AI 服务」中连接。", "Use a seven-day invitation or connect your own AI service for transcription, translation and answers. You can also explore the example and connect later in Settings → AI services.")}
               </p>
               <AddService onDone={() => setStep(2)} />
             </div>

@@ -105,7 +105,7 @@ export const ROLE_NEEDS = { stt: "stt", translate: "text", answer: "text", deep:
 // OpenRouter translates with the model benchmarked for it until the user
 // picks another text model for that service; other services have one text
 // model for every job.
-const benchmarked = (provider) => provider.kind === "openrouter" && provider.defaults?.chat === OPENROUTER_MODELS.answer;
+const benchmarked = (provider) => provider.kind === "openrouter" && !provider.inviteExpiresAt && provider.defaults?.chat === OPENROUTER_MODELS.answer;
 
 /** The model a service would use for a job when nothing else was chosen. */
 export function roleDefault(provider, role, privacy = false) {
@@ -120,12 +120,22 @@ export function roleDefault(provider, role, privacy = false) {
  * What each job will actually use. `auto` takes the first usable service, in
  * list order, that has a model for the job; privacy mode only looks at local
  * services. A job nothing can do is null.
- * @param {{ providers?: Provider[], roles?: Roles, privacy?: boolean }} settings
+ * @param {{ providers?: Provider[], roles?: Roles, privacy?: boolean, inviteService?: string | null, inviteDeepModel?: string }} settings
  * @returns {Record<Role, Resolved | null>}
  */
-export function resolveRoles({ providers = [], roles = {}, privacy = false }) {
-  const pool = providers.filter((p) => !privacy || p.kind === "local");
+export function resolveRoles({ providers = [], roles = {}, privacy = false, inviteService, inviteDeepModel }) {
   const found = (provider, model, auto) => (model ? { ref: makeRef(provider.id, model), provider, model, auto } : null);
+  if (inviteService && !privacy) {
+    const provider = providers.find((p) => p.id === inviteService && p.inviteExpiresAt && p.usable !== false);
+    const defaults = provider?.defaults ?? {};
+    const deep = provider?.invite?.deepChoices?.some(({ model }) => model === inviteDeepModel) ? inviteDeepModel : defaults.deep ?? defaults.chat;
+    return {
+      stt: found(provider, defaults.stt, false), translate: found(provider, defaults.translate ?? defaults.chat, false),
+      answer: found(provider, defaults.chat, false), deep: found(provider, deep, false),
+      screen: found(provider, defaults.vision, false), notes: found(provider, defaults.chat, false), embed: null,
+    };
+  }
+  const pool = providers.filter((p) => (!privacy || p.kind === "local") && (inviteService === undefined || !p.inviteExpiresAt));
   const auto = (role) => {
     for (const provider of pool) {
       if (provider.usable === false) continue;

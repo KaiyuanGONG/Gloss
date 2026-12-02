@@ -1,0 +1,143 @@
+# 给受邀者提供七天的会议 AI 服务
+
+受邀者打开邀请链接后可以选择参会方式，也可在网关的 `/v1` 页面手动输入邀请码。同一邀请码可用于快速试用、完整 WebApp 和 Windows，首次兑换后共用 **168 小时**和整份用量。
+
+- **快速试用**。选择字幕语言，点「开始会议」并允许麦克风。可看现场原文和译文、针对会议提问并导出记录。
+- **使用完整版**。打开已部署的完整 WebApp，或下载并解压 Windows ZIP 后运行 Gloss.exe。线上会议可使用电脑音频、浮窗与读屏。进入「设置 → AI 服务 → 使用邀请码」，粘贴原来的邀请链接。
+
+## 管理员准备
+
+准备有持久磁盘的主机、Node.js 22.12 或更高版本、此版本的 Gloss 源码及依赖。请保持网关时钟同步。从干净的项目目录执行 `npm ci` 安装依赖。网关运行时只需要服务端依赖，可以使用 `npm ci --omit=dev`。
+
+1. 在宿主机的服务环境或 secret manager 设置至少一个上游密钥：单账号可用 **`GLOSS_INVITE_OPENROUTER_API_KEY`**；也可以混搭自己的闲置官方账号：**`GLOSS_INVITE_OPENAI_API_KEY`**、**`GLOSS_INVITE_ANTHROPIC_API_KEY`**、**`GLOSS_INVITE_GEMINI_API_KEY`**（可选对应 `*_BASE_URL`）。这些都是管理员承担费用的 key，只交给网关进程；建议在对应后台设置消费上限（Spend Limit）。
+2. 设置 **`GLOSS_INVITE_GATEWAY`** 为实际对外地址，例如 `https://meet.example.org/v1`。设置 **`GLOSS_INVITE_DB`** 为持久卷中的绝对文件路径。网关和管理员命令应运行在能访问同一份 SQLite 数据库的账户下。生产运行时保留此目录及 SQLite 的 WAL 文件，备份应使用一致的 SQLite 快照。
+3. 执行 `npm run invite -- serve` 并让宿主机的进程管理器保持服务运行。默认监听 `127.0.0.1:4387`。在同一台主机上用 HTTPS 反向代理将 `/v1` 与 `/v1/*` 转发到该地址，保留 Authorization 标头，支持 SSE 即时转发。公网可使用域名证书，或为固定公网 IP 申请并自动续签 IP 证书。单机验证可将网关地址设为 `http://127.0.0.1:4387/v1`。
+4. 访问公网地址的 `/v1/models`，未提供邀请令牌时应返回 HTTP 401。能收到此响应说明 DNS、TLS 和网关路由已连通。真实模型和账户余额需要另用一次获准的小额会议请求验证。
+
+## 签发、兑换、撤销
+
+在配置了 `vps` SSH 访问权限的管理员电脑上，双击项目根目录的 `Open-Gloss-Invites.cmd`。启动器会通过 SSH 领取一次性管理员登录码，打开网页并填入。点击「登录」后可以收藏 `/v1/admin`；浏览器管理会话有效期为 30 天。退出或会话到期后可再次双击启动器。其他操作系统可以运行 `ssh vps /opt/gloss-invite/bin/gloss-invite-admin login`，自行打开输出中的 `login` 地址。此地址仅供管理员本人，10 分钟内可兑换一次。
+
+先选「7 天试用 · 直连优先」或「7 天试用 · 大陆」，按需修改份数和试用额度，再点「生成邀请」。每次最多签发 20 份，可复制本批全部链接。历史列表可按备注、编号、档位和状态查询。每行可查看配置模型、已用量和上限，并可撤销或调整。首次激活前，到期时间为空。
+
+「调整」可追加听写、问答、深答和总请求额度，大陆邀请还可以追加美元预算。只有已经激活的邀请可延期。未到期从原到期时间顺延，已到期从调整时起算，仍用原链接。若 Windows 或完整 WebApp 已显示到期，用原链接重新兑换即可刷新。历史较早的邀请按原规则计总请求，独立用途上限仅在签发时已有配置的情况下可追加。
+
+总览统计活跃邀请和累计已记录费用。已用分钟和次数以网关预留量为准，取消或失败也可能计入。费用区分 OpenRouter 响应实报、直连按公开价估算、大陆预算预留及未计价请求。已有历史用量保留，费用自启用统计开始记录。Key 的剩余额度来自 OpenRouter 的消费上限接口；其他上游以最近 24 小时的余额或配额错误提醒为准。 [OpenRouter Key 额度接口](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
+
+直连估算使用服务商返回的 token 数或已转发的听写时长，包含网关已配置的常用模型。账单可能另计免费额度、折扣和重试。 [OpenAI 语音模型](https://developers.openai.com/api/docs/models/gpt-transcribe) · [Gemini API 定价](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) · [Claude API 定价](https://platform.claude.com/docs/en/about-claude/pricing)
+
+网关服务配置 `GLOSS_INVITE_ADMIN=1` 和可信的 `GLOSS_INVITE_GATEWAY` 后启用管理页面。管理员登录码和管理会话只以摘要形式存入 SQLite。命令行签发、管理页面和客户端兑换共用同一份邀请数据库。
+
+已部署的 VPS 使用独立系统服务 `gloss-invite` 和 `gloss-invite-https`。运维账户可通过 SSH 运行下列命令。第一条签发一份新的未激活邀请，第二条撤销指定邀请。
+
+```sh
+ssh vps /opt/gloss-invite/bin/gloss-invite-admin issue
+ssh vps /opt/gloss-invite/bin/gloss-invite-admin revoke <id>
+```
+
+配置位于服务器的 `/etc/gloss-invite/gateway.conf`。systemd 从仅 root 可读的文件载入上游凭据，OpenRouter 用 `private/openrouter.env`，三家官方 API 用 `private/providers.env`。持久数据库位于 `/var/lib/gloss-invite/access.sqlite`。Caddy 的证书和续签状态位于 `/var/lib/gloss-invite-edge`，需要保持 80、443 TCP 端口可达。服务文件和 HTTPS 配置模板见 `deploy/invite-vps/`。
+
+完整链接可直接发给一名试用者。打开和预览均保留未激活状态。浏览器按本人点击「开始会议」和获得麦克风许可后的首次兑换计时。现场音频、翻译与问答所需文本经网关发送到该邀请绑定的模型服务。
+
+会中字幕自动跟随最新一句。说话中可能先显示颜色较浅的草稿，确认后显示正式原文和译文；导出记录使用正式原文。向上翻可以停在旧字幕，点「回到最新」恢复跟随。点「暂停麦克风」会释放麦克风并暂停发送音频。暂停前已发出的片段仍可返回字幕，尚未发出的尾句会在继续或结束会议时处理。点「继续使用麦克风」可接着开同一场会。
+
+会议内容保存在当前标签页。点「结束会议」，等最后的原文和译文完成，再点「导出记录」下载文本。请在关闭页面前导出。清除站点数据后可重新打开原链接兑换。
+
+将 `GLOSS_INVITE_WINDOWS_ZIP` 设为试用 ZIP 的路径可启用下载。将 `GLOSS_INVITE_WEBAPP_URL` 设为已部署完整版的 HTTPS 地址可启用「打开完整 WebApp」，留空显示待开放。完整版需要运行 Gloss 的 Node.js 后端。GitHub Pages 可托管静态页面和部署说明。 [GitHub Pages 文档](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)
+
+VPS 的 `/opt/gloss-invite/current` 指向当前网关版本目录。各版本使用同一份外部 SQLite 数据库与密钥。网关仅发布网页客户端所需的静态文件和模型接口，本地 Gloss 的会议历史、文件库及设置接口不对外提供。
+
+在源码目录中也可通过 npm 管理邀请。
+
+```sh
+npm run invite -- issue
+npm run invite -- revoke <签发结果中的id>
+```
+
+签发命令输出 `id`、`code`，配置公网地址时还会输出完整的 `invitation`。**管理员保留 id 供撤销，把完整 invitation 发送给一名受邀者。** 地址形如 `https://meet.example.org/v1#invite=…`，邀请码位于片段中。受邀者可直接打开完整链接开会。使用桌面客户端时可手动粘贴链接；客户端事先配置了相同的 `GLOSS_INVITE_GATEWAY` 时也支持短码。
+
+激活时，每个客户端生成自己的访问令牌。网关按邀请码记录第一次兑换时间和用量。换浏览器或从快速试用切到完整版，使用原邀请码即可，仍按首次激活时间到期。撤销邀请码会结束所有入口的试用。
+
+撤销对后续模型请求立即生效，已经发往上游的工作可能产生费用。到期后，网关会拒绝新请求，并让进行中的模型请求最迟在到期时中止。重新授权时请签发新邀请。
+
+## 邮箱申请与审核
+
+访客在邀请页点「申请试用」，填写邮箱和使用地区。申请进入管理页的「试用申请」，平台同时向品牌邮箱发一封通知。管理员选择直连优先或大陆路线，点「通过并发送」后才签发邀请，沿用所选路线的默认额度。邮件发送失败时点「重试发送」，沿用同一邀请。七天从首次激活起算。
+
+1. 在 ImprovMX 添加 `meetgloss.com`，配置 `trial` 转发到常用收件箱，再使用它实际提供的 MX 和 SPF 记录。 [ImprovMX 接入 Vercel](https://improvmx.com/guides/vercel/)
+2. 在 Resend 验证发信域名，为该域名创建仅发信的 API key。将 Resend 提供的发信记录加到 DNS。收信沿用 ImprovMX。 [Resend 域名设置](https://resend.com/docs/dashboard/domains/introduction)
+3. 把以下变量放在 VPS 的私有服务环境。已有的 `GLOSS_INVITE_GATEWAY` 继续用于管理登录。`GLOSS_INVITE_PUBLIC_LINK_URL` 用于生成访客收到的链接。
+
+| 变量 | 值 |
+|---|---|
+| `GLOSS_INVITE_MAIL_FROM` | `trial@meetgloss.com`，同时用作回复地址和申请通知的收件地址 |
+| `GLOSS_INVITE_PUBLIC_LINK_URL` | `https://try.meetgloss.com/v1` |
+| `GLOSS_INVITE_RESEND_API_KEY` | Resend 的发信密钥 |
+| `GLOSS_INVITE_MAIL_SIGNING_KEY` | 独立生成的 32 字节密钥，编码为 64 位十六进制。保留此值供发信重试 |
+
+品牌域名的反代需要转发 `POST /v1/invites/apply`。启用前，用自己能收到邮件的地址验证申请通知转发、审核发码和回信转发。每 24 小时接收最多 40 条新申请，同一邮箱的待审核或有效邀请会合并。无 Resend 配置时邀请页继续接受邀请码。
+
+## 默认范围和用量
+
+| 设置 | 默认值 | 作用 |
+|---|---|---|
+| `GLOSS_INVITE_OPENROUTER_API_KEY` | — | OpenRouter 上游密钥（可选配 `GLOSS_INVITE_OPENROUTER_BASE_URL`） |
+| `GLOSS_INVITE_OPENAI_API_KEY` | — | OpenAI 官方密钥（支持对话与 `multipart/form-data` 听写；可选 `GLOSS_INVITE_OPENAI_BASE_URL`） |
+| `GLOSS_INVITE_ANTHROPIC_API_KEY` | — | Anthropic 官方密钥（通过 `/v1/messages` 转为标准流式输出；可选 `GLOSS_INVITE_ANTHROPIC_BASE_URL`） |
+| `GLOSS_INVITE_GEMINI_API_KEY` | — | Google Gemini 官方 OpenAI 兼容端点密钥（可选 `GLOSS_INVITE_GEMINI_BASE_URL`） |
+| `GLOSS_INVITE_CHAT_MODEL` | `google/gemini-2.5-flash-lite` | 默认对话、实时问答与网页翻译模型 |
+| `GLOSS_INVITE_TRANSLATE_MODEL` | 跟随 `CHAT_MODEL` | 实时翻译模型 |
+| `GLOSS_INVITE_DEEP_MODEL` | 跟随 `CHAT_MODEL` | 桌面/本机网页客户端专用的深度回答与会后纪要模型（可选） |
+| `GLOSS_INVITE_VISION_MODEL` | 与文字模型相同 | 选用能读 JPEG 的模型，用于会议截图 |
+| `GLOSS_INVITE_STT_MODEL` | `qwen/qwen3-asr-0.6b` | 听写模型（OpenRouter 或 OpenAI） |
+| `GLOSS_INVITE_PORT` | `4387` | 本机监听端口 |
+| `GLOSS_INVITE_DB` | `data/invite-gateway/access.sqlite` | 相对于网关进程工作目录 |
+| `GLOSS_INVITE_PER_MINUTE` | `120` | 单份邀请每个 UTC 分钟允许预留的模型请求数 |
+| `GLOSS_INVITE_MAX_ACTIVE` | `6` | 单份邀请同时在途的模型请求数 |
+| `GLOSS_INVITE_REQUESTS` | `6000` | 单份邀请整个有效期的模型请求数 |
+
+模型变量用 `<provider>::<model>` 指定上游。`provider` 可为 `openrouter`、`openai`、`anthropic`、`gemini`，省略前缀时默认使用 OpenRouter。逗号分隔主备顺序，前一个上游返回余额、限流或服务故障时可切到下一个。
+
+听写配置了备用模型时，当前上游等 3.5 秒还没返回响应头，网关就结束这次等待，把同一段录音交给下一个模型。成功响应的 `Server-Timing` 提供 VPS 处理、排队和上游响应的耗时。
+
+## 直连优先的邀请
+
+配置 `GLOSS_INVITE_DIRECT_CHAT_MODEL` 后，「直连优先」邀请优先使用官方 API，可配置 OpenRouter 作为备用。新邀请保存签发时的模型和额度。完整版的「邀请码试用」可以查看各用途的模型，如有深答额度，可为深度回答选择邀请方允许的模型。「自己配置服务」使用本机已添加的服务和用途配置。
+
+```sh
+GLOSS_INVITE_DIRECT_STT_MODEL="openai::gpt-transcribe,openrouter::qwen/qwen3-asr-0.6b"
+GLOSS_INVITE_DIRECT_CHAT_MODEL="gemini::gemini-3.5-flash-lite,openrouter::google/gemini-3.5-flash-lite"
+GLOSS_INVITE_DIRECT_DEEP_MODEL="anthropic::claude-sonnet-5-5,openrouter::anthropic/claude-sonnet-5.5"
+```
+
+```sh
+ssh vps /opt/gloss-invite/bin/gloss-invite-admin issue-direct
+```
+
+直连优先的邀请可另设 `GLOSS_INVITE_DIRECT_TRANSLATE_MODEL` 和 `GLOSS_INVITE_DIRECT_VISION_MODEL`。`GLOSS_INVITE_DIRECT_DEEP_CHOICES` 可用分号分隔，补充允许用户选用的直连文本模型（如 `openai::<模型>`）。会后纪要仍使用签发时的默认纪要模型。`X-Gloss-Upstream` 和 `X-Gloss-Model` 标识成功请求实际使用的接入方和模型。
+
+邀请适用于所选模型服务支持的地区。经 OpenRouter 调用时也适用模型方的地区规则。两种邀请的当前模型、自备 API 推荐和延迟见 [模型与延迟指南](model-guide.zh-CN.md)。
+
+## 大陆试用邀请
+
+已有 OpenRouter Key 的网关设置 `GLOSS_INVITE_MAINLAND=1` 后，管理页会出现「7 天试用 · 大陆」。模型使用 Qwen3-ASR、Qwen3.6 Flash 和 Qwen3.6 Plus，经 OpenRouter 转发。文字模型限定 Alibaba Cloud Int.，听写由 OpenRouter 在当前托管商中选择。
+
+每份大陆试用邀请累计最多预留 $0.08。网关按目录单价、音频时长、输入大小和输出上限，在转发前预留费用。预留额是保守估算，实际费用以 OpenRouter 账单为准。到达预留上限后可继续查看和导出已经得到的结果。
+
+## 请求配额
+
+管理页新发邀请默认含 120 分钟听写、60 次普通问答、10 次深度问答和最多 6,000 个模型请求。翻译、读屏和会后纪要计入总请求。网关按已预留的转发计数，取消、上游失败或重新尝试可能仍占用额度。打开页面、兑换、查看剩余和导出没有模型请求用量。试用者请使用最新版客户端，让网关按具体用途计数。
+
+网关只转发所配模型的流式聊天和短 WAV 听写。聊天最多带一张内联 JPEG 和 128,000 个 UTF-16 文本单元，输出最多 4,096 token。单段听写最长 12 秒，限单声道 PCM16。单个模型请求最多运行 120 秒，响应体上限 4 MiB。资料检索可以使用 Gloss 自带的关键词检索。
+
+请求上限控制的是次数。每次费用还取决于模型单价、音频长度、输入与输出量，因此共享账户的美元支出以 OpenRouter 账单和该专用 key 的消费上限为准。严格预算下可以先选少量测试邀请和较低的累计请求上限。
+
+## 免费验证
+
+```sh
+node --experimental-sqlite --test tests/invite-gateway.test.mjs tests/invite-applications.test.mjs
+```
+
+测试在临时 SQLite 数据库和本机 HTTP 服务上验证并发兑换、幂等重试、七天到期、撤销、用量限制、跨进程句柄、模型目录、流式问答、WAV 听写及客户端停止后的上游取消。申请审核测试使用模拟的邮件服务，验证提交、审批、发信重试和邮件链接兑换。
+
+Windows 安装包保留本机 Gloss 的邀请客户端；网关数据库、管理员签发命令、网关运行文件以及上游 key 都不随安装包分发。

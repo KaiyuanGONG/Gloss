@@ -17,3 +17,7 @@ bench/
 
 # Internal acceptance notes, kept locally
 测速与验收.md
+debug.log
+
+# Local manual QA checklists and private test materials
+qa/

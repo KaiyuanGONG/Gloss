@@ -72,6 +72,25 @@ test("Adding a service: a wrong key is refused, the right one connects, and its 
   });
 });
 
+test("Model recommendations are first, match the job, and identify the connected service", { skip, timeout: 60_000 }, async () => {
+  const fake = await fakeOpenAI({ models: ["aaa-chat", "gpt-5.4-mini", "gpt-transcribe", "text-embedding-3-small"] });
+  const provider = compat("openai", "OpenAI", fake, { chat: "aaa-chat", vision: "gpt-5.4-mini", stt: "gpt-transcribe" });
+  await withApp({ providers: [provider], roles: {} }, { key: false, keys: { openai: fake.key } }, async ({ gloss, page, dialog }) => {
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    await dialog.locator("aside").getByRole("button", { name: "AI 服务" }).click();
+    await dialog.getByText("正在加载模型列表…", { exact: true }).waitFor({ state: "hidden" });
+    const answers = dialog.locator('[data-job="answer"]');
+    await answers.getByRole("button", { name: "更改回答用的模型" }).click();
+    const entries = answers.getByRole("listbox").getByRole("option");
+    assert.deepEqual(await entries.evaluateAll(options => options.map(option => option.dataset.modelId)),
+      ["auto", "openai::gpt-5.4-mini", "openai::aaa-chat"]);
+    assert.match(await entries.nth(1).innerText(), /OpenAI.*推荐/s);
+    await entries.nth(1).click();
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    assert.equal((await gloss.api("/api/config")).resolved.answer.ref, "openai::gpt-5.4-mini");
+  });
+});
+
 test("A service without a model list can still be added, with model IDs typed in", { skip, timeout: 60_000 }, async () => {
   const fake = await fakeOpenAI({ models: null });
   await withApp({ providers: [] }, { key: false }, async ({ gloss, page, dialog }) => {

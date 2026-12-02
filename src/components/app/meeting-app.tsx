@@ -16,6 +16,7 @@ import { PageStrip } from "./page-strip";
 import { QaPanel } from "./qa-panel";
 import { ReadyPanel } from "./ready-panel";
 import { ScreenPanel } from "./screen-panel";
+import { useScreenControls } from "./session-fields";
 import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
 import { SourcePicker } from "./source-picker";
@@ -41,7 +42,6 @@ import {
 } from "@/hooks/use-shortcuts";
 import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
-import { saveMeetingToHistory } from "@/lib/history";
 import { useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
@@ -62,7 +62,7 @@ export function MeetingApp() {
 
   const start = useCallback(async () => {
     const { listening, starting, source, docs, sample } = useGlossStore.getState();
-    if (sample) return;
+    if (sample || confirmClear) return;
     // Starting or stopping from the library goes back to the meeting it acts on.
     showMeeting();
     if (listening || starting) {
@@ -88,12 +88,13 @@ export function MeetingApp() {
     } finally {
       setPreparing(false);
     }
-  }, [meeting]);
+  }, [meeting, confirmClear]);
   const onStart = useCallback(() => void start(), [start]);
   // The documents added for the meeting that ends go with it.
-  const newMeeting = useCallback(() => {
+  const newMeeting = useCallback(async () => {
+    if (!await dropMeetingDocuments()) return false;
     meeting.clear();
-    void dropMeetingDocuments();
+    return true;
   }, [meeting]);
   const showHelp = useCallback(() => setHelp(true), []);
   useShortcuts(meeting, onStart, showHelp);
@@ -126,7 +127,8 @@ export function MeetingApp() {
           <EndMeetingDialog
             open={confirmClear}
             onOpenChange={setConfirmClear}
-            onSave={(saveScreens) => void saveMeetingToHistory({ saveScreens }).then((saved) => saved && newMeeting())}
+            onSave={meeting.save}
+            onCancelSave={meeting.cancelSave}
             onDiscard={newMeeting}
           />
           <BriefDialog />
@@ -431,7 +433,9 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
   const ultra = useMediaQuery("(min-width: 1560px)");
   const rightWidth = useAppearance((s) => s.rightWidth);
   const screensWidth = useAppearance((s) => s.screensWidth);
-  const pinned = useAppearance((s) => s.screensColumn) && ultra;
+  const screenControls = useScreenControls();
+  const hasScreens = useGlossStore((s) => s.screens.length > 0);
+  const pinned = useAppearance((s) => s.screensColumn) && ultra && (screenControls || hasScreens);
   const screensOpen = useGlossStore((s) => s.screensOpen);
   const right = rightWidth ? `${rightWidth}px` : RIGHT_DEFAULT;
 

@@ -38,7 +38,13 @@ export function saveScreen(id, image, thumb) {
 }
 
 /** Path of a stored screenshot (for local text recognition). */
-export const screenFile = (id) => path.join(screensDir, `${id}.jpg`);
+export function screenFile(id) {
+  if (!validScreenId(id)) throw new Error("无效的画面编号。");
+  const full = path.resolve(screensDir, `${id}.jpg`);
+  const rel = path.relative(path.resolve(screensDir), full);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("无效的画面路径。");
+  return full;
+}
 
 /** The color grid sent with a screenshot (chroma, then hue), or null. */
 export function decodeColors(value) {

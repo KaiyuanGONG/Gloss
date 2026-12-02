@@ -4,12 +4,15 @@ import {
   Contrast,
   ListChecks,
   Maximize2,
+  Minimize2,
+  PanelTopOpen,
   Mic,
   MonitorPlay,
   MousePointerClick,
   Square,
   X,
 } from "lucide-react";
+import { CompactFloatingView } from "./compact-floating-view";
 import { AnswerCard } from "./answer-card";
 import { AskBox, QUICK } from "./ask-box";
 import { voiceColor, voiceLabel } from "./speaker-chip";
@@ -19,9 +22,11 @@ import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
 import {
   clickThroughSupported,
+  compactFloatingSupported,
   closeFloating,
   cycleOpacity,
   setClickThrough,
+  setFloatingLayout,
   useFloating,
 } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
@@ -30,20 +35,26 @@ import { currentScreen, meetingStarted, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
 
-/** Renders the compact view into the floating window while it is open. */
+/** Both native layouts share the same window and meeting. */
 export function FloatingWindow({ onStart }: { onStart: () => void }) {
   const win = useFloating((s) => s.win);
+  const layout = useFloating((s) => s.layout);
   const root = win?.document.getElementById("gloss-floating");
   if (!win || !root) return null;
-  return createPortal(<FloatingView onStart={onStart} />, root);
+  return createPortal(
+    compactFloatingSupported && layout === "compact"
+      ? <CompactFloatingView header={<FloatingHeader onStart={onStart} compact />} />
+      : <FloatingView onStart={onStart} />,
+    root,
+  );
 }
 
 function Captions() {
   const { tr: t } = useTr();
   const utterances = useGlossStore((s) => s.utterances);
   const speakers = useGlossStore((s) => s.speakers);
-  const interim = useGlossStore((s) => s.interim);
-  const interimZh = useGlossStore((s) => s.interimZh);
+  const interim = useGlossStore((s) => s.cloudDraft || s.interim);
+  const interimZh = useGlossStore((s) => s.cloudDraft ? "" : s.interimZh);
   const end = useRef<HTMLDivElement>(null);
   const recent = utterances.slice(-8);
   // Braces matter: newer Chromium returns a promise from scrollIntoView, and
@@ -86,53 +97,35 @@ function Captions() {
   );
 }
 
-function FloatingView({ onStart }: { onStart: () => void }) {
-  const { ask } = useActions();
+function FloatingHeader({ onStart, compact = false }: { onStart: () => void; compact?: boolean }) {
   const { tr: t } = useTr();
-  const listening = useGlossStore((s) => s.listening),
-    starting = useGlossStore((s) => s.starting);
-  const screens = useGlossStore((s) => s.screens);
-  const latest = useGlossStore((s) => s.answers[0]);
-  const started = useGlossStore(meetingStarted);
-  const screen = currentScreen(screens.filter((s) => s.status === "ready"));
-  const note = useGlossStore((s) =>
-    [...s.checkpoints].reverse().find((c) => c.status === "ready"),
-  );
-  const [tab, setTab] = useState<"captions" | "answer">("captions");
-  const [screenOpen, setScreenOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
-  // A new answer brings its tab forward.
-  const latestId = latest?.id;
-  useEffect(() => {
-    if (latestId) setTab("answer");
-  }, [latestId]);
-  // Someone addressed the user: the whole window glows for a moment.
-  const alert = useGlossStore((s) => s.alert);
-  const [flash, setFlash] = useState(false);
-  useEffect(() => {
-    if (!alert || Date.now() - alert.at > 5000) return;
-    setTab("answer");
-    setFlash(true);
-    const timer = setTimeout(() => setFlash(false), 2700);
-    return () => clearTimeout(timer);
-  }, [alert]);
-  const busy = listening || starting;
+  const busy = useGlossStore((s) => s.listening || s.starting);
   const clickThrough = useFloating((s) => s.clickThrough);
   const opacity = useFloating((s) => s.opacity);
+  const layoutLabel = compact ? t("切换到完整视图", "Switch to full view") : t("切换到紧凑视图", "Switch to compact view");
   return (
-    <div className={cn("flex h-dvh flex-col bg-bg text-fg", flash && "attention-flash")}>
+    <>
       <header
         className={cn(
-          "material flex h-11 shrink-0 items-center gap-2 border-b border-line px-2.5",
+          "material flex shrink-0 items-center border-b border-line",
+          compact ? "h-9 gap-1 px-2" : "h-11 gap-2 px-2.5",
           isElectron && "drag-region",
         )}
       >
         <span className="flex items-center gap-1.5 select-none">
           <GlossMark className="size-5" />
-          <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>
+          {!compact && <span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Gloss</span>}
         </span>
         <StatusPill compact />
         <div className="no-drag ml-auto flex items-center gap-0.5">
+          {compactFloatingSupported && (
+            <button type="button" onClick={() => setFloatingLayout(compact ? "full" : "compact")}
+              aria-label={layoutLabel} title={layoutLabel}
+              className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-fg">
+              {compact ? <PanelTopOpen className="size-3.5" /> : <Minimize2 className="size-3.5" />}
+              <span className="hidden min-[380px]:inline">{compact ? t("完整", "Full") : t("紧凑", "Compact")}</span>
+            </button>
+          )}
           {clickThroughSupported && (
             <>
               <button
@@ -195,6 +188,41 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           {t("鼠标穿透中 · 按 Ctrl+Alt+Shift+T 恢复点击", "Clicks pass through · Ctrl+Alt+Shift+T to restore")}
         </p>
       )}
+    </>
+  );
+}
+
+function FloatingView({ onStart }: { onStart: () => void }) {
+  const { ask } = useActions();
+  const { tr: t } = useTr();
+  const screens = useGlossStore((s) => s.screens);
+  const latest = useGlossStore((s) => s.answers[0]);
+  const started = useGlossStore(meetingStarted);
+  const screen = currentScreen(screens.filter((s) => s.status === "ready"));
+  const note = useGlossStore((s) =>
+    [...s.checkpoints].reverse().find((c) => c.status === "ready"),
+  );
+  const [tab, setTab] = useState<"captions" | "answer">("captions");
+  const [screenOpen, setScreenOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  // A new answer brings its tab forward.
+  const latestId = latest?.id;
+  useEffect(() => {
+    if (latestId) setTab("answer");
+  }, [latestId]);
+  // Someone addressed the user: the whole window glows for a moment.
+  const alert = useGlossStore((s) => s.alert);
+  const [flash, setFlash] = useState(false);
+  useEffect(() => {
+    if (!alert || Date.now() - alert.at > 5000) return;
+    setTab("answer");
+    setFlash(true);
+    const timer = setTimeout(() => setFlash(false), 2700);
+    return () => clearTimeout(timer);
+  }, [alert]);
+  return (
+    <div data-floating-layout="full" className={cn("flex h-dvh flex-col bg-bg text-fg", flash && "attention-flash")}>
+      <FloatingHeader onStart={onStart} />
       {screen && (
         <button
           type="button"

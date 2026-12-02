@@ -121,6 +121,61 @@ test("Stream errors carry the kind too", async () => {
   assert.match(last.detail, /RangeError/);
 });
 
+test("OpenRouter reports distinct budget failures without echoing upstream details or retrying", async () => {
+  for (const [status, metadata, detail, expected] of [
+    [402, { limit_source: "openrouter_key_limit" }, "", /API Key 已达到用量上限/],
+    [403, { limit_source: "openrouter_workspace_budget" }, "", /工作区预算已达到上限/],
+    [402, { reason: "weight_exceeds_budget", limit_source: "openrouter_credits" }, "", /预估费用超过/],
+    [402, undefined, "This request requires more credits, or fewer max_tokens.", /预估费用超过/],
+    [402, { limit_source: "openrouter_credits" }, "", /账户余额无法覆盖/],
+    [402, undefined, "", /拒绝了这次请求（402）/],
+  ]) {
+    let attempts = 0;
+    upstream = async () => {
+      attempts++;
+      return Response.json({ error: {
+        message: detail + " private upstream detail",
+        metadata: metadata && { ...metadata, remedy_hint: "private upstream detail" },
+      } }, { status, headers: { "Retry-After": "0" } });
+    };
+    const reply = await transcribe();
+    assert.equal(reply.body.kind, "config");
+    assert.match(reply.body.error, expected);
+    assert.doesNotMatch(JSON.stringify(reply.body), /private upstream detail/);
+    assert.equal(attempts, 1);
+  }
+});
+
+test("Only a brief, confirmed OpenRouter budget wait is retried in speech and chat", async () => {
+  const busy = (seconds) => Response.json({
+    error: { metadata: { limit_source: "openrouter_in_flight_budget" } },
+  }, { status: 402, headers: seconds === undefined ? {} : { "Retry-After": String(seconds) } });
+  let attempts = 0;
+  upstream = async () => ++attempts === 1 ? busy(0) : Response.json({ text: "Recovered speech" });
+  const speech = await transcribe();
+  assert.equal(speech.body.text, "Recovered speech");
+  assert.equal(attempts, 2);
+
+  attempts = 0;
+  upstream = async () => ++attempts === 1 ? busy(0) : new Response(
+    'data: {"choices":[{"delta":{"content":"翻译成功。"}}]}\n\ndata: [DONE]\n\n',
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+  const chat = await post("/api/translate", { text: "Please translate this sentence." });
+  assert.match(await chat.text(), /"type":"done"/);
+  assert.equal(attempts, 2);
+
+  for (const seconds of [undefined, 60]) {
+    attempts = 0;
+    upstream = async () => { attempts++; return busy(seconds); };
+    const reply = await transcribe({ "X-Gloss-Lang": "en" });
+    assert.equal(reply.body.kind, "provider");
+    assert.match(reply.body.error, seconds === undefined
+      ? /temporary budget for active requests is full/ : /Try again in 60 seconds/);
+    assert.equal(attempts, 1);
+  }
+});
+
 test("describeError never passes a bug's own words on", () => {
   const { status, body } = describeError(new TypeError("Cannot read properties of undefined (reading 'x')"), "GET /api/x");
   assert.equal(status, 500);

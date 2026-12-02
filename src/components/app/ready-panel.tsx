@@ -138,7 +138,7 @@ function MeetingType() {
         })}
       </div>
       <label className="mt-1 grid gap-1.5">
-        <span className="px-1 text-[13px] font-medium text-muted">{t("会议背景（可选）", "Background (optional)")}</span>
+        <span className="px-1 text-[13px] font-medium text-muted">{t("会议背景（可选，用于字幕选词、问答和纪要）", "Background for translation, answers and minutes (optional)")}</span>
         <Textarea
           value={note}
           maxLength={1500}
@@ -359,16 +359,11 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
             <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em]">
               {t("新会议", "New meeting")}
             </h1>
-            <p className="text-[15px] leading-relaxed text-muted">
-              {t(
-                "从上到下看一遍，然后开始。会上说的话会实时转写，被问到时右侧给出回复建议。",
-                "Go through it top to bottom, then start. What is said is transcribed as it happens; when someone asks you something, a suggested reply appears on the right.",
-              )}
-            </p>
           </div>
-          <Section title={t("听什么", "What to listen to")}>
-            <div className={cn(card, "px-3.5 py-3")}>
-              <SourceField busy={busy} />
+          <Section title={t("参会方式", "How you are attending")}>
+            <div className={cn(card, "overflow-hidden")}>
+              <div className="px-3.5 py-3"><SourceField busy={busy} /></div>
+              <SessionSwitches className="border-t border-line" />
             </div>
           </Section>
           <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
@@ -377,7 +372,6 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
           <TranslateChoice />
           <MeetingType />
           <Documents />
-          <SessionSwitches className={cn(card, "overflow-hidden")} />
         </div>
       </div>
       {/* Always in reach, with the checks that run before listening under it. */}

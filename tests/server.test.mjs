@@ -78,7 +78,7 @@ test("Disconnecting the browser aborts the upstream model; HTTP errors are expli
     });
     const data = await errorResponse.text();
     assert.match(data, /"type":"error"/);
-    assert.match(data, /余额不足/);
+    assert.match(data, /OpenRouter 拒绝了这次请求（402）/);
     assert.doesNotMatch(data, /"type":"done"/);
     const conf = await (await nativeFetch(`${local}/api/config`)).json();
     assert.equal(conf.resolved.stt.model, "nvidia/parakeet-tdt-0.6b-v3");

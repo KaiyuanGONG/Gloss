@@ -42,6 +42,74 @@ Also included: separating and naming the voices on the other side, meeting scene
 
 <img src="docs/images/start-light-en.webp" alt="The New meeting page: what to listen to, the language spoken, translation, meeting type, documents, and the switches for reading the shared screen and answering automatically." width="720">
 
+## Local vs. Cloud: Data Flow & Model Routing
+
+Here is what runs on your computer by default, what goes to cloud APIs, and which switch changes each path:
+
+```mermaid
+flowchart LR
+  subgraph Input["Meeting Inputs"]
+    A["Mic & System Audio"]
+    S["Shared Screen"]
+    D["Documents & PDFs"]
+  end
+
+  subgraph Local["Always-Local Layer"]
+    L1["Vosk EN Draft · VAD · Voiceprint Diarization"]
+    L2["Windows OCR (Screens & Scanned PDFs) · Phonetic Glossary"]
+    L3["Keyword Search · Local Markdown Library"]
+  end
+
+  subgraph DefaultCloud["Default Mode (Cloud APIs)"]
+    C1["Cloud STT or Browser / Local Whisper"]
+    C2["Translate · Live Gloss · Q&A · Notes · Minutes API"]
+    C3["Vision API (Charts Only on Windows)"]
+    C4["Optional Embeddings API"]
+  end
+
+  subgraph PrivacyLocal["Privacy Mode (On-Device Only)"]
+    P1["Browser Whisper (ONNX)"]
+    P2["Ollama / LM Studio Local Models"]
+    P3["Local OCR Text & Local Search"]
+  end
+
+  A --> L1
+  S --> L2
+  D --> L2
+  L2 --> L3
+
+  L1 -. "Default" .-> C1
+  L1 -. "Default" .-> C2
+  L2 -. "Default" .-> C3
+  L3 -. "Default" .-> C4
+
+  L1 -- "Privacy Mode" --> P1
+  L1 -- "Privacy Mode" --> P2
+  L2 -- "Privacy Mode" --> P3
+```
+
+### Default Behavior, Switches & Supported Models
+
+| Capability | Default Runtime | Switch to Change It | Models & Notes |
+|---|---|---|---|
+| **English live draft** (instant words) | **On-device** (bundled Vosk WASM) | Automatic for English meetings | Always local `en-us-0.15`; never leaves your machine |
+| **Formal speech transcription (STT)** | **Auto-routed** (`sttEngine: auto`): **Cloud API** if a speech service exists; otherwise **browser speech** for mic-only web meetings (sent to Google/Microsoft) or **on-device Whisper** on desktop/system audio | **Settings → Advanced → How speech is recognized** or **Settings → Privacy → Privacy mode** | Cloud: OpenRouter (`nvidia/parakeet-tdt-0.6b-v3`; non-European switches to `qwen/qwen3-asr-0.6b`), OpenAI, Groq, SiliconFlow; Local: ONNX Whisper (`tiny` / `base` / `small`) |
+| **Live translation & Live Gloss** | **Cloud API** (`translateMode: full`) | Choose **No translation** on the meeting page; **Advanced → Prefer on-device translation**; or **Privacy mode** | Cloud: OpenRouter defaults to `google/gemini-2.5-flash-lite`, or Gemini / OpenAI / DeepSeek direct; Local: Chrome built-in Translator API or Ollama / LM Studio |
+| **Screen reading** | **Hybrid (OCR-first)**: Windows runs **local WinRT OCR** first, sends text-only pages as text to the **API**, and sends JPEG only for charts/diagrams; macOS/Linux sends screenshots | **Advanced / Screen → Screen mode** (`Smart`, `Always send screenshot`, `Local only`); or **Privacy mode** | Cloud: OpenRouter defaults to `google/gemini-3.1-flash-lite` or any vision model; Local: `Local only` outputs WinRT OCR directly, or Ollama vision (`qwen3-vl` / `gemma3`) in privacy mode |
+| **Quick Q&A** | **Cloud API** (`qaEffort: none`) | **Auto-answer** toggle; **Settings → AI services → Jobs**; or **Privacy mode** | Cloud: OpenRouter defaults to `google/gemini-3.5-flash-lite` or any fast text model; Local: Ollama / LM Studio |
+| **Deep answers, running notes, minutes & auto-glossary** | **Cloud API** (deep `medium` effort) | Toggles under **Advanced**; **AI services → Jobs** per-role override; or **Privacy mode** | Cloud: OpenRouter deep defaults to `anthropic/claude-sonnet-5.5` (notes/minutes follow Answer), or Claude / GPT flagship direct; Local: Ollama / LM Studio |
+| **Document search & scanned PDFs** | **Embeddings API** if configured, otherwise **local keyword search**; scanned PDFs use **local WinRT OCR** on Windows | Toggle **Embeddings** capability on a service; or **Privacy mode** | Cloud: OpenAI `text-embedding-3-small`, Volcano Ark, OpenRouter; Local: Ollama (`bge-m3`) or keyword fallback |
+| **Phonetic glossary matching, voiceprint diarization, name alerts, TTS interpretation & library** | **100% On-device** | Feature toggles | Always local algorithms + browser `speechSynthesis`; never sent to cloud APIs |
+
+### Four Recommended Model Recipes
+
+| Setup | Services | Suggested Role Assignment |
+|---|---|---|
+| **Single-Key Turnkey** | **OpenRouter** only | One key populates speech, translation, vision, Q&A, deep reasoning, and embeddings automatically |
+| **Direct Multi-Provider Mix** | **OpenAI** + **Google Gemini** + **Anthropic** | OpenAI for STT (`gpt-4o-mini-transcribe`) & embeddings; Gemini Flash-Lite (thinking off) for fast translation & screens; Claude or GPT for deep Q&A & minutes |
+| **Mainland China Direct** | **SiliconFlow** + **DeepSeek** / **Alibaba Model Studio** / **Volcano Ark** | SiliconFlow for STT (`SenseVoiceSmall`) & embeddings; DeepSeek / Qwen / Doubao for translation, Q&A & minutes; enable HF mirror for local Whisper |
+| **Zero-Cost Offline Privacy** | **Browser Whisper** + **WinRT OCR** + **Ollama / LM Studio** | Works offline: e.g. `whisper-base` + `qwen3:8b` + `bge-m3` (add a local vision model like `qwen3-vl` for offline chart reading) |
+
 ## Platform support
 
 | | Windows 10/11 desktop app | Windows web | macOS / Linux web |
@@ -60,7 +128,7 @@ The web app needs Chrome or Edge. The desktop app is built for Windows only.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 22.12 or newer and an API key for one AI service, for example [OpenRouter](https://openrouter.ai/keys) (or a local model server, which needs none).
+Running from source requires [Node.js](https://nodejs.org) 22.12 or newer. For meeting AI, use a seven-day invitation, a personal service key such as [OpenRouter](https://openrouter.ai/keys), or a local model server.
 
 ```bash
 git clone https://github.com/KaiyuanGONG/Gloss.git
@@ -99,6 +167,8 @@ npm run app:dist     # build the installer and the portable .exe into release/
 The installers are not code-signed, so Windows SmartScreen may warn on first run ("More info → Run anyway").
 
 ## Configuration
+
+Choose **Use an invitation** during setup or in **Settings → AI services → Add service** to activate seven days of sponsored meeting access on the web or Windows desktop. Operators can pool OpenRouter, OpenAI, Anthropic (Claude), and Google Gemini keys on a separate HTTPS gateway with per-role routing and automatic fallback. [Operator instructions](docs/invite-gateway.zh-CN.md)
 
 Services and their keys are added in the app under **Settings → AI services**. Three keys can also come from `.env`, each for the service with that id; a key entered in the app takes precedence. [`.env.example`](.env.example) lists every variable:
 

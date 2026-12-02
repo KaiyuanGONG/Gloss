@@ -8,7 +8,9 @@ import path from "node:path";
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-preflight-test-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
-for (const name of ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) delete process.env[name];
+// An explicit empty value also prevents the developer's .env from supplying
+// a real provider while this fixture checks the unconfigured-client flow.
+for (const name of ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) process.env[name] = "";
 
 const { createApp } = await import("../server/app.mjs");
 const app = createApp();

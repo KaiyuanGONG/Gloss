@@ -6,6 +6,15 @@ const PARTIAL = /\n-+(?:R(?:E(?:P(?:L(?:Y)?)?)?)?|E(?:N)?)?-*$/;
 
 /** @param {string} raw */
 export function splitAnswer(raw) {
+  const text = raw.trimStart();
+  const replyFirst = "---REPLY---";
+  if (replyFirst.startsWith(text) && text.startsWith("--"))
+    return { chineseText: "", englishReply: "" };
+  if (text.startsWith(replyFirst)) {
+    const parts = text.slice(replyFirst.length).split("---NOTES---");
+    const spoken = parts[0].replace(/\n-+(?:N(?:O(?:T(?:E(?:S)?)?)?)?)?-*$/, "");
+    return { englishReply: spoken.trim(), chineseText: parts.slice(1).join("---NOTES---").trim() };
+  }
   const match = raw.match(SEPARATOR);
   const marker = match?.index ?? -1;
   const notes = (

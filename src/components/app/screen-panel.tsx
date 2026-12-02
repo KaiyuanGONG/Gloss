@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { IconButton } from "./icon-button";
 import { focusAskBox } from "./ask-box";
+import { useScreenControls } from "./session-fields";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { formatCost } from "@/lib/ai";
@@ -97,6 +98,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
   const { tr: t } = useTr();
   const screens = useGlossStore((s) => s.screens);
   const state = useGlossStore((s) => s.screenState);
+  const showScreen = useScreenControls();
   const stream = useGlossStore((s) => s.screenStream);
   const focusId = useGlossStore((s) => s.focusScreenId);
   const [preview, setPreview] = useState(true);
@@ -122,7 +124,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
       aria-label={t("屏幕画面", "Screens")}
       className="relative flex h-full min-h-0 flex-col bg-bg"
       onDragOver={(e) => {
-        if (![...e.dataTransfer.items].some((i) => i.type.startsWith("image/"))) return;
+        if (!showScreen || ![...e.dataTransfer.items].some((i) => i.type.startsWith("image/"))) return;
         e.preventDefault();
         setDragging(true);
       }}
@@ -130,6 +132,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
+        if (!showScreen) return;
         for (const file of [...e.dataTransfer.files])
           if (file.type.startsWith("image/")) void addScreenImage(file);
       }}
@@ -141,7 +144,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           {state === "on" ? t("识别中", "Watching") : state === "starting" ? t("连接中", "Connecting") : t("未共享", "Not sharing")}
         </span>
         <div className="ml-auto flex items-center gap-0.5">
-          {state === "off" && (
+          {showScreen && state === "off" && (
             <IconButton label={t("共享屏幕并开始识别", "Share a screen and start watching")} onClick={() => void startScreen()}>
               <MonitorPlay />
             </IconButton>
@@ -156,7 +159,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
               </IconButton>
             </>
           )}
-          <label className="inline-flex">
+          {showScreen && <label className="inline-flex">
             <input
               type="file"
               accept="image/*"
@@ -174,7 +177,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
               <ImagePlus />
               <span className="sr-only">{t("添加截图", "Add a screenshot")}</span>
             </span>
-          </label>
+          </label>}
           {onClose && (
             <IconButton label={t("关闭", "Close")} shortcut="Esc" onClick={onClose}>
               <X />
@@ -202,7 +205,9 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           </div>
         )}
         {newestFirst.length === 0 ? (
-          <EmptyScreens sharing={state !== "off"} onStart={() => void startScreen()} />
+          showScreen
+            ? <EmptyScreens sharing={state !== "off"} onStart={() => void startScreen()} />
+            : <p className="px-1 py-4 text-[15px] text-muted">{t("线下会议只听麦克风。", "In-person meetings use only the microphone.")}</p>
         ) : (
           <ol className="flex flex-col gap-2.5">
             {newestFirst.map((card) => (

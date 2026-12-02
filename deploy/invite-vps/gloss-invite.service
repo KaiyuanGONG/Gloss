@@ -1,0 +1,29 @@
+[Unit]
+Description=Gloss invitation gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gloss-invite
+Group=gloss-invite
+StateDirectory=gloss-invite
+StateDirectoryMode=0700
+WorkingDirectory=/opt/gloss-invite/current
+Environment=NODE_ENV=production
+Environment=GLOSS_INVITE_ADMIN=1
+Environment=GLOSS_INVITE_DB=/var/lib/gloss-invite/access.sqlite
+EnvironmentFile=/etc/gloss-invite/gateway.conf
+EnvironmentFile=/etc/gloss-invite/private/openrouter.env
+ExecStart=/opt/gloss-invite/bin/node --experimental-sqlite scripts/invite-gateway.mjs serve
+Restart=on-failure
+RestartSec=3
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

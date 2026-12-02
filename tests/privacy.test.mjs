@@ -22,9 +22,12 @@ const fakeLocal = createServer((req, res) => {
       return res.end(JSON.stringify({ data: [{ id: "qwen3:8b" }, { id: "gemma3:12b" }] }));
     }
     const json = JSON.parse(body || "{}");
-    localCalls.push({ url: req.url, model: json.model, messages: json.messages });
+    localCalls.push({ url: req.url, model: json.model, messages: json.messages, responseFormat: json.response_format });
     res.setHeader("Content-Type", "text/event-stream");
-    const reply = json.messages?.[0]?.content?.includes("translator") ? "我们可以下周开始。" : "- 要点\n---REPLY---\nWe can start next week.";
+    const prompt = json.messages?.[0]?.content ?? "";
+    const reply = prompt.includes("running notes of a live meeting") ? "09:01:00\n09:02:00\n".repeat(5)
+      : prompt.includes("minutes of a meeting") ? JSON.stringify({ title: "Local draft", summary: ["Alex will write."] })
+      : prompt.includes("translator") ? "我们可以下周开始。" : "- 要点\n---REPLY---\nWe can start next week.";
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [{ finish_reason: "stop" }] })}\n\n`);
     res.end("data: [DONE]\n\n");
@@ -92,6 +95,23 @@ test("privacy mode sends translations and answers to the local model only", asyn
   assert.deepEqual(cloud, [], "no cloud calls");
 });
 
+test("Local notes recover from a repeating model with labeled quotes and minutes use JSON mode", async () => {
+  await put({ privacy: true, localBaseUrl: localUrl, localModel: "qwen3:8b" });
+  const start = Date.now();
+  const entries = [{ at: start, text: "We discussed the budget." }, { at: start + 1000, text: "Alex will write." }];
+  const notes = await stream("/api/checkpoint", { entries });
+  const output = notes.filter(p => p.type === "delta").map(p => p.delta).join("");
+  assert.match(output, /原文摘录/);
+  assert.match(output, /Alex will write/);
+  assert.doesNotMatch(output, /09:01:00/);
+  const minutes = await nativeFetch(base + "/api/minutes", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ memory: entries }),
+  });
+  assert.equal((await minutes.json()).data.title, "Local draft");
+  assert.equal(localCalls.at(-1).responseFormat.type, "json_object");
+  assert.deepEqual(cloud, []);
+});
+
 test("privacy mode refuses cloud speech recognition and cloud model tests", async () => {
   const res = await nativeFetch(`${base}/api/transcribe`, {
     method: "POST",
@@ -116,4 +136,34 @@ test("a local address is required", async () => {
   assert.equal(isLocalUrl("http://192.168.1.20:1234/v1"), true);
   assert.equal(isLocalUrl("https://api.example.com/v1"), false);
   await put({ privacy: false });
+});
+
+test("toggling privacy mode aborts in-flight cloud streams", async () => {
+  const { abortCloudRequests, chat } = await import("../server/llm.mjs");
+  assert.equal(typeof abortCloudRequests, "function");
+  let sawAbort = false;
+  const started = Promise.withResolvers();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).startsWith(base)) return originalFetch(url, options);
+    started.resolve();
+    return new Promise((_resolve, reject) => {
+      options.signal?.addEventListener("abort", () => {
+        sawAbort = true;
+        reject(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    });
+  };
+  try {
+    await put({ privacy: false });
+    const req = chat({ model: "openrouter::google/gemini-2.5-flash-lite", system: "s", user: "u" });
+    const rejected = assert.rejects(req, /Abort|隐私/);
+    await started.promise;
+    await put({ privacy: true });
+    await rejected;
+    assert.equal(sawAbort, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await put({ privacy: false });
+  }
 });

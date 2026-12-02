@@ -6,6 +6,8 @@ Gloss is released under the [MIT License](LICENSE). It is built on the open-sour
 
 ## Direct dependencies
 
+The Windows app uses Vosk for provisional English captions. The packaged worker is the worker payload from `vosk-browser` 0.0.8. The acoustic model is Alpha Cephei's small US English model 0.15. Both use the Apache License 2.0. The worker, model and notices are under `asr-preview/` in the built app. [Vosk-Browser](https://github.com/ccoreilly/vosk-browser) · [Vosk model catalogue](https://alphacephei.com/vosk/models) · [License](public/asr-preview/COPYING.txt) · [Worker notices](public/asr-preview/NOTICE.txt) · [Model notices](public/asr-preview/MODEL-NOTICE.txt)
+
 ### Apache License 2.0
 
 | Package | Used for | Shipped | Project |

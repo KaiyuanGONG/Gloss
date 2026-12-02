@@ -20,6 +20,11 @@ contextBridge.exposeInMainWorld("glossNative", {
   setFloatingOpacity(value) {
     ipcRenderer.send("floating-opacity", Number(value));
   },
+  ...(process.platform === "win32" && {
+    setFloatingLayout(layout, height) {
+      ipcRenderer.send("floating-layout", layout, height);
+    },
+  }),
   // The system's folder dialog; resolves with the chosen path, or null.
   pickFolder(current) {
     return ipcRenderer.invoke("pick-folder", current);

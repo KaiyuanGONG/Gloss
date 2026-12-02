@@ -19,7 +19,9 @@ import {
   capsOf,
   isLocalUrl,
   isRef,
+  makeRef,
   namedVision,
+  parseRef,
   resolveRoles,
 } from "../src/lib/providers.mjs";
 import { isV1Secrets, isV1Settings, migrateV1 } from "./migrate.mjs";
@@ -144,19 +146,46 @@ migrateSettings();
 // API keys: entered in the app (data/secrets.json) or set in .env. The app's
 // own entry wins, so a key typed into settings takes effect without a restart.
 const secrets = () => readJson("secrets.json", {}).providers ?? {};
-const ENV_KEYS = {
-  openrouter: ["OPENROUTER_API_KEY"],
-  anthropic: ["ANTHROPIC_API_KEY"],
-  custom: ["OPENAI_COMPAT_API_KEY", "OPENAI_API_KEY"],
+const envNames = (id, provider) => {
+  if (!provider) return [];
+  const url = String(provider.baseUrl ?? "").trim().replace(/\/+$/, "");
+  if (id === "openrouter") {
+    const customBase = process.env.OPENROUTER_BASE_URL?.trim().replace(/\/+$/, "");
+    return provider.kind === "openrouter" && (!url || url === "https://openrouter.ai/api/v1" || (!!customBase && url === customBase))
+      ? ["OPENROUTER_API_KEY"]
+      : [];
+  }
+  if (id === "anthropic") {
+    return provider.kind === "anthropic" && (!url || url === "https://api.anthropic.com")
+      ? ["ANTHROPIC_API_KEY"]
+      : [];
+  }
+  if (id === "openai") {
+    return provider.kind === "openai" && url === "https://api.openai.com/v1" ? ["OPENAI_API_KEY"] : [];
+  }
+  if (id === "gemini") {
+    return provider.kind === "openai" && url === "https://generativelanguage.googleapis.com/v1beta/openai"
+      ? ["GEMINI_API_KEY"]
+      : [];
+  }
+  if (id === "custom" && provider.kind === "openai" && provider.id === "custom") {
+    return url === "https://api.openai.com/v1"
+      ? ["OPENAI_COMPAT_API_KEY", "OPENAI_API_KEY"]
+      : ["OPENAI_COMPAT_API_KEY"];
+  }
+  return [];
 };
-const envKey = (id) => {
-  for (const name of ENV_KEYS[id] ?? []) if (process.env[name]?.trim()) return process.env[name].trim();
+const resolveProvider = (id, provider) =>
+  provider ?? readJson("settings.json", {}).providers?.find((p) => p.id === id);
+const envKey = (id, provider) => {
+  for (const name of envNames(id, provider)) if (process.env[name]?.trim()) return process.env[name].trim();
   return "";
 };
-/** The key of a service: saved in the app, else from the environment. */
-export const providerKey = (id) => secrets()[id]?.trim() || envKey(id);
+/** The key of a service: saved in the app, else from the environment (bound to expected service). */
+export const providerKey = (id, provider) => secrets()[id]?.trim() || envKey(id, resolveProvider(id, provider));
 /** "app", "env" or null: where a service's key comes from. */
-export const keySource = (id) => (secrets()[id]?.trim() ? "app" : envKey(id) ? "env" : null);
+export const keySource = (id, provider) =>
+  secrets()[id]?.trim() ? "app" : envKey(id, resolveProvider(id, provider)) ? "env" : null;
 export function saveProviderKey(id, value) {
   const all = readJson("secrets.json", {});
   const next = { ...(all.providers ?? {}) };
@@ -169,9 +198,10 @@ export function saveProviderKey(id, value) {
 
 /** Whether requests can be sent to a service at all: an address, and a key where one is needed. */
 export function providerUsable(provider) {
+  if (provider.inviteExpiresAt && Date.parse(provider.inviteExpiresAt) <= Date.now()) return false;
   if (provider.kind === "local") return isLocalUrl(provider.baseUrl);
-  if (provider.kind === "anthropic") return !!providerKey(provider.id);
-  return !!provider.baseUrl && !!providerKey(provider.id);
+  if (provider.kind === "anthropic") return !!providerKey(provider.id, provider);
+  return !!provider.baseUrl && !!providerKey(provider.id, provider);
 }
 const withUsable = (list) => list.map((p) => ({ ...p, usable: providerUsable(p) }));
 
@@ -189,18 +219,29 @@ export function settings({ raw = false } = {}) {
     providers: Array.isArray(stored.providers) ? stored.providers : [],
     roles: { ...defaults.roles, ...stored.roles },
   };
+  const invitations = saved.providers.filter((p) => p.inviteExpiresAt);
+  if (stored.inviteService === undefined) {
+    const previous = parseRef(saved.roles.answer)?.id;
+    saved.inviteService = invitations.find((p) => p.id === previous)?.id ?? null;
+  }
+  if (saved.inviteService && !invitations.some((p) => p.id === saved.inviteService)) saved.inviteService = null;
+  for (const [role, ref] of Object.entries(saved.roles)) {
+    if (invitations.some((p) => p.id === parseRef(ref)?.id)) delete saved.roles[role];
+  }
   // Before there was a choice, "I follow the meeting's language" meant glosses.
   if (stored.translateMode === undefined && saved.understood.includes(saved.meetingLang))
     saved.translateMode = "gloss";
   if (raw) return saved;
   const resolved = resolveRoles({ ...saved, providers: withUsable(saved.providers) });
   const ref = (role) => resolved[role]?.ref ?? "";
+  const invitation = saved.inviteService && !saved.privacy ? resolved.answer?.provider : null;
   return {
     ...saved,
     resolved,
     translateModel: ref("translate"),
     qaModel: ref("answer"),
     deepModel: ref("deep"),
+    minutesModel: invitation ? makeRef(invitation.id, invitation.defaults.deep ?? invitation.defaults.chat) : ref("deep"),
     screenModel: ref("screen"),
     notesModel: ref("notes"),
     sttModel: ref("stt"),
@@ -279,6 +320,17 @@ function applyLocalFields(next, body) {
 /** Validated settings from a PUT body; unknown fields are ignored. */
 export function updateSettings(body) {
   const next = settings({ raw: true });
+  if (body.inviteService === null) next.inviteService = null;
+  else if (typeof body.inviteService === "string") {
+    if (!next.providers.some((p) => p.id === body.inviteService && p.inviteExpiresAt)) throw new Error("找不到这份邀请。");
+    next.inviteService = body.inviteService;
+  }
+  if (next.inviteService && typeof body.inviteDeepModel === "string") {
+    const provider = next.providers.find((p) => p.id === next.inviteService);
+    if (body.inviteDeepModel && !provider?.invite?.deepChoices?.some(({ model }) => model === body.inviteDeepModel))
+      throw new Error("此邀请不提供这个深度模型。");
+    next.inviteDeepModel = body.inviteDeepModel;
+  }
   if (body.roles && typeof body.roles === "object" && !Array.isArray(body.roles)) {
     const roles = {};
     for (const role of ROLES) {
@@ -340,8 +392,8 @@ export function publicConfig() {
   const raw = settings({ raw: true });
   const providers = raw.providers.map((p) => ({
     ...p,
-    key: hint(providerKey(p.id)),
-    keySource: keySource(p.id),
+    key: hint(providerKey(p.id, p)),
+    keySource: keySource(p.id, p),
     usable: providerUsable(p),
     caps: capsOf(p),
   }));
@@ -352,6 +404,6 @@ export function publicConfig() {
     providers,
     resolved: Object.fromEntries(Object.entries(resolved).map(([role, r]) => [role, view(r)])),
     ...localView(raw),
-    available: raw.privacy || providers.some((p) => p.usable),
+    available: raw.privacy || (raw.inviteService ? Boolean(resolved.answer) : providers.some((p) => p.usable && !p.inviteExpiresAt)),
   };
 }

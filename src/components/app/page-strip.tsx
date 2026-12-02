@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/segmented";
 import { ImageViewer, RouteTag, askAboutScreen, useThumb } from "./screen-panel";
+import { useScreenControls } from "./session-fields";
 import { useActions } from "@/hooks/meeting-context";
 import { useTr } from "@/lib/i18n";
 import { currentScreen, describedScreen, showScreens, useGlossStore, type ScreenCard } from "@/lib/store";
@@ -75,6 +76,7 @@ export function PageStrip() {
   const { startScreen, stopScreen, captureScreen, addScreenImage } = useActions();
   const { tr: t } = useTr();
   const screens = useGlossStore((s) => s.screens);
+  const showScreen = useScreenControls();
   const state = useGlossStore((s) => s.screenState);
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState<ScreenCard | null>(null);
@@ -159,7 +161,7 @@ export function PageStrip() {
             <span className="hidden @2xl:inline">{t("全部画面", "All screens")}</span>
             <span className="text-faint tabular-nums">{total}</span>
           </Button>
-          <DropdownMenu>
+          {showScreen && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label={t("画面操作", "Screen actions")}>
                 <Ellipsis />
@@ -191,7 +193,7 @@ export function PageStrip() {
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
         </div>
       </div>
       {shown && (

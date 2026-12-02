@@ -20,6 +20,7 @@ const langHeader = () => ({ "X-Gloss-Lang": uiLang() });
 export type Effort = "none" | "low" | "medium" | "high";
 export type ProviderKind = "openrouter" | "openai" | "anthropic" | "local";
 export type ProviderDefaults = { chat?: string; vision?: string; stt?: string; embed?: string };
+export type InviteUsage = { requests: number; speechMs?: number; answers?: number; deepAnswers?: number };
 export type ProviderCaps = { text: boolean; vision: boolean; stt: boolean; embed: boolean };
 /** An AI service as the browser sees it: never its key, only the last four characters. */
 export type Provider = {
@@ -28,7 +29,9 @@ export type Provider = {
   kind: ProviderKind;
   baseUrl: string;
   preset?: string;
-  defaults: ProviderDefaults;
+  inviteExpiresAt?: string;
+  invite?: { profile: "default" | "direct" | "mainland"; sources: Partial<Record<"stt" | "chat" | "vision" | "translate" | "deep", string>>; deepChoices: { model: string; source: string }[] };
+  defaults: ProviderDefaults & { translate?: string; deep?: string };
   caps: ProviderCaps;
   key: string | null;
   keySource: "app" | "env" | null;
@@ -44,6 +47,8 @@ export type SttEngine = "auto" | "cloud" | "browser" | "local";
 export type AiConfig = {
   providers: Provider[];
   roles: Roles;
+  inviteService?: string | null;
+  inviteDeepModel?: string;
   resolved: Record<Role, ResolvedRole>;
   /** How speech is recognized; "auto" picks from what is connected. */
   sttEngine: SttEngine;

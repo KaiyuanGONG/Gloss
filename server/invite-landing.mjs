@@ -1,0 +1,76 @@
+import { statSync } from "node:fs";
+import path from "node:path";
+import express from "express";
+
+import { fileURLToPath } from "node:url";
+import { renderInvitePage } from "./invite-web/page.mjs";
+
+// Only these browser assets are public. The meeting server, store, and operator
+// files live outside this list.
+const webAssets = {
+  "app.mjs": "./invite-web/app.mjs",
+  "identity.mjs": "./invite-web/identity.mjs",
+  "capture.mjs": "./invite-web/capture.mjs",
+  "live-preview.mjs": "./invite-web/live-preview.mjs",
+  "meeting.mjs": "./invite-web/meeting.mjs",
+  "styles.css": "./invite-web/styles.css",
+  "audio-segmenter.mjs": "../src/lib/audio-segmenter.mjs",
+  "openrouter-budget.mjs": "../src/lib/openrouter-budget.mjs",
+  "stream-events.mjs": "../src/lib/stream-events.mjs",
+  "pcm-worklet.js": "../public/pcm-worklet.js",
+};
+
+export function attachInviteLanding(app, { store, windowsZip, webappUrl, providerLabel, allowApplications } = {}) {
+  const fullWebapp = webappUrl ? new URL(webappUrl) : null;
+  if (fullWebapp && (fullWebapp.protocol !== "https:" || fullWebapp.username || fullWebapp.password))
+    throw new Error("GLOSS_INVITE_WEBAPP_URL must be an HTTPS address.");
+  const previewAssets = [
+    ["vosk-0.0.8-worker.js", "text/javascript"],
+    ["en-us-0.15.tar.gz", "application/gzip"],
+    ["COPYING.txt", "text/plain"], ["NOTICE.txt", "text/plain"], ["MODEL-NOTICE.txt", "text/plain"],
+  ];
+  for (const [asset, mime] of previewAssets) {
+    const file = fileURLToPath(new URL("../public/asr-preview/" + asset, import.meta.url));
+    app.get("/v1/web/asr-preview/" + asset, (_req, res) => {
+      res.set({ "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" })
+        .type(mime).sendFile(file);
+    });
+  }
+  if (windowsZip) {
+    const file = path.resolve(windowsZip);
+    if (path.extname(file).toLowerCase() !== ".zip" || !statSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error("GLOSS_INVITE_WINDOWS_ZIP must point to a Windows client ZIP file.");
+    app.post("/v1/download/windows", express.urlencoded({ extended: false, limit: "1kb", parameterLimit: 1, inflate: false }), (req, res) => {
+      store.authorizeDownload(req.body?.code);
+      res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
+      res.download(file, "Gloss-Windows-x64.zip", { cacheControl: false }, (error) => {
+        if (!error || res.destroyed) return;
+        if (res.headersSent) return res.destroy();
+        res.removeHeader("Content-Disposition");
+        res.status(503).type("text").send("暂时无法下载 Windows 试用版。请联系邀请方。");
+      });
+    });
+  }
+  for (const [name, source] of Object.entries(webAssets)) {
+    const file = fileURLToPath(new URL(source, import.meta.url));
+    app.get("/v1/web/" + name, (_req, res) => {
+      res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" })
+        .type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(file);
+    });
+  }
+  const content = renderInvitePage(Boolean(windowsZip), providerLabel, fullWebapp?.href, allowApplications);
+  const securityPolicy = [
+    "default-src 'none'", "base-uri 'none'", windowsZip ? "form-action 'self'" : "form-action 'none'", "frame-ancestors 'none'",
+    "style-src 'self'", "script-src 'self'", "connect-src 'self'", "worker-src 'self'",
+  ].join("; ");
+  app.get(["/v1", "/v1/"], (_req, res) => {
+    res.set({
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": securityPolicy,
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Permissions-Policy": "microphone=(self), camera=(), display-capture=()",
+    }).type("html").send(content);
+  });
+}

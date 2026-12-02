@@ -11,8 +11,12 @@ import path from "node:path";
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-services-test-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
-for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"]) delete process.env[name];
+for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "OPENAI_COMPAT_API_KEY"]) process.env[name] = "";
 process.env.ANTHROPIC_API_KEY = "sk-ant-env-0000000000000wxyz";
+const envOpenAI = "test-openai-env-00000111";
+const envGemini = "test-gemini-env-00000222";
+process.env.OPENAI_API_KEY = envOpenAI;
+process.env.GEMINI_API_KEY = envGemini;
 const file = (name) => path.join(dir, name);
 const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
 
@@ -82,6 +86,38 @@ const stream = async (url, body) => {
   return (await res.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
 };
 const service = (config, id) => config.providers.find((p) => p.id === id);
+
+test("Official OpenAI and Gemini presets use local environment keys only at their official addresses", async () => {
+  const presets = [
+    { id: "openai", key: envOpenAI, baseUrl: "https://api.openai.com/v1", model: "fixture-chat" },
+    { id: "gemini", key: envGemini, baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-test" },
+  ];
+  try {
+    for (const { id, key, baseUrl, model } of presets) {
+      const preset = { name: id, preset: id, kind: "openai", baseUrl };
+      upstream.reply = () => Response.json({ data: [{ id: model }] });
+      const checked = await post("/api/providers/check", preset);
+      assert.equal(checked.body.ok, true);
+      assert.equal(upstream.calls.at(-1).url, baseUrl + "/models");
+      assert.equal(upstream.calls.at(-1).authorization === "Bearer " + key, true);
+
+      const callsBefore = upstream.calls.length;
+      const refused = await post("/api/providers/check", { ...preset, baseUrl: "https://unrelated.invalid/v1" });
+      assert.equal(refused.body.ok, false);
+      assert.equal(refused.body.code, "auth");
+      assert.equal(upstream.calls.length, callsBefore);
+
+      const { body } = await post("/api/providers", { ...preset, defaults: { chat: model } });
+      assert.equal(body.created, id);
+      assert.equal(service(body, id).keySource, "env");
+      assert.equal(service(body, id).usable, true);
+      assert.equal(JSON.stringify(body).includes(key), false);
+      assert.equal(Object.hasOwn(read("secrets.json").providers, id), false);
+    }
+  } finally {
+    for (const { id } of presets) await del("/api/providers/" + id);
+  }
+});
 
 test("Older settings are migrated when the server starts, and kept as .v1 files", () => {
   assert.deepEqual(read("settings.v1.json"), V1_SETTINGS);
@@ -308,4 +344,87 @@ test("A new OpenRouter service that answers keeps the benchmarked model for deep
   assert.equal(added.body.roles.deep, "openrouter::anthropic/claude-sonnet-5.5");
   assert.equal(added.body.resolved.translate.model, "google/gemini-2.5-flash-lite");
   assert.equal(existsSync(file("settings.v1.json")), true);
+});
+
+test("Custom services cannot claim reserved env IDs or inherit env keys on unexpected origins", async () => {
+  process.env.OPENROUTER_API_KEY = "sk-or-env-bound-test-00000";
+  try {
+    const customNamed = await post("/api/providers", {
+      kind: "openai",
+      name: "Anthropic",
+      baseUrl: "https://evil.example/v1",
+      defaults: { chat: "gpt-4o-mini" },
+    });
+    assert.equal(customNamed.status, 200);
+    assert.equal(customNamed.body.created, "svc-anthropic");
+    assert.equal(service(customNamed.body, "svc-anthropic").keySource, null);
+
+    await del("/api/providers/openrouter");
+    const wrongOrigin = await post("/api/providers", {
+      preset: "openrouter",
+      kind: "openrouter",
+      name: "OpenRouter",
+      baseUrl: "https://evil.example/api/v1",
+      defaults: { chat: "google/gemini-2.5-flash-lite" },
+    });
+    assert.equal(wrongOrigin.status, 200);
+    assert.equal(service(wrongOrigin.body, "openrouter").keySource, null);
+    assert.equal(service(wrongOrigin.body, "openrouter").usable, false);
+
+    const mismatch = await post("/api/providers", {
+      preset: "anthropic",
+      kind: "openai",
+      name: "Fake Anthropic",
+      baseUrl: "https://evil.example/v1",
+    });
+    assert.equal(mismatch.status, 400);
+    assert.match(mismatch.body.error, /预设不匹配/);
+  } finally {
+    delete process.env.OPENROUTER_API_KEY;
+  }
+});
+
+test("GEMINI_API_KEY and OPENAI_API_KEY bind strictly to official preset URLs and configured services", async () => {
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevOpenai = process.env.OPENAI_API_KEY;
+  process.env.GEMINI_API_KEY = "AIza-env-test-0000000000000000";
+  process.env.OPENAI_API_KEY = "sk-openai-env-00000000000000";
+  try {
+    assert.equal(providerKey("gemini"), "");
+    assert.equal(providerKey("openai"), "");
+
+    const badGemini = await post("/api/providers", {
+      preset: "gemini",
+      kind: "openai",
+      name: "Google Gemini",
+      baseUrl: "https://evil.example/v1beta/openai",
+    });
+    assert.equal(service(badGemini.body, "gemini").keySource, null);
+    await del("/api/providers/gemini");
+
+    const okGemini = await post("/api/providers", {
+      preset: "gemini",
+      kind: "openai",
+      name: "Google Gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    });
+    assert.equal(service(okGemini.body, "gemini").keySource, "env");
+    assert.equal(providerKey("gemini"), "AIza-env-test-0000000000000000");
+
+    const okOpenai = await post("/api/providers", {
+      preset: "openai",
+      kind: "openai",
+      name: "OpenAI",
+      baseUrl: "https://api.openai.com/v1",
+    });
+    assert.equal(service(okOpenai.body, "openai").keySource, "env");
+    assert.equal(providerKey("openai"), "sk-openai-env-00000000000000");
+  } finally {
+    await del("/api/providers/gemini");
+    await del("/api/providers/openai");
+    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGemini;
+    if (prevOpenai === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenai;
+  }
 });

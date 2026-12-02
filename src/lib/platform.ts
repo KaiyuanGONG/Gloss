@@ -21,6 +21,7 @@ export type NativeBridge = {
   /** Floating window: let clicks through to the app below; window opacity. */
   setClickThrough?: (on: boolean) => void;
   setFloatingOpacity?: (value: number) => void;
+  setFloatingLayout?: (layout: "compact" | "full", height?: number) => void;
   /** The system's folder dialog; null when it was cancelled. */
   pickFolder?: (current?: string) => Promise<string | null>;
 };

@@ -291,9 +291,8 @@ export async function readPdfText(buffer, options = {}) {
 }
 
 /**
- * A screenshot's text: the meeting language's engine, plus the CJK engine
- * when the meeting or the user's language is Chinese, Japanese or Korean
- * (that engine reads its own script well and Latin text badly).
+ * Read the slide in the meeting language. Supplement a Latin engine with a
+ * CJK reading when needed, or re-read Latin-heavy cells on a CJK slide.
  * @param {string} file
  * @param {{ meetingLang: string, targetLang: string }} langs
  */
@@ -301,11 +300,37 @@ export async function readScreenText(file, { meetingLang, targetLang }) {
   const meeting = isLang(meetingLang) ? meetingLang : "en";
   const first = await recognizeText(file, [meeting, "en"]);
   const cjk = [meetingLang, targetLang].find(isCjkLang);
-  if (!cjk || first.lang.toLowerCase().startsWith(cjk)) return first;
+  if (!cjk) return first;
+  if (first.lang.toLowerCase().startsWith(cjk)) {
+    if (!first.lines.some(latinScreenLine)) return first;
+    const installed = await ocrLanguages();
+    if (!installed.some((tag) => tag.toLowerCase().split("-")[0] === "en")) return first;
+    const english = await recognizeText(file, ["en"]).catch(() => null);
+    return english ? { ...first, lines: mergeEnglishScreenLines(first.lines, english.lines) } : first;
+  }
   const installed = await ocrLanguages();
   if (!installed.some((tag) => tag.toLowerCase().startsWith(cjk))) return first;
   const second = await recognizeText(file, [cjk]);
   return { ...first, lines: mergeOcr(first.lines, second.lines) };
+}
+
+// A Chinese/Japanese/Korean page with a short model number or a single Latin
+// acronym does not need another OCR pass. An English heading or name often does.
+export function latinScreenLine({ t }) {
+  return (t.match(/\p{Script=Latin}/gu)?.length ?? 0) >= 4 && cjkShare(t) < 0.3;
+}
+
+/** Re-read Latin-heavy cells, keeping the native reading for their neighbours. */
+export function mergeEnglishScreenLines(native, english) {
+  const lines = native.flatMap((cell) => {
+    if (!latinScreenLine(cell)) return [cell];
+    const alternatives = english.filter((line) => {
+      const x = line.x + line.w / 2, y = line.y + line.h / 2;
+      return cell.x <= x && x <= cell.x + cell.w && cell.y <= y && y <= cell.y + cell.h;
+    });
+    return alternatives.length ? mergeOcr(alternatives, [cell]) : [cell];
+  });
+  return [...new Set(lines)];
 }
 
 /** Stops the helper process (tests, shutdown). */
