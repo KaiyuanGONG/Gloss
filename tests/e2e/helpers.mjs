@@ -339,9 +339,12 @@ export async function launchBrowser(wav) {
     "--use-fake-device-for-media-stream",
     ...(wav ? [`--use-file-for-fake-audio-capture=${wav}`] : []),
   ];
+  // Without a UTF-8 locale, Chromium on Linux names a download with a
+  // non-ASCII name just "download".
+  const env = process.platform === "win32" || process.env.LANG ? undefined : { ...process.env, LANG: "C.UTF-8" };
   for (const options of [{}, { channel: "msedge" }, { channel: "chrome" }]) {
     try {
-      const browser = await chromium.launch({ ...options, args });
+      const browser = await chromium.launch({ ...options, args, ...(env && { env }) });
       onExit(() => browser.close());
       return browser;
     } catch {
