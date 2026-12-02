@@ -315,8 +315,8 @@ export function describeMode(mode, lang = "zh", invite = null) {
 /** What never leaves this computer, whatever the settings. */
 export function alwaysLocal(lang = "zh", { windows = false } = {}) {
   const list = lang === "en"
-    ? ["Splitting speech and detecting silence", "Telling the other speakers apart by voice", "Sound-alike term correction", "Name alerts", "Reading the text out of PDF and Word files", "Keyword search", "The meeting library: every meeting is saved as files in a folder you choose"]
-    : ["切分语音、检测静音", "按声音区分对方的说话人", "音近术语纠错", "点名提醒", "从 PDF 和 Word 文件里取出文字", "关键词检索", "会议库：每场会议存成你选的文件夹里的文件"];
+    ? ["Splitting speech and detecting silence", "Telling the other speakers apart by voice", "Sound-alike term correction", "Name alerts", "Reading the text out of documents (PDF, Word, PowerPoint, Excel, web pages), scanned pages and pictures included", "Keyword search", "The meeting library: every meeting is saved as files in a folder you choose"]
+    : ["切分语音、检测静音", "按声音区分对方的说话人", "音近术语纠错", "点名提醒", "从资料里取出文字（PDF、Word、PowerPoint、Excel、网页），扫描页和图片也在本机识别", "关键词检索", "会议库：每场会议存成你选的文件夹里的文件"];
   if (windows) list.splice(5, 0, lang === "en" ? "Windows' own text recognition (screens and scanned PDFs)" : "Windows 自带的文字识别（读屏、扫描版 PDF）");
   return list;
 }

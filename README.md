@@ -28,6 +28,8 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **OCR-first screen reading.** On Windows, shared slides and documents are read with the text recognition built into Windows, and only the text goes to the model. Screenshots are sent only for charts, diagrams, photos and screens with little text. On macOS and Linux, Gloss sends the screenshot to a vision model instead.
 
+**Scans, slides and spreadsheets too.** Documents can be PDF, Word, PowerPoint (with speaker notes), Excel, web pages, pictures and plain text. Scanned PDF pages and pictures are read on your computer: with the text recognition built into Windows where it covers the language, and with PaddleOCR (PP-OCRv6, a one-time download of about 31 MB, 50 languages including Chinese, English and French) everywhere else. Nothing is sent to the cloud.
+
 **Answers when you need them.** When someone asks you a question, Gloss drafts a few points and a reply in the meeting language, based on what was said, what was on screen and your documents. It alerts you when someone addresses you by name.
 
 **The web, when you ask for it.** Turn on **Web** in the question box and Gloss sends a short search query, and only that, to the search service you chose (Tavily, Brave Search, Bocha, or a SearXNG you host); the answer marks web sources as [W1] and links them. You decide per question, and privacy mode never searches.
@@ -40,7 +42,7 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **Out of your screen share.** The main window and the floating window of the Windows desktop app don't appear in your screen share, so you can present your own slides while you read captions and hints (Windows 10 version 2004 or later).
 
-**Your choice of provider.** Add one AI service or several: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Gemini, Zhipu, Moonshot, Groq, any other OpenAI-compatible endpoint, or local models (Ollama, LM Studio). Gloss knows what each can do and gives it the jobs it can take; several can share one meeting. Mainland China services come as presets, and speech models can download from a mirror in China.
+**Your choice of provider.** Add one AI service or several: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Gemini, Zhipu, Moonshot, Groq, any other OpenAI-compatible endpoint, or local models (Ollama, LM Studio). Gloss knows what each can do and gives it the jobs it can take; several can share one meeting. Mainland China services come as presets, and speech and text recognition models can download from a mirror in China.
 
 **JavaScript only.** Node.js, Express, React and Electron. Local speech recognition runs Whisper through Transformers.js in the browser. There is no Python to install.
 
@@ -60,7 +62,7 @@ One more case: in the web app, with only the microphone and no speech service av
 
 ```mermaid
 flowchart LR
-  In["The meeting<br/>sound · shared screen · your documents"] --> G["Gloss on your computer<br/>speech splitting · speaker separation · sound-alike terms<br/>keyword search · meeting library · Windows text recognition"]
+  In["The meeting<br/>sound · shared screen · your documents"] --> G["Gloss on your computer<br/>speech splitting · speaker separation · sound-alike terms<br/>keyword search · meeting library · text recognition"]
   G -->|privacy mode| L["This computer<br/>Whisper in the browser<br/>Ollama / LM Studio"]
   G -->|usually| S["Your services<br/>OpenRouter, OpenAI, Gemini, DeepSeek…<br/>sent directly"]
   G -->|invitation| T["Gloss trial gateway<br/>forwards and counts"] --> P["The invitation's model services"]
@@ -80,7 +82,7 @@ flowchart LR
 | Web search | Only for a question you turn **Web** on for: a short query to the search service you chose | Never | The results go to the answer model with the question; the sources are listed under the answer |
 | Reading aloud | System or browser voices | Voices on your computer only | The browser's online voices (such as Chrome's Google voices) receive the text |
 
-Speech splitting, speaker separation, sound-alike term correction, name alerts, reading text out of PDF and Word files, keyword search and the meeting library always run on your computer, whatever the settings.
+Speech splitting, speaker separation, sound-alike term correction, name alerts, reading text out of documents (scanned pages and pictures included, once the recognition model is downloaded), keyword search and the meeting library always run on your computer, whatever the settings.
 
 ### Common setups
 
@@ -102,7 +104,7 @@ Model names change as providers update them. These combinations were measured on
 | Microphone | ✓ | ✓ | ✓ |
 | Computer audio (the other side of a call) | ✓ any window | when sharing the entire screen or a browser tab | browser tab; system audio depends on the browser and OS |
 | Screen reading | OCR first | OCR first | screenshots to a vision model |
-| Scanned PDF pages read locally | ✓ | ✓ | — |
+| Scanned PDF pages and pictures read locally | ✓ | ✓ | ✓ (PaddleOCR, about 31 MB downloaded once) |
 | Privacy mode | ✓ | ✓ | ✓ (screens need a local vision model) |
 | Floating window | always on top, hidden from screen sharing | Chrome / Edge 116+ | Chrome / Edge 116+ |
 | Global shortcuts | ✓ | — | — |
@@ -171,7 +173,7 @@ Services and their keys are added in the app under **Settings → AI services**.
 
 **Speech recognition without a speech service.** Many services have no speech models. Gloss then recognizes speech on your computer with Whisper (downloaded on first use), or with the browser's own recognition for a microphone-only meeting in the browser. The way it listens can be fixed under **Settings → Advanced → Recognition & translation**.
 
-**Hugging Face mirror.** The Whisper speech models are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, turn on **Slow downloads? Use a mirror** under **Settings → Advanced → Document search & downloads** (it fills in hf-mirror.com; the address can be changed).
+**Hugging Face mirror.** The Whisper speech models and the PaddleOCR text recognition model are downloaded from Hugging Face on first use. Where that is slow, for example in mainland China, turn on **Slow downloads? Use a mirror** under **Settings → Advanced → Document search & downloads** (it fills in hf-mirror.com; the address can be changed).
 
 **Privacy mode.** Install [Ollama](https://ollama.com) (or LM Studio), pull a model such as `ollama pull qwen3:8b`, then in **Settings → Privacy** turn on privacy mode, detect the server, pick the model and load a Whisper model. The server then refuses every cloud model call and does not check cloud services. Only `localhost`, `[::1]` and full private IPv4 addresses (127.x, 10.x, 172.16–31.x, 192.168.x) are accepted for the local server, and its redirects are not followed. Turning privacy mode on during a meeting stops listening, and reading aloud uses only voices on this computer.
 
