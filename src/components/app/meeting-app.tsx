@@ -20,6 +20,7 @@ import { useScreenControls } from "./session-fields";
 import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
 import { SourcePicker } from "./source-picker";
+import { StatusBar } from "./status-bar";
 import { TranscriptPanel } from "./transcript-panel";
 import { Welcome } from "./welcome";
 import {
@@ -137,6 +138,7 @@ export function MeetingApp() {
             <Workspace onStart={onStart} preparing={preparing} />
           </div>
           {library && <LibraryView />}
+          {!library && <StatusBar />}
           <KnowledgeDialog />
           <GlossaryDialog />
           <MinutesDialog />

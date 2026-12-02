@@ -10,6 +10,7 @@ import {
   LoaderCircle,
   Palette,
   RotateCcw,
+  Route,
   ShieldCheck,
   SlidersHorizontal,
   Volume2,
@@ -53,6 +54,7 @@ import { useGlossStore } from "@/lib/store";
 import { warmOnDeviceTranslator } from "@/lib/on-device-translate";
 import { cn } from "@/lib/utils";
 import { UI_SCALES } from "@/lib/ui-scale.mjs";
+import { DataRoutesView } from "./data-routes-view";
 
 const RECOMMENDED_MODELS: Record<Role, readonly string[]> = {
   stt: ["qwen/qwen3-asr-0.6b", "nvidia/parakeet-tdt-0.6b-v3", "gpt-transcribe"],
@@ -84,7 +86,7 @@ const VOICE_SAMPLE: Record<string, string> = {
 };
 
 type TestKind = "translate" | "qa" | "deep" | "screen";
-type Section = "language" | "ai" | "library" | "privacy" | "me" | "look" | "advanced";
+type Section = "language" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "advanced";
 type SetDraft = (patch: Partial<AiConfig>) => void;
 type T = (zh: string, en: string) => string;
 
@@ -94,6 +96,7 @@ const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; b
   { id: "ai", icon: Cpu, zh: "AI 服务", en: "AI services", basic: true },
   { id: "library", icon: FolderOpen, zh: "保存位置", en: "Save location", basic: true },
   { id: "privacy", icon: ShieldCheck, zh: "隐私", en: "Privacy", basic: true },
+  { id: "routes", icon: Route, zh: "数据去向", en: "Where data goes", basic: true },
   { id: "me", icon: BellRing, zh: "称呼与提醒", en: "Name & alerts", basic: true },
   { id: "look", icon: Palette, zh: "外观", en: "Appearance", basic: true },
   { id: "advanced", icon: SlidersHorizontal, zh: "高级", en: "Advanced", basic: false },
@@ -326,6 +329,10 @@ export function SettingsDialog() {
   }
   // What each job would use with the choices in this dialog, saved or not.
   const shown = resolveRoles(draft);
+  // The same, the way the browser config names them, for "Where data goes".
+  const shownView = Object.fromEntries(
+    Object.entries(shown).map(([role, r]) => [role, r ? { ref: r.ref, provider: r.provider.id, name: r.provider.name, model: r.model, auto: r.auto } : null]),
+  ) as AiConfig["resolved"];
   const invitations = draft.providers.filter((p) => p.inviteExpiresAt);
   const invite = !draft.privacy ? invitations.find((p) => p.id === draft.inviteService) : undefined;
   const pool = draft.providers.filter((p) => !p.inviteExpiresAt && (!draft.privacy || p.kind === "local"));
@@ -664,6 +671,14 @@ export function SettingsDialog() {
         <PrivacySettings draft={draft} set={set} onChanged={loadModels} />
       </>
     ),
+    routes: (
+      <>
+        <Heading title={t("数据去向", "Where data goes")}>
+          {t("每件事在哪里做、数据发给谁。跟着这里的选择变化，保存前就能看到。", "Where each job runs and who receives its data. It follows the choices in this dialog, before you save.")}
+        </Heading>
+        <DataRoutesView config={{ ...draft, resolved: shownView }} onGo={(id) => setSection(id)} />
+      </>
+    ),
     me: (
       <>
         <Heading title={t("称呼与提醒", "Name & alerts")}>
@@ -944,7 +959,7 @@ export function SettingsDialog() {
         >
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
-            {t("基础：语言、AI 服务、保存位置、隐私、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, save location, privacy, name and alerts, appearance. Everything else is under Advanced.")}
+            {t("基础：语言、AI 服务、保存位置、隐私、数据去向、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, save location, privacy, where data goes, name and alerts, appearance. Everything else is under Advanced.")}
           </DialogDescription>
           {[true, false].map((basic) => (
             <div key={String(basic)} className={cn("flex gap-1 sm:grid sm:gap-0.5", !basic && "sm:mt-3 sm:border-t sm:border-line sm:pt-3")}>

@@ -358,7 +358,7 @@ test("Settings: five basics, and everything else folded under Advanced", { skip,
     await page.locator("header").getByRole("button", { name: "设置" }).click();
     const dialog = page.getByRole("dialog");
     const nav = dialog.locator("aside");
-    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "保存位置", "隐私", "称呼与提醒", "外观", "高级"]);
+    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "保存位置", "隐私", "数据去向", "称呼与提醒", "外观", "高级"]);
 
     // AI services: the connected services, then the four jobs; the deep model only on request.
     await nav.getByRole("button", { name: "AI 服务" }).click();

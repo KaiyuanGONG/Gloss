@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Square,
   Sun,
+  Ticket,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,8 @@ import {
   useScreenControls,
 } from "./session-fields";
 import { enCount } from "@/lib/count.mjs";
+import { activeInvite } from "@/lib/data-routes.mjs";
+import { daysLeft } from "@/lib/route-env";
 
 /** Known costs for this meeting, including cloud transcription. */
 export function useSessionCost() {
@@ -368,6 +371,7 @@ export function TopBar({
     screenCount = useGlossStore((s) => s.screens.filter((c) => c.status === "ready").length);
   const minutesState = useGlossStore((s) => s.minutes?.status);
   const privacy = useGlossStore((s) => !!s.config?.privacy);
+  const invite = useGlossStore((s) => (s.config ? activeInvite(s.config) : null));
   const sample = useGlossStore((s) => s.sample);
   const library = useGlossStore((s) => s.view === "library");
   const theme = useAppearance((s) => s.theme);
@@ -432,6 +436,30 @@ export function TopBar({
           </TooltipTrigger>
           <TooltipContent className="max-w-64">
             {t("本地隐私模式：语音、模型和读屏都在这台电脑上，不发到云端。", "Privacy mode: speech, models and screen reading stay on this computer.")}
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {invite && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            {/* Like the privacy badge: the mode is in view at every width. */}
+            <button
+              type="button"
+              data-trial-badge
+              aria-label={t("Gloss 试用", "Gloss trial")}
+              onClick={() => openSettings("routes")}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-warn/10 px-2 text-[13px] font-medium text-warn sm:px-2.5"
+            >
+              <Ticket className="size-3.5" />
+              <span className="hidden sm:inline">{t("试用", "Trial")}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-64">
+            {(() => {
+              const days = daysLeft(invite.inviteExpiresAt);
+              const left = days === null ? "" : days < 0 ? t("已结束。", "It has ended. ") : days === 0 ? t("剩不到 1 天。", "Less than a day left. ") : t(`剩 ${days} 天。`, `${days} ${days === 1 ? "day" : "days"} left. `);
+              return t(`邀请试用，${left}会议内容经 Gloss 试用网关转发，网关不保存内容。`, `Invitation trial. ${left}Meeting content goes through the Gloss trial gateway, which keeps none of it.`);
+            })()}
           </TooltipContent>
         </Tooltip>
       )}
