@@ -608,17 +608,21 @@ async function enter() {
 
 async function start() {
   show("loading");
+  // A code from the launcher signs in straight away, without asking first
+  // whether a session is still open.
+  if (handedCode) {
+    showLogin("");
+    password.value = handedCode;
+    handedCode = null;
+    el("login-form").requestSubmit();
+    return;
+  }
   try {
     await load([null]);
     await enter();
   } catch (error) {
     if (!expired(error)) return showFailed(error);
     showLogin("");
-    if (handedCode) {
-      password.value = handedCode;
-      handedCode = null;
-      el("login-form").requestSubmit();
-    }
   }
 }
 
