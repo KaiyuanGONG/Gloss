@@ -1,0 +1,18 @@
+{
+  "id": "/v1/",
+  "name": "Gloss 会议试用",
+  "short_name": "Gloss",
+  "description": "实时字幕、翻译和会议问答，用邀请链接试用。",
+  "lang": "zh-CN",
+  "start_url": "/v1/",
+  "scope": "/v1",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
+  "icons": [
+    { "src": "/v1/web/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/v1/web/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/v1/web/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -13,12 +13,19 @@ const webAssets = {
   "capture.mjs": "./invite-web/capture.mjs",
   "live-preview.mjs": "./invite-web/live-preview.mjs",
   "meeting.mjs": "./invite-web/meeting.mjs",
+  "photo.mjs": "./invite-web/photo.mjs",
   "styles.css": "./invite-web/styles.css",
   "audio-segmenter.mjs": "../src/lib/audio-segmenter.mjs",
   "openrouter-budget.mjs": "../src/lib/openrouter-budget.mjs",
   "stream-events.mjs": "../src/lib/stream-events.mjs",
   "pcm-worklet.js": "../public/pcm-worklet.js",
 };
+
+// Icons for the tab and for installing the page on a phone's home screen.
+const iconAssets = [
+  ["icon-192.png", "image/png"], ["icon-512.png", "image/png"], ["icon-maskable-512.png", "image/png"],
+  ["apple-touch-icon.png", "image/png"], ["favicon.svg", "image/svg+xml"],
+];
 
 export function attachInviteLanding(app, { store, windowsZip, webappUrl, providerLabel, allowApplications } = {}) {
   const fullWebapp = webappUrl ? new URL(webappUrl) : null;
@@ -51,6 +58,23 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
       });
     });
   }
+  for (const [name, mime] of iconAssets) {
+    const file = fileURLToPath(new URL("./invite-web/icons/" + name, import.meta.url));
+    app.get("/v1/web/" + name, (_req, res) => {
+      res.set({ "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" }).type(mime).sendFile(file);
+    });
+  }
+  // The app manifest and the service worker cover /v1, where invitation links
+  // open, as well as /v1/, where the installed app starts.
+  const manifest = fileURLToPath(new URL("./invite-web/manifest.webmanifest", import.meta.url));
+  app.get("/v1/manifest.webmanifest", (_req, res) => {
+    res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" }).type("application/manifest+json").sendFile(manifest);
+  });
+  const worker = fileURLToPath(new URL("./invite-web/sw.js", import.meta.url));
+  app.get("/v1/sw.js", (_req, res) => {
+    res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Service-Worker-Allowed": "/v1" })
+      .type("text/javascript").sendFile(worker);
+  });
   for (const [name, source] of Object.entries(webAssets)) {
     const file = fileURLToPath(new URL(source, import.meta.url));
     app.get("/v1/web/" + name, (_req, res) => {
@@ -62,6 +86,8 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
   const securityPolicy = [
     "default-src 'none'", "base-uri 'none'", windowsZip ? "form-action 'self'" : "form-action 'none'", "frame-ancestors 'none'",
     "style-src 'self'", "script-src 'self'", "connect-src 'self'", "worker-src 'self'",
+    // Its own icons, and the thumbnails of photos taken in the meeting.
+    "img-src 'self' blob:", "manifest-src 'self'",
   ].join("; ");
   app.get(["/v1", "/v1/"], (_req, res) => {
     res.set({

@@ -39,9 +39,18 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gloss">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Gloss · 会议邀请</title>
+  <link rel="manifest" href="/v1/manifest.webmanifest">
+  <link rel="icon" href="/v1/web/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/v1/web/apple-touch-icon.png">
   <link rel="stylesheet" href="/v1/web/styles.css">
   <script type="module" src="/v1/web/app.mjs"></script>
 </head>
@@ -72,7 +81,7 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
             <option value="off">只显示原文</option>
           </select>
           <button type="button" class="primary choice-action" disabled id="start">开始会议</button>
-          <p class="hint">允许麦克风后会在此浏览器激活。音频及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
+          <p class="hint">允许麦克风后会在此浏览器激活。音频、照片及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
         </section>
         <section class="entry-card" aria-labelledby="windows-title">
           <h2 id="windows-title">使用完整版</h2>
@@ -92,11 +101,16 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
       <div class="session-header">
         <div><h1 id="meeting-title">线下会议</h1><p id="state" class="status-text" role="status"></p></div>
         <div class="actions">
+          <button type="button" id="photo-btn" class="photo-btn" hidden aria-describedby="photo-hint">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>拍照
+          </button>
           <button type="button" id="pause-btn" hidden>暂停麦克风</button>
           <button type="button" id="stop">结束会议</button>
           <button type="button" id="export" class="primary" hidden>导出记录</button>
           <button type="button" id="again" hidden>再开一场</button>
         </div>
+        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
+        <p id="photo-hint" class="sr-only">拍下幻灯片、白板或文件，识别出的标题和要点按拍摄时间插进字幕。</p>
       </div>
       <div class="meeting-grid">
         <section class="panel" aria-labelledby="transcript-title">

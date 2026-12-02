@@ -168,3 +168,36 @@ a.choice-action { display: grid; place-items: center; border: 1px solid var(--ed
     scroll-behavior: auto !important;
   }
 }
+
+/* Photos in the record */
+.photo-btn { display: inline-flex; align-items: center; gap: .4rem; }
+.photo-btn svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.transcript .photo-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .8rem; align-items: start; }
+.photo-row img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: .55rem; border: 1px solid var(--edge); background: var(--surface-2); }
+.transcript .photo-row p + p { color: inherit; margin-top: .15rem; }
+.photo-label { font-size: .8rem; font-weight: 650; color: var(--muted); }
+.transcript .photo-row .photo-title { font-weight: 650; }
+.photo-row ul { margin: .3rem 0 0; padding-left: 1.15rem; }
+.photo-row li + li { margin-top: .1rem; }
+.photo-row details { margin-top: .4rem; }
+.photo-row summary { width: fit-content; color: var(--muted); font-size: .875rem; cursor: pointer; }
+.transcript .photo-row .photo-text { white-space: pre-line; color: var(--muted); font-size: .875rem; margin-top: .3rem; }
+.transcript .photo-row .photo-error { color: var(--danger, #c20013); }
+.transcript .photo-row .photo-state { margin-top: .2rem; }
+.photo-retry { min-height: 2.25rem; margin-top: .45rem; padding: .25rem .8rem; font-size: .875rem; }
+
+/* Phones, and the page opened from the home screen */
+.topbar-inner { padding-top: max(.68rem, env(safe-area-inset-top)); padding-left: max(clamp(1rem, 4vw, 2.75rem), env(safe-area-inset-left)); padding-right: max(clamp(1rem, 4vw, 2.75rem), env(safe-area-inset-right)); }
+@media (max-width: 44rem) {
+  /* 16px keeps iOS from zooming into a field. */
+  button, select, input { font-size: 16px; }
+  #welcome { margin-top: 1.25rem; }
+  #meeting { padding: 1rem max(1rem, env(safe-area-inset-left)) calc(3rem + env(safe-area-inset-bottom)); }
+  .session-header { flex-direction: column; align-items: stretch; gap: .75rem; margin-bottom: 1rem; }
+  .actions button { flex: 1 1 8rem; }
+  .panel { border-radius: .85rem; }
+  .transcript .photo-row { grid-template-columns: 4.5rem minmax(0, 1fr); gap: .65rem; }
+}
+@media (prefers-color-scheme: dark) {
+  .transcript .photo-row .photo-error { color: var(--danger, #ff6961); }
+}

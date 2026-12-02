@@ -1,6 +1,7 @@
 import { prepareMicrophone } from "./capture.mjs";
 import { redeemInBrowser } from "./identity.mjs";
 import { createMeeting } from "./meeting.mjs";
+import { preparePhoto } from "./photo.mjs";
 
 const el = (id) => document.getElementById(id);
 const valid = (code) => /^glinv_[a-f0-9]{32}$/.test(code);
@@ -21,7 +22,7 @@ function inviteCode() {
 const entry = el("entry-status"), state = el("state");
 const application = el("apply-trial");
 const list = el("rows"), latestButton = el("latest-btn"), pauseButton = el("pause-btn");
-let capture, meeting, rows = [], questions = [], expiryTimer;
+let capture, meeting, rows = [], questions = [], expiryTimer, thumbs = [];
 function showTrialQuota(usage) {
   const parts = [];
   if (Number.isFinite(usage?.speechMs)) parts.push("听写剩余 " + Math.floor(usage.speechMs / 60_000) + " 分钟");
@@ -124,20 +125,75 @@ function readLocation() {
   if (location.hash && !el("manual-invite").hidden) entry.textContent = "链接中的邀请码不完整，请在上方输入邀请码。";
 }
 
+const clockTime = (at) => new Date(at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+const shown = new Map();
+const rowKey = (row) => row.kind === "photo"
+  ? [row.status, row.title, (row.points || []).join("\n"), row.text, row.error].join("\u0001")
+  : row.text + "\u0001" + (row.translation || "");
+function paragraph(className, text) {
+  const node = document.createElement("p");
+  if (className) node.className = className;
+  node.textContent = text;
+  return node;
+}
+// A photo in the record: its thumbnail, and what the model read in it.
+function fillPhoto(node, row) {
+  const parts = [paragraph("photo-label", "照片 · " + clockTime(row.at))];
+  if (row.status === "reading") parts.push(paragraph("hint photo-state", "正在识别照片…"));
+  else if (row.status === "error") {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "photo-retry";
+    retry.dataset.retry = row.id;
+    retry.textContent = "重新识别";
+    parts.push(paragraph("photo-error", "照片没能识别。" + (row.error || "")), retry);
+  } else {
+    if (row.title) parts.push(paragraph("photo-title", row.title));
+    if (row.points?.length) {
+      const points = document.createElement("ul");
+      for (const point of row.points) points.append(Object.assign(document.createElement("li"), { textContent: point }));
+      parts.push(points);
+    }
+    if (row.text) {
+      const more = document.createElement("details");
+      more.append(Object.assign(document.createElement("summary"), { textContent: "照片里的文字" }), paragraph("photo-text", row.text));
+      parts.push(more);
+    }
+  }
+  node.lastElementChild.replaceChildren(...parts);
+}
+function rowNode(row) {
+  const node = document.createElement("article");
+  if (row.kind === "photo") {
+    node.className = "photo-row";
+    node.dataset.photo = row.id;
+    const image = document.createElement("img");
+    image.alt = "会议照片";
+    image.decoding = "async";
+    image.src = row.thumb;
+    node.append(image, document.createElement("div"));
+  } else node.append(document.createElement("p"), document.createElement("p"));
+  return node;
+}
+
 function renderRows(next) {
   const anchor = following ? null : readingAnchor();
   for (const [i, row] of next.entries()) {
-    const previous = rows[i];
-    if (previous?.id === row.id && previous.text === row.text && previous.translation === row.translation) continue;
     let node = articles.get(row.id);
     if (!node) {
-      node = document.createElement("article");
-      node.append(document.createElement("p"), document.createElement("p"));
+      node = rowNode(row);
       articles.set(row.id, node);
     }
-    if (node.children[0].textContent !== row.text) node.children[0].textContent = row.text;
-    node.children[1].textContent = row.translation || "";
-    node.children[1].hidden = !row.translation;
+    const key = rowKey(row);
+    if (shown.get(row.id) !== key) {
+      shown.set(row.id, key);
+      if (row.kind === "photo") fillPhoto(node, row);
+      else {
+        if (node.children[0].textContent !== row.text) node.children[0].textContent = row.text;
+        node.children[1].textContent = row.translation || "";
+        node.children[1].hidden = !row.translation;
+      }
+    }
     if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
   }
   rows = next;
@@ -204,6 +260,7 @@ async function end(message = "") {
   clearTimeout(expiryTimer);
   el("stop").disabled = true;
   pauseButton.hidden = true;
+  el("photo-btn").hidden = true;
   state.textContent = "正在整理最后一句…";
   try { await capture.stop(); } catch { endMessage ||= "麦克风中断，最后一个片段可能不完整。"; }
   capture = undefined;
@@ -262,7 +319,8 @@ async function begin() {
     meeting = flow;
     capture = mic;
     rows = []; questions = []; dirty = false; endMessage = "";
-    articles.clear(); list.replaceChildren(); followLatest(); el("answer").textContent = "";
+    articles.clear(); shown.clear(); list.replaceChildren(); followLatest(); el("answer").textContent = "";
+    for (const thumb of thumbs.splice(0)) URL.revokeObjectURL(thumb);
     el("question").value = "";
     phase = "active";
     el("welcome").hidden = true; el("meeting").hidden = false;
@@ -276,6 +334,8 @@ async function begin() {
     showTrialQuota(grant.remaining);
     micState = "listening";
     pauseButton.hidden = false;
+    el("photo-btn").hidden = false;
+    el("photo-btn").disabled = false;
     updateMicControls();
   } catch (error) {
     await mic?.stop().catch(() => {});
@@ -359,8 +419,41 @@ el("ask-form").addEventListener("submit", async (event) => {
   } catch (error) { if (meeting === owner) el("answer").textContent = error?.message || "暂时无法回答，请重试。"; }
   finally { button.disabled = false; }
 });
+el("photo-btn").addEventListener("click", () => {
+  if (phase === "active") el("photo-input").click();
+});
+el("photo-input").addEventListener("change", async (event) => {
+  const input = event.currentTarget, file = input.files?.[0];
+  input.value = "";
+  const owner = meeting, button = el("photo-btn");
+  if (!file || !owner || phase !== "active") return;
+  const at = Date.now();
+  button.disabled = true;
+  try {
+    const { image, blob } = await preparePhoto(file);
+    if (meeting !== owner || phase !== "active") return;
+    const thumb = URL.createObjectURL(blob);
+    thumbs.push(thumb);
+    void owner.addPhoto({ image, thumb, at }).catch(() => {});
+  } catch (error) {
+    if (meeting === owner) el("service-note").textContent = error?.message || "这张照片没能处理，请重新拍一张。";
+  } finally {
+    button.disabled = false;
+  }
+});
+list.addEventListener("click", (event) => {
+  const id = event.target.closest?.("[data-retry]")?.dataset.retry;
+  if (id && meeting) void meeting.retryPhoto(id);
+});
+function photoLines(row) {
+  const lines = ["[照片 " + clockTime(row.at) + "] " + (row.title || "")];
+  for (const point of row.points || []) lines.push("- " + point);
+  if (row.text) lines.push("照片里的文字：", row.text);
+  if (row.status !== "ready") lines.push(row.status === "error" ? "（照片没能识别）" : "（照片还在识别）");
+  return [...lines, ""];
+}
 el("export").addEventListener("click", () => {
-  const lines = ["Gloss 会议记录", "", ...rows.flatMap(r => [r.text, r.translation, ""].filter(v => v != null))];
+  const lines = ["Gloss 会议记录", "", ...rows.flatMap(r => r.kind === "photo" ? photoLines(r) : [r.text, r.translation, ""].filter(v => v != null))];
   for (const q of questions) lines.push("", q.question, q.answer);
   const href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
@@ -375,8 +468,12 @@ window.addEventListener("beforeunload", (event) => {
 });
 window.addEventListener("pagehide", () => {
   ++attempt; clearTimeout(expiryTimer);
+  for (const thumb of thumbs.splice(0)) URL.revokeObjectURL(thumb);
   meeting?.abort();
   void capture?.stop().catch(() => {});
 });
 window.addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 readLocation();
+// Installable on a phone's home screen; the worker keeps only this page's own files.
+if ("serviceWorker" in navigator)
+  addEventListener("load", () => { navigator.serviceWorker.register("/v1/sw.js", { scope: "/v1" }).catch(() => {}); });
