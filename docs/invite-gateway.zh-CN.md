@@ -2,8 +2,12 @@
 
 受邀者打开邀请链接后可以选择参会方式，也可在网关的 `/v1` 页面手动输入邀请码。同一邀请码可用于快速试用、完整 WebApp 和 Windows，首次兑换后共用 **168 小时**和整份用量。
 
-- **快速试用**。选择字幕语言，点「开始会议」并允许麦克风。可看现场原文和译文、针对会议提问并导出记录。
+- **快速试用**。选择字幕语言，点「开始会议」并允许麦克风。可看现场原文和译文、拍下幻灯片或白板记进记录、针对会议提问并导出记录。
 - **使用完整版**。打开已部署的完整 WebApp，或下载并解压 Windows ZIP 后运行 Gloss.exe。线上会议可使用电脑音频、浮窗与读屏。进入「设置 → AI 服务 → 使用邀请码」，粘贴原来的邀请链接。
+
+会中点「拍照」，手机直接打开后置相机，电脑上选择图片。照片在浏览器里转正、缩到长边 1600 像素以内的 JPEG，经网关发给这份邀请的看图模型，识别出的标题、要点和文字按拍摄时间插进字幕，导出记录里也有。每张照片算一次模型请求；识别失败时可以点「重新识别」。
+
+手机上可以把试用页装到主屏幕：Android 的 Chrome 选「安装应用」，iPhone 在 Safari 点分享再选「添加到主屏幕」。iPhone 主屏幕上的试用页和 Safari 不共用存储，第一次从主屏幕打开时再粘贴一次邀请链接。安装后只缓存试用页自己的文件，网络不好时也能打开界面；邀请、会议内容和模型请求都不经过缓存。
 
 ## 管理员准备
 
@@ -78,8 +82,26 @@ npm run invite -- revoke <签发结果中的id>
 | `GLOSS_INVITE_PUBLIC_LINK_URL` | `https://try.meetgloss.com/v1` |
 | `GLOSS_INVITE_RESEND_API_KEY` | Resend 的发信密钥 |
 | `GLOSS_INVITE_MAIL_SIGNING_KEY` | 独立生成的 32 字节密钥，编码为 64 位十六进制。保留此值供发信重试 |
+| `GLOSS_INVITE_APPLY_ORIGINS` | 可选。`https://meetgloss.com`：允许产品首页跨站提交申请，多个用逗号分隔。只有列出的来源能收到 CORS 头 |
 
 品牌域名的反代需要转发 `POST /v1/invites/apply`。启用前，用自己能收到邮件的地址验证申请通知转发、审核发码和回信转发。每 24 小时接收最多 40 条新申请，同一邮箱的待审核或有效邀请会合并。无 Resend 配置时邀请页继续接受邀请码。
+
+## 产品首页
+
+`site/` 是 meetgloss.com 的静态页面：中英双语首页、演示动画、申请试用表单和隐私说明（`site/privacy.html`），不需要构建，也不加载外部资源。部署前改 `site/config.js`：
+
+| 字段 | 作用 |
+|---|---|
+| `applyEndpoint` | 申请表提交到的网关地址，默认 `https://try.meetgloss.com/v1/invites/apply` |
+| `trialUrl` | 「已经有邀请」链接到的试用页 |
+| `contact` | 页面上的联系邮箱 |
+| `github.show` | 仓库公开后改为 `true`，才显示 GitHub 链接和“代码开源”的说法 |
+
+1. 发布包要带上 `site/`。在 VPS 的 Caddyfile 末尾加 `import site.Caddyfile`（与 `deploy/invite-vps/site.Caddyfile` 同目录），它把 meetgloss.com 指向 `/opt/gloss-invite/current/site`，并把 www 跳转到主域名。域名和申请网关可用 `GLOSS_SITE_HOST`、`GLOSS_SITE_APPLY_ORIGIN` 改，默认是 meetgloss.com 和 https://try.meetgloss.com。
+2. 网关设置 `GLOSS_INVITE_APPLY_ORIGINS=https://meetgloss.com`（www 会跳转到主域名，不用另列）。页面的 CSP 只允许连到 `GLOSS_SITE_APPLY_ORIGIN`，改了 `applyEndpoint` 时两处要一致。
+3. DNS 把 `meetgloss.com` 和 `www.meetgloss.com` 指到 VPS，Caddy 会自动申请证书。
+
+隐私说明里的保存期限（试用结束后 90 天删除）是草稿，上线前请确认，并按它实际清理数据库里的申请记录。
 
 ## 默认范围和用量
 

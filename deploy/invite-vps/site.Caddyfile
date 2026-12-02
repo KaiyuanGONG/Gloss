@@ -1,0 +1,24 @@
+# The product site (meetgloss.com): the static files in site/ of the release.
+# Import it at the end of the main Caddyfile with `import site.Caddyfile`
+# (same folder). GLOSS_SITE_HOST is the site's name and
+# GLOSS_SITE_APPLY_ORIGIN the gateway that receives trial applications; both
+# can be set in the environment of the gloss-invite-https service.
+
+www.{$GLOSS_SITE_HOST:meetgloss.com} {
+	redir https://{$GLOSS_SITE_HOST:meetgloss.com}{uri} permanent
+}
+
+{$GLOSS_SITE_HOST:meetgloss.com} {
+	root * /opt/gloss-invite/current/site
+	encode zstd gzip
+	header {
+		Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src {$GLOSS_SITE_APPLY_ORIGIN:https://try.meetgloss.com}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=31536000"
+	}
+	@assets path *.css *.js *.svg *.png
+	header @assets Cache-Control "public, max-age=3600"
+	file_server
+}
