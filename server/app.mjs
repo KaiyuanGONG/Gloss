@@ -78,8 +78,8 @@ import {
   screensDir,
   validScreenId,
 } from "./screens.mjs";
-import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.mjs";
-import { extractPdf } from "./pdf-text.mjs";
+import { ocrLanguages, ocrSupported, readScreenText } from "./ocr.mjs";
+import { extractDocument } from "./document-text.mjs";
 import { englishBody, wantsEnglish } from "./messages.mjs";
 import { describeError, fail, redact } from "./errors.mjs";
 import { isLocalUrl, localModels } from "./local.mjs";
@@ -845,34 +845,13 @@ export function createApp() {
   app.post("/api/documents/upload", upload.single("file"), async (req, res) => {
     if (!req.file) throw new Error("请选择文件。");
     const name = Buffer.from(req.file.originalname, "latin1").toString("utf8");
-    let content;
-    let scan;
-    if (/\.pdf$/i.test(name)) {
-      // Text pages through pdf.js; scanned pages through Windows' own OCR.
-      const { meetingLang, targetLang } = settings();
-      const pdf = await extractPdf(req.file.buffer, {
-        ocr: ocrSupported ? readPdfText : null,
-        langs: { meetingLang, targetLang },
-      });
-      content = pdf.content;
-      scan = {
-        scannedPages: pdf.scannedPages,
-        ocrPages: pdf.ocrPages,
-        ocrRan: pdf.ocrRan,
-        ocrError: pdf.ocrError,
-      };
-    } else if (/\.docx$/i.test(name)) {
-      const mammoth = await import("mammoth");
-      content = (await mammoth.extractRawText({ buffer: req.file.buffer }))
-        .value;
-    } else if (/\.(txt|md|markdown|csv|json|log)$/i.test(name)) {
-      content = req.file.buffer.toString("utf8").replace(/^﻿/, "");
-      if (content.includes("�"))
-        content = new TextDecoder("gb18030").decode(req.file.buffer);
-    } else throw new Error("支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。");
+    // PDF, Office files, pictures, web pages and text; scanned pages and
+    // pictures are read on this computer (server/document-text.mjs).
+    const { meetingLang, targetLang } = settings();
+    const { content, ...found } = await extractDocument(name, req.file.buffer, { langs: { meetingLang, targetLang } });
     res.json({
       ...(await addDocument(name, content, false, req.body?.scope === "meeting" ? "meeting" : "library", text(req.body?.meetingId, 64))),
-      ...scan,
+      ...found,
     });
   });
   // "Keep for every meeting": a document of this meeting joins the library ones.

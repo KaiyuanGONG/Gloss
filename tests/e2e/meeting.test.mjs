@@ -322,6 +322,20 @@ test("The new meeting page: translation, meeting type, background and documents 
     await row.waitFor({ state: "detached" });
     assert.equal((await gloss.api("/api/documents")).length, 0);
 
+    // A web page goes in the same way; its visible text is what is kept.
+    await page.getByLabel("上传资料").setInputFiles({
+      name: "agenda.html",
+      mimeType: "text/html",
+      buffer: Buffer.from("<html><head><title>Agenda</title><script>alert(1)</script></head><body><h1>Pricing review</h1><p>Seats &amp; uptime</p></body></html>"),
+    });
+    const agenda = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "删除 agenda.html" }) });
+    await agenda.waitFor({ timeout: 20_000 });
+    const [html] = await gloss.api("/api/documents");
+    assert.match(html.text, /Pricing review[\s\S]*Seats & uptime/);
+    assert.doesNotMatch(html.text, /alert/);
+    await agenda.getByRole("button", { name: "删除 agenda.html" }).click();
+    await agenda.waitFor({ state: "detached" });
+
     // The meeting in the user's own language: nothing to translate.
     await page.getByRole("combobox", { name: "会议语言" }).selectOption("zh");
     await page.getByText("和你的语言相同，不需要翻译").waitFor();

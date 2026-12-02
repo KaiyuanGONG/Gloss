@@ -239,8 +239,8 @@ function Documents() {
             </p>
             <p className="text-[13px] text-faint">
               {t(
-                "回答会以它们为依据。PDF、DOCX、TXT、Markdown、CSV、JSON；也可以点一下这里再粘贴文字。",
-                "Answers are grounded in them. PDF, DOCX, TXT, Markdown, CSV, JSON; or click here and paste text.",
+                "回答会以它们为依据。PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，扫描件在本机识别；也可以点一下这里再粘贴文字。",
+                "Answers are grounded in them. PDF, Word, PowerPoint, Excel, pictures, web pages and text files; scans are read on this computer. Or click here and paste text.",
               )}
             </p>
           </>

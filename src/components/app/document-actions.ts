@@ -7,12 +7,14 @@ import { useGlossStore, type KnowledgeDoc } from "@/lib/store";
 // Adding and removing reference documents, wherever the page offers it (the
 // documents dialog, the start screen). Each tells the user how it went.
 
-/** What an uploaded PDF had to say about its scanned pages. */
+/** What an upload had to say: a PDF's scanned pages, and a note about the file. */
 type Uploaded = KnowledgeDoc & {
   scannedPages?: number[];
   ocrPages?: number[];
   ocrRan?: boolean;
   ocrError?: string;
+  /** e.g. a picture read on this computer, a spreadsheet cut short, the OCR model downloaded. */
+  notice?: string;
 };
 
 const OCR_PAGE_LIMIT = 40;
@@ -56,7 +58,7 @@ function glossaryFrom(doc: KnowledgeDoc) {
   );
 }
 
-export const DOCUMENT_TYPES = ".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log";
+export const DOCUMENT_TYPES = ".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.html,.htm,.txt,.md,.markdown,.csv,.json,.log";
 /** For this meeting only, or for every meeting. */
 export type DocumentScope = "meeting" | "library";
 
@@ -128,7 +130,7 @@ export async function addTextDocument(name: string, text: string, builtin = fals
   }
 }
 
-/** Uploads one file (PDF, DOCX, text) as a document. */
+/** Uploads one file (PDF, Office, picture, web page, text) as a document. */
 export async function uploadDocument(file: File, scope: DocumentScope = "library") {
   try {
     const form = new FormData();
@@ -140,9 +142,10 @@ export async function uploadDocument(file: File, scope: DocumentScope = "library
     await useGlossStore.getState().reloadDocs();
     const scan = scanNotice(doc);
     const added = tr(`已加入 ${doc.name}`, `Added ${doc.name}`);
+    const description = [scan && scan.text + tr("。", "."), doc.notice].filter(Boolean).join(tr("", " "));
     if (doc.indexWarning) toast.message(doc.indexWarning);
-    else if (scan?.warn) toast.message(added, { description: scan.text });
-    else toast.success(added, scan ? { description: scan.text } : undefined);
+    else if (scan?.warn) toast.message(added, { description });
+    else toast.success(added, description ? { description } : undefined);
     glossaryFrom(doc);
   } catch (e) {
     toast.error(e instanceof Error ? e.message : tr("上传失败", "Upload failed"));

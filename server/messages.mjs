@@ -133,7 +133,20 @@ const EXACT = new Map([
   ["Windows 里没有安装文字识别语言（设置 → 时间和语言 → 语言）。", "No text recognition language is installed in Windows (Settings → Time & language → Language)."],
   // Documents, glossary, meetings
   ["请选择文件。", "Choose a file."],
-  ["支持 PDF、DOCX、TXT、Markdown、CSV 和 JSON 文件。", "Supported files: PDF, DOCX, TXT, Markdown, CSV and JSON."],
+  ["支持 PDF、Word（DOCX）、PowerPoint（PPTX）、Excel（XLSX）、图片（PNG、JPG、WEBP）、网页（HTML）、TXT、Markdown、CSV 和 JSON 文件。", "Supported files: PDF, Word (DOCX), PowerPoint (PPTX), Excel (XLSX), pictures (PNG, JPG, WEBP), web pages (HTML), TXT, Markdown, CSV and JSON."],
+  ["这张图片里没有读出文字。", "No text was found in this picture."],
+  ["图片里的文字已在本机识别。", "The text in the picture was read on this computer."],
+  ["图片无法打开，请换成 PNG、JPG 或 WEBP。", "The picture could not be opened. Use PNG, JPG or WEBP."],
+  ["这个 PPTX 文件打不开，可能已损坏或加了密码。", "This PPTX file cannot be opened. It may be damaged or protected by a password."],
+  ["这个 XLSX 文件打不开，可能已损坏或加了密码。", "This XLSX file cannot be opened. It may be damaged or protected by a password."],
+  ["这个 PPTX 文件里没有幻灯片。", "This PPTX file has no slides."],
+  ["这个 XLSX 文件里没有工作表。", "This XLSX file has no sheets."],
+  ["文件里有一部分太大，无法读取。", "Part of the file is too large to read."],
+  // On-device text recognition with PaddleOCR (server/ocr-local.mjs)
+  ["识别模型缺少字表。", "The recognition model is missing its character list."],
+  ["文件校验不一致。", "the file does not match its checksum."],
+  ["超时", "timed out"],
+  ["本机文字识别已停止。", "On-device text recognition was stopped."],
   ["没有提取到足够的文字。扫描版 PDF 请先进行 OCR。", "Not enough text was found. Run OCR on scanned PDFs first."],
   ["这是扫描版 PDF，没有可提取的文字。请先 OCR 或粘贴文字。", "This is a scanned PDF with no text to extract. Run OCR on it first or paste the text."],
   ["已达到 32 份资料。", "The library already has 32 documents."],
@@ -182,6 +195,11 @@ const PATTERNS = [
   [/^(\S.*?) 返回 (\d+)：([\s\S]*)$/, (name, s, m) => `${name} returned ${s}: ${m}`],
   [/^连不上本机模型服务（(.*)）。请先启动 Ollama 或 LM Studio。$/, (url) => `Cannot reach the local model server (${url}). Start Ollama or LM Studio first.`],
   [/^文字识别失败：([\s\S]*)$/, (m) => `Text recognition failed: ${m}`],
+  [/^下载本机文字识别模型失败：([\s\S]*)$/, (m) => `Could not download the on-device text recognition model: ${m}`],
+  [/^首次使用，已下载本机文字识别模型（约 (\d+) MB），以后直接在本机识别。$/, (mb) =>
+    `The on-device text recognition model was downloaded once (about ${mb} MB); from now on text is read on this computer.`],
+  [/^表格较大，每张工作表最多收入 ([\d,]+) 行，有 ([\d,]+) 行没有收入。$/, (max, n) =>
+    `The spreadsheet is large: up to ${max} rows per sheet are kept, and ${n} rows were left out.`],
   [/^无法启动本机文字识别：([\s\S]*)$/, (m) => `Could not start on-device text recognition: ${m}`],
   [/^本机文字识别已退出（(.*?)）(?:：([\s\S]*))?$/, (code, m) => `On-device text recognition stopped (${code})${m ? `: ${m}` : "."}`],
   [/^这是扫描版 PDF，本机文字识别也没有读出文字(?:（([\s\S]*)）)?。请粘贴文字。$/, (m) =>

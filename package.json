@@ -38,9 +38,13 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "@napi-rs/canvas": "^1.2.1",
     "express": "^5.1.0",
+    "jszip": "^3.10.2",
     "mammoth": "^1.9.1",
     "multer": "^2.0.2",
+    "onnxruntime-web": "^1.31.1",
+    "paddleocr": "^1.2.1",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
@@ -100,10 +104,19 @@
       "electron/**",
       "package.json",
       "LICENSE",
-      "THIRD_PARTY_NOTICES.md"
+      "THIRD_PARTY_NOTICES.md",
+      "!**/node_modules/onnxruntime-web/dist/!(ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)",
+      "!**/node_modules/paddleocr/src/**",
+      "!**/node_modules/paddleocr/dist/*.map"
     ],
     "asarUnpack": [
-      "node_modules/pdfjs-dist/**"
+      "node_modules/pdfjs-dist/**",
+      "node_modules/onnxruntime-web/**",
+      "node_modules/onnxruntime-common/**",
+      "node_modules/paddleocr/**",
+      "node_modules/@napi-rs/**",
+      "server/ocr-local-worker.mjs",
+      "server/ocr-local-text.mjs"
     ],
     "win": {
       "target": [

@@ -10,7 +10,7 @@ const CJK = /[㐀-鿿]/;
 const serverDir = path.join(import.meta.dirname, "..", "server");
 
 // Labels kept in stored meeting text and default names chosen per language, not messages.
-const NOT_MESSAGES = new Set(["history.mjs: 会议", "history.mjs: 我", "history.mjs: 对方", "app.mjs: 粘贴资料"]);
+const NOT_MESSAGES = new Set(["history.mjs: 会议", "history.mjs: 我", "history.mjs: 对方", "app.mjs: 粘贴资料", "document-formats.mjs: （隐藏）"]);
 
 /** Every fixed message the server can show: errors, warnings, notices, routing reasons. */
 function fixedMessages() {
