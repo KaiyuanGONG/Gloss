@@ -221,6 +221,8 @@ At the bottom of Settings → AI services, under **Web search (optional)**, pick
 
 The key stays on this computer; it can also go in `.env` as `GLOSS_SEARCH_API_KEY`. The search service receives a short search query, never the transcript, screens or documents.
 
+With an invitation and no search service of your own, Web uses the trial's search: the query goes through the Gloss trial gateway to the operator's search service and counts as one of the trial's web searches (20 for a new invitation, shown under the remaining allowance in Settings → AI services). Once you set up your own service, Gloss uses yours.
+
 ## Comparing models (speed, accuracy, price)
 
 To find out which model reads your screens and which answers your questions best, test with your own meeting screenshots:
