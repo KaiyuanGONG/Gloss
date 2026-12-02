@@ -1,0 +1,316 @@
+// Where the data of each job goes, worked out from the settings the browser
+// has. The status bar, the "Where data goes" settings page and the tests share
+// it, so it uses no DOM and no node: modules.
+import { namedVision, pickSttEngine } from "./providers.mjs";
+
+/**
+ * device: on this computer · lan: a model server on the local network ·
+ * service: a service the user added, reached directly · trial: the Gloss trial
+ * gateway, which forwards to the providers of the invitation · browser: the
+ * browser's own speech service (Google in Chrome, Microsoft in Edge) ·
+ * off: not done · none: nothing set up can do it.
+ * @typedef {"device" | "lan" | "service" | "trial" | "browser" | "off" | "none"} Place
+ * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search"} Job
+ * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string }} Where
+ * @typedef {Where & { job: Job, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
+ * @typedef {{ source?: string, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
+ *   What this computer and browser can do: `ocr` is text recognition built into
+ *   the system (Windows), `browserTranslator` the browser's on-device translator.
+ */
+
+export const JOBS = /** @type {const} */ (["stt", "translate", "answer", "deep", "notes", "screen", "search"]);
+/** The jobs the status bar names, in its order. */
+export const BAR_JOBS = /** @type {const} */ (["stt", "translate", "answer", "screen"]);
+// Least to most outward: a job heard two ways shows its more outward part.
+const OUTWARD = ["none", "off", "device", "lan", "service", "trial", "browser"];
+const UPSTREAM = { openai: "OpenAI", gemini: "Google Gemini", anthropic: "Anthropic", openrouter: "OpenRouter" };
+// Which model of an invitation each job uses.
+const INVITE_SOURCE = { stt: "stt", translate: "translate", answer: "chat", deep: "deep", notes: "chat", screen: "vision" };
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+function onThisComputer(url) {
+  try {
+    return LOOPBACK.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The invitation the meeting uses, if it uses one. */
+export function activeInvite(config) {
+  if (config.privacy || !config.inviteService) return null;
+  return config.providers.find((p) => p.id === config.inviteService && p.inviteExpiresAt) ?? null;
+}
+
+/** "device" in privacy mode, "trial" with an invitation, "service" otherwise. */
+export function dataMode(config) {
+  if (config.privacy) return "device";
+  return activeInvite(config) ? "trial" : "service";
+}
+
+/**
+ * Where a job's model sends its data. `role` is a resolved role, either as the
+ * browser config has it ({ provider: id, name, model }) or straight from
+ * resolveRoles ({ provider: service, model }).
+ * @returns {Omit<Where, "how">}
+ */
+function placeOf(config, job, role) {
+  if (!role?.model) return { place: "none" };
+  const id = typeof role.provider === "string" ? role.provider : role.provider?.id;
+  const provider = config.providers.find((p) => p.id === id);
+  if (!provider) return { place: "none" };
+  const service = role.name ?? provider.name;
+  if (provider.inviteExpiresAt) {
+    const sources = provider.invite?.sources ?? {};
+    const source = sources[INVITE_SOURCE[job]] ?? (job === "translate" ? sources.chat : undefined);
+    return { place: "trial", service, model: role.model, ...(source && { upstream: UPSTREAM[source] ?? source }) };
+  }
+  if (provider.kind === "local") return { place: onThisComputer(provider.baseUrl) ? "device" : "lan", service, model: role.model };
+  return { place: "service", service, model: role.model };
+}
+
+/** Whether the screen model reads images (as the server decides it in llm.mjs supportsVision). */
+function seesImages(config, role) {
+  const id = typeof role?.provider === "string" ? role.provider : role?.provider?.id;
+  const provider = config.providers.find((p) => p.id === id);
+  if (!provider) return false;
+  if (provider.defaults?.vision === role.model) return true;
+  return provider.kind === "local" ? namedVision(role.model, "local") : true;
+}
+
+const modelJob = (config, job, role) => {
+  const at = placeOf(config, job, role);
+  return { job, ...at, how: at.place === "none" ? "none" : "model" };
+};
+
+/**
+ * Every job of a meeting with these settings, and where its data goes.
+ * @param {any} config the settings the browser has (AiConfig)
+ * @param {RouteEnv} [env]
+ * @returns {{ mode: "device" | "service" | "trial", routes: Route[] }}
+ */
+export function dataRoutes(config, env = {}) {
+  const r = config.resolved ?? {};
+  /** @type {Route[]} */
+  const routes = [];
+
+  // Speech: how each stream of the meeting is heard.
+  const source = env.source === "tab" || env.source === "both" ? env.source : "mic";
+  const engines = pickSttEngine({
+    setting: config.sttEngine,
+    privacy: !!config.privacy,
+    cloud: !!r.stt,
+    browser: !!env.browserSpeech,
+    desktop: !!env.desktop,
+    source,
+    lang: config.meetingLang,
+  });
+  /** @returns {Where} */
+  const heard = (engine) =>
+    engine === "cloud"
+      ? { ...placeOf(config, "stt", r.stt), how: "cloud" }
+      : engine === "browser"
+        ? { place: "browser", how: "browser" }
+        : { place: "device", how: "whisper", ...(config.localStt && { model: config.localStt }) };
+  const parts = /** @type {const} */ (["mic", "system"])
+    .filter((channel) => engines[channel])
+    .map((channel) => ({ channel, ...heard(engines[channel]) }));
+  const { channel: _, ...widest } = parts.reduce((a, b) => (OUTWARD.indexOf(b.place) > OUTWARD.indexOf(a.place) ? b : a));
+  // English computer audio on Windows gets a first draft from Vosk on this
+  // computer while a service makes the text that is kept (audio-segmenter).
+  const draft =
+    !!env.desktop && !!env.windows && !config.privacy && config.meetingLang === "en" &&
+    parts.some((p) => p.channel === "system" && p.how === "cloud" && p.place !== "device" && p.place !== "lan");
+  routes.push({
+    job: "stt",
+    ...widest,
+    ...(parts.length > 1 && parts[0].how !== parts[1].how ? { parts } : {}),
+    ...(draft ? { draft: true } : {}),
+  });
+
+  // Translation and glosses.
+  const same = config.meetingLang !== "auto" && config.meetingLang === config.targetLang;
+  if (config.translateMode === "off") routes.push({ job: "translate", place: "off", how: "off" });
+  else if (same) routes.push({ job: "translate", place: "off", how: "same" });
+  else {
+    const model = placeOf(config, "translate", r.translate);
+    // The browser's translator is tried first and the model answers when it is not ready.
+    const onDevice = config.translateMode === "full" && !!config.localTranslate && !!env.browserTranslator && config.meetingLang !== "auto";
+    if (onDevice && model.place === "none") routes.push({ job: "translate", place: "device", how: "browserTranslator" });
+    else
+      routes.push({
+        job: "translate",
+        ...model,
+        how: model.place === "none" ? "none" : onDevice ? "browserFirst" : config.translateMode === "gloss" ? "gloss" : "model",
+      });
+  }
+
+  routes.push(modelJob(config, "answer", r.answer), modelJob(config, "deep", r.deep));
+  routes.push(config.checkpoints === false ? { job: "notes", place: "off", how: "off" } : modelJob(config, "notes", r.notes));
+
+  // Screens: read on this computer first where the system can, then a model.
+  const vision = placeOf(config, "screen", r.screen);
+  const localOnly = config.screenMode === "local" || (!!config.privacy && !r.screen);
+  if (localOnly || vision.place === "none")
+    routes.push(env.ocr ? { job: "screen", place: "device", how: "ocrOnly" } : { job: "screen", place: "none", how: localOnly ? "noReader" : "none" });
+  // Privacy mode never sends a screenshot to a local model that cannot see it:
+  // that model gets the text read here, or, without text recognition, nothing.
+  else if (config.privacy && !seesImages(config, r.screen))
+    routes.push(env.ocr ? { job: "screen", ...vision, how: "ocrTextOnly" } : { job: "screen", place: "none", how: "noReader" });
+  else routes.push({ job: "screen", ...vision, how: config.screenMode === "image" ? "image" : env.ocr ? "ocrText" : "vision" });
+
+  // Documents: keywords here, or excerpts sent for semantic search.
+  const embed = placeOf(config, "search", r.embed);
+  routes.push(embed.place === "none" ? { job: "search", place: "device", how: "keyword" } : { job: "search", ...embed, how: "embed" });
+
+  return { mode: dataMode(config), routes };
+}
+
+// ---- Words ---------------------------------------------------------------
+
+/** @typedef {"zh" | "en"} Lang */
+const pick = (lang, zh, en) => (lang === "en" ? en : zh);
+
+export const PLACE_TEXT = {
+  device: ["本机", "This computer"],
+  lan: ["局域网", "Local network"],
+  service: ["你的服务", "Your service"],
+  trial: ["Gloss 试用", "Gloss trial"],
+  browser: ["浏览器服务", "Browser service"],
+  off: ["关闭", "Off"],
+  none: ["未就绪", "Not set up"],
+};
+export const MODE_TEXT = {
+  device: ["本机", "On this computer"],
+  service: ["你的服务", "Your services"],
+  trial: ["Gloss 试用", "Gloss trial"],
+};
+export const JOB_TEXT = {
+  stt: ["听写", "Speech to text"],
+  translate: ["翻译与难词", "Translation and glosses"],
+  answer: ["回答", "Answers"],
+  deep: ["深度回答与会后整理", "Deep answers and minutes"],
+  notes: ["会中小结", "Running notes"],
+  screen: ["读屏", "Screen reading"],
+  search: ["资料检索", "Document search"],
+};
+const JOB_SHORT = { stt: ["听写", "Speech"], translate: ["翻译", "Translation"], answer: ["回答", "Answers"], screen: ["读屏", "Screens"] };
+
+export const placeLabel = (place, lang) => pick(lang, ...PLACE_TEXT[place]);
+export const jobLabel = (job, lang) => pick(lang, ...JOB_TEXT[job]);
+export const modeLabel = (mode, lang) => pick(lang, ...MODE_TEXT[mode]);
+
+const withModel = (name, model, lang) => (model ? pick(lang, `${name}（${model}）`, `${name} (${model})`) : name);
+/** "发给 OpenAI（gpt-…）" / "sent to OpenAI (gpt-…)", by where the data goes. */
+function toWhom(w, lang) {
+  if (w.place === "trial")
+    return pick(lang, `经 Gloss 试用发给 ${withModel(w.upstream ?? w.service, w.model, lang)}`, `sent through the Gloss trial to ${withModel(w.upstream ?? w.service, w.model, lang)}`);
+  if (w.place === "device") return pick(lang, `交给本机的 ${withModel(w.service, w.model, lang)}`, `handled by ${withModel(w.service, w.model, lang)} on this computer`);
+  if (w.place === "lan") return pick(lang, `交给局域网里的 ${withModel(w.service, w.model, lang)}`, `handled by ${withModel(w.service, w.model, lang)} on your local network`);
+  return pick(lang, `发给 ${withModel(w.service, w.model, lang)}`, `sent to ${withModel(w.service, w.model, lang)}`);
+}
+
+const NONE = ["没有服务能做这件事，到「AI 服务」添加一个。", "No service can do this yet; add one in AI services."];
+
+/** One sentence on what happens to the data of a part of a job. */
+function sentence(job, w, lang) {
+  const to = toWhom(w, lang);
+  const say = (zh, en) => pick(lang, zh, en);
+  if (w.how === "none") return say(...NONE);
+  switch (job) {
+    case "stt":
+      if (w.how === "browser") return say("浏览器自带的识别：Chrome 把声音发给 Google，Edge 发给微软。", "The browser's own recognizer: Chrome sends the audio to Google, Edge to Microsoft.");
+      if (w.how === "whisper")
+        return say(`Whisper${w.model ? `（${w.model}）` : ""}在浏览器里识别，声音不出这台电脑。`, `Whisper${w.model ? ` (${w.model})` : ""} recognizes speech in the browser; the audio stays on this computer.`);
+      return say(`声音片段${to}。`, `Audio clips are ${to}.`);
+    case "translate":
+      if (w.how === "off") return say("这场会选了不翻译。", "This meeting is set to no translation.");
+      if (w.how === "same") return say("会议语言和你的语言相同，不用翻译。", "The meeting is in your language, so nothing is translated.");
+      if (w.how === "browserTranslator") return say("浏览器内置的翻译，在这台电脑上整句翻译。", "The browser's built-in translator translates whole sentences on this computer.");
+      if (w.how === "browserFirst")
+        return say(`先用浏览器内置的翻译在本机翻译；它来不及时，句子${to}。`, `The browser's built-in translator goes first, on this computer; when it is not ready, sentences are ${to}.`);
+      if (w.how === "gloss") return say(`只标难词：句子${to}，找出难词。`, `Glosses only: sentences are ${to} to find the hard words.`);
+      return say(`句子${to}。`, `Sentences are ${to}.`);
+    case "answer":
+      return say(`问题、最近的转写、画面文字和资料片段${to}；提问时默认带上当前画面的截图。`, `Your question, the recent transcript, screen text and document excerpts are ${to}; a question carries the current screenshot unless you turn it off.`);
+    case "deep":
+      return say(`深度回答和会后整理${to}；会后整理会发送整场转写。`, `Deep answers and minutes are ${to}; minutes send the whole transcript.`);
+    case "notes":
+      if (w.how === "off") return say("会中小结已关闭。", "Running notes are off.");
+      return say(`每隔几分钟，最近的转写${to}。`, `Every few minutes the recent transcript is ${to}.`);
+    case "screen":
+      if (w.how === "ocrOnly") return say("只用这台电脑自带的文字识别，画面不出这台电脑。", "Only the text recognition built into this computer; screens stay here.");
+      if (w.how === "noReader") return say("这台电脑没有自带的文字识别，也没有能看图的本机模型，画面不会被读。", "This computer has neither built-in text recognition nor a local model that reads images, so screens are not read.");
+      if (w.how === "ocrText") return say(`先在本机识别文字，只把文字${to}；图表、照片这类页面才发截图。`, `Text is read on this computer and only the text is ${to}; charts and photos go as screenshots.`);
+      if (w.how === "ocrTextOnly") return say(`先在本机识别文字，只把文字${to}；这个模型不能看图，图表页也只用识别出的文字。`, `Text is read on this computer and only the text is ${to}; this model can't see images, so charts are read as text too.`);
+      if (w.how === "image") return say(`每个画面的截图${to}。`, `A screenshot of every screen is ${to}.`);
+      return say(`这台电脑没有自带的文字识别，截图${to}。`, `This computer has no built-in text recognition, so screenshots are ${to}.`);
+    case "search":
+      if (w.how === "keyword") return say("在本机按关键词检索。", "Keyword search on this computer.");
+      return say(`资料片段和问题${to}，做语义检索。`, `Document excerpts and questions are ${to} for semantic search.`);
+  }
+  return "";
+}
+
+/** What happens to the data of one job, in a sentence or two. */
+export function describeRoute(route, lang = "zh") {
+  const say = (zh, en) => pick(lang, zh, en);
+  let text = route.parts
+    ? route.parts.map((p) => `${p.channel === "mic" ? say("麦克风：", "Microphone: ") : say("电脑声音：", "Computer audio: ")}${sentence(route.job, p, lang)}`).join(" ")
+    : sentence(route.job, route, lang);
+  if (route.draft) text += say(" 英语电脑声音先由本机的 Vosk 出草稿，保留的是上面的结果。", " English computer audio first gets a draft from Vosk on this computer; the text kept is the result above.");
+  return text;
+}
+
+/** A word or two for the status bar: "OpenAI", "本机", "本机 → Google Gemini". */
+export function shortWhere(route, lang = "zh") {
+  const name = route.place === "trial" ? route.upstream ?? route.service : route.service;
+  const at = route.place === "service" || route.place === "trial" ? name ?? placeLabel(route.place, lang) : placeLabel(route.place, lang);
+  if (route.job === "screen" && route.how === "ocrText") return `${placeLabel("device", lang)} → ${at}`;
+  return at;
+}
+export const shortJob = (job, lang) => pick(lang, ...JOB_SHORT[job]);
+
+/** The providers an invitation forwards to, for one sentence. */
+export function upstreams(invite) {
+  const names = new Set(Object.values(invite?.invite?.sources ?? {}).map((s) => UPSTREAM[s] ?? s));
+  return [...names];
+}
+
+/** One paragraph on the mode as a whole. */
+export function describeMode(mode, lang = "zh", invite = null) {
+  const say = (zh, en) => pick(lang, zh, en);
+  if (mode === "device")
+    return say(
+      "隐私模式：听写、翻译、回答和读屏都在这台电脑上完成（或交给你指定的局域网模型服务），不调用任何云端服务。",
+      "Privacy mode: speech, translation, answers and screen reading happen on this computer (or on the model server you named on your network); no cloud service is called.",
+    );
+  if (mode === "trial") {
+    const list = upstreams(invite);
+    const to = list.length ? list.join(lang === "en" ? ", " : "、") : say("邀请里的模型服务", "the model services of the invitation");
+    return say(
+      `邀请试用：会议内容经 Gloss 试用网关转发给 ${to}。网关只转发和计数，不保存音频、文字和截图。`,
+      `Invitation trial: meeting content goes through the Gloss trial gateway to ${to}. The gateway forwards and counts requests; it keeps no audio, text or screenshots.`,
+    );
+  }
+  return say(
+    "会议内容直接发给你添加的服务，不经过 Gloss 的服务器，由各服务按它们自己的条款处理。",
+    "Meeting content goes straight to the services you added, not through any Gloss server, and each service handles it under its own terms.",
+  );
+}
+
+/** What never leaves this computer, whatever the settings. */
+export function alwaysLocal(lang = "zh", { windows = false } = {}) {
+  const list = lang === "en"
+    ? ["Splitting speech and detecting silence", "Telling the other speakers apart by voice", "Sound-alike term correction", "Name alerts", "Reading the text out of PDF and Word files", "Keyword search", "The meeting library: every meeting is saved as files in a folder you choose"]
+    : ["切分语音、检测静音", "按声音区分对方的说话人", "音近术语纠错", "点名提醒", "从 PDF 和 Word 文件里取出文字", "关键词检索", "会议库：每场会议存成你选的文件夹里的文件"];
+  if (windows) list.splice(5, 0, lang === "en" ? "Windows' own text recognition (screens and scanned PDFs)" : "Windows 自带的文字识别（读屏、扫描版 PDF）");
+  return list;
+}
+
+/** Reading answers aloud: system voices only in privacy mode. */
+export function voiceNote(config, lang = "zh") {
+  return config.privacy
+    ? pick(lang, "朗读只用这台电脑上的声音。", "Reading aloud uses only the voices on this computer.")
+    : pick(lang, "朗读可能用到浏览器的在线声音（比如 Chrome 的 Google 声音），文字会发给它们。", "Reading aloud may use the browser's online voices (such as Chrome's Google voices), which receive the text.");
+}
