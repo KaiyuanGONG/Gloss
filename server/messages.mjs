@@ -119,6 +119,12 @@ const EXACT = new Map([
   ["这个模型不能看图，开会时收到的是识别出的文字。", "This model cannot see images; in a meeting it is given the recognized text."],
   // Text recognition (Windows OCR)
   ["本机文字识别使用 Windows 自带的 OCR，其他系统暂不支持。", "On-device text recognition uses the OCR built into Windows and is not available on other systems."],
+  // Web search
+  ["隐私模式下不联网查询。", "Privacy mode never searches the web."],
+  ["还没有设置联网查询服务。到「设置 → AI 服务」里添加。", "No web search service is set up. Add one in Settings → AI services."],
+  ["请填写联网查询服务的 Key。", "Enter the key of the web search service."],
+  ["不认识这个联网查询服务。", "This web search service is not supported."],
+  ["请填写 SearXNG 的完整地址，例如 http://127.0.0.1:8080", "Enter the full address of SearXNG, for example http://127.0.0.1:8080"],
   ["本机文字识别启动超时。", "On-device text recognition took too long to start."],
   ["本机文字识别超时。", "On-device text recognition timed out."],
   ["Windows 里没有安装文字识别语言（设置 → 时间和语言 → 语言）。", "No text recognition language is installed in Windows (Settings → Time & language → Language)."],
@@ -153,6 +159,9 @@ const EXACT = new Map([
 
 /** Messages with variable parts; `en` gets the captured parts, already translated. */
 const PATTERNS = [
+  [/^连不上联网查询服务（(.*)）。$/, (name) => `Cannot reach the web search service (${name}).`],
+  [/^联网查询服务返回 (\d+)：([\s\S]*)$/, (status, m) => `The web search service returned ${status}: ${m}`],
+  [/^联网查询没成功（([\s\S]*)），这次只按会议内容和资料回答。$/, (m) => `Web search did not work (${m}); this answer uses only the meeting and the documents.`],
   [/^Anthropic 拒绝了请求：([\s\S]*)$/, (m) => `Anthropic rejected the request: ${m}`],
   [/^Anthropic 返回 (\S+)：([\s\S]*)$/, (s, m) => `Anthropic returned ${s}: ${m}`],
   [/^模型服务返回 (\d+)：([\s\S]*)$/, (s, m) => `The model service returned ${s}: ${m}`],

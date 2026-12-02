@@ -85,6 +85,19 @@ export function compactMeeting(session, id, ui = "zh") {
       mode: a.mode,
       ...(a.deep ? { deep: true } : {}),
       ...(Number.isInteger(a.screenN) ? { screenN: a.screenN } : {}),
+      // The web results an answer cites as [W1]…: their titles and addresses.
+      ...(Array.isArray(a.web?.results) && a.web.results.length
+        ? {
+            web: {
+              query: str(a.web.query, 300),
+              service: str(a.web.service, 40),
+              results: a.web.results
+                .filter((r) => typeof r?.url === "string" && /^https?:\/\//.test(r.url))
+                .slice(0, 5)
+                .map((r) => ({ title: str(r.title, 200), url: str(r.url, 2000) })),
+            },
+          }
+        : {}),
     }));
   const speakers = Object.fromEntries(
     Object.entries(session.speakers ?? {})

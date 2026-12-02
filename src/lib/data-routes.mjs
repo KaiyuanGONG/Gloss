@@ -10,7 +10,7 @@ import { namedVision, pickSttEngine } from "./providers.mjs";
  * browser's own speech service (Google in Chrome, Microsoft in Edge) ·
  * off: not done · none: nothing set up can do it.
  * @typedef {"device" | "lan" | "service" | "trial" | "browser" | "off" | "none"} Place
- * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search"} Job
+ * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search" | "web"} Job
  * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string }} Where
  * @typedef {Where & { job: Job, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
  * @typedef {{ source?: string, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
@@ -18,7 +18,7 @@ import { namedVision, pickSttEngine } from "./providers.mjs";
  *   the system (Windows), `browserTranslator` the browser's on-device translator.
  */
 
-export const JOBS = /** @type {const} */ (["stt", "translate", "answer", "deep", "notes", "screen", "search"]);
+export const JOBS = /** @type {const} */ (["stt", "translate", "answer", "deep", "notes", "screen", "search", "web"]);
 /** The jobs the status bar names, in its order. */
 export const BAR_JOBS = /** @type {const} */ (["stt", "translate", "answer", "screen"]);
 // Least to most outward: a job heard two ways shows its more outward part.
@@ -163,6 +163,11 @@ export function dataRoutes(config, env = {}) {
   const embed = placeOf(config, "search", r.embed);
   routes.push(embed.place === "none" ? { job: "search", place: "device", how: "keyword" } : { job: "search", ...embed, how: "embed" });
 
+  // Web search: only for a question it is turned on for, straight to the search service.
+  if (config.privacy) routes.push({ job: "web", place: "off", how: "privacy" });
+  else if (!config.search?.usable) routes.push({ job: "web", place: "off", how: "unset" });
+  else routes.push({ job: "web", place: "service", service: config.search.name, how: "query" });
+
   return { mode: dataMode(config), routes };
 }
 
@@ -193,6 +198,7 @@ export const JOB_TEXT = {
   notes: ["会中小结", "Running notes"],
   screen: ["读屏", "Screen reading"],
   search: ["资料检索", "Document search"],
+  web: ["联网查询", "Web search"],
 };
 const JOB_SHORT = { stt: ["听写", "Speech"], translate: ["翻译", "Translation"], answer: ["回答", "Answers"], screen: ["读屏", "Screens"] };
 
@@ -245,6 +251,10 @@ function sentence(job, w, lang) {
       if (w.how === "ocrTextOnly") return say(`先在本机识别文字，只把文字${to}；这个模型不能看图，图表页也只用识别出的文字。`, `Text is read on this computer and only the text is ${to}; this model can't see images, so charts are read as text too.`);
       if (w.how === "image") return say(`每个画面的截图${to}。`, `A screenshot of every screen is ${to}.`);
       return say(`这台电脑没有自带的文字识别，截图${to}。`, `This computer has no built-in text recognition, so screenshots are ${to}.`);
+    case "web":
+      if (w.how === "privacy") return say("隐私模式下不联网查询。", "Privacy mode never searches the web.");
+      if (w.how === "unset") return say("没有设置搜索服务，不联网查询。", "No search service is set up, so nothing is searched.");
+      return say(`只在提问时打开「联网」才搜索：一句搜索词${to}，搜到的结果和问题一起交给回答模型。`, `Only when you turn on Web for a question: a short search query is ${to}, and the results go to the answer model with the question.`);
     case "search":
       if (w.how === "keyword") return say("在本机按关键词检索。", "Keyword search on this computer.");
       return say(`资料片段和问题${to}，做语义检索。`, `Document excerpts and questions are ${to} for semantic search.`);

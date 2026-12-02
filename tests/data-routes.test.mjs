@@ -161,6 +161,15 @@ test("English computer audio in the Windows app gets a local draft; notes can be
   assert.equal(byJob(dataRoutes(config({ checkpoints: false })).routes).notes.place, "off");
 });
 
+test("Web search: off in privacy mode and when not set up, otherwise straight to the search service", () => {
+  const tavily = { kind: "tavily", name: "Tavily", key: "…wxyz", usable: true };
+  const on = byJob(dataRoutes(config({ search: tavily })).routes).web;
+  assert.deepEqual([on.place, on.service, on.how], ["service", "Tavily", "query"]);
+  assert.match(describeRoute(on, "zh"), /一句搜索词发给 Tavily/);
+  assert.equal(byJob(dataRoutes(config()).routes).web.how, "unset");
+  assert.equal(byJob(dataRoutes(config({ search: tavily, privacy: true })).routes).web.how, "privacy");
+});
+
 test("A job no service can do says so", () => {
   const r = byJob(dataRoutes(config({ resolved: { ...config().resolved, answer: null } })).routes);
   assert.deepEqual([r.answer.place, r.answer.how], ["none", "none"]);

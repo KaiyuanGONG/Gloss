@@ -65,7 +65,7 @@ export function answersMarkdown(answers = [], ui = "zh") {
     .map((a) => {
       const { chineseText, englishReply } = splitAnswer(a.raw);
       const kind = a.mode === "explain" ? pick(ui, "帮我理解", "Explain") : pick(ui, "帮我回答", "Help me reply");
-      return `### ${a.question}\n*${kind}${a.deep ? ` · ${pick(ui, "深度思考", "Deep")}` : ""}${a.screenN ? ` · ${pick(ui, "画面", "Screen")} ${a.screenN}` : ""}*\n\n${chineseText}${englishReply ? `\n\n**${pick(ui, "可以这样说：", "Suggested reply:")}**\n\n${englishReply}` : ""}${a.sources?.length ? `\n\n${pick(ui, "参考：", "Sources: ")}${a.sources.map((s) => s.title).join(en ? ", " : "、")}` : ""}`;
+      return `### ${a.question}\n*${kind}${a.deep ? ` · ${pick(ui, "深度思考", "Deep")}` : ""}${a.screenN ? ` · ${pick(ui, "画面", "Screen")} ${a.screenN}` : ""}*\n\n${chineseText}${englishReply ? `\n\n**${pick(ui, "可以这样说：", "Suggested reply:")}**\n\n${englishReply}` : ""}${a.sources?.length ? `\n\n${pick(ui, "参考：", "Sources: ")}${a.sources.map((s) => s.title).join(en ? ", " : "、")}` : ""}${a.web?.results?.length ? `\n\n${pick(ui, `联网来源（${a.web.service}，「${a.web.query}」）：`, `Web sources (${a.web.service}, "${a.web.query}"):`)}\n${a.web.results.map((r, i) => `- [W${i + 1}] [${r.title.replace(/[[\]]/g, "")}](${r.url})`).join("\n")}` : ""}`;
     })
     .join("\n\n");
 }

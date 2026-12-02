@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, Image, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Globe, Image, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -92,6 +92,9 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState<AnswerMode>("reply");
   const [deep, setDeep] = useState(false);
+  // Searching costs a request at the search service: it is on for one question at a time.
+  const [web, setWeb] = useState(false);
+  const search = useGlossStore((s) => (s.config?.search?.usable && !s.config.privacy ? s.config.search : null));
   const [attach, setAttach] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const screens = useGlossStore((s) => s.screens);
@@ -153,8 +156,10 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
       attach: !!target && (overrides.attach ?? attach),
       asker: "typed",
       screenId: target?.id,
+      web: !!search && web,
     });
     if (question === text) setText("");
+    setWeb(false);
   }
 
   return (
@@ -244,6 +249,25 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
           >
             {floating ? t("深", "Deep") : t("深度", "Deep")}
           </button>
+          {search && (
+            <button
+              type="button"
+              aria-pressed={web}
+              data-web-toggle
+              title={t(
+                `联网：这个问题先用 ${search.name} 搜一次，只发一句搜索词；结果和来源附在回答里`,
+                `Web: search ${search.name} once for this question, sending only a short query; results and sources come with the answer`,
+              )}
+              onClick={() => setWeb(!web)}
+              className={cn(
+                "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-200",
+                web ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
+              )}
+            >
+              <Globe className="size-3 shrink-0" />
+              {floating ? t("网", "Web") : t("联网", "Web")}
+            </button>
+          )}
           {target && (
             <span
               className={cn(

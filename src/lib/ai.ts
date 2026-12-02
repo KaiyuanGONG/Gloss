@@ -44,12 +44,18 @@ export type Roles = Partial<Record<Role, string>>;
 /** What a job actually uses; null when no service can do it. */
 export type ResolvedRole = { ref: string; provider: string; name: string; model: string; auto: boolean } | null;
 export type SttEngine = "auto" | "cloud" | "browser" | "local";
+/** One web search result, as the server cleaned it. */
+export type WebResult = { title: string; url: string; snippet: string; date?: string };
+/** The web search service, without its key (only the last four characters). */
+export type SearchService = { kind: "tavily" | "brave" | "searxng" | "bocha"; name: string; baseUrl?: string; key: string | null; usable: boolean };
 export type AiConfig = {
   providers: Provider[];
   roles: Roles;
   inviteService?: string | null;
   inviteDeepModel?: string;
   resolved: Record<Role, ResolvedRole>;
+  /** Searching the web for a question, when the user turns it on; null when not set up. */
+  search?: SearchService | null;
   /** How speech is recognized; "auto" picks from what is connected. */
   sttEngine: SttEngine;
   /** The first-run guide was finished or skipped. */
@@ -147,7 +153,11 @@ export type SourceHit = {
   offset?: number;
 };
 export type StreamPacket = Timing & {
-  type: "delta" | "reset" | "done" | "sources" | "error" | "notice" | "stored" | "ocr";
+  type: "delta" | "reset" | "done" | "sources" | "error" | "notice" | "stored" | "ocr" | "web";
+  /** Web search: the query sent, the service and what it found. */
+  query?: string;
+  service?: string;
+  results?: WebResult[];
   /** Screens: how this one was read ("text": OCR only, "image", "local"). */
   route?: "text" | "image" | "local";
   reason?: string;

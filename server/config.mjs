@@ -179,6 +179,7 @@ const envNames = (id, provider) => {
   return [];
 };
 const ENV_KEYS = {
+  "web-search": ["GLOSS_SEARCH_API_KEY"],
   openrouter: ["OPENROUTER_API_KEY"],
   anthropic: ["ANTHROPIC_API_KEY"],
   openai: ["OPENAI_API_KEY"],
@@ -409,6 +410,26 @@ export function updateSettings(body) {
   return next;
 }
 
+// The web search service (web-search.mjs); its key is kept with the services' keys.
+export const SEARCH_KINDS = ["tavily", "brave", "searxng", "bocha"];
+export const SEARCH_KEY_ID = "web-search";
+export const SEARCH_LABEL = { tavily: "Tavily", brave: "Brave Search", searxng: "SearXNG", bocha: "博查" };
+/** The search service that is set up and usable, or null. */
+export function searchSetup(raw = settings({ raw: true })) {
+  const s = raw.search;
+  if (!s || !SEARCH_KINDS.includes(s.kind)) return null;
+  const key = providerKey(SEARCH_KEY_ID);
+  if (s.kind === "searxng") return s.baseUrl ? { kind: s.kind, baseUrl: s.baseUrl, key } : null;
+  return key ? { kind: s.kind, key } : null;
+}
+/** The search service as the browser sees it. */
+export function searchView(raw = settings({ raw: true })) {
+  const s = raw.search;
+  if (!s || !SEARCH_KINDS.includes(s.kind)) return null;
+  const key = providerKey(SEARCH_KEY_ID);
+  return { kind: s.kind, name: SEARCH_LABEL[s.kind], ...(s.baseUrl ? { baseUrl: s.baseUrl } : {}), key: hint(key), usable: !!searchSetup(raw) };
+}
+
 // Only the last four characters of a key ever leave the server.
 const hint = (key) => (key ? `…${key.slice(-4)}` : null);
 
@@ -429,6 +450,7 @@ export function publicConfig() {
     providers,
     resolved: Object.fromEntries(Object.entries(resolved).map(([role, r]) => [role, view(r)])),
     ...localView(raw),
+    search: searchView(raw),
     available: raw.privacy || (raw.inviteService ? Boolean(resolved.answer) : providers.some((p) => p.usable && !p.inviteExpiresAt)),
   };
 }

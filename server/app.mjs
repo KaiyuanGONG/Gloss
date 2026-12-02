@@ -35,7 +35,8 @@ import {
   screenSystem,
   screenUser,
 } from "./prompts.mjs";
-import { completeJson, writeCheckpoint } from "./tasks.mjs";
+import { complete, completeJson, writeCheckpoint } from "./tasks.mjs";
+import { QUERY_SYSTEM, searchWeb, setSearch, webResultsText } from "./web-search.mjs";
 import {
   allMeetings,
   archiveMeeting,
@@ -281,6 +282,16 @@ export function createApp() {
     res.json({ ...publicConfig(), created });
   });
   app.get("/api/invites/usage", async (req, res) => res.json(await inviteUsage(req.query.service)));
+  // The web search service: set up, removed (kind ""), and tried with one search.
+  app.put("/api/search", (req, res) => {
+    setSearch(req.body ?? {});
+    res.json(publicConfig());
+  });
+  app.post("/api/search/check", async (_req, res) => {
+    const began = performance.now();
+    const found = await searchWeb("Gloss meeting assistant", { signal: requestSignal(res) });
+    res.json({ ok: true, service: found.service, count: found.results.length, ms: Math.round(performance.now() - began) });
+  });
   app.post("/api/providers/check", async (req, res) => res.json(await checkProvider(req.body ?? {})));
   app.post("/api/providers", (req, res) => {
     const created = createProvider(req.body ?? {});
@@ -424,6 +435,34 @@ export function createApp() {
       deep ? undefined : 300,
     );
     send({ type: "sources", sources: hits, retrievalMode });
+    // Web search, only when asked for this question: one short query to the
+    // search service; a failed search leaves the answer to the meeting and the documents.
+    let web = null;
+    if (body.web === true) {
+      try {
+        let query = question.slice(0, 200);
+        try {
+          const written = await complete({
+            model: config.qaModel,
+            priority: "live",
+            system: QUERY_SYSTEM,
+            user: `RECENT WORDS: ${recent.slice(-800) || "(none)"}\nQUESTION: ${question}`,
+            maxTokens: 40,
+            signal,
+          });
+          const line = written.text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+          if (line) query = line.replace(/^["'“”「」]+|["'“”「」]+$/g, "").slice(0, 200);
+        } catch (error) {
+          if (signal.aborted) throw error;
+        }
+        const found = await searchWeb(query, { signal });
+        web = { query, ...found };
+        send({ type: "web", query, service: found.service, results: found.results });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        send({ type: "notice", notice: `联网查询没成功（${redact(error.message)}），这次只按会议内容和资料回答。` });
+      }
+    }
     const screen =
       body.screen && typeof body.screen === "object"
         ? {
@@ -459,6 +498,7 @@ export function createApp() {
         meetingLang: config.meetingLang,
         names: config.myNames,
         scene: sceneText(config.scene, config.sceneNote),
+        web: !!web,
       }),
       parts: askParts({
         question,
@@ -471,6 +511,7 @@ export function createApp() {
         recent: mode === "addressed" ? recentLines(entries, 45_000) : [],
         participants: participantsLine(body.participants),
         brief: text(body.brief, 12_000),
+        web: web ? webResultsText(web.query, web.results) : "",
       }),
       maxTokens: mode === "explain" ? 1100 : mode === "addressed" ? 500 : 900,
       signal,

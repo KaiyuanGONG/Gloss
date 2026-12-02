@@ -55,6 +55,7 @@ import { warmOnDeviceTranslator } from "@/lib/on-device-translate";
 import { cn } from "@/lib/utils";
 import { UI_SCALES } from "@/lib/ui-scale.mjs";
 import { DataRoutesView } from "./data-routes-view";
+import { WebSearchSettings } from "./web-search-settings";
 
 const RECOMMENDED_MODELS: Record<Role, readonly string[]> = {
   stt: ["qwen/qwen3-asr-0.6b", "nvidia/parakeet-tdt-0.6b-v3", "gpt-transcribe"],
@@ -643,6 +644,7 @@ export function SettingsDialog() {
               })}
             </Group>
             </>}
+            <WebSearchSettings privacy={draft.privacy} />
           </>
         )}
       </>
@@ -676,7 +678,7 @@ export function SettingsDialog() {
         <Heading title={t("数据去向", "Where data goes")}>
           {t("每件事在哪里做、数据发给谁。跟着这里的选择变化，保存前就能看到。", "Where each job runs and who receives its data. It follows the choices in this dialog, before you save.")}
         </Heading>
-        <DataRoutesView config={{ ...draft, resolved: shownView }} onGo={(id) => setSection(id)} />
+        <DataRoutesView config={{ ...draft, resolved: shownView, search: config?.search ?? null }} onGo={(id) => setSection(id)} />
       </>
     ),
     me: (

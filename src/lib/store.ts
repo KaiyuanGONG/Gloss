@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { langHeader, tr } from "./i18n";
 import { uid } from "./utils";
 import { isQuestion } from "./detect-question";
-import { api, type AiConfig, type AppError, type Timing, type SourceHit } from "./ai";
+import { api, type AiConfig, type AppError, type Timing, type SourceHit, type WebResult } from "./ai";
 import type { GlossaryEntry } from "./glossary.mjs";
 import type { Checkpoint as CheckpointBase } from "./checkpoints.mjs";
 import type { MinutesData } from "./minutes.mjs";
@@ -116,6 +116,8 @@ export type AnswerCard = Timing & {
   notice?: string;
   /** Addressed answers: the user's name that was said, if any. */
   name?: string;
+  /** Searched the web for this question: the query, the service and the results (cited as [W1]…). */
+  web?: { query: string; service: string; results: WebResult[] };
 };
 export type ScreenCard = Timing & {
   id: string;

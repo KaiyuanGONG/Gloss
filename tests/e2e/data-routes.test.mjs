@@ -29,7 +29,7 @@ test("The status bar names where data goes and opens Settings → Where data goe
     const dialog = page.getByRole("dialog");
     await dialog.locator('[data-section="routes"][aria-current="page"]').waitFor();
     await dialog.locator('[data-routes-mode="service"]').getByText("不经过 Gloss 的服务器", { exact: false }).waitFor();
-    assert.equal(await dialog.locator("[data-route]").count(), 7);
+    assert.equal(await dialog.locator("[data-route]").count(), 8);
     assert.match(await dialog.locator('[data-route="stt"]').innerText(), /声音片段发给 OpenRouter/);
 
     // Privacy mode switched on in the dialog: the page follows before anything is saved.

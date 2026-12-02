@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Globe,
   Image,
   Lightbulb,
   MessageSquareReply,
@@ -137,6 +138,7 @@ export const AnswerCard = memo(function AnswerCard({
     t("会议记忆", "meeting memory"),
     ...(card.screenN ? [t(`画面 ${card.screenN}`, `screen ${card.screenN}`)] : []),
     ...(card.sources.length ? [t(`${card.sources.length} 段资料`, `${card.sources.length} document excerpt${card.sources.length > 1 ? "s" : ""}`)] : []),
+    ...(card.web?.results.length ? [t(`${card.web.results.length} 条网页`, `${card.web.results.length} web result${card.web.results.length > 1 ? "s" : ""}`)] : []),
   ];
   const meta = [
     card.firstTokenMs !== undefined ? `${(card.firstTokenMs / 1000).toFixed(1)}s` : "",
@@ -238,6 +240,7 @@ export const AnswerCard = memo(function AnswerCard({
           </Button>
         </div>
       )}
+      {!compact && card.web && <WebResults web={card.web} />}
       {!compact && (card.status === "ready" || (pending && card.raw)) && (
         <footer className="mt-3 flex items-center gap-2 text-[12px] text-faint">
           {pending ? (
@@ -300,3 +303,41 @@ export const AnswerCard = memo(function AnswerCard({
     </article>
   );
 });
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
+/** What a web search found for the question, cited in the answer as [W1], [W2]… */
+function WebResults({ web }: { web: NonNullable<Card["web"]> }) {
+  const { tr: t } = useTr();
+  return (
+    <section data-web-results className="mt-3 grid gap-1.5 rounded-xl bg-surface-2/60 px-3 py-2.5 text-[13px] leading-5">
+      <p className="flex min-w-0 items-start gap-1.5 text-faint">
+        <Globe className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">
+          {t(`联网：用 ${web.service} 搜了「${web.query}」`, `Web: searched ${web.service} for "${web.query}"`)}
+        </span>
+      </p>
+      {web.results.length ? (
+        <ol className="grid gap-1">
+          {web.results.map((r, i) => (
+            <li key={r.url} className="min-w-0 break-words">
+              <span className="mr-1 font-mono text-faint">[W{i + 1}]</span>
+              <a href={r.url} target="_blank" rel="noreferrer noopener" className="text-brand underline-offset-2 hover:underline">
+                {r.title}
+              </a>
+              <span className="ml-1.5 text-faint">{hostOf(r.url)}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="text-faint">{t("没有找到结果，回答只按会议内容和资料。", "Nothing was found; the answer uses only the meeting and the documents.")}</p>
+      )}
+    </section>
+  );
+}

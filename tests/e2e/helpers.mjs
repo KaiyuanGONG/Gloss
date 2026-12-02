@@ -115,6 +115,7 @@ function chatReply(body) {
   if (/minutes of a meeting/.test(system)) return JSON.stringify(MINUTES);
   if (/build the glossary/.test(system)) return JSON.stringify({ terms: [] });
   if (/Output only JSON: \{"words"/.test(system)) return JSON.stringify({ words: [] });
+  if (/one web search query/.test(system)) return "Acme SLA 2026";
   if (/real-time meeting copilot/.test(system))
     return "- 标准 SLA 是 99.9%\n- 未达标按月费抵扣\n---REPLY---\nOur standard SLA is 99.9 percent, with service credits if we miss it.";
   return "好的。";

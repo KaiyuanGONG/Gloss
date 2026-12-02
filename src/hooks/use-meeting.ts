@@ -217,6 +217,8 @@ export type AskInput = {
   automatic?: boolean;
   /** Screen the question is about; the current one when omitted. */
   screenId?: string;
+  /** Search the web for this question first. */
+  web?: boolean;
 };
 
 export function useMeeting() {
@@ -553,6 +555,7 @@ export function useMeeting() {
             ? { id: shown.id, n: picked?.n, text: screenMemoryText(shown) }
             : undefined,
           attachImage: !!input.attach && !!shown,
+          web: !!input.web,
         },
         (p: StreamPacket) => {
           if (controller.signal.aborted) return;
@@ -562,6 +565,8 @@ export function useMeeting() {
               retrievalMode: p.retrievalMode,
             });
           if (p.type === "notice") store.updateAnswer(id, { notice: p.notice });
+          if (p.type === "web")
+            store.updateAnswer(id, { web: { query: p.query ?? "", service: p.service ?? "", results: p.results ?? [] } });
           if (p.type === "delta") {
             raw += p.delta || "";
             store.updateAnswer(id, {
