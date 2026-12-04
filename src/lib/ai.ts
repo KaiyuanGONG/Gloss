@@ -212,6 +212,10 @@ export function appError(error: unknown): AppError {
 
 // The local server is not answering at all (stopped, or still starting).
 async function reach(url: string, init: RequestInit) {
+  if (import.meta.env?.VITE_WEB_ONLY === "1") {
+    const { reachWebRuntime } = await import("../web-runtime/router");
+    return reachWebRuntime(url, init);
+  }
   try {
     return await fetch(url, init);
   } catch (error) {
@@ -251,7 +255,7 @@ export async function streamRequest(
 ) {
   const response = await reach(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...langHeader() },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...langHeader() },
     body: JSON.stringify(body),
     signal,
   });

@@ -1,11 +1,13 @@
 import {
   BriefcaseBusiness,
+  Camera,
   Check,
   EyeOff,
   GraduationCap,
   Handshake,
   Headphones,
   ImagePlus,
+  Images,
   MessagesSquare,
   Mic,
   Play,
@@ -41,6 +43,26 @@ const SOURCE_LABELS = {
 };
 export const sourceLabel = (value: CaptureSource, lang: UiLang) =>
   (SOURCE_LABELS[value] ?? SOURCE_LABELS.mic)[lang];
+
+/**
+ * Whether this browser can share a screen or a tab with Gloss. Phones and
+ * tablets cannot, even where the call exists: only a desktop browser or the
+ * desktop app capture the computer's sound and screen.
+ */
+export const screenCaptureSupported = (() => {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) return false;
+  const ua = navigator.userAgent;
+  const mobile =
+    (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|OpenHarmony/i.test(ua) ||
+    // iPadOS presents itself as a Mac.
+    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return !mobile;
+})();
+
+/** Touch first (phones, tablets): the picture button opens the camera, and the photo library sits next to it. */
+export const cameraFirst =
+  !screenCaptureSupported || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches);
 
 /** Saves a setting, saying so when it fails. */
 export function saveSetting(patch: Partial<AiConfig>) {
@@ -88,6 +110,11 @@ const hintClass = "text-[13px] leading-[1.5] text-faint";
 
 /** An attendance choice configures audio and optional screen capture together. */
 export function SourceField({ busy }: { busy: boolean }) {
+  if (!screenCaptureSupported) return <PhoneSourceField busy={busy} />;
+  return <DesktopSourceField busy={busy} />;
+}
+
+function DesktopSourceField({ busy }: { busy: boolean }) {
   const { tr: t } = useTr();
   const { stopScreen } = useActions();
   const source = useGlossStore((s) => s.source);
@@ -134,6 +161,79 @@ export function SourceField({ busy }: { busy: boolean }) {
       </p>
       {(online || source === "demo") && <ScreenSwitch />}
       <PhotoButton />
+    </div>
+  );
+}
+
+/**
+ * Phones and tablets: no screen to share and no computer sound to capture, so
+ * the meeting is heard through the microphone. Where a computer would read the
+ * shared screen, photos of the slides, a handout or the whiteboard do.
+ */
+function PhoneSourceField({ busy }: { busy: boolean }) {
+  const { tr: t } = useTr();
+  const { stopScreen } = useActions();
+  const source = useGlossStore((s) => s.source);
+  const config = useGlossStore((s) => s.config);
+  if (!config) return null;
+  const demo = source === "demo";
+  function select(setup: MeetingSetup) {
+    if (useGlossStore.getState().screenState !== "off") stopScreen();
+    useGlossStore.getState().setMeetingSetup(setup);
+  }
+  return (
+    <div className="grid gap-2.5" data-source-field="phone">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">
+          {demo ? <Play className="size-4" /> : <Mic className="size-4" />}
+        </span>
+        <span className="grid min-w-0 flex-1 gap-1">
+          <span className="text-[15px] font-medium text-fg">{demo ? t("示例会议", "Example meeting") : t("麦克风收音", "Microphone")}</span>
+          {!demo && (
+            <span className={hintClass}>
+              {t(
+                "手机浏览器不能共享屏幕，也收不到其他 App 的声音，Gloss 直接用麦克风听现场。线上会议请在电脑上打开 Gloss。",
+                "A phone browser can't share its screen or hear other apps, so Gloss listens through the microphone. For an online meeting, open Gloss on a computer.",
+              )}
+            </span>
+          )}
+          <span className={hintClass}>{sourceHint(t, source, config)}</span>
+        </span>
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={demo}
+        onClick={() => select(demo ? "in-person" : "demo")}
+        className="inline-flex min-h-10 items-center gap-1.5 justify-self-start text-[13px] text-brand hover:underline disabled:opacity-50"
+      >
+        {demo ? <Mic className="size-3.5" /> : <Play className="size-3.5" />}
+        {demo ? t("改回麦克风收音", "Back to the microphone") : t("示例会议", "Example meeting")}
+      </button>
+      {demo && <ScreenSwitch />}
+      <PhotoTip />
+    </div>
+  );
+}
+
+/** Phones: a photo of what is shown takes the place of reading a shared screen. */
+function PhotoTip() {
+  const { tr: t } = useTr();
+  return (
+    <div data-tip="photo" className="grid gap-2.5 rounded-xl bg-screen/[0.07] px-3.5 py-3">
+      <p className="flex items-start gap-2.5 text-[13px] leading-[1.55] text-fg/85">
+        <Camera className="mt-0.5 size-4 shrink-0 text-screen" />
+        <span>
+          {t(
+            "会中随时点顶栏「拍照」，拍下投影课件、讲义或白板，识别出的要点会按时间插入本场记录。",
+            "During the meeting, tap Photo in the top bar to snap projected slides, a handout or the whiteboard. What Gloss reads from it goes into this meeting's record at that moment.",
+          )}
+        </span>
+      </p>
+      <div className="flex flex-wrap gap-2 pl-[26px]">
+        <PhotoButton variant="chip" />
+        <AlbumButton variant="chip" />
+      </div>
     </div>
   );
 }
@@ -266,13 +366,14 @@ const SCENE_ICONS: Record<string, LucideIcon> = {
 /**
  * "What kind of session is this?": General across the top, then Interview
  * and Business, Presentation and Lecture. `compact` (the session popover)
- * shows the names only.
+ * shows the names only. On a phone the cards are names too, each a full
+ * thumb's height, and the chosen one is described under them.
  */
 export function SceneCards({ compact = false }: { compact?: boolean }) {
   const { lang, tr: t } = useTr();
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   const changeScene = useChangeScene();
-  return (
+  const cards = (
     <div role="radiogroup" aria-label={t("这场是什么场景？", "What kind of session is this?")} className="grid grid-cols-2 gap-2">
       {SCENE_IDS.map((id) => {
         const Icon = SCENE_ICONS[id];
@@ -287,23 +388,40 @@ export function SceneCards({ compact = false }: { compact?: boolean }) {
             title={compact ? sceneSubtitle(id, lang) : undefined}
             onClick={() => !selected && changeScene(id)}
             className={cn(
-              "relative grid min-w-0 content-start gap-1 rounded-xl text-left outline-none transition-[box-shadow,background-color] duration-150 focus-visible:shadow-focus",
+              "relative grid min-w-0 rounded-xl text-left outline-none transition-[box-shadow,background-color,scale] duration-150 focus-visible:shadow-focus active:scale-[0.98]",
               id === "general" && "col-span-2",
-              compact ? "px-3 py-2" : "px-3.5 py-3",
+              compact
+                ? "min-h-11 content-center gap-1 px-3 py-2"
+                : "min-h-12 content-center px-3 py-2.5 w480:content-start w480:gap-1 w480:px-3.5 w480:py-3",
               selected
                 ? "bg-brand/[0.07] shadow-[0_0_0_1.5px_var(--brand)]"
                 : "bg-surface shadow-[0_0_0_1px_var(--line)] hover:shadow-[0_0_0_1px_var(--line-strong)] dark:bg-white/[0.04]",
             )}
           >
-            <span className={cn("flex min-w-0 items-center gap-1.5 pr-5 font-medium text-fg", compact ? "text-[14px]" : "text-[15px]")}>
-              <Icon className={cn("size-4 shrink-0", selected ? "text-brand" : "text-muted")} />
+            <span
+              className={cn(
+                "flex min-w-0 items-center font-medium",
+                compact ? "gap-1.5 pr-5 text-[14px] text-fg" : "gap-2 text-[15px] w480:gap-1.5 w480:pr-5",
+                !compact && (selected ? "text-brand w480:text-fg" : "text-fg"),
+              )}
+            >
+              <Icon className={cn("shrink-0", compact ? "size-4" : "size-[18px] w480:size-4", selected ? "text-brand" : "text-muted")} />
               <span className="truncate">{sceneLabel(id, lang)}</span>
             </span>
-            {!compact && <span className="text-[13px] leading-[1.45] text-muted">{sceneSubtitle(id, lang)}</span>}
-            {selected && <Check className={cn("absolute right-3 size-4 text-brand", compact ? "top-2.5" : "top-3")} />}
+            {!compact && <span className="hidden text-[13px] leading-[1.45] text-muted w480:block">{sceneSubtitle(id, lang)}</span>}
+            {selected && <Check className={cn("absolute right-3 size-4 text-brand", compact ? "top-2.5" : "top-3 hidden w480:block")} />}
           </button>
         );
       })}
+    </div>
+  );
+  if (compact) return cards;
+  return (
+    <div className="grid gap-2.5">
+      {cards}
+      <p data-scene-subtitle={scene} className="px-1 text-[14px] leading-[1.5] text-fg/80 w480:hidden">
+        {sceneSubtitle(scene, lang)}
+      </p>
     </div>
   );
 }
@@ -407,21 +525,105 @@ function ScreenSwitch() {
   );
 }
 
-export function PhotoButton({ compact = false }: { compact?: boolean } = {}) {
+/** One picture into the meeting, from the camera (`camera`) or chosen from photos and files. */
+function PictureInput({ camera, label }: { camera: boolean; label: string }) {
   const { addScreenImage } = useActions();
-  const { tr: t } = useTr();
   return (
-      <label title={t("拍照或添加图片", "Take or add a picture")} className={cn(compact ? "inline-flex size-8 items-center justify-center" : row, "relative cursor-pointer text-[14px] text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand")}>
+    <input
+      type="file"
+      accept="image/*"
+      // Straight to the back camera on phones; desktop browsers ignore it and offer files.
+      capture={camera ? "environment" : undefined}
+      aria-label={label}
+      className="absolute inset-0 w-full cursor-pointer opacity-0"
+      onChange={(e) => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = "";
+        if (file) void addScreenImage(file);
+      }}
+    />
+  );
+}
+
+const chipClass =
+  "relative inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[14px] font-medium whitespace-nowrap transition-[background-color,scale] duration-150 focus-within:shadow-focus active:scale-[0.97]";
+
+/**
+ * A picture of what is shown (slides, a handout, the whiteboard); what is read
+ * from it goes into the meeting. Touch first, it opens the camera, and the
+ * photo library is the button next to it (AlbumButton). `row` is the line in
+ * the audio settings, `icon` the toolbar button, `pill` the phone's meeting
+ * bar, `chip` the photo tip of the new meeting page.
+ */
+export function PhotoButton({ variant = "row" }: { variant?: "row" | "icon" | "pill" | "chip" }) {
+  const { tr: t } = useTr();
+  if (variant === "row")
+    return (
+      <label title={t("拍照或添加图片", "Take or add a picture")} className={cn(row, "relative cursor-pointer text-[14px] text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand")}>
         <ImagePlus className="size-4" />
-        {!compact && t("拍照或添加图片", "Take or add a picture")}
-        <input type="file" accept="image/*" aria-label={t("添加单张图片", "Add one picture")}
-          className="absolute inset-0 w-full cursor-pointer opacity-0"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            e.currentTarget.value = "";
-            if (file) void addScreenImage(file);
-          }} />
+        {t("拍照或添加图片", "Take or add a picture")}
+        <PictureInput camera={false} label={t("添加单张图片", "Add one picture")} />
       </label>
+    );
+  const label = cameraFirst ? t("拍照", "Take a photo") : t("添加单张图片", "Add one picture");
+  const tip = cameraFirst
+    ? t("拍下课件、讲义或白板，要点按时间记进本场", "Snap slides, a handout or the whiteboard into this meeting")
+    : t("拍照或添加图片", "Take or add a picture");
+  const Icon = cameraFirst ? Camera : ImagePlus;
+  if (variant === "icon")
+    return (
+      <label title={tip} data-photo={cameraFirst ? "camera" : "file"} className="relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand">
+        <Icon className="size-4" />
+        <PictureInput camera={cameraFirst} label={label} />
+      </label>
+    );
+  return (
+    <label
+      title={tip}
+      data-photo={cameraFirst ? "camera" : "file"}
+      className={cn(
+        chipClass,
+        "bg-screen/12 text-screen hover:bg-screen/18",
+        variant === "pill" && "px-4 text-[15px]",
+      )}
+    >
+      <Icon className="size-[18px]" />
+      {variant === "chip"
+        ? cameraFirst ? t("现在拍一张", "Take one now") : t("添加图片", "Add a picture")
+        : cameraFirst ? t("拍照", "Photo") : t("图片", "Picture")}
+      <PictureInput camera={cameraFirst} label={label} />
+    </label>
+  );
+}
+
+/**
+ * Touch first: a picture already taken, from the photo library (or files).
+ * `icon` sits in the toolbar, `large` in the phone's meeting bar, `chip` in the photo tip.
+ */
+export function AlbumButton({ variant = "icon" }: { variant?: "icon" | "large" | "chip" }) {
+  const { tr: t } = useTr();
+  const tip = t("从相册或文件里选一张", "Choose one from your photos or files");
+  const input = <PictureInput camera={false} label={t("添加单张图片", "Add one picture")} />;
+  if (variant === "chip")
+    return (
+      <label title={tip} data-photo="album" className={cn(chipClass, "bg-surface text-fg shadow-[0_0_0_1px_var(--line)] hover:bg-surface-2 dark:bg-white/[0.04]")}>
+        <Images className="size-[18px] text-muted" />
+        {t("从相册选", "From photos")}
+        {input}
+      </label>
+    );
+  return (
+    <label
+      title={tip}
+      data-photo="album"
+      className={cn(
+        "relative inline-flex shrink-0 cursor-pointer items-center justify-center text-muted transition-[background-color,scale] duration-150 hover:text-fg focus-within:shadow-focus active:scale-[0.95]",
+        variant === "large" ? "size-10 rounded-full hover:bg-surface-2" : "size-8 rounded-[10px]",
+      )}
+    >
+      <Images className={variant === "large" ? "size-[18px]" : "size-4"} />
+      {input}
+    </label>
   );
 }
 

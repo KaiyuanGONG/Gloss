@@ -12,6 +12,7 @@ import type { SlideCue, SlideNotice } from "./slide-cues.mjs";
 import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
+import { isWebOnly } from "./platform";
 
 export type { GlossaryEntry };
 /** A running note: what was said between `from` and `to`, summarized. */
@@ -613,7 +614,9 @@ export function watchGlossStore() {
         warned = false;
       } catch {
         if (!warned) {
-          toast.error(tr("会议记录未能保存，请检查本地服务是否运行。", "Failed to save session. Check that the local server is running."));
+          toast.error(isWebOnly
+            ? tr("会议记录未能保存，请检查浏览器存储空间和权限。", "Failed to save session. Check browser storage space and permissions.")
+            : tr("会议记录未能保存，请检查本地服务是否运行。", "Failed to save session. Check that the local server is running."));
           warned = true;
         }
       }
@@ -655,20 +658,27 @@ export function watchGlossStore() {
   });
   const flush = () => {
     const state = useGlossStore.getState();
-    if (state.loaded && dirty && !state.sample)
-      void fetch("/api/session", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", ...langHeader() },
-        body: JSON.stringify(sessionOf(state)),
-        keepalive: true,
-      }).catch(() => {});
+    if (!state.loaded || !dirty || state.sample) return;
+    const init = {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...langHeader() },
+      body: JSON.stringify(sessionOf(state)),
+      keepalive: true,
+    };
+    const persist = isWebOnly ? api("/api/session", init) : fetch("/api/session", init);
+    void persist.catch(() => {});
   };
+  const flushWhenHidden = () => {
+    if (document.visibilityState === "hidden") flush();
+  };
+  if (isWebOnly) document.addEventListener("visibilitychange", flushWhenHidden);
   window.addEventListener("pagehide", flush);
   return () => {
     flush();
     disposed = true;
     clearTimeout(timer);
     unsub();
+    if (isWebOnly) document.removeEventListener("visibilitychange", flushWhenHidden);
     window.removeEventListener("pagehide", flush);
   };
 }

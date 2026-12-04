@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CloudAlert, FolderOpen, LoaderCircle } from "lucide-react";
+import { CloudAlert, Database, FolderOpen, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Callout, Group, Row } from "@/components/ui/form-list";
@@ -9,13 +9,48 @@ import { moveLibrary, openLibraryFolder, readLibrary, type LibraryInfo } from "@
 import { native } from "@/lib/platform";
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+// The online version keeps meetings in the browser: there is no folder on a disk to show or change.
+const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 
 /**
  * Where saved meetings are kept: the current folder, opening it, and
  * choosing another one (the system's folder dialog in the desktop app, a
- * path typed in elsewhere). The change is saved at once.
+ * path typed in elsewhere). The change is saved at once. Online, they are
+ * kept in the browser, and this says so.
  */
 export function LibraryLocation({ onChanged }: { onChanged?: (info: LibraryInfo) => void }) {
+  return isWebOnly ? <BrowserLibrary /> : <FolderLibrary onChanged={onChanged} />;
+}
+
+/** The online version: meetings and documents stay in this browser's own database. */
+function BrowserLibrary() {
+  const { tr: t } = useTr();
+  return (
+    <div className="grid gap-3" data-library-location="browser">
+      <Group
+        footer={t(
+          "清除浏览器里这个网站的数据会把它们一起删掉；换浏览器或换设备时看不到这里的会议。",
+          "Clearing this site's data in the browser deletes them too, and another browser or device does not see these meetings.",
+        )}
+      >
+        <Row stack label={t("会议保存在", "Meetings are saved in")}>
+          <p className="flex items-center gap-2 text-[15px] leading-6 text-fg" data-library-dir>
+            <Database className="size-4 shrink-0 text-muted" />
+            {t("当前浏览器的本地数据库（IndexedDB）", "This browser's local database (IndexedDB)")}
+          </p>
+        </Row>
+        <p className="px-3.5 py-3 text-[13px] leading-[1.55] text-muted">
+          {t(
+            "在线版会议与资料保存在当前浏览器的本地数据库（IndexedDB）中，不会上传到服务器；可在会议库中随时导出 Markdown。",
+            "In the online version, meetings and documents are kept in this browser's local database (IndexedDB) and are never uploaded to a server. Any meeting can be exported as Markdown from the meeting library.",
+          )}
+        </p>
+      </Group>
+    </div>
+  );
+}
+
+function FolderLibrary({ onChanged }: { onChanged?: (info: LibraryInfo) => void }) {
   const { tr: t } = useTr();
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [typing, setTyping] = useState(false);

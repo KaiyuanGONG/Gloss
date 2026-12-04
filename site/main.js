@@ -142,6 +142,13 @@ function setLang(next, remember) {
 
 // Deployment-specific links and repository visibility.
 for (const link of document.querySelectorAll("[data-trial-link]")) link.href = site.trialUrl;
+const webApp = site.webAppUrl ?? {};
+const webAppOpen = Boolean(webApp.show && webApp.url);
+for (const link of document.querySelectorAll("[data-web-app]")) {
+  link.hidden = !webAppOpen;
+  if (webAppOpen) link.href = webApp.url;
+}
+for (const node of document.querySelectorAll("[data-web-app-closed]")) node.hidden = webAppOpen;
 for (const link of document.querySelectorAll("[data-contact]")) {
   link.href = "mailto:" + site.contact;
   link.textContent = site.contact;

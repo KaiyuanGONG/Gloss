@@ -45,6 +45,25 @@ const MAX_ERROR_BYTES = 16 * 1024;
 // Leave time for the backup before the browser's 4.5-second draft deadline.
 const SPEECH_PRIMARY_HEADERS_MS = 3500;
 
+const WEB_API_ROUTES = [
+  "/v1/invites/redeem", "/v1/invites/status", "/v1/models", "/v1/search",
+  "/v1/chat/completions", "/v1/audio/transcriptions",
+];
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function parseWebOrigins(webOrigins) {
+  const entries = Array.isArray(webOrigins) ? webOrigins : webOrigins.split(",");
+  const origins = new Set(entries.map(entry => entry.trim()).filter(Boolean));
+  for (const origin of origins) {
+    const url = URL.parse(origin);
+    if (url?.origin !== origin ||
+        !(url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)))) {
+      throw new Error("GLOSS_INVITE_WEB_ORIGINS must contain exact HTTPS or HTTP loopback origins without paths.");
+    }
+  }
+  return origins;
+}
+
 function normalizeUpstreams(upstreamKey, upstreams = {}) {
   const pool = {};
   for (const name of VALID_UPSTREAMS) {
@@ -407,8 +426,9 @@ const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 export function createInviteGateway({
   store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
   mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub,
-  admin, applications, search, mainlandSearch, logUpstreamError,
+  admin, applications, search, mainlandSearch, logUpstreamError, webOrigins = process.env.GLOSS_INVITE_WEB_ORIGINS ?? "",
 }) {
+  const allowedWebOrigins = parseWebOrigins(webOrigins);
   const upstreamErrors = recentUpstreamErrors(logUpstreamError);
   const health = routeHealth();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
@@ -460,6 +480,24 @@ export function createInviteGateway({
     res.set("Cache-Control", "no-store");
     next();
   });
+  if (allowedWebOrigins.size) {
+    // Handle preflights before authentication and set actual response headers before streaming.
+    app.all(WEB_API_ROUTES, (req, res, next) => {
+      const origin = req.get("Origin");
+      if (!origin) return next();
+      const preflight = req.method === "OPTIONS";
+      if (!allowedWebOrigins.has(origin)) return preflight ? res.status(403).end() : next();
+      res.vary("Origin").set("Access-Control-Allow-Origin", origin);
+      if (preflight) {
+        return res.set({
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Gloss-Lang",
+        }).status(204).end();
+      }
+      res.set("Access-Control-Expose-Headers", "X-Gloss-Trial-Remaining, X-Gloss-Model, X-Gloss-Upstream, Server-Timing");
+      next();
+    });
+  }
   const issueProfile = directRouting ? "direct" : "default";
   if (applications && !admin) throw new Error("Enable invite administration before configuring trial applications.");
   const trialApplications = applications && createInviteApplications({

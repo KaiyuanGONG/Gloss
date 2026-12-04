@@ -13,7 +13,7 @@ https://{$GLOSS_INVITE_PUBLIC_IP} {
 			profile shortlived
 		}
 	}
-	@invite path /v1 /v1/*
+	@invite path / /v1 /v1/*
 	handle @invite {
 		reverse_proxy 127.0.0.1:4387
 	}

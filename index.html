@@ -1,12 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="overscroll-y-none touch-manipulation">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <!-- Edge to edge on phones (the app keeps clear of the notch and home indicator itself); on Android the keyboard shrinks the page instead of covering the question box.
+         The page itself never scrolls: no pull-to-refresh in the middle of a meeting, and no zoom on a quick double tap. -->
+    <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover,interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f5f5f7" />
+    <!-- Added to a phone's home screen, Gloss opens as an app of its own. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Gloss" />
     <title>Gloss</title>
     <link rel="icon" href="/favicon.svg" />
+    <!-- Until a build brings its own touch icon and manifest (the online version): then this one steps aside. -->
+    <link rel="apple-touch-icon" href="/favicon.svg" data-fallback-icon />
     <script>
       // Apply the saved theme and size before the first paint, so there is no flash.
       (function () {
@@ -25,6 +33,17 @@
         var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = dark ? "dark" : "light";
         document.querySelector('meta[name="theme-color"]').content = dark ? "#141416" : "#f5f5f7";
+        // A touch icon or a manifest added by the build comes first.
+        var fallbackIcon = document.querySelector("link[data-fallback-icon]");
+        if (fallbackIcon && document.querySelector('link[rel="apple-touch-icon"]:not([data-fallback-icon]), link[rel="manifest"]'))
+          fallbackIcon.remove();
+        // iOS zooms into a text field set under 16px and stays zoomed. A maximum
+        // scale stops that; iOS still lets people pinch to zoom.
+        var ua = navigator.userAgent;
+        if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) {
+          var viewport = document.querySelector('meta[name="viewport"]');
+          viewport.content += ",maximum-scale=1";
+        }
       })();
     </script>
   </head>

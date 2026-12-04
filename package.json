@@ -25,6 +25,7 @@
   "scripts": {
     "dev": "node server/index.mjs --dev",
     "build": "vite build",
+    "build:web": "node scripts/build-web.mjs",
     "start": "node server/index.mjs",
     "typecheck": "tsc --noEmit && node scripts/check-server.mjs",
     "test": "node --experimental-sqlite --experimental-strip-types --test tests/*.test.mjs",

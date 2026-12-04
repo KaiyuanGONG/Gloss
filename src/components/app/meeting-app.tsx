@@ -18,7 +18,7 @@ import { ReadyPanel } from "./ready-panel";
 import { ScreenPanel } from "./screen-panel";
 import { SharedAudioNotice } from "./shared-audio-notice";
 import { SlideCuesDialog } from "./slide-cues";
-import { useScreenControls } from "./session-fields";
+import { screenCaptureSupported, useScreenControls } from "./session-fields";
 import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
 import { SourcePicker } from "./source-picker";
@@ -36,6 +36,7 @@ import { Kbd } from "@/components/ui/segmented";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MeetingContext, useActions } from "@/hooks/meeting-context";
 import { useMeeting } from "@/hooks/use-meeting";
+import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
   globalShortcutsList,
   shortcutsList,
@@ -54,6 +55,12 @@ import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { addService, openSettings, showMeeting, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
+// The online version has no Gloss service on this computer to watch.
+const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
+// Clear of a phone's rounded corners, notch and home indicator (iOS with viewport-fit=cover).
+const safeArea =
+  "pb-[calc(env(safe-area-inset-bottom)/var(--ui-zoom,1))] pl-[calc(env(safe-area-inset-left)/var(--ui-zoom,1))] pr-[calc(env(safe-area-inset-right)/var(--ui-zoom,1))]";
+
 export function MeetingApp() {
   const meeting = useMeeting();
   const { tr: t } = useTr();
@@ -61,9 +68,13 @@ export function MeetingApp() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [help, setHelp] = useState(false);
   const library = useGlossStore((s) => s.view === "library");
+  const listening = useGlossStore((s) => s.listening);
 
   useEffect(() => watchAppearance(), []);
   useServiceWatch();
+  // A phone on the table stays awake while it listens; paused, ended or in the background, it may sleep.
+  useWakeLock(listening);
+  usePhoneSource();
   useEffect(() => interpreter.watch(), []);
   // Presenting: the cues follow the slides and what is said.
   usePresentationTracker();
@@ -129,7 +140,7 @@ export function MeetingApp() {
   return (
     <MeetingContext.Provider value={meeting}>
       <TooltipProvider>
-        <div className="flex h-[calc(100dvh/var(--ui-zoom,1))] min-h-0 flex-col bg-bg text-fg">
+        <div className={cn("flex h-[calc(100dvh/var(--ui-zoom,1))] min-h-0 flex-col bg-bg text-fg", safeArea)}>
           <TopBar
             onStart={onStart}
             preparing={preparing}
@@ -438,7 +449,7 @@ function AnswerSheet() {
             type="button"
             aria-expanded={false}
             onClick={() => useGlossStore.setState({ answersOpen: true })}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-[15px] font-medium text-fg transition-colors hover:bg-surface-2"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg pr-2 pl-1 text-[15px] font-medium text-fg transition-colors hover:bg-surface-2 pointer-coarse:h-10"
           >
             <ChevronUp className="size-4 text-muted" />
             {t("回答", "Answers")}
@@ -449,7 +460,8 @@ function AnswerSheet() {
             onChange={(e) => setDraft(e.target.value)}
             aria-label={t("向 Gloss 提问", "Ask Gloss")}
             placeholder={t("问 Gloss…", "Ask Gloss…")}
-            className="h-8 min-w-0 flex-1 rounded-full bg-surface-2 px-3.5 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus"
+            enterKeyHint="send"
+            className="h-8 min-w-0 flex-1 rounded-full bg-surface-2 px-3.5 text-[15px] text-fg outline-none placeholder:text-faint focus-visible:shadow-focus pointer-coarse:h-9 pointer-coarse:text-[16px]"
           />
         </form>
       )}
@@ -532,9 +544,25 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
   );
 }
 
+/**
+ * A phone cannot capture a tab or the computer's sound. A meeting set up that
+ * way on a computer and opened here listens through the microphone instead
+ * of failing when it starts.
+ */
+function usePhoneSource() {
+  const unavailable = useGlossStore(
+    (s) => !screenCaptureSupported && !s.listening && !s.starting && (s.source === "tab" || s.source === "both"),
+  );
+  useEffect(() => {
+    if (unavailable) useGlossStore.getState().setMeetingSetup("in-person");
+  }, [unavailable]);
+}
+
 /** Says so when the local server stops answering, and when it is back. */
 function useServiceWatch() {
   useEffect(() => {
+    // Online, everything runs in this page: there is no local server to lose.
+    if (isWebOnly) return;
     let failures = 0;
     const timer = setInterval(async () => {
       try {

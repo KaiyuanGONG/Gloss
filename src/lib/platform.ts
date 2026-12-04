@@ -2,6 +2,8 @@
 export const isElectron =
   typeof navigator !== "undefined" && /\bElectron\//.test(navigator.userAgent);
 
+export const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
+
 export type ShareSource = {
   id: string;
   name: string;

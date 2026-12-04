@@ -2,23 +2,27 @@
 
 [简体中文](guide.zh-CN.md) · [Back to README](../README.md)
 
-For installation and starting Gloss, see the [README](../README.md#quick-start). This guide goes through the interface, the settings, where data is kept and how to develop Gloss.
+Gloss is a local-first bilingual meeting copilot. This guide covers the interface, settings, storage and development. [Quick start](../README.md#quick-start)
 
 ## Editions
 
-Gloss comes in four forms. This guide describes the full app, which is the same in the Windows desktop app and in the open-source local build.
+The Web app (PWA), Windows desktop app and open-source local build share the same five session modes.
 
 | Edition | Runs on | What it is |
 |---|---|---|
-| **Web app (PWA)** | Current browsers on Windows, macOS, iPhone and Android | The light version, with nothing to install: open the link of an invitation and add it to the home screen. It listens through the microphone, shows captions in two languages, reads a photo of a slide or a whiteboard into the record, answers questions and exports the meeting. Meeting content is not stored on the server. |
-| **Windows desktop app** | Windows 10 / 11 (x64) | The full app, plus what only a desktop app can do: sound from any program, windows that stay out of screen sharing, global shortcuts and Windows' own text recognition. See [Desktop app](#desktop-app). |
-| **Open-source local build** | Windows, macOS and Linux with Node.js 22.12 or newer | The full app in your browser, served by a local Node server started from the source ([README](../README.md#quick-start)): every feature, the Markdown meeting library and privacy mode. |
-| **macOS desktop app** | macOS | Planned. On a Mac, use the web app or the local build. |
+| **Web app (PWA)** | Current phone and computer browsers | All five modes with a 7-day invitation or your own API key. Live Gloss marks only hard words. Upload slides or a CV to extract terms, or add your script for speaking cues. Photograph a whiteboard on your phone, or capture audio and read a shared tab in a supported desktop browser. Your meeting library stays in the current browser. [Open the web app](https://app.meetgloss.com) |
+| **Windows desktop app** | Windows 10 / 11 (x64) | All five modes with system audio from any desktop app, a floating window hidden automatically during full-screen sharing, global shortcuts, native Windows OCR and offline operation with local Ollama. [Windows desktop app](#windows-desktop-app) |
+| **Open-source local build** | Windows, macOS and Linux with Node.js 22.12 or newer | Run the full app from source on a local Node server, with a Markdown meeting library and privacy mode. [Run from source](../README.md#quick-start) |
+| **macOS desktop app** | macOS | Planned. The Web app (PWA) and the local build run on a Mac. |
+
+An invitation opens the gateway's quick trial. Choose **Open the full web app (recommended)** to bring the code with you. You can also use the quick trial itself for microphone captions, photos, questions and text export. [Gateway invitation page](https://try.meetgloss.com/v1)
 
 ## Using Gloss
 
 ### The first start
-On first launch, choose your languages, redeem an invitation or connect your own AI service, then confirm where meetings are saved. An invitation supplies the models and web search without a personal key. **See the example first** opens a built-in meeting and shows how to select an audio source, read or listen to translations, ask a question, share a screen, and end and save a meeting. The example runs locally and is never saved to your library. Open **Settings → Help** to revisit the guide or see keyboard shortcuts, including during a meeting.
+On first launch, choose your languages. In step 2, redeem an invitation or connect your own AI service. You can also paste the original invitation link under **Settings → AI services → Add service → Use invitation code**. An invitation supplies models and, when included, web search. The Web app (PWA) saves meetings in the browser. In the Windows desktop app and local build, confirm the folder during setup.
+
+**See the example first** opens a built-in meeting and shows how to select an audio source, read or listen to translations, ask a question, share a screen, and end and save a meeting. The example runs locally and is never saved to your library. Open **Settings → Help** to revisit the guide or see keyboard shortcuts, including during a meeting.
 
 ### The window
 On **New meeting**, pick the [session mode](#session-modes) first, then where the sound comes from and how Gloss should help. Languages and translation are folded under **Languages and translation**, and documents are at the bottom. During the meeting the transcript is on the left and answers are on the right. When screen reading is on and the window is wide enough, a screens column opens between them. Drag the dividers to resize and double-click to reset. At narrower widths the slide moves above the captions into **This page**. Below 860 pixels, answers fold into an expandable bottom bar. Select a thumbnail to enlarge a slide or expand its points and recognized text. Change the wide-window behavior under **Settings → Advanced → Screens**.
@@ -161,6 +165,8 @@ When you add a document, the notes model picks up to 40 technical terms, product
 - **Speakers.** Gloss assigns A, B and other labels on this computer. Your separate personal microphone is labeled **Me**. A shared room microphone can distinguish multiple speakers. Very short fragments follow the previous speaker, and a new label needs repeated voice evidence. Select a label to rename, merge or correct a sentence. Final grouping respects manual edits. **Settings → Advanced → Speakers** offers a separation setting and an optional **Expected speakers** limit for new labels.
 
 ### Minutes and the meeting library
+
+The Web app (PWA) stores saved meetings in the current browser. Export a copy before clearing site data or moving to a different browser. The folder and file instructions below apply to the Windows desktop app and local build.
 - **Minutes** include a summary, decisions, action items with owners and due dates, open questions and a bilingual follow-up email. Their sections are named for the [session mode](#session-modes):
 
   | | General | Interview | Business | Presentation | Lecture |
@@ -190,7 +196,7 @@ Choose **Floating window** in the toolbar or press **P**. Both Compact and Full 
 Select **Full** to return to the scrolling captions, latest answer, notes and question box. Windows remembers the selected layout. Both views support opacity and click-through. Press **Ctrl+Alt+Shift+T** to restore clicks. The local browser app uses Chrome or Edge Picture-in-Picture, which may be visible to others when you share your entire screen.
 
 ### Privacy mode
-With privacy mode on under **Settings → Privacy**, **nothing goes to the cloud**. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`). Only `localhost`, `[::1]` and full IPv4 addresses in 127.x, 10.x, 172.16–31.x and 192.168.x are accepted, so a name that merely starts with them (`127.0.0.1.nip.io`) is refused; an address saved earlier that does not qualify is not used, and **Settings → Privacy** says so. A local server that answers with a redirect is not followed. Screens use only local text recognition or a local vision model, and documents use keyword search unless the local service has an embedding model (under its **Edit** in **Settings → AI services**); scanned documents and pictures are read on your computer too. The server refuses every cloud model call, and cloud services are not even checked: their **Check** is off, and their model lists are not read. Turning privacy mode on during a meeting stops listening at once; start again to listen the private way. The toolbar shows **On-device**, and so does **Settings → AI services**. **Settings → Privacy** has three status lines (speech, translation and answers, screens), each saying **Ready** or what is missing, with a **Check** button.
+In the Windows desktop app and local build, turn on **Settings → Privacy** to keep model requests on your device or local network. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`). Only `localhost`, `[::1]` and full IPv4 addresses in 127.x, 10.x, 172.16–31.x and 192.168.x are accepted, so a name that merely starts with them (`127.0.0.1.nip.io`) is refused; an address saved earlier that does not qualify is not used, and **Settings → Privacy** says so. A local server that answers with a redirect is not followed. Screens use only local text recognition or a local vision model, and documents use keyword search unless the local service has an embedding model (under its **Edit** in **Settings → AI services**); scanned documents and pictures are read on your computer too. The server refuses every cloud model call, and cloud services are not even checked: their **Check** is off, and their model lists are not read. Turning privacy mode on during a meeting stops listening at once; start again to listen the private way. The toolbar shows **On-device**, and so does **Settings → AI services**. **Settings → Privacy** has three status lines (speech, translation and answers, screens), each saying **Ready** or what is missing, with a **Check** button.
 
 To set it up, install [Ollama](https://ollama.com) and run, for example, `ollama pull qwen3:8b` (`gemma3:12b` can also read charts). Then under **Settings → Privacy**, click **Check**, pick the model, and **Download and load** a speech model. Quality and speed depend on your computer and the model; without a local model, Gloss only transcribes and reads screen text.
 
@@ -218,11 +224,11 @@ On a wide window the bar also names who does speech, translation, answers and sc
 ### Export
 **More → Export Markdown** exports the minutes, notes, screen summaries, the bilingual transcript (with speaker names) and the answers.
 
-Gloss runs on your computer. Outside privacy mode, translation, answers and semantic search need the internet (the AI services you connect), and so does recognition unless it is set to On-device Whisper.
+Cloud translation, answers, semantic search and speech recognition need an internet connection.
 
-## Desktop app
+## Windows desktop app
 
-Same interface as the web app, plus:
+The Windows desktop app shares the five-mode interface and adds system integration.
 
 - **Every Gloss window is hidden from screen sharing** (Windows 10 version 2004 and later): others do not see it, and Gloss does not read its own interface when it watches the screen.
 - Gloss's own picker for choosing a screen or window. When computer audio is needed, it **captures all sound the computer plays**, even when you pick a single window.
@@ -235,7 +241,8 @@ Same interface as the web app, plus:
   - Ctrl+Alt+Shift+T: floating window click-through on / off
 - When you are addressed, the taskbar button flashes, and the floating window opens without taking focus if it was closed. The floating window has adjustable opacity and click-through.
 - The desktop app uses your listening service or local Whisper for the microphone. Privacy mode uses local Whisper.
-- If the web app's server is already running, the desktop app connects to it and shares its `data/`. Otherwise it starts its own server in the background and keeps data in `%APPDATA%\Gloss\data`; enter API keys under **Settings → AI services**.
+- Windows' native OCR runs on your computer. Use [privacy mode](#privacy-mode) with Ollama or LM Studio for offline model calls.
+- If the local build's Node server is already running, the Windows desktop app connects to it and shares its `data/`. Otherwise it starts its own server in the background and keeps data in `%APPDATA%\Gloss\data`. Enter API keys under **Settings → AI services**.
 
 To package it yourself, run `npm run app:dist`; the installer and the portable version are written to `release/`. They are not code-signed, so on first run Windows may show "Windows protected your PC": click "More info → Run anyway". During development, `npm run app` opens it directly.
 
@@ -261,7 +268,7 @@ Under **More → Documents**, each scan shows how many pages were read locally. 
 
 Short documents go into the answer context as they are. Long documents get a multilingual semantic index when they are added, and questions use semantic and keyword search together. When the index service is unavailable, Gloss says so, keeps the full text and falls back to keyword search; searching across languages then works less well. An index belongs to the embedding model that built it: after the embedding model changes, older documents are searched by keywords and **More → Documents** offers **Index again** for each. Once you upload documents of your own, the built-in sample is no longer used for answers.
 
-Data on your computer:
+The Windows desktop app and local build keep their files on your computer. The Web app (PWA) uses browser storage.
 
 - `data/documents.json`: document text and semantic vectors (the kept documents, and those of the meeting in progress).
 - `data/document-scans/` holds local page images for optional transcription. Removing the document removes its images.
@@ -383,7 +390,7 @@ To compare the two recognizers on Windows, `GLOSS_DOC_OCR=local` reads scans and
 
 `npm run test:e2e` builds the app and drives it in a browser (Playwright's Chromium, or the installed Edge or Chrome): a fake microphone plays generated audio and every model request goes to a fake provider on this computer, so it needs no key and costs nothing. Without a browser its tests are skipped.
 
-The front end is React, Vite and Tailwind; the back end is a local Express server; the desktop app wraps the same code in Electron. The browser only calls the local `/api` (except for downloading Whisper models in privacy mode; the browser's own speech recognition is handled by the browser vendor). On Windows, screen text recognition runs on the server through the system OCR (`server/ocr.ps1`, one long-running Windows PowerShell process). It also renders and reads scanned PDF pages (`Windows.Data.Pdf`), three pages at a time, so a screen waiting to be read waits for one batch at most. PaddleOCR runs in a worker thread of the server (`server/ocr-local-worker.mjs`, ONNX Runtime's WebAssembly build; PDF pages are drawn with pdf.js and @napi-rs/canvas), off the main thread, and its models are downloaded to `models/ocr/` in the data folder. Local speech recognition runs Transformers.js in a Web Worker; the ONNX runtime is bundled with the app, not loaded from a CDN.
+React, Vite and Tailwind provide the shared front end. The local build serves `/api` with Express and the Windows desktop app wraps the same code in Electron. On these builds, Windows screen text recognition runs on the local server through system OCR (`server/ocr.ps1`, one long-running Windows PowerShell process). It also renders and reads scanned PDF pages (`Windows.Data.Pdf`), three pages at a time, so a screen waiting to be read waits for one batch at most. PaddleOCR runs in a worker thread of the server (`server/ocr-local-worker.mjs`, ONNX Runtime's WebAssembly build; PDF pages are drawn with pdf.js and @napi-rs/canvas), off the main thread, and its models are downloaded to `models/ocr/` in the data folder. Local speech recognition runs Transformers.js in a Web Worker; the ONNX runtime is bundled with the app, not loaded from a CDN.
 
 **Live captions** can show a provisional transcript while someone is speaking. Preview translations keep stable clauses where possible and remain visible until the confirmed translation arrives. Quick trial prepares the Vosk model on first use for English drafts. Windows installers include the verified model for English computer-audio drafts. Confirmed speech recognition continues while the draft model is loading or if it is unavailable.
 

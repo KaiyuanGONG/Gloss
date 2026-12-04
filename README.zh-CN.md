@@ -4,16 +4,16 @@
     <img src="docs/brand/gloss-mark-light.svg" alt="Gloss" width="132">
   </picture>
   <h1>Gloss</h1>
-  <p><b>外语会议听得懂，也接得上话。</b></p>
+  <p><b>本地优先的双语会议助手</b></p>
   <p>
-    本机优先的会议助手：实时字幕、只给难词加注释、替你读共享的屏幕，<br>
-    并根据你自己的资料给出能直接说出口的回答。不派任何机器人入会。
+    外语会议听得懂，也接得上话。实时字幕只给难词加注释，Gloss 帮你读共享画面，<br>
+    也会根据你自己的资料建议怎么回。不派任何机器人入会。
   </p>
   <p>
     <a href="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml"><img src="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0071e3" alt="MIT 许可"></a>
     <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.12-3c873a?logo=nodedotjs&logoColor=white" alt="Node.js 22.12 或更新">
-    <img src="https://img.shields.io/badge/platform-Windows%20%E6%A1%8C%E9%9D%A2%E7%89%88%20%C2%B7%20%E8%B7%A8%E5%B9%B3%E5%8F%B0%E7%BD%91%E9%A1%B5%E7%89%88-555" alt="Windows 桌面版与跨平台网页版">
+    <img src="https://img.shields.io/badge/platform-Windows%20%E6%A1%8C%E9%9D%A2%E5%8A%A0%E5%BC%BA%E7%89%88%20%C2%B7%20%E5%9C%A8%E7%BA%BF%E7%BD%91%E9%A1%B5%E7%89%88-555" alt="Windows 桌面加强版与在线网页版">
     <a href="README.md"><img src="https://img.shields.io/badge/README-English-ff9500" alt="English"></a>
   </p>
   <p>
@@ -37,7 +37,7 @@
   <tr>
     <td width="50%" valign="top">
       <b>没有机器人入会</b><br>
-      Gloss 只在你自己的电脑上听：麦克风、会议标签页，或 Windows 桌面版里的全部系统声音。对方看不到机器人，也看不到多出来的参会者。
+      Gloss 从你的设备收音，可以用麦克风、会议标签页，或在 Windows 桌面加强版里收录系统声音。对方看不到机器人，也看不到多出来的参会者。
     </td>
     <td width="50%" valign="top">
       <b>Live Gloss：只标难词</b><br>
@@ -57,11 +57,11 @@
   <tr>
     <td valign="top">
       <b>不进入你共享的屏幕画面</b><br>
-      Windows 桌面版的主窗口和悬浮窗不会出现在你共享的画面里，讲自己的幻灯片时，字幕、提词和问题卡可以一直开着。
+      Windows 桌面加强版的主窗口和悬浮窗不会出现在你共享的画面里，讲自己的幻灯片时，字幕、提词和问题卡可以一直开着。
     </td>
     <td valign="top">
       <b>需要时完全离线</b><br>
-      隐私模式下，Whisper 在浏览器里识别语音，其余交给本机模型（Ollama、LM Studio），服务端拒绝一切云端调用。
+      Windows 桌面加强版和开源本机完整版支持隐私模式。Whisper 在本机识别语音，模型由本机的 Ollama 或 LM Studio 提供。
     </td>
   </tr>
 </table>
@@ -113,9 +113,9 @@
 
 | | 运行在 | 能做什么 | 现在怎么用 |
 |---|---|---|---|
-| **在线网页版（PWA）** | Windows、macOS、iPhone、Android 上的主流浏览器 | 零安装：打开网址即用，可添加到主屏幕。麦克风实时双语字幕、拍照读幻灯片和白板、提问、导出。会议内容不存在服务器上 | 凭邀请试用 7 天：[try.meetgloss.com](https://try.meetgloss.com/v1) |
-| **Windows 桌面版** | Windows 10 / 11（x64） | 全部功能，外加任意软件的系统声音、不进入屏幕共享的窗口、全局快捷键和 Windows 自带的文字识别 | 安装版和便携版见 [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) |
-| **开源本机完整版** | 装有 Node.js 的 Windows、macOS、Linux | 本机 Node 服务加浏览器界面：全部功能、Markdown 会议库和隐私模式 | 就是这个仓库，MIT 许可 |
+| **在线网页版（PWA）** | 手机和电脑的主流浏览器 | 完整五场景，Live Gloss 只标难词。上传课件或简历可以提取术语，上传讲稿可以提词。手机能拍照读白板，电脑端可在支持的浏览器里收听和读取共享标签页。会议库保存在当前浏览器。 | 在 [app.meetgloss.com](https://app.meetgloss.com) 凭 7 天邀请码使用，或接入自己的 API Key。[申请试用](https://try.meetgloss.com/v1) |
+| **Windows 桌面加强版** | Windows 10 / 11（x64） | 完整五场景，加上任意桌面软件的系统内录、共享整屏时自动隐身的悬浮窗、全局快捷键、Windows 原生 OCR 和本机 Ollama 离线模式。 | 安装版和便携版见 [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) |
+| **开源本机完整版** | 装有 Node.js 的 Windows、macOS、Linux | 从源码启动本机 Node 服务，在浏览器里使用完整功能，支持 Markdown 会议库和隐私模式。 | 本仓库，MIT 许可 |
 | **macOS 桌面版** | macOS | 系统声音内录和经过公证的 `.dmg` | 规划中 |
 
 <details>
@@ -123,7 +123,7 @@
 
 <br>
 
-| | Windows 桌面版 | Windows 网页版 | macOS / Linux 网页版 |
+| | Windows 桌面加强版 | 本机完整版（Windows 浏览器） | 本机完整版（macOS / Linux 浏览器） |
 |---|:---:|:---:|:---:|
 | 实时转写、翻译、注释 | ✓ | ✓ | ✓ |
 | 问答、小结、会后整理、会议库 | ✓ | ✓ | ✓ |
@@ -135,15 +135,17 @@
 | 悬浮窗 | 置顶，不进入屏幕共享 | Chrome / Edge 116+ | Chrome / Edge 116+ |
 | 全局快捷键 | ✓ | — | — |
 
-完整网页版以桌面版 Chrome 和 Edge 为主。浏览器里的悬浮窗是画中画窗口，共享整个屏幕时别人可能看得到；要让窗口不进入屏幕共享，需要 Windows 桌面版和 Windows 10 2004 或更新版本。
+共享标签页主要使用电脑上的 Chrome 和 Edge。浏览器的画中画窗口在共享整屏时可能会被看到。Windows 桌面加强版在 Windows 10 2004 或更新版本上可以让窗口避开屏幕共享。
 
 </details>
 
 ## 快速开始
 
-**1. Windows 桌面版。** 从 [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) 下载安装版（`Gloss Setup <版本号>.exe`）或便携版 `.exe`，双击运行。安装包暂未做代码签名，首次运行 SmartScreen 可能提示一次：点「更多信息 → 仍要运行」。
+**在线网页版（PWA）。** 在手机或电脑上打开在线网页版，可接入自己的 API Key。已收到邀请时，打开原链接并选择「打开全功能在线网页版（推荐）」。[打开在线网页版](https://app.meetgloss.com) · [申请 7 天试用](https://try.meetgloss.com/v1)
 
-**2. 从源码启动，任何系统都可以。** 需要 [Node.js](https://nodejs.org) 22.12 或更新版本。
+**Windows 桌面加强版。** 从 [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) 下载安装版（`Gloss Setup <版本号>.exe`）或便携版 `.exe`，双击运行。安装包暂未做代码签名，首次运行 SmartScreen 可能提示一次：点「更多信息 → 仍要运行」。
+
+**开源本机完整版。** 需要 [Node.js](https://nodejs.org) 22.12 或更新版本。
 
 ```bash
 git clone https://github.com/KaiyuanGONG/Gloss.git
@@ -160,7 +162,7 @@ scripts/start.sh         # macOS / Linux
 
 Gloss 会在 `http://127.0.0.1:3210` 打开。用 `.\Stop-Gloss.cmd` 或 `scripts/stop.sh` 停止。
 
-**3. 开发。**
+**开发。**
 
 ```bash
 npm ci
@@ -240,15 +242,15 @@ Key 也可以写在 `.env` 里（复制 [`.env.example`](.env.example)，里面�
 | `GLOSS_DATA_DIR` | 数据目录，默认 `./data` |
 | `GLOSS_LIBRARY_DIR` | 会议保存位置，默认是「文档」里的 `Gloss` 文件夹 |
 
-**隐私模式。** 安装 [Ollama](https://ollama.com) 或 LM Studio，拉一个模型（例如 `ollama pull qwen3:8b`），然后在「设置 → 隐私」里打开隐私模式，选好模型并加载一个 Whisper 模型。
+**隐私模式。** 在 Windows 桌面加强版或开源本机完整版上，安装 [Ollama](https://ollama.com) 或 LM Studio，拉一个模型（例如 `ollama pull qwen3:8b`），然后在「设置 → 隐私」里打开隐私模式，选好模型并加载一个 Whisper 模型。
 
-**邀请。** 一个邀请可以在网页版或 Windows 桌面版里免 Key 使用 7 天。网关由运营方自己部署，见[运营说明](docs/invite-gateway.zh-CN.md)。
+**邀请。** 同一个邀请码可用于在线网页版、邀请页快速参会和 Windows 桌面加强版，从首次激活起免 Key 使用 7 天。在 Windows 上，可在首次启动引导第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」粘贴同一条邀请链接。[网关运营说明](docs/invite-gateway.zh-CN.md)
 
 </details>
 
 ## 文档
 
-- [使用指南](docs/guide.zh-CN.md)：每项功能和设置、桌面版、资料与数据、模型、开发
+- [使用指南](docs/guide.zh-CN.md)介绍功能和设置、Windows 桌面加强版、资料与数据、模型和开发。
 - [模型与延迟指南](docs/model-guide.zh-CN.md)：实测过的模型组合
 - [参与贡献](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
@@ -256,7 +258,7 @@ Key 也可以写在 `.env` 里（复制 [`.env.example`](.env.example)，里面�
 
 Gloss 会转写并分析会议里说的话和展示的画面。录音或转写他人可能需要对方同意，各个国家、地区和单位的规定并不相同。**使用 Gloss 之前请告知其他参会者，并在法律或所在单位要求时取得同意。** 合法使用 Gloss 是你自己的责任。
 
-不在隐私模式下时，音频、转写、屏幕文字或截图以及资料片段会发给你配置的模型服务商，适用它们各自的条款。会议、资料、设置和 Key 以未加密的形式保存在你的电脑上；本机服务只监听 `127.0.0.1`，并拒绝其他网站发来的请求。
+使用云端模型时，音频、转写、屏幕文字或截图以及资料片段会发给处理请求的服务商，适用它们各自的条款。在线网页版（PWA）的会议库保存在当前浏览器。Windows 桌面加强版和开源本机完整版将会议、资料、设置和 Key 以未加密的形式保存在电脑上。本机服务只监听 `127.0.0.1`，并拒绝其他网站发来的请求。
 
 ## 许可
 

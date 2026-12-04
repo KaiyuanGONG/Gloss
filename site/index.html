@@ -2,15 +2,15 @@
 <html lang="zh-CN" data-lang="zh"
   data-title-zh="Gloss · 本地优先的双语会议助手"
   data-title-en="Gloss · A local-first bilingual meeting copilot"
-  data-desc-zh="跨国会议、外语网课、汇报答辩、求职面试：Gloss 实时听写 11 种语言，只注生词、耳畔同传、读懂屏幕与手头资料；轮到你开口时，在不入共享画面的浮窗里备好自然得体的回答。免费试用 7 天。"
-  data-desc-en="For meetings, lectures, talks and interviews across languages: Gloss transcribes 11 languages, glosses unfamiliar words, speaks translations in your earphones, reads slides locally, and keeps a natural reply ready in an overlay hidden from screen shares. Free 7-day trial.">
+  data-desc-zh="跨国会议、外语网课、汇报答辩、求职面试：Gloss 实时听写 11 种语言，只注生词、耳畔同传、结合屏幕与手头资料准备口语回复。在线网页版与 Windows 桌面加强版均可免费试用 7 天。"
+  data-desc-en="For meetings, lectures, talks and interviews across languages: Gloss transcribes 11 languages, glosses unfamiliar words, speaks translations in your earphones and suggests replies based on your slides and notes. Try the web app or Windows desktop app free for 7 days.">
 <head>
   <meta charset="utf-8">
   <meta name="renderer" content="webkit">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Gloss · 本地优先的双语会议助手</title>
-  <meta name="description" content="跨国会议、外语网课、汇报答辩、求职面试：Gloss 实时听写 11 种语言，只注生词、耳畔同传、读懂屏幕与手头资料；轮到你开口时，在不入共享画面的浮窗里备好自然得体的回答。免费试用 7 天。">
+  <meta name="description" content="跨国会议、外语网课、汇报答辩、求职面试：Gloss 实时听写 11 种语言，只注生词、耳畔同传、结合屏幕与手头资料准备口语回复。在线网页版与 Windows 桌面加强版均可免费试用 7 天。">
   <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#050507" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://meetgloss.com/">
@@ -19,7 +19,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Gloss">
   <meta property="og:title" content="Gloss · 本地优先的双语会议助手">
-  <meta property="og:description" content="跨国会议、外语网课、汇报答辩、求职面试：不入会、无 Bot，11 种语言互译，生词随文轻注、耳畔同传、本机读屏，浮窗不入共享画面。">
+  <meta property="og:description" content="跨国会议、外语网课、汇报答辩、求职面试：11 种语言互译，生词随文轻注、耳畔同传、结合资料提词。手机和电脑浏览器均可使用。">
   <meta property="og:url" content="https://meetgloss.com/">
   <meta property="og:image" content="https://meetgloss.com/og.png">
   <meta property="og:image:width" content="1200">
@@ -97,8 +97,9 @@
             <p class="lead" lang="zh-CN">它安静开在一旁，只注你陌生的词，顺手读懂屏幕上的幻灯片与手头资料；轮到你开口时，一句自然得体的话已在手边。</p>
             <p class="lead" lang="en">It sits quietly beside your call—glossing unfamiliar words, reading the slides and your notes, and keeping a natural reply within reach.</p>
             <div class="cta">
-              <a class="button primary" href="#trial"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Try it free for 7 days</span></a>
-              <a class="button" data-download hidden href="https://github.com/KaiyuanGONG/Gloss/releases/latest" rel="noreferrer"><span lang="zh-CN">下载 Windows 版</span><span lang="en">Download for Windows</span></a>
+              <a class="button primary" data-web-app hidden rel="noreferrer"><span lang="zh-CN">打开在线网页版</span><span lang="en">Open the web app</span></a>
+              <a class="button primary" data-web-app-closed href="#trial"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Try it free for 7 days</span></a>
+              <a class="button" data-download hidden href="https://github.com/KaiyuanGONG/Gloss/releases/latest" rel="noreferrer"><span lang="zh-CN">下载 Windows 桌面加强版</span><span lang="en">Download for Windows</span></a>
               <a class="button" href="#scenes"><span lang="zh-CN">看看五种场合</span><span lang="en">Explore five scenes</span></a>
               <a class="button" data-github hidden href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub</a>
             </div>
@@ -142,7 +143,7 @@
                       <b><span lang="zh-CN">平时听会与听课</span><span lang="en">Follow &amp; Learn</span></b><span class="vh"> · </span><small><span lang="zh-CN">三栏伴读视图</span><span lang="en">Three-pane view</span></small>
                     </button>
                     <button type="button" class="seg-tab demo-tab" role="tab" aria-selected="false" data-demo-view="float">
-                      <b><span lang="zh-CN">主讲汇报与面试</span><span lang="en">Present &amp; Interview</span></b><span class="vh"> · </span><small><span lang="zh-CN">共享隐身浮窗</span><span lang="en">Hidden overlay</span></small>
+                      <b><span lang="zh-CN">主讲汇报与面试</span><span lang="en">Present &amp; Interview</span></b><span class="vh"> · </span><small><span lang="zh-CN">Windows 隐身浮窗</span><span lang="en">Windows overlay</span></small>
                     </button>
                   </div>
                   <div class="demo-playback">
@@ -230,8 +231,8 @@
               </div>
             </div>
             <figcaption>
-              <span lang="zh-CN">听会听课时展开三栏伴读；轮到你主讲或面试，就收成一扇对方看不见的轻巧浮窗。</span>
-              <span lang="en">Three panes open while you listen; one quiet window—hidden from your screen share—while you speak.</span>
+              <span lang="zh-CN">听会听课时展开三栏伴读。Windows 桌面加强版还可切到提词浮窗，共享整屏时自动隐身。</span>
+              <span lang="en">Open three panes while you listen. The Windows desktop app also has a cue overlay that stays out of full-screen shares.</span>
             </figcaption>
           </figure>
         </div>
@@ -313,7 +314,7 @@
               <li><span lang="zh-CN">不入会、无 Bot，安静待在一旁</span><span lang="en">No bot: a quiet window beside the call</span></li>
               <li><span lang="zh-CN">生词随注 · 耳畔同传 · 读音纠错</span><span lang="en">Word glosses · earphone voice · phonetic fixes</span></li>
               <li><span lang="zh-CN">本机读屏，句句贴合手头资料</span><span lang="en">Reads slides locally, grounded in your files</span></li>
-              <li><span lang="zh-CN">共享屏隐身提词，会后按页复盘</span><span lang="en">Hidden prompts, local slide-synced review</span></li>
+              <li><span lang="zh-CN">讲稿提词，会后按页复盘</span><span lang="en">Speaking cues and slide-by-slide review</span></li>
             </ul>
           </article>
         </div>
@@ -516,7 +517,7 @@
                     </div>
                     <div class="sv-pane sv-hud">
                       <div class="sv-row spread">
-                        <span class="chip ok"><span lang="zh-CN">不进入共享画面</span><span lang="en">Hidden from screen share</span></span>
+                        <span class="chip ok"><span lang="zh-CN">Windows 隐身浮窗</span><span lang="en">Windows overlay</span></span>
                         <span class="mini-toggle"><span class="on"><span lang="zh-CN">正在主讲</span><span lang="en">Presenting</span></span><span><span lang="zh-CN">答辩问答</span><span lang="en">Taking Q&amp;A</span></span></span>
                       </div>
                       <p class="sv-pane-name"><span lang="zh-CN">当前第 4 页 · 要点</span><span lang="en">Slide 4 · Cues</span></p>
@@ -601,7 +602,7 @@
                       <div class="sv-row">
                         <span class="chip dark"><span lang="zh-CN">紧凑视图</span><span lang="en">Compact</span></span>
                         <span class="chip dark"><span lang="zh-CN">鼠标穿透</span><span lang="en">Click-through</span></span>
-                        <span class="chip dark ok"><span lang="zh-CN">不进入共享画面</span><span lang="en">Hidden from screen share</span></span>
+                        <span class="chip dark ok"><span lang="zh-CN">Windows 隐身浮窗</span><span lang="en">Windows overlay</span></span>
                       </div>
                       <p class="sv-q" lang="zh-CN">“Tell me about a production incident you handled.”</p>
                       <p class="sv-a" lang="zh-CN"><span class="sv-tag core">核心结论</span>“I led the rollback that restored payments in 15 minutes.”</p>
@@ -913,10 +914,10 @@
             <div class="bento-copy">
               <div class="pillar-head">
                 <svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="8" rx="1.5"/><rect x="8" y="13" width="13" height="7" rx="1.5"/><path d="M6.5 8h6M11.5 16.5h6"/></svg>
-                <h3><span lang="zh-CN">共享整屏悄然隐身，两张卡片并排留存</span><span lang="en">Hidden in screen share, two cards side by side</span></h3>
+                <h3><span lang="zh-CN">两张答题卡并排，Windows 浮窗可隐身</span><span lang="en">Two answer cards and a hidden Windows overlay</span></h3>
               </div>
-              <p lang="zh-CN">被问到时，结合刚才的对话、眼前幻灯片与手头资料拟好口语回复。浮窗同时留存两张卡片，追问进来也不冲掉上一题；Windows 共享整屏时对他人隐形。</p>
-              <p lang="en">When you’re put on the spot, Gloss drafts key points and a spoken reply from the call, slides and docs. Two cards stay open at once, invisible in Windows screen shares.</p>
+              <p lang="zh-CN">被问到时，Gloss 结合刚才的对话、幻灯片和手头资料拟好口语回复，上一题和追问可以并排看。Windows 桌面加强版的浮窗在共享整屏时会自动隐身。</p>
+              <p lang="en">Gloss drafts spoken replies from the call, slides and documents, and keeps the previous question beside the follow-up. The Windows desktop app’s overlay automatically stays out of full-screen shares.</p>
             </div>
             <div class="micro-vis vis-stealth" aria-hidden="true">
               <div class="stealth-pane">
@@ -966,8 +967,8 @@
                 <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
                 <span lang="zh-CN">完全本机隐私模式</span><span lang="en">Offline privacy mode</span>
               </dt>
-              <dd lang="zh-CN">浏览器内跑 Whisper，回答交给本机 Ollama 或 LM Studio：零云端、零 Python。</dd>
-              <dd lang="en">Whisper runs in the browser and Ollama or LM Studio writes replies: zero cloud, no Python.</dd>
+              <dd lang="zh-CN">Windows 桌面加强版和开源本机完整版可以用设备上的 Whisper 听写，再交给本机 Ollama 或 LM Studio 回答。</dd>
+              <dd lang="en">The Windows desktop app and open-source local build can transcribe with Whisper on your device and use local Ollama or LM Studio for replies.</dd>
             </div>
             <div class="more-item">
               <dt>
@@ -1019,35 +1020,40 @@
       <div class="wrap">
         <div class="section-head" data-reveal>
           <h2 class="section-title" id="editions-title"><span lang="zh-CN">四种运行方式，随手头设备而定</span><span lang="en">Four ways to run Gloss</span></h2>
-          <p class="section-lead" lang="zh-CN">手机与电脑浏览器点开即用；Windows 桌面版带上系统内录与隐身浮窗；偏爱离线与自主掌控，也有完整的本机版。</p>
-          <p class="section-lead" lang="en">Open a link on your phone, install the Windows app for system audio and the hidden overlay, or run the local build yourself.</p>
+          <p class="section-lead" lang="zh-CN">完整的五种场景可以在手机或电脑浏览器里使用。需要系统内录与隐身浮窗，可以装 Windows 桌面加强版；想自己部署，可以运行开源本机完整版。</p>
+          <p class="section-lead" lang="en">All five scenes work in phone and desktop browsers. Install the Windows desktop app for system audio and the hidden overlay, or run the open-source local build yourself.</p>
         </div>
 
         <div class="editions">
           <article class="edition" data-spot data-reveal>
             <div class="edition-top">
-              <h3><span lang="zh-CN">在线网页版（PWA）</span><span lang="en">Web App (PWA)</span></h3>
+              <h3><span lang="zh-CN">在线网页版（PWA）</span><span lang="en">Web app (PWA)</span></h3>
               <span class="badge ready"><span lang="zh-CN">零门槛 · 打开即用</span><span lang="en">Zero install</span></span>
             </div>
-            <p class="edition-platforms"><span lang="zh-CN">Windows · macOS · iPhone · Android 浏览器</span><span lang="en">Windows · macOS · iPhone · Android</span></p>
-            <p lang="zh-CN">点开链接就能参会，也可存到手机主屏幕。支持麦克风双语字幕、拍照读白板、随时提问与导出；草稿只暂存在你的浏览器本地，意外刷新也不怕丢。</p>
-            <p lang="en">Open a link and start, or add it to your home screen. Live mic captions, whiteboard photos, Q&amp;A and export, with drafts kept locally in your browser if you refresh.</p>
+            <p class="edition-platforms"><span lang="zh-CN">电脑与手机的现代浏览器 · 可添加到手机主屏幕</span><span lang="en">Current desktop and mobile browsers · Add to your home screen</span></p>
+            <p lang="zh-CN">上课、汇报、面试、洽谈和通用会议都能用。Live Gloss 只标你不熟的词；上传课件或简历可以提取术语，上传讲稿可以提词。手机拍照读白板，电脑可从共享标签页收音、读屏，会议记录保存在浏览器本地会议库。</p>
+            <p lang="en">Use all five scenes for lectures, presentations, interviews, business and general meetings. Live Gloss marks only unfamiliar words. Upload slides or a résumé to extract terms, or a script for speaking cues. Read whiteboards from phone photos, capture audio and read shared tabs on desktop, and keep meetings in your browser’s local library.</p>
+            <p lang="zh-CN">可以用 7 天试用邀请码，也可以填自己的 API Key。</p>
+            <p lang="en">Start with a 7-day invite or bring your own API key.</p>
             <p class="edition-foot">
-              <span lang="zh-CN">凭 7 天邀请链接直接进入 · <a href="#trial">申请试用</a> · <a data-trial-link href="https://try.meetgloss.com/v1">打开试用入口</a></span>
-              <span lang="en">Included in the 7-day trial · <a href="#trial">Apply</a> · <a data-trial-link href="https://try.meetgloss.com/v1">Open trial entry</a></span>
+              <a class="button primary small" data-web-app hidden rel="noreferrer"><span lang="zh-CN">打开在线网页版</span><span lang="en">Open the web app</span></a>
+              <span data-web-app-closed>
+                <span lang="zh-CN"><a href="#trial">申请免费试用 7 天</a> · <a data-trial-link href="https://try.meetgloss.com/v1">打开试用入口</a></span>
+                <span lang="en"><a href="#trial">Apply for a free 7-day trial</a> · <a data-trial-link href="https://try.meetgloss.com/v1">Open trial entry</a></span>
+              </span>
             </p>
           </article>
 
           <article class="edition featured" data-spot data-reveal data-reveal-delay="1">
             <div class="edition-top">
-              <h3><span lang="zh-CN">Windows 桌面加强版</span><span lang="en">Windows Desktop App</span></h3>
+              <h3><span lang="zh-CN">Windows 桌面加强版</span><span lang="en">Windows desktop app</span></h3>
               <span class="badge accent"><span lang="zh-CN">推荐 · 桌面完整版</span><span lang="en">Recommended</span></span>
             </div>
             <p class="edition-platforms"><span lang="zh-CN">Windows 10 / 11 (x64) · .exe 安装版与便携版</span><span lang="en">Windows 10 / 11 (x64) · Installer &amp; portable .exe</span></p>
-            <p lang="zh-CN">装好即用全套能力，无需折腾环境：直接内录任意会议软件里的对方声音，配上共享整屏自动隐形的浮窗、全局快捷键与 Windows 原生识字。</p>
-            <p lang="en">The full experience out of the box: system audio from any call app, an overlay hidden from screen shares, global hotkeys and native Windows OCR.</p>
+            <p lang="zh-CN">在完整五场景之外，还能内录任意桌面软件的系统声音，共享整屏时浮窗自动隐身。支持全局快捷键、Windows 原生 OCR，也可搭配本机 Ollama 离线使用。</p>
+            <p lang="en">Along with all five scenes, capture system audio from any desktop app and use an overlay that automatically stays out of full-screen shares. The app also supports global shortcuts, native Windows OCR and offline use with local Ollama.</p>
             <p class="edition-foot">
-              <a class="button primary small" data-download hidden href="https://github.com/KaiyuanGONG/Gloss/releases/latest" rel="noreferrer"><span lang="zh-CN">下载 Windows 桌面版</span><span lang="en">Download for Windows</span></a>
+              <a class="button primary small" data-download hidden href="https://github.com/KaiyuanGONG/Gloss/releases/latest" rel="noreferrer"><span lang="zh-CN">下载 Windows 桌面加强版</span><span lang="en">Download for Windows</span></a>
               <span data-download-closed>
                 <span lang="zh-CN">在试用页凭邀请码下载，试用后可切自有 API Key 或本机模型。</span>
                 <span lang="en">Download from the trial page with your invite; switch to your own keys or local models anytime.</span>
@@ -1058,13 +1064,13 @@
 
           <article class="edition" data-spot data-reveal>
             <div class="edition-top">
-              <h3><span lang="zh-CN">开源本机完整版</span><span lang="en">Open-Source Local Build</span></h3>
+              <h3><span lang="zh-CN">开源本机完整版</span><span lang="en">Open-source local build</span></h3>
               <span class="badge neutral" data-github-closed><span lang="zh-CN">开源筹备中</span><span lang="en">Open-source soon</span></span>
               <span class="badge ready" data-github hidden><span lang="zh-CN">MIT 开源 · 自部署</span><span lang="en">MIT Open Source</span></span>
             </div>
             <p class="edition-platforms"><span lang="zh-CN">Windows · macOS · Linux · Node.js 本地服务</span><span lang="en">Windows · macOS · Linux · Local Node.js</span></p>
-            <p lang="zh-CN">本机运行 Node 服务（零 Python）：完整功能、本地 Markdown 会议库与完全离线的隐私模式，可接自有 Key 或 Ollama。</p>
-            <p lang="en">Run the local Node server (no Python) for the full stack, a Markdown library and a fully offline privacy mode with your keys or Ollama.</p>
+            <p lang="zh-CN">在本机运行 Node 服务，使用完整五场景与本地 Markdown 会议库。可以填自己的 API Key，也可以配合本机 Ollama 开启离线隐私模式。</p>
+            <p lang="en">Run the local Node server for all five scenes and a local Markdown library. Use your own API key, or run Ollama locally in offline privacy mode.</p>
             <p class="edition-foot" data-github-closed>
               <span lang="zh-CN">仓库公开后开放源码与启动脚本；现在可先通过<a href="#trial"> 7 天免费试用</a>体验。</span>
               <span lang="en">Source and launcher scripts open on public release; join the <a href="#trial">7-day trial</a> today.</span>
@@ -1076,12 +1082,12 @@
 
           <article class="edition planned" data-spot data-reveal data-reveal-delay="1">
             <div class="edition-top">
-              <h3><span lang="zh-CN">macOS 桌面版</span><span lang="en">macOS Desktop App</span></h3>
+              <h3><span lang="zh-CN">macOS 桌面版</span><span lang="en">macOS desktop app</span></h3>
               <span class="badge planned"><span lang="zh-CN">规划中 · 敬请期待</span><span lang="en">Planned</span></span>
             </div>
             <p class="edition-platforms"><span lang="zh-CN">macOS · 系统内录与公证打包规划中</span><span lang="en">macOS · System audio &amp; notarized .dmg</span></p>
             <p lang="zh-CN">正在规划原生系统内录与 Apple 签名公证，按大家的呼声排期推进。目前在 Mac 上，可直接使用在线网页版或本机完整版。</p>
-            <p lang="en">Planned with native system audio capture and notarization, prioritized by demand. On a Mac today, use the Web App or the local build.</p>
+            <p lang="en">A native app with system audio capture and Apple notarization is planned. On a Mac, you can use the web app or run the local build.</p>
             <p class="edition-foot">
               <span lang="zh-CN">需要 macOS 桌面版？来信告诉我们：<a data-contact href="mailto:trial@meetgloss.com">trial@meetgloss.com</a></span>
               <span lang="en">Waiting for macOS desktop? Tell us: <a data-contact href="mailto:trial@meetgloss.com">trial@meetgloss.com</a></span>
@@ -1097,37 +1103,37 @@
             <thead>
               <tr>
                 <th scope="col"><span lang="zh-CN">关键差异</span><span lang="en">Difference</span></th>
-                <th scope="col"><span lang="zh-CN">在线网页版（PWA）</span><span lang="en">Web App (PWA)</span></th>
-                <th scope="col" class="col-featured"><span lang="zh-CN">Windows 桌面加强版</span><span lang="en">Windows Desktop</span></th>
-                <th scope="col"><span lang="zh-CN">开源本机完整版</span><span lang="en">Open-Source Local</span></th>
-                <th scope="col"><span lang="zh-CN">macOS 桌面版</span><span lang="en">macOS Desktop</span></th>
+                <th scope="col"><span lang="zh-CN">在线网页版（PWA）</span><span lang="en">Web app (PWA)</span></th>
+                <th scope="col" class="col-featured"><span lang="zh-CN">Windows 桌面加强版</span><span lang="en">Windows desktop app</span></th>
+                <th scope="col"><span lang="zh-CN">开源本机完整版</span><span lang="en">Open-source local build</span></th>
+                <th scope="col"><span lang="zh-CN">macOS 桌面版</span><span lang="en">macOS desktop app</span></th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <th scope="row"><span lang="zh-CN">设备与启动方式</span><span lang="en">Devices &amp; setup</span></th>
-                <td><span lang="zh-CN">任意浏览器与手机，打开网址</span><span lang="en">Any browser or phone, open a URL</span></td>
+                <td><span lang="zh-CN">手机或电脑浏览器，邀请码或自有 API Key</span><span lang="en">Phone or desktop browser, invite or own API key</span></td>
                 <td class="col-featured"><span lang="zh-CN">Windows 10 / 11，双击 .exe</span><span lang="en">Windows 10 / 11, run the .exe</span></td>
                 <td><span lang="zh-CN">Win / macOS / Linux，本机 Node 服务</span><span lang="en">Win / macOS / Linux, local Node server</span></td>
                 <td><span lang="zh-CN">规划中（.dmg）</span><span lang="en">Planned (.dmg)</span></td>
               </tr>
               <tr>
-                <th scope="row"><span lang="zh-CN">线上对方声音（系统内录）</span><span lang="en">Remote call audio</span></th>
-                <td><span lang="zh-CN">仅房间麦克风</span><span lang="en">Room mic only</span></td>
-                <td class="col-featured"><span lang="zh-CN">任意软件系统内录</span><span lang="en">Any app system audio</span></td>
+                <th scope="row"><span lang="zh-CN">收音与读屏</span><span lang="en">Audio &amp; screen capture</span></th>
+                <td><span lang="zh-CN">麦克风、手机拍照，电脑共享标签页收音与读屏</span><span lang="en">Mic, phone photos, shared tab audio and screen reading on desktop</span></td>
+                <td class="col-featured"><span lang="zh-CN">任意桌面软件系统内录，Windows 原生 OCR</span><span lang="en">System audio from any desktop app, native Windows OCR</span></td>
                 <td><span lang="zh-CN">共享标签页 / 屏幕音频</span><span lang="en">Shared tab / screen audio</span></td>
                 <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
               </tr>
               <tr>
                 <th scope="row"><span lang="zh-CN">隐身浮窗与全局快捷键</span><span lang="en">Hidden overlay &amp; hotkeys</span></th>
                 <td><span class="dash" aria-label="不支持" data-aria-zh="不支持" data-aria-en="Not available">—</span></td>
-                <td class="col-featured"><span lang="zh-CN">共享屏隐身 + 全局快捷键</span><span lang="en">Hidden in share + hotkeys</span></td>
+                <td class="col-featured"><span lang="zh-CN">共享整屏自动隐身，全局快捷键</span><span lang="en">Auto-hidden in full-screen shares, global shortcuts</span></td>
                 <td><span lang="zh-CN">浏览器画中画（不隐身）</span><span lang="en">Browser PiP (visible)</span></td>
                 <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
               </tr>
               <tr>
                 <th scope="row"><span lang="zh-CN">完整功能与本地会议库</span><span lang="en">Full features &amp; local library</span></th>
-                <td><span lang="zh-CN">实时字幕、拍照读页、问答与导出</span><span lang="en">Live captions, photo read, Q&amp;A &amp; export</span></td>
+                <td><span lang="zh-CN">完整五场景，Live Gloss、术语提取、讲稿提词和浏览器本地会议库</span><span lang="en">All five scenes, Live Gloss, term extraction, speaking cues and a local browser library</span></td>
                 <td class="col-featured"><span lang="zh-CN">完整功能 + 本地 Markdown 库</span><span lang="en">Full suite + Markdown library</span></td>
                 <td><span lang="zh-CN">完整功能 + 本地 Markdown 库</span><span lang="en">Full suite + Markdown library</span></td>
                 <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
@@ -1187,7 +1193,7 @@
             <p class="place-name"><i></i><span lang="zh-CN">本机</span><span lang="en">This computer</span></p>
             <ul>
               <li><span lang="zh-CN">切分语音、区分说话人、术语纠错、OCR、离线语音包与会议库，始终留在本机。</span><span lang="en">Speaker labels, term fixes, OCR, offline voices and the library stay here.</span></li>
-              <li><span lang="zh-CN">开启隐私模式后，听写、翻译、问答与读屏也不出本机。</span><span lang="en">In privacy mode, transcription, translation, replies and screen reading stay here too.</span></li>
+              <li><span lang="zh-CN">Windows 桌面加强版和开源本机完整版开启隐私模式后，听写、翻译、问答与读屏都在本机处理。</span><span lang="en">In privacy mode, the Windows desktop app and local build process transcription, translation, replies and screen reading on your computer.</span></li>
             </ul>
           </article>
           <article class="place service" data-spot data-reveal data-reveal-delay="1">
@@ -1215,12 +1221,12 @@
       <div class="wrap trial-grid">
         <div class="trial-copy" data-reveal>
           <h2 class="section-title left" id="trial-title"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Free for 7 days</span></h2>
-          <p class="section-lead left" lang="zh-CN">海外试用走 OpenAI、Gemini 与 Claude，中国大陆走通义千问。邀请从首次打开起计 7 天，网页版与 Windows 桌面版共用额度。</p>
-          <p class="section-lead left" lang="en">Trials run on OpenAI, Gemini and Claude, or Qwen in mainland China. An invite lasts 7 days from first use, shared by the Web App and Windows Desktop.</p>
+          <p class="section-lead left" lang="zh-CN">海外试用走 OpenAI、Gemini 与 Claude，中国大陆走通义千问。邀请码首次激活后 7 天有效，在线网页版与 Windows 桌面加强版共用额度。</p>
+          <p class="section-lead left" lang="en">Trials use OpenAI, Gemini and Claude, or Qwen in mainland China. Your invite lasts 7 days from activation and shares one allowance across the web app and the Windows desktop app.</p>
           <ol class="trial-steps">
             <li><span lang="zh-CN">填邮箱和使用地区，提交申请。</span><span lang="en">Leave your email and region.</span></li>
             <li><span lang="zh-CN">审核通过后，邀请链接发到邮箱。</span><span lang="en">Once approved, the invite link arrives by email.</span></li>
-            <li><span lang="zh-CN">打开链接即用；Windows 可在同一页下载桌面版。</span><span lang="en">Open the link to start; Windows users can download the desktop app on the same page.</span></li>
+            <li><span lang="zh-CN">打开链接，按邀请页提示开始试用。Windows 用户也可在这里下载桌面加强版。</span><span lang="en">Open the link and follow the instructions to get started. Windows users can also download the desktop app from the invite page.</span></li>
           </ol>
           <div class="trial-existing">
             <span lang="zh-CN">已收到邀请链接？</span><span lang="en">Already have an invite?</span>
@@ -1257,8 +1263,8 @@
         </div>
         <details>
           <summary><span lang="zh-CN">试用收费吗？7 天之后怎么继续用？</span><span lang="en">Does it cost anything? What happens after 7 days?</span></summary>
-          <p lang="zh-CN">7 天试用完全免费，自带听写时长与问答额度。到期后，你可以填入自己的 API Key（只按量付给模型厂商），或切到隐私模式配合本机 Ollama / LM Studio 长期免费使用。</p>
-          <p lang="en">The 7-day trial is free, with speech and Q&amp;A allowance included. After that, plug in your own API keys and pay only your providers, or switch to privacy mode with local Ollama or LM Studio at zero model cost.</p>
+          <p lang="zh-CN">7 天试用免费，包含听写时长与问答额度。在线网页版（PWA）和 Windows 桌面加强版都可以填自己的 API Key，按用量向模型服务商付费。Windows 桌面加强版与开源本机完整版还可以搭配本机 Ollama 或 LM Studio 离线使用。</p>
+          <p lang="en">The free 7-day trial includes transcription and Q&amp;A. Use your own API key in the web app (PWA) or Windows desktop app and pay your provider for usage. The Windows desktop app and the open-source local build also work offline with local Ollama or LM Studio.</p>
         </details>
         <details>
           <summary><span lang="zh-CN">支持哪些语言和场合？</span><span lang="en">Which languages and scenes does it cover?</span></summary>
@@ -1267,8 +1273,10 @@
         </details>
         <details>
           <summary><span lang="zh-CN">四种形态怎么选？macOS 和手机能用吗？</span><span lang="en">Which edition fits my setup? Do macOS and phones work?</span></summary>
-          <p lang="zh-CN">手机或任意浏览器想零安装，用在线网页版；Windows 需要系统内录、隐身浮窗和快捷键，选桌面加强版；想本机运行与离线，用开源本机完整版。macOS 原生桌面版规划中。</p>
-          <p lang="en">Use the Web App for zero-install calls on a phone or any browser. Pick Windows Desktop for system audio, the hidden overlay and hotkeys. Run the Open-Source Local Build for the full local stack. A native macOS app is planned.</p>
+          <p lang="zh-CN">手机和 Mac 可以在浏览器使用在线网页版（PWA），完整五场景都在。Live Gloss 只标难词，上传课件或简历可提取术语，上传讲稿可提词。手机可拍照读白板；电脑上可用支持共享音频的浏览器收听标签页并读屏，记录保存在浏览器本地会议库。</p>
+          <p lang="en">Use all five scenes in the web app (PWA) on a phone or computer, including a Mac. Live Gloss flags only unfamiliar words, extracts terms from slides or résumés, and uses your script for speaking cues. Read whiteboard photos on a phone, or use a desktop browser that supports tab audio to listen and read shared screens. Meetings stay in your browser’s local library.</p>
+          <p lang="zh-CN">需要任意桌面软件的系统内录、共享整屏时自动隐身的浮窗、全局快捷键、Windows 原生 OCR 或本机 Ollama 离线模式，可以选 Windows 桌面加强版。想自行部署则选开源本机完整版。macOS 原生桌面版仍在规划中。</p>
+          <p lang="en">Choose the Windows desktop app for system audio from any desktop app, an overlay hidden from full-screen shares, global shortcuts, native Windows OCR and offline use with local Ollama. Run the open-source local build to host Gloss yourself. A native macOS app is planned.</p>
         </details>
         <details>
           <summary><span lang="zh-CN">Windows 安装包弹出 SmartScreen 提示安全吗？</span><span lang="en">Why does Windows SmartScreen warn about the installer?</span></summary>
@@ -1277,8 +1285,8 @@
         </details>
         <details>
           <summary><span lang="zh-CN">我的会议内容会被保存吗？</span><span lang="en">Is my meeting stored anywhere?</span></summary>
-          <p lang="zh-CN">桌面版与本机完整版保存在你电脑上自选的文件夹里。在线网页版的草稿只暂存在你的浏览器本地，不会上传，意外刷新也能恢复导出。试用网关只负责转发与计次，不留存任何音频、文字、截图或照片。</p>
-          <p lang="en">Desktop and local builds save meetings in a folder you choose on your computer. The Web App keeps drafts locally in your browser (never uploaded), recoverable if you refresh and ready to export. The trial gateway forwards and counts usage without storing content.</p>
+          <p lang="zh-CN">在线网页版（PWA）的会议库保存在当前浏览器。Windows 桌面加强版与开源本机完整版把会议保存到你选择的本机文件夹。试用邀请页的会议记录暂存在当前浏览器，结束后可导出。试用网关负责转发模型请求和记录用量，音频、文字、截图与照片均不留存。</p>
+          <p lang="en">The web app (PWA) keeps its meeting library in your browser. The Windows desktop app and local build save meetings to a folder you choose. The invite page keeps meeting records temporarily in that browser for export when you finish. The trial gateway forwards model requests and records usage.</p>
         </details>
         <details>
           <summary><span lang="zh-CN">在中国大陆能用吗？</span><span lang="en">Does it work in mainland China?</span></summary>
@@ -1296,7 +1304,7 @@
 
   <footer class="foot">
     <div class="wrap foot-inner">
-      <p><span lang="zh-CN">Gloss · 本地优先的双语会议助手</span><span lang="en">Gloss · a local-first bilingual meeting copilot</span></p>
+      <p><span lang="zh-CN">Gloss · 本地优先的双语会议助手</span><span lang="en">Gloss · A local-first bilingual meeting copilot</span></p>
       <nav aria-label="页脚" data-aria-zh="页脚" data-aria-en="Footer">
         <a href="#editions"><span lang="zh-CN">版本与平台</span><span lang="en">Editions</span></a>
         <a href="/privacy.html"><span lang="zh-CN">隐私说明</span><span lang="en">Privacy</span></a>

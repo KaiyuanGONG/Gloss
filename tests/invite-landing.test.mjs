@@ -28,6 +28,17 @@ function downloadWindows(address, code) {
   });
 }
 
+test("The gateway root redirects to the invite page", async (t) => {
+  const app = express();
+  attachInviteLanding(app);
+  const address = await listen(t, app);
+  const response = await fetch(address + "/", { redirect: "manual" });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), "/v1");
+  assert.equal((await fetch(address + "/")).url, address + "/v1");
+  assert.equal((await fetch(address + "/", { method: "POST" })).status, 404);
+});
+
 test("Opening or previewing an invitation serves instructions without sending its code or redeeming it", async (t) => {
   const app = express();
   app.enable("strict routing");
@@ -47,23 +58,25 @@ test("Opening or previewing an invitation serves instructions without sending it
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
     assert.equal(response.headers.get("cache-control"), "no-store");
     const page = await response.text();
-    assert.match(page, /设置 → AI 服务 → 使用邀请码/);
-    assert.match(page, /使用邀请码/);
+    assert.match(page, /首次启动引导第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」粘贴同一条邀请链接/);
     assert.match(page, /共用 7 天有效期和试用额度/);
-    assert.match(page, /<h2[^>]*>在线网页版（PWA）<\/h2>/);
+    assert.match(page, /<h2[^>]*>邀请页快速参会<\/h2>/);
     assert.match(page, /<h2[^>]*>Windows 桌面加强版<\/h2>/);
     assert.match(page, /<h2[^>]*>本机完整版（自部署）<\/h2>/);
     assert.match(page, /<h2[^>]*>macOS 桌面版 · 规划中<\/h2>/);
     assert.match(page, /源码待公开/);
-    assert.doesNotMatch(page, /github\.com|打开完整 WebApp · 待开放|打开已部署完整版/);
+    assert.doesNotMatch(page, /github\.com|打开全功能在线网页版/);
     assert.match(page, /请向邀请方索取 Windows 客户端/);
-    assert.doesNotMatch(page, /下载 Windows 版/);
+    assert.doesNotMatch(page, /下载 Windows 桌面加强版/);
     assert.ok(!page.includes('action="/v1/download/windows"'));
     assert.ok(!page.includes(invite));
     const policy = response.headers.get("content-security-policy");
     assert.match(policy, /default-src 'none'/);
     assert.match(policy, /form-action 'none'/);
     assert.match(page, /id="start">开始会议/);
+    assert.match(page, /id="meeting-title">实时会议/);
+    assert.match(page, /value="auto">自动识别（多语种）/);
+    assert.match(page, /id="record-hint"[^>]*>会议记录暂存在当前浏览器，结束后可导出/);
     assert.match(page, /type="module" src="\/v1\/web\/app\.mjs"/);
     assert.match(policy, /connect-src 'self'/);
     assert.match(policy, /script-src 'self'/);
@@ -93,8 +106,9 @@ test("Only a valid invitation downloads the configured Windows archive, without 
   const { code } = store.issue();
   const landing = await fetch(address + "/v1#invite=" + code);
   const page = await landing.text();
-  assert.match(page, /下载 Windows 版/);
-  assert.match(page, /href="https:\/\/meet\.example\.org\/app\/" rel="noreferrer">打开已部署完整版/);
+  assert.match(page, /下载 Windows 桌面加强版/);
+  assert.match(page, /<h2[^>]*>在线网页版（PWA）<\/h2>/);
+  assert.match(page, /id="open-webapp"[^>]*href="https:\/\/meet\.example\.org\/app\/" rel="noreferrer"><strong>打开全功能在线网页版（推荐）/);
   assert.match(page, /解压 ZIP.*Gloss\.exe/);
   assert.match(page, /试用包未签名.*SmartScreen/);
   assert.match(page, /method="post" action="\/v1\/download\/windows"/);

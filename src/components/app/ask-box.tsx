@@ -15,6 +15,7 @@ import { normalizeScene, sceneDefaults } from "@/lib/scenes.mjs";
 import { availableSearch } from "@/lib/search-client";
 import { currentScreen, meetingStarted, showAnswers, useGlossStore, type AnswerMode } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { cameraFirst } from "./session-fields";
 
 // Every mounted question box (main window and floating window), so the "/"
 // shortcut and "ask about this screen" can focus the right one.
@@ -58,7 +59,9 @@ export function useQuick() {
 /** How many quick questions are shown at most; the others are under "More". */
 const SHOWN = QUICK_SHOWN;
 const chip =
-  "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150";
+  "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150 pointer-coarse:h-9";
+// The toggles under the question: a touch is less exact than a pointer.
+const toggle = "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-200 pointer-coarse:h-9";
 const chipOn = "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]";
 
 export function AskBox({ floating = false }: { floating?: boolean }) {
@@ -204,12 +207,20 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
             }
           }}
           aria-label={t("向 Gloss 提问", "Ask Gloss")}
+          // The phone keyboard's return key reads Send, as Enter sends here.
+          enterKeyHint="send"
           placeholder={
-            mode === "reply"
-              ? t("输入对方问的问题，或你想表达的意思…（/ 聚焦）", "Type their question, or what you want to say… (/ to focus)")
-              : t("问没听懂的概念、公式、某页 PPT 或刚才那段话…（/ 聚焦）", "Ask about a concept, formula, slide, or what was just said… (/ to focus)")
+            // A phone: shorter, to fit on one line, and no "/" (a keyboard shortcut).
+            cameraFirst
+              ? mode === "reply"
+                ? t("对方的问题，或你想表达的意思…", "Their question, or what to say…")
+                : t("问没听懂的概念、公式或某页课件…", "Ask about a term, formula or slide…")
+              : mode === "reply"
+                ? t("输入对方问的问题，或你想表达的意思…（/ 聚焦）", "Type their question, or what you want to say… (/ to focus)")
+                : t("问没听懂的概念、公式、某页 PPT 或刚才那段话…（/ 聚焦）", "Ask about a concept, formula, slide, or what was just said… (/ to focus)")
           }
-          className="block max-h-33 w-full resize-none bg-transparent px-2.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:text-faint"
+          // 16px on touch screens: iOS zooms the page into smaller text fields.
+          className="block max-h-33 w-full resize-none bg-transparent px-2.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:text-faint pointer-coarse:text-[16px]"
         />
         <div className="flex items-center gap-1 pt-0.5">
           <Segmented
@@ -230,10 +241,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
               `Deep: ${deepModel ?? "the deep model"} thinks first; slower, more thorough`,
             )}
             onClick={() => setDeep(!deep)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-200",
-              deep ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
-            )}
+            className={cn(toggle, deep ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg")}
           >
             {floating ? t("深", "Deep") : t("深度", "Deep")}
           </button>
@@ -247,10 +255,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
                 `Web: search ${search.name} once for this question, sending only a short query; results and sources come with the answer`,
               )}
               onClick={() => searchRoute && setWebChoice({ route: searchRoute, on: !web })}
-              className={cn(
-                "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-200",
-                web ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
-              )}
+              className={cn(toggle, web ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg")}
             >
               <Globe className="size-3 shrink-0" />
               {floating ? t("网", "Web") : t("联网", "Web")}
@@ -295,7 +300,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
           <Button
             size="icon-xs"
             variant="brand"
-            className="ml-auto size-9 rounded-full [&_svg]:size-4"
+            className="ml-auto size-9 rounded-full [&_svg]:size-4 pointer-coarse:size-10"
             aria-label={t("发送", "Send")}
             title={t("发送（Enter）", "Send (Enter)")}
             disabled={!text.trim()}

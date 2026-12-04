@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { LANGUAGES } from "./languages.mjs";
 import { pickVoices } from "./voices.mjs";
 import { useGlossStore } from "./store";
+import { isWebOnly } from "./platform";
 
 type VoiceStatus = {
   available: boolean;
@@ -14,7 +15,7 @@ type VoiceStatus = {
 
 const initial: VoiceStatus = { available: false, ready: false, downloading: false, bytes: 0, total: 0, error: "" };
 export const useLocalVoice = create<VoiceStatus>()(() => initial);
-export const naturalVoiceCapable = typeof window !== "undefined" && typeof window.AudioContext === "function";
+export const naturalVoiceCapable = !isWebOnly && typeof window !== "undefined" && typeof window.AudioContext === "function";
 let reading: Promise<void> | undefined;
 let preparing: Promise<void> | undefined;
 let poll: ReturnType<typeof setTimeout> | undefined;
@@ -29,6 +30,10 @@ function watchDownload() {
 }
 
 export function refreshLocalVoice(): Promise<void> {
+  if (isWebOnly) {
+    useLocalVoice.setState(initial);
+    return Promise.resolve();
+  }
   if (reading) return reading;
   reading = (async () => {
     try {
@@ -49,6 +54,7 @@ export function refreshLocalVoice(): Promise<void> {
 }
 
 export function prepareLocalVoice(): Promise<void> {
+  if (isWebOnly) return refreshLocalVoice();
   if (preparing) return preparing;
   preparing = (async () => {
     const state = useLocalVoice.getState();

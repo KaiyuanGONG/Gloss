@@ -12,7 +12,7 @@ const brand = `<span class="brand">
 
 const windowsDownload = `<form id="download" method="post" action="/v1/download/windows">
   <input type="hidden" name="code" autocomplete="off">
-  <button type="submit" class="choice-action" disabled>下载 Windows 版</button>
+  <button type="submit" class="choice-action" disabled>下载 Windows 桌面加强版</button>
 </form>`;
 
 const trialApplication = `<details id="apply-trial">
@@ -33,6 +33,7 @@ const trialApplication = `<details id="apply-trial">
 
 const escapeHtml = (value) =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const recordHint = "会议记录暂存在当前浏览器，结束后可导出";
 
 export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter", webappUrl, allowApplications = false, showGitHub = false }) {
   const downloadDetails = downloadFormat ? `${windowsDownload}
@@ -67,7 +68,7 @@ export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter",
     <section id="welcome" aria-labelledby="welcome-title">
       <header class="intro">
         <h1 id="welcome-title">选择参会方式</h1>
-        <p>同一邀请码可用于网页版和桌面版试用。首次激活起共用 7 天有效期和试用额度。</p>
+        <p>同一邀请码可在邀请页、在线网页版和 Windows 桌面加强版使用。首次激活起共用 7 天有效期和试用额度。</p>
       </header>
       <aside id="draft-recovery" class="draft-recovery" aria-label="本机会议草稿" hidden>
         <p id="draft-status" class="status-text" role="status"></p>
@@ -85,24 +86,27 @@ export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter",
       ${allowApplications ? trialApplication : ""}
       <div class="entry-choices">
         <section class="entry-card" aria-labelledby="web-title">
-          <h2 id="web-title">在线网页版（PWA）</h2>
-          <p class="choice-description">在 Windows、macOS、iPhone 或 Android 上打开浏览器即可参会，也可添加到主屏幕。用麦克风采集现场发言，查看实时字幕和翻译。</p>
+          <h2 id="web-title">${webappUrl ? "在线网页版（PWA）" : "邀请页快速参会"}</h2>
+          ${webappUrl ? `<p class="choice-description">在手机和电脑浏览器使用完整五种场景，包括 Live Gloss 难词标注、上传材料提取术语和准备提词、拍照读白板、电脑标签页收音与读屏，以及浏览器本地会议库。支持 7 天邀请码和自有 API Key。</p>
+          <a id="open-webapp" class="choice-action" href="${escapeHtml(webappUrl)}" rel="noreferrer"><strong>打开全功能在线网页版（推荐）</strong></a>
+          <h3>在邀请页快速参会</h3>` : ""}
+          <p class="choice-description">用麦克风收录现场发言，查看双语字幕，也可以拍照和提问。</p>
           <label for="spoken-language">会议语言</label>
-          <select id="spoken-language"><option value="auto">自动识别</option><option value="en-fr">英语＋法语</option></select>
+          <select id="spoken-language"><option value="auto">自动识别（多语种）</option><option value="en-fr">英语＋法语</option></select>
           <label for="target">字幕翻译</label>
           <select id="target">
             <option value="zh" selected>翻译成中文</option>
             <option value="en">翻译成英文</option>
             <option value="off">只显示原文</option>
           </select>
-          <button type="button" class="primary choice-action" disabled id="start">开始会议</button>
-          <p class="hint">允许麦克风后会在此浏览器激活。可导出的会议记录会暂存在当前浏览器。音频、照片及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
+          <button type="button" class="${webappUrl ? "" : "primary "}choice-action" disabled id="start">开始会议</button>
+          <p class="hint">允许麦克风后会在此浏览器激活。${recordHint}。音频、照片及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
         </section>
         <section class="entry-card" aria-labelledby="windows-title">
           <h2 id="windows-title">Windows 桌面加强版</h2>
-          <p class="choice-description">支持系统音频、屏幕共享时隐藏浮窗、全局快捷键和 Windows 原生 OCR。</p>
+          <p class="choice-description">可内录任意桌面软件的声音，共享整屏时自动隐藏浮窗，支持全局快捷键、Windows 原生 OCR 和本机 Ollama 离线模式。</p>
           ${downloadDetails}
-          <p class="hint">在「设置 → AI 服务 → 使用邀请码」粘贴同一条邀请链接。</p>
+          <p class="hint">在首次启动引导第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」粘贴同一条邀请链接。</p>
           <button type="button" class="copy-link" id="copy" hidden>复制邀请链接</button>
           <input id="copy-fallback" aria-label="完整邀请链接" readonly hidden>
           <p id="copy-status" class="hint" role="status"></p>
@@ -110,7 +114,6 @@ export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter",
         <section class="entry-card" aria-labelledby="local-title">
           <h2 id="local-title">${showGitHub ? "开源本机完整版（自部署）" : "本机完整版（自部署）"}</h2>
           <p class="choice-description">在 Windows、macOS 或 Linux 上运行本地 Node.js 服务，使用本地 Markdown 会议库。</p>
-          ${webappUrl ? `<a class="choice-action" href="${escapeHtml(webappUrl)}" rel="noreferrer">打开已部署完整版</a>` : ""}
           ${showGitHub ? '<a class="setup-link" href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub 上的自部署说明</a>' : '<p class="hint">源码待公开。</p>'}
         </section>
         <section class="entry-card" aria-labelledby="macos-title">
@@ -121,7 +124,7 @@ export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter",
     </section>
     <section id="meeting" aria-labelledby="meeting-title" hidden>
       <div class="session-header">
-        <div><h1 id="meeting-title">线下会议</h1><p id="state" class="status-text" role="status"></p></div>
+        <div><h1 id="meeting-title">实时会议</h1><p id="state" class="status-text" role="status"></p></div>
         <div class="actions">
           <button type="button" id="photo-btn" class="photo-btn" hidden aria-describedby="photo-hint">
             <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>拍照
@@ -140,7 +143,7 @@ export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter",
             <h2 id="transcript-title">会议字幕</h2>
             <button type="button" id="latest-btn" aria-controls="rows" hidden>回到最新</button>
           </div>
-          <p id="record-hint" class="hint">会议记录保留在本页，结束后可导出。</p>
+          <p id="record-hint" class="hint">${recordHint}</p>
           <p id="service-note" class="status-text" role="status"></p>
           <div id="rows" class="transcript" tabindex="0" role="region" aria-labelledby="transcript-title"></div>
         </section>

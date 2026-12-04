@@ -80,6 +80,8 @@ const MAINLAND_RECOMMENDATIONS: Partial<Record<Role, string>> = {
   screen: "qwen/qwen3.6-flash", notes: "qwen/qwen3.6-flash", deep: "qwen/qwen3.6-plus",
 };
 const HF_MIRROR = "https://hf-mirror.com";
+// The online version runs in this page alone: no Gloss process on the computer, no folders, no system text recognition.
+const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 // A sentence to try the interpreter voice with, in the language it reads.
 const VOICE_SAMPLE: Record<string, string> = {
   zh: "如果价格合适，我们可以先签两百个席位。",
@@ -666,7 +668,9 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
     library: (
       <>
         <Heading title={t("保存位置", "Save location")}>
-          {t("结束并保存的会议放在哪个文件夹。设置、密钥、资料库和术语表不在这里，仍在 Gloss 自己的数据文件夹里。", "The folder that meetings go to when you end and save them. Settings, keys, documents and the glossary are not here; they stay in Gloss's own data folder.")}
+          {isWebOnly
+            ? t("结束并保存的会议存在哪里。设置、密钥、资料库和术语表也都只留在这个浏览器里。", "Where meetings go when you end and save them. Settings, keys, documents and the glossary also stay in this browser only.")
+            : t("结束并保存的会议放在哪个文件夹。设置、密钥、资料库和术语表不在这里，仍在 Gloss 自己的数据文件夹里。", "The folder that meetings go to when you end and save them. Settings, keys, documents and the glossary are not here; they stay in Gloss's own data folder.")}
         </Heading>
         <LibraryLocation />
         <Group>
@@ -970,7 +974,8 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="h-[min(760px,calc(100dvh/var(--ui-zoom,1)-2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
+        // On a phone, clear of the notch and the home indicator as well.
+        className="h-[min(760px,calc((100dvh_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))/var(--ui-zoom,1)_-_2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
         onEscapeKeyDown={(e) => {
           // Esc closes an open model list before the whole dialog.
           if (picking) {
@@ -1179,15 +1184,20 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
           ? t(`服务里没有 ${local(localModel)}，请重新选一个。`, `The server has no ${local(localModel)}. Choose another.`)
           : t(`已就绪 · ${local(localModel)}`, `Ready · ${local(localModel)}`);
   // Screens: the system's text recognition, or a local model that reads images.
-  const ocrReady = !!ocr?.supported && ocr.languages.length > 0;
+  // Online, the browser's text recognition needs no languages set up.
+  const ocrReady = !!ocr?.supported && (isWebOnly || ocr.languages.length > 0);
   const screenReady = !ocr || !status ? null : ocrReady || !!chosen?.vision;
   const screenText =
     !ocr || !status
       ? t("正在检查…", "Checking…")
       : ocrReady
-        ? t(`已就绪 · 本机文字识别（${ocr.languages.join("、")}）`, `Ready · on-device text recognition (${ocr.languages.join(", ")})`)
+        ? isWebOnly
+          ? t("已就绪 · 浏览器自带的文字识别", "Ready · the browser's own text recognition")
+          : t(`已就绪 · 本机文字识别（${ocr.languages.join("、")}）`, `Ready · on-device text recognition (${ocr.languages.join(", ")})`)
         : chosen?.vision
           ? t(`已就绪 · 用 ${local(chosen.id)} 看图`, `Ready · ${local(chosen.id)} reads the images`)
+          : isWebOnly
+            ? t("这个浏览器没有自带的文字识别，读屏需要选一个能看图的本机模型。", "This browser has no text recognition of its own; screen reading needs a local model that reads images.")
           : ocr.engine === "paddle"
             ? t("首次读屏将下载本机 PaddleOCR 模型，下载完成后可离线使用。", "The first screen read downloads PaddleOCR. The cached model works offline.")
           : ocr.supported
@@ -1219,7 +1229,12 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
       </Group>
       <Group
         title={t("本机模型服务", "Local model server")}
-        footer={t("Ollama 默认 http://127.0.0.1:11434/v1，LM Studio 默认 http://127.0.0.1:1234/v1。只接受本机或局域网地址。", "Ollama listens on http://127.0.0.1:11434/v1 and LM Studio on http://127.0.0.1:1234/v1 by default. Only local or LAN addresses are accepted.")}
+        footer={
+          t("Ollama 默认 http://127.0.0.1:11434/v1，LM Studio 默认 http://127.0.0.1:1234/v1。只接受本机或局域网地址。", "Ollama listens on http://127.0.0.1:11434/v1 and LM Studio on http://127.0.0.1:1234/v1 by default. Only local or LAN addresses are accepted.") +
+          (isWebOnly
+            ? t("在线版由浏览器直接连接它，它要允许这个网站跨域访问（Ollama 设置 OLLAMA_ORIGINS，LM Studio 打开 CORS）。", " Online, the browser connects to it directly, so it must allow this site's cross-origin requests (OLLAMA_ORIGINS for Ollama, the CORS switch in LM Studio).")
+            : "")
+        }
       >
         <Row stack label={t("服务地址", "Address")}>
           <Input

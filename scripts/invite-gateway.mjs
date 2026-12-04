@@ -76,6 +76,7 @@ function run() {
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
+        webOrigins: env.GLOSS_INVITE_WEB_ORIGINS,
         showGitHub: env.GLOSS_INVITE_SHOW_GITHUB === "1",
         search: configuredSearch(env, "GLOSS_INVITE_SEARCH"),
         mainlandSearch: configuredSearch(env, "GLOSS_INVITE_SEARCH_MAINLAND"),

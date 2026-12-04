@@ -105,6 +105,9 @@ export function attachInviteLanding(app, { store, windowsExe, windowsZip, webapp
     // Its own icons, and the thumbnails of photos taken in the meeting.
     "img-src 'self' blob:", "manifest-src 'self'",
   ].join("; ");
+  app.get("/", (_req, res) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }).redirect(302, "/v1");
+  });
   app.get(["/v1", "/v1/"], (_req, res) => {
     res.set({
       "Cache-Control": "no-store",

@@ -4,10 +4,10 @@
     <img src="docs/brand/gloss-mark-light.svg" alt="Gloss" width="132">
   </picture>
   <h1>Gloss</h1>
-  <p><b>Follow any meeting in a second language, and know what to say next.</b></p>
+  <p><b>A local-first bilingual meeting copilot</b></p>
   <p>
-    A local-first meeting copilot: live captions, glosses on the hard words, the shared screen read for you,<br>
-    and replies grounded in your own documents. Nothing joins the call.
+    Follow a meeting in a second language and know what to say next. Get live captions, glosses on hard words,<br>
+    summaries of the shared screen and replies grounded in your own documents. Nothing joins the call.
   </p>
   <p>
     <a href="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml"><img src="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
@@ -37,7 +37,7 @@
   <tr>
     <td width="50%" valign="top">
       <b>Nothing joins the call</b><br>
-      Gloss listens on your own computer: the microphone, a meeting tab, or all system audio in the Windows app. The other side sees no bot and no extra participant.
+      Gloss listens on your device through the microphone, a meeting tab, or all system audio in the Windows desktop app. The other side sees no bot and no extra participant.
     </td>
     <td width="50%" valign="top">
       <b>Live Gloss</b><br>
@@ -57,11 +57,11 @@
   <tr>
     <td valign="top">
       <b>Hidden from screen sharing</b><br>
-      In the Windows app, the main window and the floating window stay hidden when you share your screen, so captions, cues and question cards remain open while you present.
+      In the Windows desktop app, the main window and the floating window stay hidden when you share your screen, so captions, cues and question cards remain open while you present.
     </td>
     <td valign="top">
       <b>Fully offline when you need it</b><br>
-      Privacy mode runs Whisper in the browser and a local model (Ollama, LM Studio) for everything else. The server then refuses every cloud call.
+      In the Windows desktop app and local build, privacy mode runs Whisper on your device and uses a local model through Ollama or LM Studio.
     </td>
   </tr>
 </table>
@@ -113,9 +113,9 @@ Pick one on **New meeting**. Each mode sets sensible defaults (automatic answers
 
 | | Runs on | What you get | Availability |
 |---|---|---|---|
-| **Web app (PWA)** | Any current browser on Windows, macOS, iPhone and Android | Nothing to install: open a link, add it to the home screen. Live bilingual captions from the microphone, photos of slides and whiteboards, questions and export. Meeting content is not stored on the server | By invitation, as a 7-day trial at [try.meetgloss.com](https://try.meetgloss.com/v1) |
-| **Windows desktop app** | Windows 10 / 11 (x64) | Everything, plus sound from any app, windows that stay out of screen sharing, global shortcuts and Windows' own OCR | Installer and portable `.exe` on [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) |
-| **Open-source local build** | Windows, macOS and Linux with Node.js | The full app in your browser, served by a local Node server: every feature, a Markdown meeting library, and privacy mode | This repository, MIT |
+| **Web app (PWA)** | Current phone and computer browsers | All five session modes and Live Gloss for hard words. Upload slides or a CV to extract terms, or add your script for speaking cues. Photograph a whiteboard on your phone, capture audio and read a shared tab on a supported desktop browser, and keep saved meetings in the browser library. | [app.meetgloss.com](https://app.meetgloss.com) with a 7-day invitation or your own API key. [Request a trial](https://try.meetgloss.com/v1) |
+| **Windows desktop app** | Windows 10 / 11 (x64) | All five modes with system audio from any desktop app, a floating window hidden automatically during full-screen sharing, global shortcuts, native Windows OCR and offline operation with local Ollama. | Installer and portable `.exe` on [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) |
+| **Open-source local build** | Windows, macOS and Linux with Node.js | Run the full app from source on a local Node server, with a Markdown meeting library and privacy mode. | This repository, MIT |
 | **macOS desktop app** | macOS | System audio and a notarized `.dmg` | Planned |
 
 <details>
@@ -123,7 +123,7 @@ Pick one on **New meeting**. Each mode sets sensible defaults (automatic answers
 
 <br>
 
-| | Windows desktop app | Windows web | macOS / Linux web |
+| | Windows desktop app | Local build (Windows browser) | Local build (macOS / Linux browser) |
 |---|:---:|:---:|:---:|
 | Live transcription, translation, glosses | ✓ | ✓ | ✓ |
 | Answers, notes, minutes, meeting library | ✓ | ✓ | ✓ |
@@ -135,15 +135,17 @@ Pick one on **New meeting**. Each mode sets sensible defaults (automatic answers
 | Floating window | always on top, out of screen sharing | Chrome / Edge 116+ | Chrome / Edge 116+ |
 | Global shortcuts | ✓ | — | — |
 
-Desktop Chrome and Edge are the primary browsers for the full web app. In a browser, the floating window is a Picture-in-Picture window and may be visible when you share your entire screen. Staying out of screen sharing needs the Windows app on Windows 10 version 2004 or later.
+Desktop Chrome and Edge are the primary browsers for tab sharing. A browser's Picture-in-Picture window may appear in a full-screen share. The Windows desktop app can keep its windows out of screen sharing on Windows 10 version 2004 or later.
 
 </details>
 
 ## Quick start
 
-**1. Windows app.** Download the installer (`Gloss Setup <version>.exe`) or the portable `.exe` from [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) and run it. The installers are not code-signed yet, so SmartScreen may ask once: **More info → Run anyway**.
+**Web app (PWA).** Open the web app on your phone or computer and connect your own API key. If you have an invitation, follow its link and choose **Open the full web app (recommended)**. [Open the web app](https://app.meetgloss.com) · [Request a 7-day trial](https://try.meetgloss.com/v1)
 
-**2. From source, on any system.** You need [Node.js](https://nodejs.org) 22.12 or newer.
+**Windows desktop app.** Download the installer (`Gloss Setup <version>.exe`) or the portable `.exe` from [Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) and run it. The installers are not code-signed yet, so SmartScreen may ask once: **More info → Run anyway**.
+
+**Open-source local build.** You need [Node.js](https://nodejs.org) 22.12 or newer.
 
 ```bash
 git clone https://github.com/KaiyuanGONG/Gloss.git
@@ -160,7 +162,7 @@ scripts/start.sh         # macOS / Linux
 
 Gloss opens at `http://127.0.0.1:3210`. Stop it with `.\Stop-Gloss.cmd` or `scripts/stop.sh`.
 
-**3. Development.**
+**Development.**
 
 ```bash
 npm ci
@@ -240,9 +242,9 @@ Keys can also come from `.env` (copy [`.env.example`](.env.example), which lists
 | `GLOSS_DATA_DIR` | Data folder, default `./data` |
 | `GLOSS_LIBRARY_DIR` | Where saved meetings go, default `Gloss` in your Documents folder |
 
-**Privacy mode.** Install [Ollama](https://ollama.com) or LM Studio, pull a model such as `ollama pull qwen3:8b`, then turn privacy mode on under **Settings → Privacy**, pick the model and load a Whisper model.
+**Privacy mode.** In the Windows desktop app or local build, install [Ollama](https://ollama.com) or LM Studio, pull a model such as `ollama pull qwen3:8b`, then turn privacy mode on under **Settings → Privacy**, pick the model and load a Whisper model.
 
-**Invitations.** An invitation gives seven days of sponsored access on the web or in the Windows app, with no key of your own. Operators run the gateway themselves: [operator instructions](docs/invite-gateway.zh-CN.md) (Chinese).
+**Invitations.** The same invitation gives seven days of sponsored access from the first activation. Use it in the full web app, in the gateway's quick trial or in the Windows desktop app. On Windows, paste the invitation link in step 2 of setup or under **Settings → AI services → Add service → Use invitation code**. [Gateway operator instructions (Chinese)](docs/invite-gateway.zh-CN.md)
 
 </details>
 
@@ -256,7 +258,7 @@ Keys can also come from `.env` (copy [`.env.example`](.env.example), which lists
 
 Gloss transcribes and analyzes what is said and shown in a meeting. Recording or transcribing other people may require their consent, and the rules differ between countries, states and employers. **Tell the other participants before you use Gloss, and get their consent where the law or your organization requires it.** You are responsible for using Gloss lawfully.
 
-Outside privacy mode, audio, transcripts, screen text or screenshots and excerpts of your documents go to the model providers you configured, under their terms. Meetings, documents, settings and keys are stored unencrypted on your computer; the local server listens only on `127.0.0.1` and refuses requests from other websites.
+When using cloud models, audio, transcripts, screen text or screenshots and excerpts of your documents go to the model providers handling those requests, under their terms. The Web app (PWA) uses browser storage for its meeting library. The Windows desktop app and local build keep meetings, documents, settings and keys unencrypted on your computer. Their local server listens only on `127.0.0.1` and refuses requests from other websites.
 
 ## License
 

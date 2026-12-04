@@ -1,13 +1,17 @@
 # 给受邀者提供七天的会议 AI 服务
 
-受邀者打开邀请链接后可以选择参会方式，也可在网关的 `/v1` 页面手动输入邀请码。同一邀请码可用于在线网页版、Windows 桌面版和接入该网关的完整版，首次兑换后共用 **168 小时**和整份用量。
+Gloss 是本地优先的双语会议助手。受邀者打开邀请链接后可以选择参会方式，也可在网关的 `/v1` 页面手动输入邀请码。同一邀请码可用于在线网页版、邀请页快速参会、Windows 桌面加强版和接入该网关的开源本机完整版。有效期从首次兑换起算 **168 小时**，各入口共用试用额度。
 
-- **在线网页版（PWA）**。在电脑或手机的浏览器中打开链接，也可添加到主屏幕。选择字幕语言，点「开始会议」并允许麦克风。可看现场原文和译文、拍下幻灯片或白板记进记录、针对会议提问并导出记录。
-- **Windows 桌面加强版**。支持系统音频、屏幕共享时隐藏浮窗、全局快捷键和 Windows 原生 OCR。在 Windows x64 上双击下载的 `.exe`，或解压旧版 ZIP 后运行 `Gloss.exe`。打开「设置 → AI 服务 → 使用邀请码」，粘贴原来的邀请链接。
-- **本机完整版（自部署）**。在 Windows、macOS 或 Linux 上运行本地 Node.js 服务，使用本地 Markdown 会议库。源码公开后可从邀请页进入 GitHub 自部署说明。
+- **在线网页版（PWA）**。在手机和电脑浏览器使用完整五场景。Live Gloss 只标难词。上传课件或简历可以提取术语，上传讲稿可以提词。手机能拍照读白板，电脑端可在支持的浏览器里收听和读取共享标签页。会议库保存在当前浏览器。用 7 天邀请码或自己的 API Key 即可使用。[打开在线网页版](https://app.meetgloss.com)
+- **Windows 桌面加强版**。可内录任意桌面软件的声音，共享整屏时自动隐藏浮窗，支持全局快捷键、Windows 原生 OCR 和本机 Ollama 离线模式。在 Windows x64 上双击下载的 `.exe`，或解压旧版 ZIP 后运行 `Gloss.exe`。在首次启动引导第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」粘贴同一条邀请链接。
+- **开源本机完整版（自部署）**。在 Windows、macOS 或 Linux 上运行本地 Node.js 服务，使用本地 Markdown 会议库。源码公开后可从邀请页进入 GitHub 自部署说明。
 - **macOS 桌面版**。规划中，现可使用在线网页版。
 
 Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件来自邀请方。如有「更多信息 → 仍要运行」选项，可按提示继续。
+
+## 邀请页快速参会
+
+也可以留在 `/v1`，选好会议语言和字幕语言，点「开始会议」并允许麦克风。会议记录暂存在当前浏览器，结束后可导出。
 
 会中点「拍照」，手机请求后置相机，电脑上选择图片。照片在浏览器里转正、缩到长边 1600 像素以内的 JPEG，经网关发给这份邀请的看图模型。识别出的标题、要点和文字按拍摄时间插进字幕，也会随本场问答和文本导出一起使用。每张照片算一次模型请求，识别失败可点「重新识别」。
 
@@ -21,12 +25,12 @@ Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件�
 
 1. 在宿主机的服务环境或 secret manager 设置至少一个上游密钥：单账号可用 **`GLOSS_INVITE_OPENROUTER_API_KEY`**；也可以混搭自己的闲置官方账号：**`GLOSS_INVITE_OPENAI_API_KEY`**、**`GLOSS_INVITE_ANTHROPIC_API_KEY`**、**`GLOSS_INVITE_GEMINI_API_KEY`**（可选对应 `*_BASE_URL`）。这些都是管理员承担费用的 key，只交给网关进程；建议在对应后台设置消费上限（Spend Limit）。
 2. 设置 **`GLOSS_INVITE_GATEWAY`** 为实际对外地址，例如 `https://meet.example.org/v1`。设置 **`GLOSS_INVITE_DB`** 为持久卷中的绝对文件路径。网关和管理员命令应运行在能访问同一份 SQLite 数据库的账户下。生产运行时保留此目录及 SQLite 的 WAL 文件，备份应使用一致的 SQLite 快照。
-3. 执行 `npm run invite -- serve` 并让宿主机的进程管理器保持服务运行。默认监听 `127.0.0.1:4387`。在同一台主机上用 HTTPS 反向代理将 `/v1` 与 `/v1/*` 转发到该地址，保留 Authorization 标头，支持 SSE 即时转发。公网可使用域名证书，或为固定公网 IP 申请并自动续签 IP 证书。单机验证可将网关地址设为 `http://127.0.0.1:4387/v1`。
+3. 执行 `npm run invite -- serve` 并让宿主机的进程管理器保持服务运行。默认监听 `127.0.0.1:4387`。在同一台主机上用 HTTPS 反向代理将 `/`、`/v1` 和 `/v1/*` 转发到该地址，并保留 `OPTIONS`、Authorization 标头和 SSE 即时转发。网关会把 `GET /` 以 302 跳转到 `/v1`，浏览器会保留链接里的邀请码片段。公网可使用域名证书，或为固定公网 IP 申请并自动续签 IP 证书。单机验证可将网关地址设为 `http://127.0.0.1:4387/v1`。
 4. 访问公网地址的 `/v1/models`，未提供邀请令牌时应返回 HTTP 401。能收到此响应说明 DNS、TLS 和网关路由已连通。真实模型和账户余额需要另用一次获准的小额会议请求验证。
 
 ### 英语即时草稿模型
 
-快速试用在正式听写识别到英语后准备本地即时草稿。Windows 版在选择英语电脑音频时准备。首次加载显示进度，下载中或失败时正式听写仍可使用。浏览器后续优先使用自己的缓存。
+邀请页快速参会在正式听写识别到英语后准备本地即时草稿。Windows 桌面加强版在选择英语电脑音频时准备。首次加载显示进度，下载中或失败时正式听写仍可使用。浏览器后续优先使用自己的缓存。
 
 网关发布时以运行服务的账户、使用同一份 `GLOSS_INVITE_DB` 配置执行 `node scripts/prepare-vosk.mjs --gateway`。模型缓存在数据库同级的 `models/vosk/`，可用 `GLOSS_VOSK_MODEL_DIR` 指定持久化目录。离线发布可加 `--source /path/to/vosk-model-small-en-us-0.15.zip`；镜像用 `GLOSS_VOSK_MODEL_URL` 指定 HTTPS 文件地址。脚本和运行时都校验官方 ZIP 的大小与 SHA-256。Windows 的 `npm run app:dist` 会把校验后的同一模型放入安装包。模型和许可证见 [Vosk 官方模型表](https://alphacephei.com/vosk/models)。
 
@@ -44,7 +48,7 @@ Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件�
 
 邀请列表可按备注、编号、档位和状态查询，每页 50 份。「有效期」一栏写成一句话，例如「已激活 3 天 · 剩 4 天」，鼠标停留可看签发、激活和到期的具体时间。「用量」一栏用短条显示听写、问答、深答、总请求和大陆预算，下面是费用；未激活的邀请只列额度。24 小时内到期、或某项额度用掉八成以上的邀请用橙色标出。每行的「调整」追加额度或延期；「⋯」菜单里可以查看模型配置、复制编号和撤销邀请，撤销前会再确认一次。
 
-「调整」可追加听写、问答、深答和总请求额度，大陆邀请还可以追加美元预算。只有已经激活的邀请可延期。未到期从原到期时间顺延，已到期从调整时起算，仍用原链接。若 Windows 或完整 WebApp 已显示到期，用原链接重新兑换即可刷新。历史较早的邀请按原规则计总请求，独立用途上限仅在签发时已有配置的情况下可追加。
+「调整」可追加听写、问答、深答和总请求额度，大陆邀请还可以追加美元预算。只有已经激活的邀请可延期。未到期从原到期时间顺延，已到期从调整时起算，仍用原链接。若 Windows 桌面加强版或在线网页版已显示到期，用原链接重新兑换即可刷新。历史较早的邀请按原规则计总请求，独立用途上限仅在签发时已有配置的情况下可追加。
 
 总览统计活跃邀请和累计已记录费用。已用分钟和次数以网关预留量为准，取消或失败也可能计入。费用区分 OpenRouter 响应实报、直连按公开价估算、大陆预算预留及未计价请求。已有历史用量保留，费用自启用统计开始记录。Key 的剩余额度来自 OpenRouter 的消费上限接口；其他上游以最近 24 小时的余额或配额错误提醒为准。 [OpenRouter Key 额度接口](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
 
@@ -61,7 +65,7 @@ ssh vps /opt/gloss-invite/bin/gloss-invite-admin revoke <id>
 
 配置位于服务器的 `/etc/gloss-invite/gateway.conf`。systemd 从仅 root 可读的文件载入上游凭据，OpenRouter 用 `private/openrouter.env`，三家官方 API 用 `private/providers.env`。持久数据库位于 `/var/lib/gloss-invite/access.sqlite`。Caddy 的证书和续签状态位于 `/var/lib/gloss-invite-edge`，需要保持 80、443 TCP 端口可达。服务文件和 HTTPS 配置模板见 `deploy/invite-vps/`。
 
-完整链接可直接发给一名试用者。打开和预览均保留未激活状态。浏览器按本人点击「开始会议」和获得麦克风许可后的首次兑换计时。现场音频、翻译与问答所需文本经网关发送到该邀请绑定的模型服务。
+完整链接可直接发给一名试用者。打开和预览均保留未激活状态。在邀请页快速参会时，点「开始会议」并允许麦克风后才会兑换。现场音频、翻译与问答所需文本经网关发送到该邀请绑定的模型服务。
 
 会中字幕自动跟随最新一句。说话中可能先显示颜色较浅的草稿，确认后显示正式原文和译文；导出记录使用正式原文。向上翻可以停在旧字幕，点「回到最新」恢复跟随。点「暂停麦克风」会释放麦克风并暂停发送音频。暂停前已发出的片段仍可返回字幕，尚未发出的尾句会在继续或结束会议时处理。点「继续使用麦克风」可接着开同一场会。
 
@@ -73,7 +77,6 @@ ssh vps /opt/gloss-invite/bin/gloss-invite-admin revoke <id>
 - `GLOSS_INVITE_WINDOWS_EXE` 指向 Windows 安装包，例如 `/opt/gloss-invite/downloads/Gloss Setup 1.1.1.exe`，也可指向便携版 `.exe`。下载沿用原文件名。
 - `GLOSS_INVITE_WINDOWS_ZIP` 指向原有 ZIP 包，仅在 EXE 路径留空时生效。下载文件名为 `Gloss-Windows-x64.zip`。
 - `GLOSS_INVITE_SHOW_GITHUB=1` 在仓库公开后设置，以便在自部署卡片里显示 GitHub 链接。默认隐藏链接。
-- `GLOSS_INVITE_WEBAPP_URL` 可填已部署完整版的 HTTPS 地址，以便显示「打开已部署完整版」。完整版需要运行 Gloss 的 Node.js 后端。
 
 网关启动时检查选中的下载路径和扩展名。两种路径均留空时，受邀者可联系邀请方索取客户端。下载需要有效邀请码，下载本身不激活试用，也不消耗额度。
 
@@ -86,11 +89,33 @@ npm run invite -- issue
 npm run invite -- revoke <签发结果中的id>
 ```
 
-签发命令输出 `id`、`code`，配置公网地址时还会输出完整的 `invitation`。**管理员保留 id 供撤销，把完整 invitation 发送给一名受邀者。** 地址形如 `https://meet.example.org/v1#invite=…`，邀请码位于片段中。受邀者可直接打开完整链接开会。使用桌面客户端时可手动粘贴链接；客户端事先配置了相同的 `GLOSS_INVITE_GATEWAY` 时也支持短码。
+签发命令输出 `id`、`code`，配置公网地址时还会输出完整的 `invitation`。**管理员保留 id 供撤销，把完整 invitation 发送给一名受邀者。** 地址形如 `https://meet.example.org/v1#invite=…`，邀请码位于片段中。受邀者可以在邀请页快速参会，也可以带着邀请码进入在线网页版。使用 Windows 桌面加强版时可粘贴原链接。客户端事先配置了相同的 `GLOSS_INVITE_GATEWAY` 时也支持短码。
 
-激活时，每个客户端生成自己的访问令牌。网关按邀请码记录第一次兑换时间和用量。换浏览器或从快速试用切到完整版，使用原邀请码即可，仍按首次激活时间到期。撤销邀请码会结束所有入口的试用。
+激活时，每个客户端生成自己的访问令牌。网关按邀请码记录第一次兑换时间和用量。换浏览器或从邀请页快速参会切到在线网页版，使用原邀请码即可，仍按首次激活时间到期。撤销邀请码会结束所有入口的试用。
 
 撤销对后续模型请求立即生效，已经发往上游的工作可能产生费用。到期后，网关会拒绝新请求，并让进行中的模型请求最迟在到期时中止。重新授权时请签发新邀请。
+
+## 接入在线网页版（PWA）
+
+部署 `app.meetgloss.com` 时，在网关服务环境中设置下面两项，再重启网关。在线网页版使用 `https://try.meetgloss.com/v1` 作为试用 API 地址。
+
+```sh
+GLOSS_INVITE_WEB_ORIGINS=https://app.meetgloss.com
+GLOSS_INVITE_WEBAPP_URL=https://app.meetgloss.com
+```
+
+- `GLOSS_INVITE_WEB_ORIGINS` 允许列出的浏览器来源跨域访问试用 API。多个精确 Origin 用逗号分隔，例如 `https://app.meetgloss.com,http://localhost:5173`。按浏览器发送的格式填写协议、主机和非默认端口，域名使用 HTTPS，本地测试可用 HTTP 的 `localhost`、`127.0.0.1` 或 `[::1]`。地址末尾省去斜杠，也无需路径、查询参数或片段。留空时不启用这组跨域权限。
+- `GLOSS_INVITE_WEBAPP_URL` 指向在线网页版的 HTTPS 入口。配置后，邀请页显示「打开全功能在线网页版（推荐）」。如果当前链接带有邀请码或输入框中已有有效格式的邀请码，按钮会把它作为 `#invite=…` 带到在线网页版。留空时，邀请页仍可用于快速参会。
+- 白名单只用于兑换、状态、模型目录、联网查询、对话和听写。允许的预检返回 204，浏览器可读实际响应里的 `X-Gloss-Trial-Remaining`、`X-Gloss-Model`、`X-Gloss-Upstream` 和 `Server-Timing`。兑换和模型请求沿用各自的鉴权及用量规则。官网邮箱申请继续用独立的 `GLOSS_INVITE_APPLY_ORIGINS`。
+
+通过反代检查预检时，可以用下面的请求。预期返回 204，带有 `Access-Control-Allow-Origin: https://app.meetgloss.com` 和 `Vary: Origin`。
+
+```sh
+curl -i -X OPTIONS 'https://try.meetgloss.com/v1/invites/redeem' \
+  -H 'Origin: https://app.meetgloss.com' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type'
+```
 
 ## 邮箱申请与审核
 
@@ -118,6 +143,7 @@ npm run invite -- revoke <签发结果中的id>
 |---|---|
 | `applyEndpoint` | 申请表提交到的网关地址，默认 `https://try.meetgloss.com/v1/invites/apply` |
 | `trialUrl` | 「已经有邀请」链接到的试用页 |
+| `webAppUrl` | 在线网页版的链接配置。默认 `{ show: false, url: "https://app.meetgloss.com" }`，保留官网的试用申请和邀请页入口。在线网页版与网关连通后，把 `show` 改为 `true`，首屏和在线网页版卡片就会显示直达按钮。 |
 | `contact` | 页面上的联系邮箱 |
 | `github.show` | 仓库公开后改为 `true`，才显示 GitHub 链接和“代码开源”的说法 |
 
@@ -137,7 +163,7 @@ npm run invite -- revoke <签发结果中的id>
 | `GLOSS_INVITE_GEMINI_API_KEY` | — | Google Gemini 官方 OpenAI 兼容端点密钥（可选 `GLOSS_INVITE_GEMINI_BASE_URL`） |
 | `GLOSS_INVITE_CHAT_MODEL` | `google/gemini-2.5-flash-lite` | 默认对话、实时问答与网页翻译模型 |
 | `GLOSS_INVITE_TRANSLATE_MODEL` | 跟随 `CHAT_MODEL` | 实时翻译模型 |
-| `GLOSS_INVITE_DEEP_MODEL` | 跟随 `CHAT_MODEL` | 桌面/本机网页客户端专用的深度回答与会后纪要模型（可选） |
+| `GLOSS_INVITE_DEEP_MODEL` | 跟随 `CHAT_MODEL` | 完整版的深度回答与会后纪要模型（可选） |
 | `GLOSS_INVITE_VISION_MODEL` | 与文字模型相同 | 选用能读 JPEG 的模型，用于会议截图 |
 | `GLOSS_INVITE_STT_MODEL` | `qwen/qwen3-asr-0.6b` | 听写模型（OpenRouter 或 OpenAI） |
 | `GLOSS_INVITE_PORT` | `4387` | 本机监听端口 |
@@ -195,9 +221,9 @@ ssh vps /opt/gloss-invite/bin/gloss-invite-admin issue-direct
 ## 免费验证
 
 ```sh
-node --experimental-sqlite --test tests/invite-gateway.test.mjs tests/invite-applications.test.mjs
+node --experimental-sqlite --experimental-strip-types --test "tests/invite-*.test.mjs"
 ```
 
-测试在临时 SQLite 数据库和本机 HTTP 服务上验证并发兑换、幂等重试、七天到期、撤销、用量限制、跨进程句柄、模型目录、流式问答、WAV 听写及客户端停止后的上游取消。申请审核测试使用模拟的邮件服务，验证提交、审批、发信重试和邮件链接兑换。
+测试在临时 SQLite 数据库和本机 HTTP 服务上验证并发兑换、幂等重试、七天到期、撤销、用量限制、跨进程句柄、模型目录、流式问答、WAV 听写及客户端停止后的上游取消。跨域测试验证预检、流式和非流式标头，以及白名单外的请求。申请审核测试使用模拟的邮件服务，验证提交、审批、发信重试和邮件链接兑换。
 
 Windows 安装包保留本机 Gloss 的邀请客户端；网关数据库、管理员签发命令、网关运行文件以及上游 key 都不随安装包分发。

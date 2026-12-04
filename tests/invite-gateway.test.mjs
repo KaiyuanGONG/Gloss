@@ -132,6 +132,113 @@ const speechClip = () => ({
   input_audio: { format: "wav", data: Buffer.from(encodeWav(new Float32Array(400), 16_000)).toString("base64") },
 });
 
+test("the web app can redeem and call the trial API across origins", async t => {
+  const store = openInviteStore(":memory:");
+  const origin = "https://app.meetgloss.com";
+  const localhost = "http://localhost:5173";
+  const stream = 'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  const gateway = createInviteGateway({
+    store, upstreamKey: "fixture", webOrigins: ` ${origin}, ${localhost} `,
+    upstreamFetch: async url => url.endsWith("/audio/transcriptions")
+      ? Response.json({ text: "Bonjour." }) : new Response(stream),
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
+  const base = `http://127.0.0.1:${gateway.address().port}/v1/`;
+  const token = clientToken();
+  const headers = { Origin: origin, Authorization: "Bearer " + token, "X-Gloss-Lang": "en" };
+  const preflight = (route, method, requestOrigin = origin) => fetch(base + route, {
+    method: "OPTIONS",
+    headers: {
+      Origin: requestOrigin, "Access-Control-Request-Method": method,
+      "Access-Control-Request-Headers": "authorization,content-type,x-gloss-lang",
+    },
+  });
+  const send = (route, body) => fetch(base + route, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const routes = {
+    "invites/redeem": "POST", "invites/status": "GET", "models": "GET",
+    "search": "POST", "chat/completions": "POST", "audio/transcriptions": "POST",
+  };
+  for (const [route, method] of Object.entries(routes)) {
+    const response = await preflight(route, method);
+    assert.equal(response.status, 204, route);
+    assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin, route);
+    assert.equal(response.headers.get("Access-Control-Allow-Methods"), "GET, POST, OPTIONS", route);
+    assert.equal(response.headers.get("Access-Control-Allow-Headers"), "Authorization, Content-Type, X-Gloss-Lang", route);
+    assert.equal(response.headers.get("Vary"), "Origin", route);
+  }
+  assert.equal((await preflight("models", "GET", localhost)).headers.get("Access-Control-Allow-Origin"), localhost);
+
+  function assertCors(response) {
+    assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
+    assert.equal(response.headers.get("Access-Control-Expose-Headers"),
+      "X-Gloss-Trial-Remaining, X-Gloss-Model, X-Gloss-Upstream, Server-Timing");
+    assert.equal(response.headers.get("Vary"), "Origin");
+  }
+  const redemption = await send("invites/redeem", { code: store.issue().code, token });
+  assert.equal(redemption.status, 200);
+  assertCors(redemption);
+  assert.equal((await redemption.json()).defaults.chat, defaultInviteModels.chat);
+  for (const route of ["invites/status", "models?output_modalities=transcription"]) {
+    const response = await fetch(base + route, { headers });
+    assert.equal(response.status, 200, route);
+    assertCors(response);
+    await response.json();
+  }
+  const chat = await send("chat/completions", {
+    model: defaultInviteModels.chat, max_tokens: 32, messages: [{ role: "user", content: "Bonjour." }],
+  });
+  assert.equal(chat.status, 200);
+  assert.match(chat.headers.get("Content-Type"), /^text\/event-stream/);
+  assertCors(chat);
+  assert.equal(chat.headers.get("X-Gloss-Model"), defaultInviteModels.chat);
+  assert.equal(chat.headers.get("X-Gloss-Upstream"), "openrouter");
+  assert.ok(chat.headers.get("X-Gloss-Trial-Remaining"));
+  assert.match(chat.headers.get("Server-Timing"), /upstream;dur=/);
+  assert.equal(await chat.text(), stream);
+  const speech = await send("audio/transcriptions", speechClip());
+  assert.equal(speech.status, 200);
+  assertCors(speech);
+  assert.deepEqual(await speech.json(), { text: "Bonjour." });
+  const unauthenticated = await fetch(base + "models", { headers: { Origin: origin } });
+  assert.equal(unauthenticated.status, 401);
+  assertCors(unauthenticated);
+  await unauthenticated.json();
+
+  function assertNoCors(response) {
+    assert.deepEqual([...response.headers.keys()].filter(name => name.startsWith("access-control-")), []);
+  }
+  for (const other of [`${origin}.example.org`, `${origin}:444`, "http://app.meetgloss.com", "null"]) {
+    assertNoCors(await preflight("models", "GET", other));
+    const response = await fetch(base + "models", { headers: { ...headers, Origin: other } });
+    assert.equal(response.status, 200);
+    assertNoCors(response);
+    await response.json();
+  }
+  const desktop = await fetch(base + "models", { headers: { Authorization: headers.Authorization } });
+  assert.equal(desktop.status, 200);
+  assertNoCors(desktop);
+  await desktop.json();
+  const admin = await preflight("admin", "GET");
+  assertNoCors(admin);
+  await admin.text();
+});
+
+test("the trial web origin allowlist accepts only exact HTTPS or HTTP loopback origins", () => {
+  const store = openInviteStore(":memory:");
+  try {
+    for (const webOrigins of ["*", "null", "http://app.meetgloss.com", "https://app.meetgloss.com/",
+      "https://app.meetgloss.com/v1", "https://app.meetgloss.com?x=1", "https://app.meetgloss.com#invite=code",
+      "https://test@app.meetgloss.com"]) {
+      assert.throws(() => createInviteGateway({ store, upstreamKey: "fixture", webOrigins }), /GLOSS_INVITE_WEB_ORIGINS/);
+    }
+  } finally { store.close(); }
+});
+
 test("Only the mainland Qwen gateway disables default Flash thinking and forwards selected reasoning efforts", async (t) => {
   const store = openInviteStore(":memory:");
   const flash = "qwen/qwen3.6-flash", plus = "qwen/qwen3.6-plus";

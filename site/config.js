@@ -6,6 +6,8 @@ export const site = {
   applyEndpoint: "https://try.meetgloss.com/v1/invites/apply",
   // For people who already have an invitation.
   trialUrl: "https://try.meetgloss.com/v1",
+  // Enable direct entry on the homepage once the full web app is deployed.
+  webAppUrl: { show: false, url: "https://app.meetgloss.com" },
   contact: "trial@meetgloss.com",
   // The repository is still private: its link and the open-source lines stay
   // hidden until this is true.

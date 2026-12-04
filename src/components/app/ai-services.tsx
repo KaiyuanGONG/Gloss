@@ -32,6 +32,9 @@ import { enCount } from "@/lib/count.mjs";
 type T = (zh: string, en: string) => string;
 type Preset = (typeof PRESETS)[number];
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+// The online version talks to services straight from the browser, and keeps keys in it.
+const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
+const keyKept = (t: T) => (isWebOnly ? t("只保存在这个浏览器里。", "Kept in this browser only.") : t("只保存在这台电脑上。", "Kept on this computer only."));
 
 /** What a check found, in a sentence. */
 function checkSummary(result: CheckResult, t: T, lang: "zh" | "en") {
@@ -351,8 +354,24 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
           <p className="text-[15px] leading-relaxed text-muted">
             {t("选一个你有密钥的服务。只连一个也能用：Gloss 会把它能做的事都交给它。", "Choose a service you have a key for. One is enough: Gloss gives it every job it can do.")}
           </p>
+          {isWebOnly && (
+            <div data-web-services className="grid gap-1.5 rounded-xl bg-brand/[0.06] px-3.5 py-3 text-[13px] leading-[1.55]">
+              <p className="text-fg/85">
+                {t(
+                  "在线版由浏览器直接连接 AI 服务。有邀请码就选「使用邀请码」；用自己的密钥，推荐 OpenRouter（一把密钥通吃各家模型），也支持 DeepSeek、Google Gemini、OpenAI、Anthropic 等允许浏览器直连的服务。",
+                  "The online version connects to AI services straight from your browser. Have an invitation? Choose Use an invitation. With your own key, OpenRouter is recommended (one key for models from every maker); DeepSeek, Google Gemini, OpenAI, Anthropic and other services that allow direct browser access work too.",
+                )}
+              </p>
+              <p className="text-muted">
+                {t(
+                  "个别服务不允许浏览器跨域连接（CORS），检测时会提示；这时换 OpenRouter，或改用桌面版。",
+                  "A few services block direct browser access (CORS), and the check says so; then use OpenRouter, or the desktop app.",
+                )}
+              </p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <button type="button" onClick={() => setInvite("")} className="grid min-h-14 content-center rounded-xl border border-line px-3 py-2 text-left hover:bg-surface-2">
+            <button type="button" data-preset="invite" onClick={() => setInvite("")} className={cn("grid min-h-14 content-center rounded-xl border px-3 py-2 text-left hover:bg-surface-2", isWebOnly ? "border-brand/30 bg-brand/[0.04]" : "border-line")}>
               <span className="text-[15px] font-medium">{t("使用邀请码", "Use an invitation")}</span>
               <span className="text-[12px] text-faint">{t("七天会议服务", "Seven days of meeting access")}</span>
             </button>
@@ -372,7 +391,9 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
                     : p.kind === "local"
                       ? t("本机，不用密钥", "On this computer, no key")
                       : p.kind === "openrouter"
-                        ? t("一把密钥，很多模型", "One key, many models")
+                        ? isWebOnly
+                          ? t("推荐 · 一把密钥通吃", "Recommended · one key for all")
+                          : t("一把密钥，很多模型", "One key, many models")
                         : t("官方接口", "Official API")}
                 </span>
               </button>
@@ -400,7 +421,7 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
             )}
             {(!preset || local) && addressRow}
             {!local && (
-              <Row stack label={t("密钥", "API key")} hint={t("只保存在这台电脑上。", "Kept on this computer only.")}>
+              <Row stack label={t("密钥", "API key")} hint={keyKept(t)}>
                 <Input
                   data-field="key"
                   type="password"
@@ -651,7 +672,11 @@ function ServiceRow({
         open={confirm}
         onOpenChange={setConfirm}
         title={t(`删除「${provider.name}」？`, `Delete ${provider.name}?`)}
-        description={t("它的密钥会从这台电脑上移除；交给它的用途会改回自动选择。", "Its key is removed from this computer; jobs that used it go back to automatic.")}
+        description={
+          isWebOnly
+            ? t("它的密钥会从这个浏览器里移除；交给它的用途会改回自动选择。", "Its key is removed from this browser; jobs that used it go back to automatic.")
+            : t("它的密钥会从这台电脑上移除；交给它的用途会改回自动选择。", "Its key is removed from this computer; jobs that used it go back to automatic.")
+        }
         confirm={t("删除", "Delete")}
         onConfirm={() =>
           void deleteService(provider.id)
@@ -711,7 +736,9 @@ export function Services({
       />
     );
   return (
-    <Group title={t("已连接的服务", "Connected services")} footer={t("密钥只保存在这台电脑上，界面只显示最后 4 位。用途选「自动」时，按这里的顺序取第一个能做的服务。", "Keys stay on this computer; only the last 4 characters are shown. A job set to Automatic takes the first service here that can do it.")}>
+    <Group title={t("已连接的服务", "Connected services")} footer={isWebOnly
+      ? t("密钥只保存在这个浏览器里，界面只显示最后 4 位。用途选「自动」时，按这里的顺序取第一个能做的服务。", "Keys stay in this browser; only the last 4 characters are shown. A job set to Automatic takes the first service here that can do it.")
+      : t("密钥只保存在这台电脑上，界面只显示最后 4 位。用途选「自动」时，按这里的顺序取第一个能做的服务。", "Keys stay on this computer; only the last 4 characters are shown. A job set to Automatic takes the first service here that can do it.")}>
       {providers.map((provider) => (
         <ServiceRow key={provider.id} provider={provider} state={catalog.services.find((s) => s.id === provider.id)} onEdit={() => setEditing(provider.id)} onChanged={onChanged} />
       ))}

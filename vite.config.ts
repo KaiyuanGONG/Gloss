@@ -1,5 +1,5 @@
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
@@ -14,8 +14,28 @@ const extraDeny =
     ? [`${relDataDir}/**`, `${relDataDir}/*`]
     : [];
 
+function webAssets(): Plugin {
+  return {
+    name: "gloss-web-assets",
+    apply: "build",
+    buildStart() {
+      this.emitFile({
+        type: "chunk",
+        id: fileURLToPath(new URL("./src/web-runtime/asset-worker.ts", import.meta.url)),
+        fileName: "web-assets-worker.js",
+      });
+    },
+    transformIndexHtml() {
+      return [
+        { tag: "link", attrs: { rel: "manifest", href: "/manifest.webmanifest" } },
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/icon-192.png" } },
+      ];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(process.env.VITE_WEB_ONLY === "1" ? [webAssets()] : [])],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: { target: "es2022" },
   // Meeting data, benchmarks and desktop builds are not source files; a running
@@ -41,6 +61,7 @@ export default defineConfig({
         "**/bench/**",
         "**/release/**",
         "**/dist-app/**",
+        "**/dist-web/**",
       ],
     },
   },

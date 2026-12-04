@@ -1,0 +1,365 @@
+import { parseCheckpoint } from "../lib/checkpoints.mjs";
+import type { SavedMeeting, SavedLine, SearchHit } from "../lib/history.ts";
+import { screensDocument } from "../lib/meeting-markdown.mjs";
+import { displayMinutes, ownerLabel, speakerText } from "../lib/minutes.mjs";
+import { screensToKeep } from "../lib/screen-keep.mjs";
+import { normalizeSpeechUsage } from "../lib/speech-usage.mjs";
+import type { Session } from "../lib/store.ts";
+import { liveScreenKey, savedScreenKey } from "./assets.ts";
+import type { WebDocuments } from "./documents.ts";
+import { apiError, errorBody, json } from "./http.ts";
+import type { WebStorage } from "./storage.ts";
+import type { createAiRoutes } from "./ai-routes.ts";
+
+type Ui = "zh" | "en";
+type Snapshot = Partial<Session> & { scene?: string; targetLang?: string; meetingLang?: string };
+export type BrowserMeeting = SavedMeeting & {
+  archiveLang: Ui;
+  targetLang?: string;
+  meetingLang?: string;
+  brief?: Snapshot["brief"];
+  documents: { id: string; name: string; text: string }[];
+  minutesPending?: string;
+  minutesSource?: string;
+  minutesFailure?: string;
+};
+export type HistoryHit = SearchHit & { who: string; score: number };
+type Ai = Pick<ReturnType<typeof createAiRoutes>, "writeMinutes" | "writeMinutesEmail">;
+type HitOptions = { limit?: number; meetingId?: string; includeCurrent?: boolean; ui?: Ui };
+
+const validId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{6,64}$/.test(id);
+const trim = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+const list = <T>(value: T[] | undefined): T[] => Array.isArray(value) ? value : [];
+const strings = (value: unknown, max = 60) => Array.isArray(value) ? value.filter((s): s is string => typeof s === "string").slice(0, max) : [];
+
+function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
+  const utterances = list(s.utterances)
+    .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
+    .map((u): SavedLine => {
+      const { status, zh, ...rest } = u;
+      return { ...rest, ...(status === "translating" ? { draftZh: zh } : { zh }) };
+    });
+  const cards = list(s.screens).filter((card) =>
+    card?.status === "ready" && Number.isInteger(card.n) && card.n > 0 && card.n < 10000);
+  const screens = cards.filter((card) => !card.repeatOf).map((card) => ({
+    at: card.at, n: card.n, title: trim(card.title, 200), summary: trim(card.summary, 8000),
+    points: strings(card.points), ocr: card.ocr,
+  }));
+  const byId = new Map(cards.map((card) => [card.id, card.n]));
+  const returns = cards.flatMap((card) => {
+    const n = card.repeatOf ? byId.get(card.repeatOf) : undefined;
+    return n === undefined ? [] : [{ at: card.at, n }];
+  });
+  const checkpoints = list(s.checkpoints).filter((c) => c && (c.status === "ready" || c.raw?.trim())).map((c) => {
+    const draft = c.status === "ready" ? undefined : parseCheckpoint(c.raw);
+    return {
+      from: c.from, to: c.to, title: trim(c.title || draft?.title, 200),
+      points: strings(c.points?.length ? c.points : draft?.points),
+      ...(draft ? { incomplete: true, draft: c.raw } : {}),
+    };
+  });
+  const answers = list(s.answers).filter((a) => typeof a?.raw === "string" && a.raw.trim()).map((a) => ({
+    ...a, question: trim(a.question, 3000), incomplete: a.status !== "ready",
+  }));
+  const times = [...utterances.map((u) => u.at), ...screens.map((c) => c.at), ...answers.map((a) => a.at),
+    ...checkpoints.flatMap((c) => [c.from, c.to])].filter(Number.isFinite);
+  const minutes = s.minutes?.data ?? null;
+  return {
+    id, scene: trim(s.scene, 24) || undefined, archiveLang: ui,
+    title: trim(s.title, 200) || minutes?.title || checkpoints[0]?.title || screens[0]?.title ||
+      utterances[0]?.zh?.slice(0, 40) || utterances[0]?.en.slice(0, 60) || answers[0]?.question.slice(0, 60) || (ui === "en" ? "Meeting" : "会议"),
+    startedAt: times.length ? Math.min(...times) : Date.now(),
+    endedAt: times.length ? Math.max(...times) : Date.now(),
+    utterances, screens, answers, checkpoints, returns, minutes,
+    minutesCoveredTo: s.minutes?.coveredTo, minutesTemplate: s.minutesTemplate,
+    meetingLang: s.meetingLang, targetLang: s.targetLang, brief: s.brief,
+    speakers: s.speakers && typeof s.speakers === "object" ? s.speakers : {},
+    documents: [], speechUsage: normalizeSpeechUsage(s.speechUsage),
+  };
+}
+
+function mergeRows<T>(
+  earlier: T[], later: T[], key: (row: T) => string | number,
+  combine: (old: T, next: T) => T = (_, next) => next,
+) {
+  const rows = new Map(earlier.map((row) => [key(row), row]));
+  for (const row of later) {
+    const id = key(row);
+    const old = rows.get(id);
+    rows.set(id, old ? combine(old, row) : row);
+  }
+  return [...rows.values()];
+}
+
+function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
+  next.utterances = mergeRows(previous.utterances, next.utterances, (u) => u.id || JSON.stringify([u.at, u.en]),
+    (old, row) => old.zh && !row.zh && old.en === row.en ? { ...row, zh: old.zh, draftZh: undefined } : row).sort((a, b) => a.at - b.at);
+  next.screens = mergeRows(previous.screens, next.screens, (s) => s.n,
+    (old, row) => ({ ...row, image: old.image, imageOf: old.imageOf })).sort((a, b) => a.n - b.n);
+  next.answers = mergeRows(previous.answers, next.answers, (a) => JSON.stringify([a.at, a.question]),
+    (old, row) => row.incomplete && !old.incomplete && old.raw.startsWith(row.raw) ? old : row).sort((a, b) => b.at - a.at);
+  next.checkpoints = mergeRows(previous.checkpoints, next.checkpoints, (c) => c.from).sort((a, b) => a.from - b.from);
+  next.returns = mergeRows(previous.returns ?? [], next.returns ?? [], (s) => JSON.stringify([s.at, s.n])).sort((a, b) => a.at - b.at);
+  next.startedAt = Math.min(previous.startedAt, next.startedAt);
+  next.endedAt = Math.max(previous.endedAt, next.endedAt);
+  next.speakers = { ...previous.speakers, ...next.speakers };
+  next.documents = previous.documents;
+  if (previous.minutes && (!next.minutes || (previous.minutesCoveredTo ?? 0) > (next.minutesCoveredTo ?? 0))) {
+    next.minutes = previous.minutes;
+    next.minutesCoveredTo = previous.minutesCoveredTo;
+    next.minutesSource = previous.minutesSource;
+  }
+  next.minutesPending = previous.minutesPending;
+}
+
+function summary(m: BrowserMeeting) {
+  return {
+    id: m.id, title: m.title, startedAt: m.startedAt, endedAt: m.endedAt,
+    scene: m.scene, lines: m.utterances.length, screens: m.screens.length,
+    images: m.screens.filter((s) => s.image).length, answers: m.answers.length,
+    documents: m.documents.length, hasMinutes: !!m.minutes,
+    participants: Object.values(m.speakers).map((s) => s?.name).filter(Boolean),
+    summary: speakerText(m.minutes?.summary?.[0] ?? m.checkpoints[0]?.title ?? "", m.speakers, m.archiveLang),
+    folder: "",
+  };
+}
+
+function passages(m: BrowserMeeting) {
+  type Passage = Pick<HistoryHit, "kind" | "at" | "n" | "speaker" | "spk" | "name" | "who" | "text" | "translation"> & { extra?: string };
+  const out: Passage[] = [];
+  for (const u of m.utterances) {
+    const name = u.spk && m.speakers[u.spk]?.name;
+    const who = u.speaker === "me" ? "ME" : name || (u.spk ? `THEM-${u.spk}` : "THEM");
+    out.push({ kind: "speech", at: u.at, who, name, speaker: u.speaker, spk: u.spk, text: u.en, translation: u.zh });
+  }
+  for (const s of m.screens) out.push({
+    kind: "screen", at: s.at, who: `Screen ${s.n}`, n: s.n, extra: s.ocr,
+    text: [s.title, s.summary, ...s.points].filter(Boolean).join(" · ") || s.ocr || "",
+  });
+  for (const c of m.checkpoints) out.push({
+    kind: "note", at: c.from, who: "Checkpoint", text: speakerText([c.title, ...c.points].join(" · "), m.speakers, m.archiveLang),
+  });
+  const minutes = m.minutes && displayMinutes(m.minutes, m.speakers, m.archiveLang);
+  for (const text of minutes?.summary ?? []) out.push({ kind: "note", at: m.endedAt, who: "Minutes", text });
+  for (const text of minutes?.decisions ?? []) out.push({ kind: "decision", at: m.endedAt, who: "Decision", text });
+  for (const action of minutes?.actions ?? []) out.push({
+    kind: "action", at: m.endedAt, who: "Action", text: [ownerLabel(action.owner, m.archiveLang, m.speakers), action.task, action.due || action.dueText].filter(Boolean).join(" · "),
+  });
+  for (const text of minutes?.open ?? []) out.push({ kind: "open", at: m.endedAt, who: "Open", text });
+  return out;
+}
+
+const stop = new Set("the and are was were for with from this that what which how when why does have has can could would will should about please tell me you your our they their into un une des les dans avec sur pour que qui est ses son ces aux les par".split(" "));
+function tokenize(value: string) {
+  return (value.normalize("NFKD").toLowerCase().replace(/\p{Mark}+/gu, "").match(/\p{Script=Han}+|[\p{Letter}\p{Number}]+/gu) ?? [])
+    .flatMap((word) => /^\p{Script=Han}/u.test(word) && word.length > 1
+      ? Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2))
+      : [word.length > 4 ? word.replace(/(?:ing|ed|s)$/, "") : word])
+    .filter((word) => (word.length > 1 || /^\p{Script=Han}/u.test(word)) && !stop.has(word));
+}
+
+function minutesInput(m: BrowserMeeting) {
+  const entries = [
+    ...m.utterances.map((u) => ({ at: u.at, kind: "speech", who: u.speaker, spk: u.spk, text: u.en })),
+    ...m.screens.map((s) => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...s.points, s.ocr].filter(Boolean).join("\n") })),
+  ].sort((a, b) => a.at - b.at);
+  return {
+    entries, notes: m.checkpoints, answers: m.answers, template: m.minutesTemplate || m.scene,
+    participants: Object.entries(m.speakers).filter(([, p]) => p?.name).map(([id, p]) => ({ id, name: p.name })),
+  };
+}
+
+async function signature(source: ReturnType<typeof minutesInput>) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(source)));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function minutesConfig(m: BrowserMeeting) {
+  return {
+    ...(m.scene ? { scene: m.scene } : {}),
+    ...(m.meetingLang ?? m.utterances[0]?.lang ? { meetingLang: m.meetingLang ?? m.utterances[0]?.lang } : {}),
+    ...(m.targetLang ?? m.utterances[0]?.tl ? { targetLang: m.targetLang ?? m.utterances[0]?.tl } : {}),
+  };
+}
+
+export function createMeetings(db: WebStorage, documents: WebDocuments) {
+  const jobs = new Map<string, string>();
+  const get = (id: string) => db.get<BrowserMeeting>("meetings", id);
+  const missing = () => apiError("这场会议不存在。 / Meeting not found.", 404);
+  async function requireMeeting(id: string) {
+    const meeting = await get(id);
+    if (!meeting) throw missing();
+    return meeting;
+  }
+
+  async function historyHits(query: string, { limit = 20, meetingId, includeCurrent = false, ui = "zh" }: HitOptions = {}): Promise<HistoryHit[]> {
+    const terms = [...new Set(tokenize(query.slice(0, 2000)))];
+    if (!terms.length) return [];
+    const meetings: (BrowserMeeting & { current?: boolean })[] = meetingId ? [await requireMeeting(meetingId)] : await db.all("meetings");
+    if (includeCurrent && !meetingId) {
+      const active = await db.get<Snapshot>("session", "active");
+      if (active && !meetings.some((m) => m.id === active.meetingId))
+        meetings.unshift({ ...compact(active, active.meetingId || "current_meeting", ui), current: true });
+    }
+    return meetings.flatMap((m) => passages(m).flatMap(({ extra, ...p }) => {
+      const words = new Set(tokenize(`${p.text} ${p.translation ?? ""} ${extra ?? ""} ${m.title}`));
+      const matched = terms.filter((term) => words.has(term)).length;
+      if (!matched) return [];
+      const score = matched * (p.kind === "speech" ? 1 : 1.15);
+      return [{
+        ...p, score, meetingId: m.id, meetingTitle: m.title, startedAt: m.startedAt,
+        ...(m.current ? { current: true } : {}),
+        time: new Date(p.at).toLocaleTimeString("en-GB", { hour12: false }),
+      }];
+    })).sort((a, b) => b.score - a.score || b.startedAt - a.startedAt).slice(0, limit);
+  }
+
+  async function archive(body: { id?: string; session?: Snapshot; saveScreens?: boolean; checkpointOnly?: boolean }, ui: Ui) {
+    const { id } = body;
+    if (!validId(id)) throw apiError("无效的会议编号。 / Invalid meeting ID.");
+    const session = body.session ?? {};
+    const meeting = compact(session, id, ui);
+    if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes)
+      throw apiError("这场会议没有内容。 / This meeting is empty.");
+    await db.update(["meetings", "documents", "screens", "glossary"], async (tx) => {
+      const prior = await tx.get<BrowserMeeting>("meetings", id);
+      if (prior) mergeMeeting(prior, meeting);
+      const docs = (await tx.all<{ id: string; name: string; text: string; scope?: string; meetingId?: string }>("documents"))
+        .filter((d) => d.scope === "meeting" && (!d.meetingId || d.meetingId === id));
+      meeting.documents = mergeRows(meeting.documents, docs.map(({ id, name, text }) => ({ id, name, text })), (d) => d.id);
+      if (body.saveScreens) {
+        const cards = list(session.screens).filter((s) => s && typeof s.id === "string");
+        const { keep, replacedBy } = screensToKeep(cards);
+        const cardsById = new Map(cards.map((s) => [s.id, s.n]));
+        const savedByNumber = new Map(meeting.screens.map((s) => [s.n, s]));
+        for (const screenId of keep) {
+          const target = savedByNumber.get(cardsById.get(screenId) ?? 0);
+          const image = target && await tx.get<Blob>("screens", liveScreenKey(screenId));
+          if (!target || !image) continue;
+          target.image = `screens/${String(target.n).padStart(3, "0")}.jpg`;
+          delete target.imageOf;
+          await tx.put("screens", savedScreenKey(id, target.image), image);
+        }
+        for (const [from, to] of Object.entries(replacedBy)) {
+          const previous = savedByNumber.get(cardsById.get(from) ?? 0);
+          const replacement = savedByNumber.get(cardsById.get(to) ?? 0);
+          if (!previous || !replacement?.image || previous.n === replacement.n) continue;
+          if (previous.image) await tx.delete("screens", savedScreenKey(id, previous.image));
+          delete previous.image;
+          previous.imageOf = replacement.n;
+        }
+      }
+      if (body.checkpointOnly !== true) await documents.dropMeeting(id, tx);
+      await tx.put("meetings", id, meeting);
+    });
+    return { ...summary(meeting), failedScreens: 0 };
+  }
+
+  async function minutesStatus(m: BrowserMeeting) {
+    if (jobs.has(m.id)) return { state: "pending" };
+    if (m.minutesPending) return { state: "error", reason: "interrupted" };
+    if (m.minutesFailure) return { state: "error", reason: m.minutesFailure };
+    if (m.minutes && m.minutesSource)
+      return { state: m.minutesSource === await signature(minutesInput(m)) ? "ready" : "idle" };
+    return { state: m.minutes && (!m.minutesCoveredTo || m.minutesCoveredTo >= m.endedAt) ? "ready" : "idle" };
+  }
+
+  async function queueMinutes(m: BrowserMeeting, ai: Ai, ui: Ui) {
+    const status = await minutesStatus(m);
+    if (status.state === "ready" || jobs.has(m.id)) return status.state === "ready" ? status : { state: "pending" };
+    const input = minutesInput(m);
+    if (input.entries.length < 2 && !input.notes.length && !input.answers.length && !input.entries.some((e) => e.kind === "screen"))
+      throw apiError("会议内容太少，还不能整理。 / There is too little content to write minutes.");
+    const token = crypto.randomUUID();
+    jobs.set(m.id, token);
+    const persist = (patch: Partial<BrowserMeeting>) => db.update(["meetings"], async (tx) => {
+      const latest = await tx.get<BrowserMeeting>("meetings", m.id);
+      if (latest?.minutesPending !== token) return;
+      const sourceIsCurrent = JSON.stringify(minutesInput(latest)) === JSON.stringify(input);
+      await tx.put("meetings", m.id, { ...latest, ...(sourceIsCurrent ? patch : { minutesPending: undefined }) });
+    });
+    try {
+      await db.update(["meetings"], async (tx) => {
+        const latest = await tx.get<BrowserMeeting>("meetings", m.id);
+        if (!latest) throw missing();
+        await tx.put("meetings", m.id, { ...latest, minutesPending: token, minutesFailure: undefined });
+      });
+    } catch (error) {
+      jobs.delete(m.id);
+      throw error;
+    }
+    void (async () => {
+      const fingerprint = await signature(input);
+      const result = await ai.writeMinutes(input, AbortSignal.timeout(30 * 60_000), minutesConfig(m), ui);
+      await persist({ minutes: result.data, minutesCoveredTo: m.endedAt, minutesSource: fingerprint, minutesPending: undefined });
+    })().catch(async (error: unknown) => {
+      const { status, kind } = errorBody(error);
+      const reason = status === 429 ? "rate" : status === 402 ? "quota" : kind === "network" ? "network"
+        : status === 507 ? "storage" : kind === "config" ? "access" : "model";
+      await persist({ minutesPending: undefined, minutesFailure: reason });
+    }).finally(() => jobs.delete(m.id)).catch(() => {});
+    return { state: "pending" };
+  }
+
+  async function route(request: Request, path: string, ai: Ai): Promise<Response | undefined> {
+    const method = request.method;
+    const ui = request.headers.get("X-Gloss-Lang") === "en" ? "en" : "zh";
+    if (path === "/api/meetings") {
+      if (method === "GET") return json((await db.all<BrowserMeeting>("meetings")).map(summary).sort((a, b) => b.startedAt - a.startedAt));
+      if (method === "POST") {
+        const body = await request.json();
+        if (!body || typeof body !== "object" || Array.isArray(body))
+          throw apiError("会议记录格式不正确。 / Invalid meeting record.");
+        const result = await archive(body, ui);
+        if (body.generateMinutes === true && body.checkpointOnly !== true)
+          void requireMeeting(result.id).then((m) => queueMinutes(m, ai, ui)).catch(() => {});
+        return json(result);
+      }
+    }
+    if (path === "/api/meetings/search" && method === "GET")
+      return json(await historyHits(new URL(request.url).searchParams.get("q") || "", { limit: 40, includeCurrent: true, ui }));
+    const match = path.match(/^\/api\/meetings\/([\w-]{6,64})(?:\/(minutes\/email|minutes|documents))?$/);
+    if (!match || match[1] === "search") return undefined;
+    const [, id, endpoint] = match;
+    if (!endpoint && method === "DELETE") {
+      await db.update(["meetings", "screens"], async (tx) => {
+        await tx.delete("meetings", id);
+        for (const key of await tx.keys("screens")) {
+          if (key.startsWith(`meeting/${id}/`)) await tx.delete("screens", key);
+        }
+      });
+      return json({ ok: true });
+    }
+    if (!endpoint && method === "GET") return json(await requireMeeting(id));
+    if (endpoint === "documents" && method === "POST") {
+      const meeting = await requireMeeting(id);
+      if (!meeting.screens.length) throw apiError("这场会议没有画面。 / This meeting has no screens.");
+      return json(await documents.add({ name: `${meeting.title} · ${ui === "en" ? "Screens" : "画面"}`, text: screensDocument(meeting, ui), scope: "library" }));
+    }
+    if (endpoint === "minutes") {
+      if (method === "GET") return json(await minutesStatus(await requireMeeting(id)));
+      if (method === "POST") {
+        const status = await queueMinutes(await requireMeeting(id), ai, ui);
+        return json(status, status.state === "pending" ? 202 : 200);
+      }
+    }
+    if (endpoint === "minutes/email" && method === "POST") {
+      const m = await requireMeeting(id);
+      if (!m.minutes) throw apiError("请先生成纪要。 / Generate the minutes first.");
+      const result = await ai.writeMinutesEmail({ minutes: m.minutes, notes: m.checkpoints, template: m.minutesTemplate || m.scene },
+        request.signal, minutesConfig(m), ui);
+      const minutes = await db.update(["meetings"], async (tx) => {
+        const latest = await tx.get<BrowserMeeting>("meetings", id);
+        if (!latest?.minutes) throw missing();
+        if (JSON.stringify(latest.minutes) !== JSON.stringify(m.minutes))
+          throw apiError("纪要已更新，请重试。 / The minutes have changed. Try again.", 409);
+        const updated = { ...latest.minutes, email: result.email, emailTranslation: result.emailTranslation };
+        await tx.put("meetings", id, { ...latest, minutes: updated });
+        return updated;
+      });
+      return json({ ...result, minutes });
+    }
+  }
+
+  return { route, historyHits };
+}

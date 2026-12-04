@@ -16,6 +16,7 @@ import {
   SceneHint,
   SourceField,
   StealthWindowTip,
+  cameraFirst,
   saveSetting,
   translateOptions,
   useSameLanguage,
@@ -29,6 +30,8 @@ import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
 
 const card = "rounded-2xl bg-surface dark:bg-white/[0.04] shadow-[0_0_0_1px_var(--line)]";
+// The online version keeps documents in the browser; scans are read only when asked to.
+const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
@@ -177,7 +180,7 @@ function Documents() {
     await addTextDocument(t(`粘贴的资料 ${stamp}`, `Pasted text ${stamp}`), text, false, "meeting");
     setBusy("");
   }
-  const link = "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg";
+  const link = "inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg w480:h-8";
   return (
     <Section title={t("资料", "Documents")}>
       <div
@@ -227,14 +230,27 @@ function Documents() {
           <>
             <Upload className="size-5 text-muted" />
             <p className="text-[15px] text-fg">
-              {t("把文件拖到这里，或点击选择", "Drop files here, or click to choose")}
+              {/* Touch screens have nothing to drag from. */}
+              {cameraFirst
+                ? t("点这里选择文件", "Tap to choose files")
+                : t("把文件拖到这里，或点击选择", "Drop files here, or click to choose")}
             </p>
             <p data-documents-hint={scene} className="text-[13px] text-muted">{documentsHint(scene, lang)}</p>
             <p className="text-[12px] text-faint">
-              {t(
-                "PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，扫描件在本机识别；也可以点一下这里再粘贴文字。",
-                "PDF, Word, PowerPoint, Excel, pictures, web pages and text files; scans are read on this computer. Or click here and paste text.",
-              )}
+              {isWebOnly
+                ? t(
+                    "PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，文字在浏览器里读取；扫描页和图片先存在这个浏览器里，需要时在资料库里点「AI 精读」。",
+                    "PDF, Word, PowerPoint, Excel, pictures, web pages and text files; text is read in the browser. Scans and pictures are kept in this browser until you choose AI transcription in the documents.",
+                  )
+                : cameraFirst
+                  ? t(
+                      "PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，扫描件在本机识别；要加一段文字，点下面的「粘贴文字」。",
+                      "PDF, Word, PowerPoint, Excel, pictures, web pages and text files; scans are read on this computer. To add some text, tap Paste text below.",
+                    )
+                  : t(
+                      "PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，扫描件在本机识别；也可以点一下这里再粘贴文字。",
+                      "PDF, Word, PowerPoint, Excel, pictures, web pages and text files; scans are read on this computer. Or click here and paste text.",
+                    )}
             </p>
           </>
         )}
@@ -347,8 +363,8 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
   const busy = preparing || starting;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="enter-rise mx-auto grid w-full max-w-[640px] gap-6 px-5 pt-8 pb-6 md:pt-10">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+        <div className="enter-rise mx-auto grid w-full max-w-[640px] gap-6 px-4 pt-6 pb-6 w480:px-5 w480:pt-8 md:pt-10">
           <div className="grid gap-1.5">
             <GlossMark variant="full" label="Gloss" className="mb-2 h-9 w-auto justify-self-start" />
             <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em]">
@@ -389,7 +405,7 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
         </div>
       </div>
       {/* Always in reach, with the checks that run before listening under it. */}
-      <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
+      <div className="shrink-0 border-t border-line bg-surface px-4 py-3 w480:px-5">
         <div className="mx-auto w-full max-w-[600px]">
           <Button
             size="lg"
@@ -400,7 +416,8 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
           >
             {busy ? <LoaderCircle className="animate-spin" /> : <Mic />}
             {t("开始聆听", "Start listening")}
-            <Kbd className="ml-1 bg-white/15 text-brand-fg shadow-none">L</Kbd>
+            {/* A keyboard shortcut means nothing on a touch screen. */}
+            {!cameraFirst && <Kbd className="ml-1 bg-white/15 text-brand-fg shadow-none">L</Kbd>}
           </Button>
           <PreflightList className="mt-3 px-1" />
         </div>

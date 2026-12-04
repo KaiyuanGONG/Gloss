@@ -29,7 +29,7 @@ const HTML_ENTITIES = {
 
 /** Plain text: UTF-8 (with or without a byte order mark), else GB18030. */
 export function decodeText(buffer) {
-  const text = Buffer.from(buffer).toString("utf8").replace(/^﻿/, "");
+  const text = new TextDecoder("utf-8").decode(buffer);
   return text.includes("�") ? new TextDecoder("gb18030").decode(buffer) : text;
 }
 
@@ -283,7 +283,7 @@ function declaredCharset(head) {
  * @param {Buffer | Uint8Array} buffer
  */
 export function htmlText(buffer) {
-  let source = Buffer.from(buffer).toString("utf8").replace(/^﻿/, "");
+  let source = new TextDecoder("utf-8").decode(buffer);
   const charset = declaredCharset(source.slice(0, 4096));
   if (charset && !/^utf-?8$/.test(charset) && source.includes("�")) {
     try {

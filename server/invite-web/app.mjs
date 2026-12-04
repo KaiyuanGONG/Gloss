@@ -7,6 +7,8 @@ const el = (id) => document.getElementById(id);
 const valid = (code) => /^glinv_[a-f0-9]{32}$/.test(code);
 const fragmentCode = (hash) => new URLSearchParams(hash.slice(1)).get("invite") || "";
 const codeInput = el("invite-input");
+const webappLink = el("open-webapp");
+const webappUrl = webappLink?.href;
 const inviteLink = (code) => new URL("/v1#invite=" + code, location.origin).href;
 function inviteCode() {
   if (el("manual-invite").hidden) return fragmentCode(location.hash);
@@ -14,12 +16,14 @@ function inviteCode() {
   if (valid(value)) return value;
   try {
     const url = new URL(value);
-    if (url.origin === location.origin && !url.username && !url.password && !url.search && /^\/v1\/?$/.test(url.pathname))
+    if (url.origin === location.origin && !url.username && !url.password && !url.search && /^\/(?:v1\/?)?$/.test(url.pathname))
       return fragmentCode(url.hash);
   } catch { /* A partially typed code or link is not ready to use. */ }
   return "";
 }
 const entry = el("entry-status"), state = el("state");
+const recordHint = el("record-hint");
+const activeRecordHint = recordHint.textContent;
 const draftDownload = document.createElement("small");
 draftDownload.className = "status-text";
 draftDownload.hidden = true;
@@ -153,6 +157,7 @@ function updateMicControls() {
 function showEntry() {
   const code = inviteCode();
   const usable = valid(code);
+  if (webappLink) webappLink.href = usable ? new URL("#invite=" + code, webappUrl).href : webappUrl;
   if (application) application.hidden = usable;
   el("start").disabled = !usable || !online() || phase === "starting";
   entry.textContent = !usable && codeInput.value.trim() ? "请输入完整邀请码，或粘贴本网站的完整邀请链接。" : "";
@@ -282,7 +287,7 @@ async function toggleMicrophone() {
       micState = "listening";
       resumeHint = "";
       el("export").hidden = true;
-      el("record-hint").textContent = "会议结束后可导出记录。";
+      recordHint.textContent = activeRecordHint;
       el("service-note").textContent = endMessage;
     } else {
       meeting.pauseAudio();
@@ -337,7 +342,7 @@ function updateExport() {
   const hasRecord = rows.length > 0 || questions.length > 0;
   el("export").hidden = !hasRecord;
   el("again").classList.toggle("primary", !hasRecord);
-  el("record-hint").textContent = hasRecord ? "可将本场记录导出为文本文件。" : "本场还没有可导出的记录。";
+  recordHint.textContent = hasRecord ? "可将本场记录导出为文本文件。" : "本场还没有可导出的记录。";
 }
 
 async function end(message = "") {
@@ -420,7 +425,7 @@ async function begin() {
     el("welcome").hidden = true; el("meeting").hidden = false;
     el("stop").hidden = false; el("stop").disabled = false;
     el("export").hidden = el("again").hidden = true;
-    el("record-hint").textContent = "会议结束后可导出记录。";
+    recordHint.textContent = activeRecordHint;
     el("service-note").textContent = "";
     const model = (role) => [grant.sources?.[role], grant.defaults?.[role]].filter(Boolean).join(" · ");
     showTrialDeadline(flow, grant.token, grant.expiresAt, ["听写 " + model("stt"),
@@ -623,7 +628,7 @@ el("export").addEventListener("click", () => {
   downloadMeetingRecord(meetingRecordBody(rows, questions), Date.now());
   if (phase === "ended") clearMeetingDraft(meetingDraft?.id);
   dirty = false;
-  el("record-hint").textContent = "已请求下载文本文件，可以再次导出。";
+  recordHint.textContent = "已请求下载文本文件，可以再次导出。";
 });
 document.addEventListener("visibilitychange", syncScreenWakeLock);
 window.addEventListener("hashchange", () => { if (phase === "ready") readLocation(); });
