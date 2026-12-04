@@ -263,7 +263,7 @@ test("A second service hears a Chinese meeting through multipart uploads", { ski
       const lines = page.locator("[data-utterance]");
       await lines.first().waitFor({ timeout: 40_000 });
       assert.match(await lines.first().innerText(), /我们下周开始试点/);
-      await page.locator("header").getByRole("button", { name: "停止聆听" }).click();
+      await page.locator("header").getByRole("button", { name: "暂停聆听" }).click();
       const heard = speech.to("/audio/transcriptions");
       assert.ok(heard.length >= 1);
       assert.match(heard[0].type, /^multipart\/form-data; boundary=/);

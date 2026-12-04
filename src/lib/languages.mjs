@@ -45,20 +45,23 @@ export const LANGUAGES = {
 
 /** Meeting language "auto": cloud recognition detects it per segment. */
 export const AUTO = "auto";
-export const MEETING_LANGS = [AUTO, ...Object.keys(LANGUAGES)];
+export const ENGLISH_FRENCH = "en-fr";
+export const MEETING_LANGS = [AUTO, ENGLISH_FRENCH, ...Object.keys(LANGUAGES)];
 export const TARGET_LANGS = Object.keys(LANGUAGES);
 
 export const isLang = (code) => Object.hasOwn(LANGUAGES, code);
-export const isMeetingLang = (code) => code === AUTO || isLang(code);
+export const isMeetingLang = (code) => code === AUTO || code === ENGLISH_FRENCH || isLang(code);
 
 /** Chinese or English label for the UI; "auto" becomes "自动识别" / "Auto-detect". */
 export function langLabel(code, ui = "zh") {
+  if (code === ENGLISH_FRENCH) return ui === "en" ? "English + French" : "英语＋法语";
   if (ui === "en") return code === AUTO ? "Auto-detect" : (LANGUAGES[code]?.name ?? code);
   return code === AUTO ? "自动识别" : (LANGUAGES[code]?.label ?? code);
 }
 
 /** English name used inside prompts. */
 export function langName(code) {
+  if (code === ENGLISH_FRENCH) return "English or French, following the speaker's language";
   return code === AUTO
     ? "the language being spoken"
     : (LANGUAGES[code]?.name ?? "English");

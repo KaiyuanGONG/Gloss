@@ -12,6 +12,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { FloatingQuestionQueue, FloatingQuestionState } from "./floating-question-queue";
 import { CompactFloatingView } from "./compact-floating-view";
 import { AnswerCard } from "./answer-card";
 import { AskBox, QUICK } from "./ask-box";
@@ -39,12 +40,13 @@ import { GlossMark } from "./gloss-mark";
 export function FloatingWindow({ onStart }: { onStart: () => void }) {
   const win = useFloating((s) => s.win);
   const layout = useFloating((s) => s.layout);
+  const meetingId = useGlossStore(s => s.meetingId);
   const root = win?.document.getElementById("gloss-floating");
   if (!win || !root) return null;
   return createPortal(
-    compactFloatingSupported && layout === "compact"
+    <FloatingQuestionState key={meetingId}>{compactFloatingSupported && layout === "compact"
       ? <CompactFloatingView header={<FloatingHeader onStart={onStart} compact />} />
-      : <FloatingView onStart={onStart} />,
+      : <FloatingView onStart={onStart} />}</FloatingQuestionState>,
     root,
   );
 }
@@ -54,7 +56,7 @@ function Captions() {
   const utterances = useGlossStore((s) => s.utterances);
   const speakers = useGlossStore((s) => s.speakers);
   const interim = useGlossStore((s) => s.cloudDraft || s.interim);
-  const interimZh = useGlossStore((s) => s.cloudDraft ? "" : s.interimZh);
+  const interimZh = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
   const end = useRef<HTMLDivElement>(null);
   const recent = utterances.slice(-8);
   // Braces matter: newer Chromium returns a promise from scrollIntoView, and
@@ -205,17 +207,11 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   const [tab, setTab] = useState<"captions" | "answer">("captions");
   const [screenOpen, setScreenOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
-  // A new answer brings its tab forward.
-  const latestId = latest?.id;
-  useEffect(() => {
-    if (latestId) setTab("answer");
-  }, [latestId]);
   // Someone addressed the user: the whole window glows for a moment.
   const alert = useGlossStore((s) => s.alert);
   const [flash, setFlash] = useState(false);
   useEffect(() => {
     if (!alert || Date.now() - alert.at > 5000) return;
-    setTab("answer");
     setFlash(true);
     const timer = setTimeout(() => setFlash(false), 2700);
     return () => clearTimeout(timer);
@@ -295,10 +291,9 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === "captions" ? (
-          <Captions />
-        ) : latest ? (
+      <div className="min-h-0 max-h-[45%] overflow-y-auto">
+        <FloatingQuestionQueue />
+        {tab === "answer" && (latest ? (
           <div className="p-2">
             <AnswerCard card={latest} compact />
           </div>
@@ -306,8 +301,9 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           <p className="px-4 py-8 text-center text-[13px] leading-6 text-faint">
             {t("还没有回答。在下面提问，或在主窗口打开「自动回答」。", "No answers yet. Ask below, or turn on Auto-answer in the main window.")}
           </p>
-        )}
+        ))}
       </div>
+      <div data-floating-captions className="min-h-12 flex-1 overflow-y-auto"><Captions /></div>
       <AskBox floating />
     </div>
   );

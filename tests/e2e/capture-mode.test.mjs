@@ -50,10 +50,10 @@ test("An in-person meeting after a saved online setup only opens the microphone"
   assert.equal(await readScreen.isChecked(), false, "restoring an old setup must not resume screen reading");
   await page.getByRole("radio", { name: "线下会议" }).click();
   assert.equal(await readScreen.count(), 0);
-  assert.equal(await page.getByLabel("添加单张图片").count(), 0);
+  assert.equal(await page.getByLabel("添加单张图片").count(), 1);
   assert.equal(await share(page).count(), 0);
-  const setup = page.locator("section").filter({ has: page.getByRole("heading", { name: "参会方式" }) });
-  assert.equal(await setup.getByRole("switch", { name: "自动回答对方的问题" }).isVisible(), true);
+  const setup = page.locator("section").filter({ has: page.getByRole("heading", { name: "Gloss 帮到什么程度" }) });
+  assert.equal(await setup.getByRole("radio", { name: "别人的每个问题都给回答" }).isVisible(), true);
   const counts = countScreenRequests(page);
   await instrumentMedia(page);
   await listen(page);
@@ -66,7 +66,7 @@ test("An in-person meeting after a saved online setup only opens the microphone"
   assert.equal(saved.crop, null);
 });
 
-test("In-person hides screen controls throughout setup and the meeting; switching back to online restores them", options, async (t) => {
+test("In-person keeps photo input and hides screen sharing throughout setup and the meeting; switching back to online restores them", options, async (t) => {
   const { page } = await meeting(t);
   const picture = page.getByLabel("添加单张图片");
   const readScreen = page.getByRole("switch", { name: "读共享画面" });
@@ -75,21 +75,23 @@ test("In-person hides screen controls throughout setup and the meeting; switchin
   const settings = page.getByRole("dialog");
   await settings.locator("aside").getByRole("button", { name: "高级" }).click();
   await settings.locator("[data-fold='screen'] > button").click();
-  await settings.getByRole("switch", { name: "超宽屏时把画面固定为第三栏" }).click();
+  assert.ok(await settings.getByRole("switch", { name: "宽屏读屏时展开画面栏" }).isChecked());
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
   const screens = page.getByRole("region", { name: "屏幕画面" });
   assert.equal(await screens.count(), 0);
   assert.equal(await readScreen.count(), 0);
   assert.equal(await share(page).count(), 0);
-  await page.getByRole("radio", { name: "线上 · 声音和画面" }).click();
+  await page.getByRole("radio", { name: "线上会议" }).click();
+  await page.getByRole("switch", { name: "也收我的麦克风" }).uncheck();
+  await page.getByRole("switch", { name: "读共享画面" }).check();
   assert.equal(await screens.isVisible(), true);
   assert.equal(await readScreen.isChecked(), true);
   assert.equal(await picture.count(), 1);
   assert.equal(await share(page).getAttribute("aria-pressed"), "true");
   await page.getByRole("radio", { name: "线下会议" }).click();
   assert.equal(await screens.count(), 0);
-  assert.equal(await picture.count(), 0);
+  assert.equal(await picture.count(), 1);
   assert.equal(await share(page).count(), 0);
   const sessionButton = page.locator("header").getByRole("button", { name: /麦克风/ });
   await sessionButton.click();
@@ -130,7 +132,8 @@ test("Online audio still gets computer sound from the share picker with its vide
   const { page } = await meeting(t);
   const counts = countScreenRequests(page);
   await mockComputerAudio(page);
-  await page.getByRole("radio", { name: "线上 · 只听声音" }).click();
+  await page.getByRole("radio", { name: "线上会议" }).click();
+  await page.getByRole("switch", { name: "也收我的麦克风" }).uncheck();
   await listen(page);
   await captions(page).first().waitFor();
   assert.deepEqual(await page.evaluate(() => [window.displayCalls, window.onlineVideo.enabled]), [1, false]);
@@ -140,7 +143,8 @@ test("Online audio still gets computer sound from the share picker with its vide
 test("Online audio can add a single picture without turning on screen reading", options, async (t) => {
   const { page } = await meeting(t, { screenMode: "image" });
   await mockComputerAudio(page);
-  await page.getByRole("radio", { name: "线上 · 只听声音" }).click();
+  await page.getByRole("radio", { name: "线上会议" }).click();
+  await page.getByRole("switch", { name: "也收我的麦克风" }).uncheck();
   const counts = countScreenRequests(page);
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -219,8 +223,11 @@ test("Stopping screen reading aborts active slides, discards the queue and keeps
       return response;
     };
   });
-  await page.getByRole("radio", { name: "线上 · 声音和画面" }).click();
+  await page.getByRole("radio", { name: "线上会议" }).click();
+  await page.getByRole("switch", { name: "也收我的麦克风" }).uncheck();
+  await page.getByRole("switch", { name: "读共享画面" }).check();
   await listen(page);
+  await page.getByRole("button", { name: "读整个画面" }).click();
   await page.waitForFunction(() => window.slideRequests === 1);
   await page.evaluate(() => window.nextSlide());
   await page.waitForFunction(() => window.slideRequests === 2);

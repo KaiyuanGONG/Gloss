@@ -290,6 +290,33 @@ function renderOverview(data) {
   banner.textContent = alerts.map(({ provider, at }) =>
     `${PROVIDERS[provider] ?? provider} 在 ${when(at) ?? "最近"} 返回了余额、额度或付款错误，新的请求可能失败，请检查这个账户。`).join(" ");
   banner.hidden = !alerts.length;
+  const errors = data?.upstreamErrors ?? [];
+  const purposes = Object.entries(data?.routeHealth?.purposes ?? {});
+  const labels = { stt: "听写", answer: "问答", deep: "深度回答", translate: "翻译", screen: "读屏", minutes: "纪要", notes: "笔记", legacy: "旧客户端" };
+  const reasonNames = { length: "输出上限", context_window: "上下文上限", refusal: "模型拒绝", empty: "空答案",
+    incomplete: "流中断", stream_error: "流内错误", timeout: "超时", request_error: "请求失败" };
+  const headings = [...el("route-outcomes").querySelectorAll("th")].map(th => th.textContent);
+  el("route-outcomes").hidden = !purposes.length;
+  el("route-outcome-list").replaceChildren(...purposes.map(([purpose, counts]) => {
+    const row = node("tr");
+    for (const cell of [labels[purpose] ?? purpose, counts.primaryFailures, counts.skipped, counts.backupSuccesses, counts.failures, counts.truncated])
+      row.append(node("td", "", String(cell)));
+    row.append(node("td", "", Object.entries(counts.reasons ?? {}).map(([reason, n]) => `${reasonNames[reason] ?? reason} ${n}`).join("、")));
+    [...row.cells].forEach((cell, index) => { cell.dataset.caption = headings[index]; });
+    return row;
+  }));
+  const retryAt = data?.routeHealth?.geminiRetryAt;
+  el("route-recovery").textContent = retryAt > Date.now() ? `Gemini 端点暂时不可用，将在 ${when(retryAt)} 后重试。` : "";
+  const grouped = new Map();
+  for (const e of errors) {
+    const label = [PROVIDERS[e.provider] ?? e.provider, e.model, e.status, e.type, e.code, e.param, e.reason].filter(Boolean).join(" · ");
+    const row = grouped.get(label) ?? { latest: e.at, count: 0 };
+    row.count++;
+    grouped.set(label, row);
+  }
+  el("upstream-error-list").replaceChildren(...Array.from(grouped, ([label, row]) =>
+    node("li", "", `${when(row.latest)} · ${label} · ${row.count} 次`)));
+  el("upstream-errors").hidden = !errors.length && !purposes.length;
 }
 
 // ---- Invitations -----------------------------------------------------------

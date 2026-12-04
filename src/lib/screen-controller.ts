@@ -11,6 +11,8 @@ import {
 } from "./image";
 import { parseScreen, screenMemoryText } from "./screen-format.mjs";
 import { ScreenWatcher } from "./screen-capture";
+import { sameScreenText } from "./screen-content.mjs";
+import { cropKey, rememberedCrop, rememberCrop, useScreenPrefs } from "./screen-prefs";
 import { useGlossStore, type Crop, type ScreenCard } from "./store";
 import { uid } from "./utils";
 
@@ -66,6 +68,12 @@ export class ScreenController {
   private requests = new Map<AbortController, ScreenCard>();
   private captureEpoch = 0;
   private epoch = 0;
+  private inspectRequest: AbortController | null = null;
+  private nextInspection: Shot | null = null;
+  private lastText = "";
+  private similar = 0;
+  private cropStorageKey: string | null = null;
+  private unsubscribeMode: (() => void) | null = null;
 
   get watching() {
     return !!this.watcher;
@@ -88,6 +96,10 @@ export class ScreenController {
       if (!track || track.readyState === "ended")
         throw new Error(tr("共享的内容里没有画面。", "No video track in the shared source."));
       track.enabled = true;
+      const sourceKey = await cropKey(track).catch(() => null);
+      if (capture !== this.captureEpoch) return;
+      this.cropStorageKey = sourceKey;
+      const crop = rememberedCrop(this.cropStorageKey);
       const own = !stream;
       if (!own) this.sharedTrack = track;
       this.trackEvents = new AbortController();
@@ -100,19 +112,29 @@ export class ScreenController {
       this.watcher = new ScreenWatcher(
         track,
         (shot, manual) => {
-          if (capture === this.captureEpoch) this.accept(shot, "screen", manual);
+          if (capture !== this.captureEpoch) return;
+          if (manual) this.accept(shot, "screen", true);
+          else this.inspect(shot);
         },
         {
           sensitivity: store.config?.screenSensitivity,
-          crop: store.crop,
+          crop,
+          automatic: () => !useScreenPrefs.getState().manual && !useGlossStore.getState().cropOpen,
         },
       );
       this.watcher.start();
+      this.unsubscribeMode = useScreenPrefs.subscribe((value, before) => {
+        if (value.manual === before.manual) return;
+        this.resetInspection();
+        this.watcher?.setCrop(useGlossStore.getState().crop);
+      });
       if (store.config?.screenMode !== "image") void api("/api/ocr").catch(() => {});
+      useScreenPrefs.setState({ choosing: true });
       useGlossStore.setState({
         screenOn: true,
         screenState: "on",
         screenStream: new MediaStream([track]),
+        crop, cropOpen: true,
       });
     } catch (error) {
       if (capture !== this.captureEpoch) return;
@@ -123,6 +145,11 @@ export class ScreenController {
 
   stop() {
     this.captureEpoch++;
+    this.unsubscribeMode?.();
+    this.unsubscribeMode = null;
+    this.resetInspection();
+    this.cropStorageKey = null;
+    useScreenPrefs.setState({ choosing: false });
     this.trackEvents?.abort();
     this.trackEvents = null;
     this.watcher?.stop();
@@ -131,7 +158,7 @@ export class ScreenController {
     this.ownStream = null;
     if (this.sharedTrack) this.sharedTrack.enabled = false;
     this.sharedTrack = null;
-    useGlossStore.setState({ screenOn: false, screenState: "off", screenStream: null });
+    useGlossStore.setState({ screenOn: false, screenState: "off", screenStream: null, cropOpen: false });
     // A manually imported picture is independent of the sharing permission.
     const cancelled = new Set<string>();
     this.waiting = this.waiting.filter(({ card }) => {
@@ -164,7 +191,55 @@ export class ScreenController {
     await this.watcher.captureNow();
   }
   setCrop(crop: Crop | null) {
+    rememberCrop(this.cropStorageKey, crop);
+    this.resetInspection();
     this.watcher?.setCrop(crop);
+  }
+
+  private resetInspection() {
+    this.inspectRequest?.abort();
+    this.inspectRequest = null;
+    this.nextInspection = null;
+    this.lastText = "";
+    this.similar = 0;
+    useScreenPrefs.setState({ status: "" });
+  }
+
+  /** One local OCR in flight, plus the latest settled frame. No candidate goes to a model here. */
+  private inspect(shot: Shot) {
+    if (this.inspectRequest) { this.nextInspection = shot; return; }
+    const request = new AbortController();
+    this.inspectRequest = request;
+    void (async () => {
+      try {
+        const image = await blobToBase64(shot.full);
+        const { text, boxes } = await api<{ text: string; boxes: Crop[] }>("/api/screens/inspect", {
+          method: "POST", body: JSON.stringify({ image }), signal: request.signal,
+        });
+        if (request.signal.aborted || useScreenPrefs.getState().manual || useGlossStore.getState().cropOpen) return;
+        this.watcher?.observedText(boxes);
+        const status = !text.trim() ? "empty" : sameScreenText(this.lastText, text) ? "unchanged" : "";
+        this.similar = status ? this.similar + 1 : 0;
+        this.watcher?.setBackoff(this.similar);
+        useScreenPrefs.setState({ status });
+        if (!status) {
+          this.lastText = text;
+          this.accept(shot, "screen", false, true);
+        }
+      } catch {
+        if (!request.signal.aborted) {
+          this.watcher?.setBackoff(++this.similar);
+          useScreenPrefs.setState({ status: "unavailable" });
+        }
+      } finally {
+        if (this.inspectRequest === request) {
+          this.inspectRequest = null;
+          const next = this.nextInspection;
+          this.nextInspection = null;
+          if (next && !useScreenPrefs.getState().manual && !useGlossStore.getState().cropOpen) this.inspect(next);
+        }
+      }
+    })();
   }
   setSensitivity(sensitivity: Sensitivity) {
     this.watcher?.setSensitivity(sensitivity);
@@ -217,9 +292,9 @@ export class ScreenController {
     void api("/api/screens", { method: "DELETE" }).catch(() => {});
   }
 
-  private accept(shot: Shot, source: ScreenCard["source"], manual: boolean) {
+  private accept(shot: Shot, source: ScreenCard["source"], manual: boolean, textChanged = false) {
     const store = useGlossStore.getState();
-    const sameKey = manual
+    const sameKey = manual || textChanged
       ? undefined
       : this.matcher.findSame(shot.sample, this.samples);
     const same = sameKey && store.screens.find((s) => s.id === sameKey);

@@ -39,6 +39,7 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="renderer" content="webkit">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -58,6 +59,7 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
   <header class="topbar"><div class="topbar-inner">${brand}</div></header>
   <main>
     <noscript><p class="notice">请启用浏览器的 JavaScript，再打开此邀请链接。</p></noscript>
+    <p id="network-status" class="notice" role="status" hidden></p>
     <section id="welcome" aria-labelledby="welcome-title">
       <header class="intro">
         <h1 id="welcome-title">选择参会方式</h1>
@@ -74,6 +76,8 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
         <section class="entry-card" aria-labelledby="web-title">
           <h2 id="web-title">快速试用</h2>
           <p class="choice-description">用这台设备的麦克风听同一房间里的发言，查看实时字幕和翻译。</p>
+          <label for="spoken-language">会议语言</label>
+          <select id="spoken-language"><option value="auto">自动识别</option><option value="en-fr">英语＋法语</option></select>
           <label for="target">字幕翻译</label>
           <select id="target">
             <option value="zh" selected>翻译成中文</option>

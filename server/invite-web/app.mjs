@@ -20,6 +20,18 @@ function inviteCode() {
   return "";
 }
 const entry = el("entry-status"), state = el("state");
+const draftDownload = document.createElement("small");
+draftDownload.className = "status-text";
+draftDownload.hidden = true;
+state.after(draftDownload);
+globalThis.addEventListener("gloss-live-preview-progress", ({ detail }) => {
+  const { phase: progress, percent } = detail;
+  draftDownload.textContent = progress === "loading" ? "正在载入英语即时草稿模型…"
+    : progress === "preparing" ? "正在准备英语即时草稿模型 " + percent + "%"
+    : progress === "downloading" ? "正在下载英语即时草稿模型 " + percent + "%"
+    : progress === "unavailable" ? "英语即时草稿暂不可用，正式听写继续。" : "";
+  draftDownload.hidden = !draftDownload.textContent || phase !== "active" || micState !== "listening";
+});
 const application = el("apply-trial");
 const list = el("rows"), latestButton = el("latest-btn"), pauseButton = el("pause-btn");
 let capture, meeting, rows = [], questions = [], expiryTimer, thumbs = [];
@@ -52,7 +64,9 @@ function showTrialDeadline(flow, token, expiry, models) {
   }, Math.min(Math.max(0, expiration - Date.now()), 2_147_483_647));
 }
 let phase = "ready", attempt = 0, dirty = false, endMessage = "";
-let following = true, micState = "listening";
+let following = true, micState = "listening", micVersion = 0;
+const online = () => navigator.onLine !== false;
+let resumeHint = "", photoBusy = false, answerBusy = false;
 const articles = new Map();
 const atBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight <= 3;
 
@@ -90,22 +104,24 @@ function readingAnchor() {
 function updateMicControls() {
   if (phase !== "active") return;
   const paused = micState === "paused", busy = micState === "pausing" || micState === "resuming";
-  pauseButton.disabled = busy;
+  pauseButton.disabled = busy || !online();
   pauseButton.textContent = paused || micState === "resuming" ? "继续使用麦克风" : "暂停麦克风";
   const messages = {
     listening: rows.length ? "正在听麦克风" : "正在听麦克风 · 等待现场发言",
     pausing: "正在暂停麦克风…",
-    paused: "麦克风已暂停",
+    paused: resumeHint || "麦克风已暂停",
     resuming: "正在连接麦克风…",
   };
   if (state.textContent !== messages[micState]) state.textContent = messages[micState];
+  if (micState !== "listening") draftDownload.hidden = true;
+  if (paused || !online()) updateExport();
 }
 
 function showEntry() {
   const code = inviteCode();
   const usable = valid(code);
   if (application) application.hidden = usable;
-  el("start").disabled = !usable || phase === "starting";
+  el("start").disabled = !usable || !online() || phase === "starting";
   entry.textContent = !usable && codeInput.value.trim() ? "请输入完整邀请码，或粘贴本网站的完整邀请链接。" : "";
   codeInput.setAttribute("aria-invalid", String(Boolean(codeInput.value.trim()) && !usable));
   el("copy").hidden = !usable;
@@ -217,7 +233,8 @@ function renderDraft(text) {
 }
 
 async function toggleMicrophone() {
-  if (phase !== "active" || !["listening", "paused"].includes(micState)) return;
+  if (phase !== "active" || !online() || !["listening", "paused"].includes(micState)) return;
+  const version = ++micVersion;
   const mic = capture;
   const resuming = micState === "paused";
   micState = resuming ? "resuming" : "pausing";
@@ -225,18 +242,21 @@ async function toggleMicrophone() {
   try {
     if (resuming) {
       await mic.resume();
-      if (phase !== "active" || capture !== mic) return;
+      if (phase !== "active" || capture !== mic || version !== micVersion) return;
       meeting.resumeAudio();
       micState = "listening";
+      resumeHint = "";
+      el("export").hidden = true;
+      el("record-hint").textContent = "会议记录保留在本页，结束后可导出。";
       el("service-note").textContent = endMessage;
     } else {
       meeting.pauseAudio();
       await mic.pause();
-      if (phase !== "active" || capture !== mic) return;
+      if (phase !== "active" || capture !== mic || version !== micVersion) return;
       micState = "paused";
     }
   } catch (error) {
-    if (phase !== "active" || capture !== mic) return;
+    if (phase !== "active" || capture !== mic || version !== micVersion) return;
     if (!resuming) return void end("麦克风暂停遇到问题，会议已停止收音。");
     micState = "paused";
     el("service-note").textContent = error?.name === "NotAllowedError"
@@ -244,6 +264,36 @@ async function toggleMicrophone() {
       : "无法恢复收音，请检查麦克风后重试。";
   }
   updateMicControls();
+}
+
+function interruptMicrophone(reason) {
+  if (phase !== "active" || !capture) return;
+  ++micVersion;
+  resumeHint = reason;
+  micState = "paused";
+  meeting.pauseAudio();
+  // pause() releases the physical track synchronously. A later button click
+  // may reopen the device while its final captured audio is still flushing.
+  void capture.pause().catch(() => {});
+  updateMicControls();
+}
+
+function networkChanged() {
+  const note = el("network-status");
+  if (!online()) {
+    note.textContent = phase === "active"
+      ? "网络已断开，收音已暂停。可以导出已有记录，联网后点「继续使用麦克风」。"
+      : "网络已断开。联网后可以开始会议、识别照片和提问。";
+    note.hidden = false;
+    if (phase === "active") interruptMicrophone("麦克风已暂停");
+  } else {
+    note.hidden = true;
+    if (phase === "active") updateMicControls();
+  }
+  el("photo-btn").disabled = photoBusy || !online();
+  el("ask-form").querySelector("button").disabled = answerBusy || !online();
+  el("again").disabled = phase === "starting" || !online();
+  if (phase === "ready") showEntry();
 }
 
 function updateExport() {
@@ -259,6 +309,7 @@ async function end(message = "") {
   phase = "ending";
   clearTimeout(expiryTimer);
   el("stop").disabled = true;
+  el("export").hidden = true;
   pauseButton.hidden = true;
   el("photo-btn").hidden = true;
   state.textContent = "正在整理最后一句…";
@@ -266,6 +317,8 @@ async function end(message = "") {
   capture = undefined;
   try { await meeting.finish(); } catch { endMessage ||= "部分字幕未能完成，可以导出已收到的内容。"; }
   phase = "ended";
+  draftDownload.hidden = true;
+  networkChanged();
   el("service-note").textContent = "";
   state.textContent = ["会议已结束。", endMessage].filter(Boolean).join(" ");
   el("stop").hidden = true;
@@ -274,7 +327,7 @@ async function end(message = "") {
 }
 
 async function begin() {
-  if (phase !== "ready" && phase !== "ended") return;
+  if (!online() || (phase !== "ready" && phase !== "ended")) return;
   const previous = phase;
   if (previous === "ended" && dirty && !confirm("开始下一场会清空本页记录。要继续吗？")) return;
   const code = inviteCode();
@@ -291,8 +344,8 @@ async function begin() {
     mic = await prepareMicrophone(
       (wav, info) => { if (turn === attempt) flow?.enqueue(wav, info); },
       (error) => {
-        startupError = error?.message || "麦克风已断开，请重新开始。";
-        if (turn === attempt && phase === "active") void end(startupError);
+        startupError = error?.message || "麦克风已断开。";
+        if (turn === attempt && phase === "active") interruptMicrophone("麦克风已断开，请连接设备后点「继续使用麦克风」。");
       },
       text => { if (turn === attempt && phase === "active") flow?.displayDraft(text); },
     );
@@ -307,9 +360,10 @@ async function begin() {
       readLocation();
     }
     flow = createMeeting({
-      token: grant.token, defaults: grant.defaults, target: el("target").value,
+      token: grant.token, defaults: grant.defaults, target: el("target").value, spokenLanguage: el("spoken-language").value,
       onRows: renderRows,
       onDraft: renderDraft,
+      onEnglishSpeech: () => { if (turn === attempt && phase === "active") mic.enableEnglishDrafts?.(); },
       onUsage: showTrialQuota,
       onStatus: (text) => { endMessage = text; el("service-note").textContent = text; },
       onAccessLost: (text) => { void end(text); },
@@ -332,11 +386,12 @@ async function begin() {
     showTrialDeadline(flow, grant.token, grant.expiresAt, ["听写 " + model("stt"),
       "翻译 " + model(grant.defaults.translate ? "translate" : "chat"), "回答 " + model("chat")]);
     showTrialQuota(grant.remaining);
-    micState = "listening";
+    micState = "listening"; resumeHint = ""; photoBusy = false; answerBusy = false;
+    draftDownload.hidden = true;
     pauseButton.hidden = false;
     el("photo-btn").hidden = false;
     el("photo-btn").disabled = false;
-    updateMicControls();
+    networkChanged();
   } catch (error) {
     await mic?.stop().catch(() => {});
     if (turn !== attempt) return;
@@ -357,8 +412,8 @@ async function begin() {
   } finally {
     if (turn === attempt) {
       codeInput.disabled = false;
-      el("again").disabled = false;
-      el("start").disabled = !valid(inviteCode());
+      el("again").disabled = !online();
+      el("start").disabled = !online() || !valid(inviteCode());
     }
   }
 }
@@ -406,9 +461,9 @@ el("ask-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget, question = el("question").value.trim();
   const button = form.querySelector("button");
-  if (!meeting || !question || button.disabled) return;
+  if (!meeting || !online() || !question || button.disabled) return;
   const owner = meeting;
-  button.disabled = true;
+  answerBusy = button.disabled = true;
   el("answer").textContent = "正在回答…";
   try {
     const answer = await owner.ask(question, (text) => { if (meeting === owner) el("answer").textContent = text; });
@@ -417,18 +472,20 @@ el("ask-form").addEventListener("submit", async (event) => {
     el("answer").textContent = answer;
     if (phase === "ended") updateExport();
   } catch (error) { if (meeting === owner) el("answer").textContent = error?.message || "暂时无法回答，请重试。"; }
-  finally { button.disabled = false; }
+  finally {
+    if (meeting === owner) { answerBusy = false; button.disabled = !online(); }
+  }
 });
 el("photo-btn").addEventListener("click", () => {
-  if (phase === "active") el("photo-input").click();
+  if (phase === "active" && online()) el("photo-input").click();
 });
 el("photo-input").addEventListener("change", async (event) => {
   const input = event.currentTarget, file = input.files?.[0];
   input.value = "";
   const owner = meeting, button = el("photo-btn");
-  if (!file || !owner || phase !== "active") return;
+  if (!file || !owner || !online() || phase !== "active") return;
   const at = Date.now();
-  button.disabled = true;
+  photoBusy = button.disabled = true;
   try {
     const { image, blob } = await preparePhoto(file);
     if (meeting !== owner || phase !== "active") return;
@@ -438,12 +495,12 @@ el("photo-input").addEventListener("change", async (event) => {
   } catch (error) {
     if (meeting === owner) el("service-note").textContent = error?.message || "这张照片没能处理，请重新拍一张。";
   } finally {
-    button.disabled = false;
+    if (meeting === owner) { photoBusy = false; button.disabled = !online(); }
   }
 });
 list.addEventListener("click", (event) => {
   const id = event.target.closest?.("[data-retry]")?.dataset.retry;
-  if (id && meeting) void meeting.retryPhoto(id);
+  if (id && meeting && online()) void meeting.retryPhoto(id);
 });
 function photoLines(row) {
   const lines = ["[照片 " + clockTime(row.at) + "] " + (row.title || "")];
@@ -474,6 +531,9 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 readLocation();
+window.addEventListener("online", networkChanged);
+window.addEventListener("offline", networkChanged);
+networkChanged();
 // Installable on a phone's home screen; the worker keeps only this page's own files.
 if ("serviceWorker" in navigator)
   addEventListener("load", () => { navigator.serviceWorker.register("/v1/sw.js", { scope: "/v1" }).catch(() => {}); });

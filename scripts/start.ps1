@@ -2,11 +2,11 @@ param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $glossRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $glossRoot
-$glossPort = 3210
-if (Test-Path -LiteralPath '.env') {
-  $portMatch = Get-Content -LiteralPath '.env' | Select-String '^PORT=(\d+)\s*$'
-  if ($portMatch) { $glossPort = [int]$portMatch.Matches[0].Groups[1].Value }
-}
+$glossNode = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
+if (-not $glossNode) { throw 'Install Node.js 22.12 or newer, then run Start-Gloss.cmd again.' }
+$glossConfig = & $glossNode (Join-Path $PSScriptRoot 'start-config.mjs')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$glossPort = ($glossConfig -split ' ', 2)[0]
 $glossUrl = "http://127.0.0.1:$glossPort"
 try { $health = Invoke-RestMethod "$glossUrl/api/health" -TimeoutSec 2 } catch { $health = $null }
 if ($health -and $health.app -eq 'gloss-local') {
@@ -14,10 +14,9 @@ if ($health -and $health.app -eq 'gloss-local') {
   Write-Output "Gloss is ready: $glossUrl"
   exit 0
 }
-$glossNode = (Get-Command node.exe -ErrorAction Stop).Source
-if ([int]((& $glossNode --version).TrimStart('v').Split('.')[0]) -lt 22) { throw 'Install Node.js 22 or newer, then run Start-Gloss.cmd again.' }
-if (-not (Test-Path -LiteralPath 'node_modules')) { & npm.cmd ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' } }
-& npm.cmd run build
+& $glossNode (Join-Path $PSScriptRoot 'start-config.mjs') --ensure-dependencies
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+& $glossNode (Join-Path $PSScriptRoot 'start-build.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Build failed. See the output above.' }
 New-Item -ItemType Directory -Force -Path 'data' | Out-Null
 $glossServer = Join-Path $glossRoot 'server\index.mjs'

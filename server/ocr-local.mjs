@@ -209,6 +209,14 @@ export async function readImageLocally(buffer) {
   return text;
 }
 
+/** Text and bounding boxes for choosing a region and recognizing changed slides. */
+export async function readScreenLocally(buffer) {
+  await ensureLocalOcrModel();
+  const data = copy(buffer);
+  const { width, height, lines } = await call({ type: "screen", data }, 120_000, [data]);
+  return { width, height, lines };
+}
+
 /**
  * Text of PDF pages, drawn and read on this computer.
  * @param {Buffer | Uint8Array} buffer

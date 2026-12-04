@@ -39,10 +39,24 @@ function dataUrl(blob) {
 export async function preparePhoto(file) {
   if (!file || !/^image\//.test(file.type || "image/")) throw new Error("请选择一张照片。");
   if (file.size > 40 * 1024 * 1024) throw new Error("这张照片太大，请换一张。");
-  let bitmap;
+  let bitmap, imageUrl;
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    if (typeof createImageBitmap === "function") {
+      try { bitmap = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+      catch { /* Older WebKit versions can decode the same photo as an image element. */ }
+    }
+    if (!bitmap) {
+      const image = new Image();
+      imageUrl = URL.createObjectURL(file);
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = imageUrl;
+      });
+      bitmap = image;
+    }
   } catch {
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
     throw new Error("这张照片打不开，请重新拍一张。");
   }
   try {
@@ -55,6 +69,7 @@ export async function preparePhoto(file) {
     throw new Error("这张照片没能处理，请重新拍一张。");
   } finally {
     bitmap.close?.();
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
   }
   throw new Error("这张照片太大，请靠近一点重新拍。");
 }

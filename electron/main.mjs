@@ -37,8 +37,8 @@ let main = null;
 /** @type {BrowserWindow | null} */
 let floating = null;
 let floatingLayout = "full";
-let fullSize = { width: 420, height: 640 };
-let compactWidth = 420;
+let fullSize = { width: 500, height: 640 };
+let compactWidth = 500;
 let origin = "";
 
 // Someone addressed the user: flash every window that is not in front.
@@ -74,14 +74,10 @@ ipcMain.on("floating-layout", (event, layout, requestedHeight) => {
   if (layout === "compact" && !Number.isFinite(requestedHeight)) return;
   const bounds = floating.getBounds();
   const work = screen.getDisplayMatching(bounds).workArea;
-  if (layout !== floatingLayout) {
-    if (floatingLayout === "full") fullSize = { width: bounds.width, height: bounds.height };
-    else compactWidth = bounds.width;
-  }
   const compact = layout === "compact";
   const minHeight = Math.min(work.height, compact ? 100 : 360);
-  const width = Math.min(work.width, compact ? (floatingLayout === layout ? bounds.width : compactWidth) : fullSize.width);
-  const height = Math.min(work.height, Math.max(minHeight, compact ? Math.min(450, Math.ceil(requestedHeight)) : fullSize.height));
+  const width = Math.min(work.width, compact ? compactWidth : fullSize.width);
+  const height = Math.min(work.height, Math.max(minHeight, compact ? Math.min(Math.floor(work.height * 0.8), Math.ceil(requestedHeight)) : fullSize.height));
   const right = work.x + work.width, bottom = work.y + work.height;
   const x = right - (bounds.x + bounds.width) <= 24 ? bounds.x + bounds.width - width : bounds.x;
   const y = bottom - (bounds.y + bounds.height) <= 24 ? bounds.y + bounds.height - height : bounds.y;
@@ -244,6 +240,10 @@ function createWindow(url) {
     if (process.env.GLOSS_HIDE_WINDOWS !== "1") child.showInactive();
     floating = child;
     child.on("focus", () => child.flashFrame(false));
+    child.on("will-resize", (_, { width, height }) => {
+      if (floatingLayout === "compact") compactWidth = width;
+      else fullSize = { width, height };
+    });
     child.on("closed", () => {
       if (floating === child) floating = null;
     });

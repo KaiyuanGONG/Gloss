@@ -113,18 +113,18 @@ const downloadedNotice = () => `首次使用，已下载本机文字识别模型
 /**
  * @param {string} name the file name, which tells its kind
  * @param {Buffer} buffer
- * @param {{ langs?: { meetingLang?: string, targetLang?: string } }} [options]
- * @returns {Promise<{ content: string, notice?: string, scannedPages?: number[], ocrPages?: number[], ocrRan?: boolean, ocrError?: string }>}
+ * @param {{ langs?: { meetingLang?: string, targetLang?: string }, keepScans?: boolean }} [options]
  */
-export async function extractDocument(name, buffer, { langs = {} } = {}) {
+export async function extractDocument(name, buffer, { langs = {}, keepScans = false } = {}) {
   if (/\.pdf$/i.test(name)) {
     const fresh = !localOcrDownloaded();
-    const pdf = await extractPdf(buffer, { ocr: readScannedPages, langs });
+    const pdf = await extractPdf(buffer, { ocr: readScannedPages, langs, keepScans });
     return {
       content: pdf.content,
       scannedPages: pdf.scannedPages,
       ocrPages: pdf.ocrPages,
       ocrRan: pdf.ocrRan,
+      ...(pdf.localPages ? { localPages: pdf.localPages } : {}),
       ...(pdf.ocrError ? { ocrError: pdf.ocrError } : {}),
       ...(fresh && localOcrDownloaded() ? { notice: downloadedNotice() } : {}),
     };
@@ -145,9 +145,18 @@ export async function extractDocument(name, buffer, { langs = {} } = {}) {
   }
   if (PICTURE.test(name)) {
     const fresh = !localOcrDownloaded();
-    const text = (await readPicture(buffer, name, langs)).trim();
-    if (solid(text) < 2) throw new Error("这张图片里没有读出文字。");
-    return { content: text, notice: fresh && localOcrDownloaded() ? downloadedNotice() : "图片里的文字已在本机识别。" };
+    let text = "", ocrError;
+    try { text = (await readPicture(buffer, name, langs)).trim(); }
+    catch (error) {
+      if (!keepScans) throw error;
+      ocrError = error instanceof Error ? error.message : String(error);
+    }
+    if (!keepScans && solid(text) < 2) throw new Error("这张图片里没有读出文字。");
+    return {
+      content: text,
+      ...(keepScans ? { localPages: [{ page: 1, text }], scannedPages: [1], ocrPages: solid(text) >= 2 ? [1] : [], ocrRan: true, ocrError } : {}),
+      ...(solid(text) >= 2 ? { notice: fresh && localOcrDownloaded() ? downloadedNotice() : "图片里的文字已在本机识别。" } : {}),
+    };
   }
   if (/\.html?$/i.test(name)) return { content: htmlText(buffer) };
   if (/\.(txt|md|markdown|csv|json|log)$/i.test(name)) return { content: decodeText(buffer) };

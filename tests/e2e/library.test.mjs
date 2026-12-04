@@ -34,9 +34,9 @@ async function withApp(settings, options, run) {
 
 /** Runs the demo meeting to its end, with screens read and questions answered. */
 async function demoMeeting(page) {
-  await page.getByRole("radio", { name: "演示" }).click();
+  await page.getByRole("button", { name: "示例会议" }).click();
   await page.getByRole("switch", { name: "读共享画面" }).first().click();
-  await page.getByRole("switch", { name: "自动回答对方的问题" }).first().click();
+  await page.getByRole("radio", { name: "别人的每个问题都给回答" }).first().click();
   await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
   await until(async () => (await page.locator("[data-screen-marker]").count()) === 5, "the five slides were not all read", 90_000);
   await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
@@ -89,8 +89,7 @@ test("Ending a meeting with its screenshots: the folder has the pictures, and th
   await withApp({ checkpoints: false }, {}, async ({ gloss, page }) => {
     await demoMeeting(page);
     await until(async () => (await page.locator("[data-answer]").filter({ hasText: "可以这样说" }).count()) >= 1, "no automatic answer", 30_000);
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
     const end = page.locator("[data-end-meeting]");
     const label = await end.getByText(/保存本场画面截图（\d+ 张，约 [\d.]+ (KB|MB)）/).innerText();
     const count = Number(label.match(/（(\d+) 张/)[1]);
@@ -99,6 +98,7 @@ test("Ending a meeting with its screenshots: the folder has the pictures, and th
     assert.equal(await end.getByText(gloss.library, { exact: true }).count(), 1);
     await end.locator("[data-save-screens]").check();
     await end.locator("[data-remember]").check();
+    await end.getByRole("checkbox", { name: "保存后在后台生成会后整理" }).uncheck();
     await end.locator('[data-action="save-meeting"]').click();
     await page.getByRole("heading", { name: "新会议" }).waitFor({ timeout: 30_000 });
     const [saved] = await until(async () => {
@@ -151,7 +151,7 @@ test("Ending a meeting with its screenshots: the folder has the pictures, and th
     assert.equal(await replay.locator("[data-replay-marker]").count(), 5);
     assert.equal(await replay.locator("[data-replay-answer]").count(), meeting.answers.length);
     assert.ok(meeting.answers.length >= 1);
-    for (const name of ["开始聆听", "停止聆听", "生成回复", "就这页提问", "立即识别"]) assert.equal(await replay.getByRole("button", { name }).count(), 0, name);
+    for (const name of ["开始聆听", "暂停聆听", "生成回复", "就这页提问", "立即识别"]) assert.equal(await replay.getByRole("button", { name }).count(), 0, name);
     assert.equal(await replay.getByRole("switch").count(), 0);
     // "This page" starts on the first screen, with its picture.
     const strip = replay.locator("[data-replay-strip]");
@@ -278,7 +278,22 @@ test("A meeting from an earlier version is in the library after the first start,
   });
 });
 
-test("A narrow window reaches the library from More; the brief is on the new-meeting page", { skip, timeout: 90_000 }, async () => {
+test("a legacy archive without minutes waits for an explicit request in replay", { skip, timeout: 60_000 }, async () => {
+  const record = { ...OLD, id: "mtg_old_nominutes", minutes: null };
+  await withApp({ autoMinutes: true }, { extraFiles: { "meetings/mtg_old_nominutes.json": record } }, async ({ gloss, page }) => {
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    await page.locator('[data-library-row="mtg_old_nominutes"] [data-action="open-meeting"]').click();
+    await page.getByRole("tab", { name: "会后整理" }).click();
+    const generate = page.locator("[data-generate-archived-minutes]");
+    await generate.waitFor();
+    assert.equal((await gloss.api("/api/meetings/" + record.id + "/minutes")).state, "idle");
+    await generate.click();
+    await page.getByText("对方有 140 名坐席，预算上限每年 19 万美元。").first().waitFor();
+    assert.equal((await gloss.api("/api/meetings/" + record.id)).utterances.length, record.utterances.length);
+  });
+});
+
+test("A narrow window reaches the library from the toolbar; the brief is on the new-meeting page", { skip, timeout: 90_000 }, async () => {
   await withApp({}, { extraFiles: { "meetings/mtg_old_format1.json": OLD }, window: { width: 760, height: 1000 } }, async ({ page }) => {
     assert.equal(await page.locator("header").getByRole("radio", { name: "会议库" }).isVisible(), false);
     // The brief keeps its form, behind the link on the new-meeting page.
@@ -288,8 +303,7 @@ test("A narrow window reaches the library from More; the brief is on the new-mee
     await brief.getByRole("button", { name: "生成会前简报" }).waitFor();
     await page.keyboard.press("Escape");
 
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: "会议库" }).click();
+    await page.locator("header").getByRole("button", { name: "会议库", exact: true }).click();
     const row = page.locator('[data-library-row="mtg_old_format1"]');
     await row.waitFor();
     // Every action of a row is also in its menu.
@@ -304,9 +318,8 @@ test("A narrow window reaches the library from More; the brief is on the new-mee
     await sheet.locator("button[aria-expanded]").click();
     await page.locator("[data-replay-answer]").waitFor();
     assert.equal(await sheet.getAttribute("data-replay-sheet"), "open");
-    // More → back to the meeting in progress.
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: "回到当前会议" }).click();
+    // Back to the meeting in progress.
+    await page.locator("header").getByRole("button", { name: "回到当前会议", exact: true }).click();
     await page.getByRole("heading", { name: "新会议" }).waitFor();
   });
 });
@@ -316,8 +329,7 @@ test("A meeting with only a question and its answer is saved; one with nothing t
     await page.getByRole("textbox", { name: "向 Gloss 提问" }).fill("标准 SLA 是多少？");
     await page.keyboard.press("Enter");
     await page.locator("[data-answer]").filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
     await page.locator('[data-end-meeting] [data-action="save-meeting"]').click();
     const [saved] = await until(async () => {
       const meetings = await gloss.api("/api/meetings");
@@ -331,8 +343,7 @@ test("A meeting with only a question and its answer is saved; one with nothing t
   const at = Date.now() - 60_000;
   const session = { utterances: [], answers: [{ id: "ans_cancel_01", at, question: "Hello?", raw: "", sources: [], status: "cancelled", mode: "reply", typed: true }], screens: [], checkpoints: [], minutes: null, speakers: {}, meetingId: "mtg_nothing_01" };
   await withApp({ checkpoints: false }, { extraFiles: { "session.json": session } }, async ({ gloss, page }) => {
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
     const end = page.locator("[data-end-meeting]");
     await end.getByText(/没有可保存的内容/).waitFor();
     assert.equal(await end.locator('[data-action="save-meeting"]').count(), 0, "nothing to save, so no Save");
@@ -360,8 +371,7 @@ test("A screenshot that cannot be copied keeps the meeting open, and trying agai
     const first = await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: session.meetingId, session }) });
     const blocker = path.join(gloss.library, (await first.json()).folder, "screens", "001.jpg.tmp");
     mkdirSync(blocker, { recursive: true });
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
     const end = page.locator("[data-end-meeting]");
     await end.getByText(/保存本场画面截图（1 张/).waitFor();
     await end.locator("[data-save-screens]").check();

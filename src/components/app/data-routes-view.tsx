@@ -77,6 +77,14 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
             <p className="text-[13px] leading-[1.5] text-muted">{describeRoute(route, lang)}</p>
           </div>
         ))}
+        <div data-scan-route className="grid gap-1 px-3.5 py-2.5">
+          <span className="text-[15px] text-fg">{t("资料 AI 精读", "Document AI transcription")}</span>
+          <p className="text-[13px] leading-[1.5] text-muted">{config.privacy
+            ? t("隐私模式下关闭，上传时的文字识别在本机完成。", "Off in privacy mode. Recognition on upload runs on this computer.")
+            : config.resolved?.screen
+              ? t(`点击精读后，所选扫描页的图片会发给读屏服务 ${config.resolved.screen.name}（${config.resolved.screen.model}）。`, `When you choose AI transcription, the selected page images go to the screen service ${config.resolved.screen.name} (${config.resolved.screen.model}).`)
+              : t("尚未配置读屏模型，上传时的文字识别在本机完成。", "No screen model configured. Recognition on upload runs on this computer.")}</p>
+        </div>
       </Group>
       <Group title={t("始终在这台电脑上", "Always on this computer")}>
         <ul className="grid gap-1.5 px-3.5 py-3 text-[13px] leading-5 text-muted">

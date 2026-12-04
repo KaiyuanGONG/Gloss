@@ -12,8 +12,7 @@ const tail = "The owner will send the final contract tomorrow.";
 const settings = { sttEngine: "cloud", meetingLang: "en", targetLang: "en", checkpoints: false, autoMinutes: false };
 
 async function clickSave(page) {
-  await page.locator("header").getByRole("button", { name: "更多" }).click();
-  await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+  await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
   await page.locator('[data-action="save-meeting"]').click();
 }
 
@@ -57,44 +56,32 @@ test("Ending a meeting drains its final capture, retries an unavailable segment,
       await route.fulfill({ json: { text, ...(count === 1 ? { cost: 0.012, seconds: 1.3 } : {}) } });
     }
   });
-  let minutesInput, minutesCalls = 0;
-  await page.route("**/api/minutes", async (route) => {
-    minutesInput = route.request().postDataJSON().memory;
-    if (++minutesCalls === 1) {
-      await route.fulfill({ status: 503, json: { error: "minutes temporarily unavailable" } });
-      return;
-    }
-    const response = await route.fetch();
-    const packet = await response.json();
-    // Echo the last item from the same memory the minutes service actually saw.
-    packet.data.actions[0].task = minutesInput.at(-1).text;
-    await route.fulfill({ json: packet });
-  });
+  const minutesCalls = () => provider.to("/chat/completions").filter(r => /minutes of a meeting/.test(JSON.stringify(r.body.messages)));
   try {
     await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
     await page.locator("[data-utterance]").filter({ hasText: first }).waitFor();
     await held.promise;
+    const stored = page.waitForResponse(r => r.url().endsWith("/api/meetings") && r.request().postDataJSON()?.checkpointOnly === true);
     await clickSave(page);
-    await page.getByText(/正在收尾/).waitFor();
+    await stored;
     assert.equal(await page.locator('[data-action="save-meeting"]').isDisabled(), true);
-    assert.deepEqual(await gloss.api("/api/meetings"), []);
-    assert.equal(minutesInput, undefined);
+    assert.ok((await archive(gloss)).transcript.includes(first));
+    assert.equal(minutesCalls().length, 0);
     release.resolve();
     await page.getByRole("button", { name: "重试保存" }).waitFor();
-    assert.deepEqual(await gloss.api("/api/meetings"), []);
-    assert.equal(minutesInput, undefined);
+    assert.equal((await gloss.api("/api/meetings")).length, 1);
+    assert.equal(minutesCalls().length, 0);
     unavailable = false;
-    await page.getByRole("button", { name: "重试保存" }).click();
-    await page.getByRole("checkbox", { name: /跳过会后整理/ }).waitFor();
-    assert.deepEqual(await gloss.api("/api/meetings"), []);
     await page.getByRole("button", { name: "重试保存" }).click();
     await page.getByRole("heading", { name: "新会议" }).waitFor();
     const { meeting, transcript } = await archive(gloss);
     assert.deepEqual(meeting.utterances.slice(-2).map((row) => row.en), [first, tail]);
     assert.equal(meeting.utterances.length, 8);
     assert.ok(transcript.includes(tail));
-    assert.equal(minutesInput.at(-1).text, tail);
-    assert.equal(meeting.minutes.actions[0].task, tail);
+    await page.waitForFunction(async id => (await (await fetch("/api/meetings/" + id + "/minutes")).json()).state === "ready", meeting.id);
+    assert.equal(minutesCalls().length, 1);
+    assert.ok(JSON.stringify(minutesCalls()[0].body.messages).includes(tail));
+    assert.equal((await archive(gloss)).meeting.minutes.title, "Northline 企业版洽谈");
     assert.ok(meeting.speechUsage.requests >= 2);
     assert.equal(meeting.speechUsage.cost, 0.012);
     assert.equal(meeting.speechUsage.unpriced, meeting.speechUsage.requests - 1);

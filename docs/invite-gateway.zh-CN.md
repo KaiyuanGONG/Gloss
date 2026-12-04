@@ -5,7 +5,9 @@
 - **快速试用**。选择字幕语言，点「开始会议」并允许麦克风。可看现场原文和译文、拍下幻灯片或白板记进记录、针对会议提问并导出记录。
 - **使用完整版**。打开已部署的完整 WebApp，或下载并解压 Windows ZIP 后运行 Gloss.exe。线上会议可使用电脑音频、浮窗与读屏。进入「设置 → AI 服务 → 使用邀请码」，粘贴原来的邀请链接。
 
-会中点「拍照」，手机直接打开后置相机，电脑上选择图片。照片在浏览器里转正、缩到长边 1600 像素以内的 JPEG，经网关发给这份邀请的看图模型，识别出的标题、要点和文字按拍摄时间插进字幕，导出记录里也有。每张照片算一次模型请求；识别失败时可以点「重新识别」。
+会中点「拍照」，手机请求后置相机，电脑上选择图片。照片在浏览器里转正、缩到长边 1600 像素以内的 JPEG，经网关发给这份邀请的看图模型。识别出的标题、要点和文字按拍摄时间插进字幕，也会随本场问答和文本导出一起使用。每张照片算一次模型请求，识别失败可点「重新识别」。
+
+断网或麦克风意外断开时，页面暂停收音，已收到的字幕、照片文字和问答仍可导出。网络和设备可用后，点「继续使用麦克风」回到同一场会议。暂停期间的发言不会补录。
 
 手机上可以把试用页装到主屏幕：Android 的 Chrome 选「安装应用」，iPhone 在 Safari 点分享再选「添加到主屏幕」。iPhone 主屏幕上的试用页和 Safari 不共用存储，第一次从主屏幕打开时再粘贴一次邀请链接。安装后只缓存试用页自己的文件，网络不好时也能打开界面；邀请、会议内容和模型请求都不经过缓存。
 
@@ -18,11 +20,21 @@
 3. 执行 `npm run invite -- serve` 并让宿主机的进程管理器保持服务运行。默认监听 `127.0.0.1:4387`。在同一台主机上用 HTTPS 反向代理将 `/v1` 与 `/v1/*` 转发到该地址，保留 Authorization 标头，支持 SSE 即时转发。公网可使用域名证书，或为固定公网 IP 申请并自动续签 IP 证书。单机验证可将网关地址设为 `http://127.0.0.1:4387/v1`。
 4. 访问公网地址的 `/v1/models`，未提供邀请令牌时应返回 HTTP 401。能收到此响应说明 DNS、TLS 和网关路由已连通。真实模型和账户余额需要另用一次获准的小额会议请求验证。
 
+### 英语即时草稿模型
+
+快速试用在正式听写识别到英语后准备本地即时草稿。Windows 版在选择英语电脑音频时准备。首次加载显示进度，下载中或失败时正式听写仍可使用。浏览器后续优先使用自己的缓存。
+
+网关发布时以运行服务的账户、使用同一份 `GLOSS_INVITE_DB` 配置执行 `node scripts/prepare-vosk.mjs --gateway`。模型缓存在数据库同级的 `models/vosk/`，可用 `GLOSS_VOSK_MODEL_DIR` 指定持久化目录。离线发布可加 `--source /path/to/vosk-model-small-en-us-0.15.zip`；镜像用 `GLOSS_VOSK_MODEL_URL` 指定 HTTPS 文件地址。脚本和运行时都校验官方 ZIP 的大小与 SHA-256。Windows 的 `npm run app:dist` 会把校验后的同一模型放入安装包。模型和许可证见 [Vosk 官方模型表](https://alphacephei.com/vosk/models)。
+
 ## 签发、兑换、撤销
 
 在配置了 `vps` SSH 访问权限的管理员电脑上，双击项目根目录的 `Open-Gloss-Invites.cmd`。启动器会通过 SSH 领取一次性管理员登录码，打开管理页并自动登录，之后可以收藏 `/v1/admin`；浏览器管理会话有效期为 30 天。退出或会话到期后，页面回到登录，再次双击启动器即可。其他操作系统可以运行 `ssh vps /opt/gloss-invite/bin/gloss-invite-admin login`，打开输出中的 `login` 地址，同样会自动登录。此地址仅供管理员本人，10 分钟内可兑换一次。
 
+在项目根目录打开 PowerShell，运行 `.\Open-Gloss-Invites.cmd -Check` 可做无浏览器检查。它会领取一次性登录码、建立独立会话、读取管理总览并登出。通过时输出 `Gloss invitation admin: login and dashboard verified.`。日常查看界面用 `.\Open-Gloss-Invites.cmd`。`.\Start-Gloss.cmd` 和 `.\Stop-Gloss.cmd` 操作的是管理员电脑上的 Gloss 应用，VPS 网关由宿主机服务管理。
+
 管理页顶部是总览：进行中的邀请、已记录费用、OpenRouter Key 剩余额度和待审核的申请。上游返回余额或付款错误时，总览上方会出现橙色横幅。页面每分钟自动刷新一次（标签页在后台时暂停），右上角显示更新时间；刷新失败时保留已有列表，并提示重试。
+
+「最近的上游错误」按时间倒序显示本次网关进程最近 50 条失败，包含状态、接入方、模型、可识别的错误类别或参数。网关重启会清空这个内存列表。请求中的会议文字和上游自由文本错误消息不进入这项记录。
 
 点「签发邀请」打开签发窗口：选「7 天试用 · 直连优先」或「7 天试用 · 大陆」，按需修改份数（每次最多 20 份）、备注和试用额度，再点「生成邀请」。链接和邀请码只在这个窗口显示一次，复制前关闭会先提醒。
 
@@ -122,7 +134,7 @@ npm run invite -- revoke <签发结果中的id>
 | `GLOSS_INVITE_MAX_ACTIVE` | `6` | 单份邀请同时在途的模型请求数 |
 | `GLOSS_INVITE_REQUESTS` | `6000` | 单份邀请整个有效期的模型请求数 |
 
-模型变量用 `<provider>::<model>` 指定上游。`provider` 可为 `openrouter`、`openai`、`anthropic`、`gemini`，省略前缀时默认使用 OpenRouter。逗号分隔主备顺序，前一个上游返回余额、限流或服务故障时可切到下一个。
+模型变量用 `<provider>::<model>` 指定上游。`provider` 可为 `openrouter`、`openai`、`anthropic`、`gemini`，省略前缀时默认使用 OpenRouter。逗号分隔主备顺序。余额、限流、部分服务故障可触发切换；文本或视觉请求遇到 400、404、422，只有网关能确认是模型不可用、参数不支持或已知地区限制，才尝试下一个目标。
 
 听写配置了备用模型时，当前上游等 3.5 秒还没返回响应头，网关就结束这次等待，把同一段录音交给下一个模型。成功响应的 `Server-Timing` 提供 VPS 处理、排队和上游响应的耗时。
 
@@ -142,6 +154,8 @@ ssh vps /opt/gloss-invite/bin/gloss-invite-admin issue-direct
 
 直连优先的邀请可另设 `GLOSS_INVITE_DIRECT_TRANSLATE_MODEL` 和 `GLOSS_INVITE_DIRECT_VISION_MODEL`。`GLOSS_INVITE_DIRECT_DEEP_CHOICES` 可用分号分隔，补充允许用户选用的直连文本模型（如 `openai::<模型>`）。会后纪要仍使用签发时的默认纪要模型。`X-Gloss-Upstream` 和 `X-Gloss-Model` 标识成功请求实际使用的接入方和模型。
 
+直连优先的翻译模型与回答模型不同时，翻译链末尾追加回答链中尚未尝试的接入方与模型组合。客户端继续发送邀请指定的翻译模型。
+
 邀请适用于所选模型服务支持的地区。经 OpenRouter 调用时也适用模型方的地区规则。两种邀请的当前模型、自备 API 推荐和延迟见 [模型与延迟指南](model-guide.zh-CN.md)。
 
 ## 大陆试用邀请
@@ -152,9 +166,11 @@ ssh vps /opt/gloss-invite/bin/gloss-invite-admin issue-direct
 
 ## 联网查询
 
-网关可以替试用者联网查询，用管理员自己的搜索服务和 Key，按邀请计次。设置 `GLOSS_INVITE_SEARCH` 为 `tavily`、`brave`、`bocha` 或 `searxng`，再设 `GLOSS_INVITE_SEARCH_KEY`（SearXNG 改为 `GLOSS_INVITE_SEARCH_URL`，Key 可选）。设置后，兑换和状态接口会告诉客户端这个试用可以联网，完整版在提问框里出现「联网」开关；试用者自己设置了搜索服务时用他自己的。
+网关用管理员配置的搜索服务和 Key，按邀请计次。普通和直连邀请使用 `GLOSS_INVITE_SEARCH` 和 `GLOSS_INVITE_SEARCH_KEY`，大陆邀请使用 `GLOSS_INVITE_SEARCH_MAINLAND` 和 `GLOSS_INVITE_SEARCH_MAINLAND_KEY`。某一档留空时，该档的联网查询关闭。可选服务有 `tavily`、`deepseek`、`brave`、`bocha` 和 `searxng`。SearXNG 需设置对应的 `_URL`，Key 可选。
 
-客户端只把一句搜索词发到 `POST /v1/search`，网关转给搜索服务，返回整理过的前 5 条结果，不保存搜索词和结果。新签发的邀请默认 20 次联网查询，可以在签发时修改，也可以在「调整」里追加；升级前签发的邀请没有联网次数，需要时在「调整」里追加。每次查询也计入总请求；大陆试用每次从预算里预留 $0.01。
+兑换和状态接口返回邀请的搜索服务标识和剩余次数。使用邀请时，完整版的「AI 服务」显示邀请方提供的联网查询，提问框默认开启可用的邀请搜索。切换到自己的服务后，恢复个人搜索配置。客户端向 `POST /v1/search` 发一句搜索词，网关转给该邀请的搜索服务，返回整理后的前 5 条结果。网关仅在请求期间处理搜索词和结果。
+
+新签发的邀请默认 20 次联网查询，可在签发时修改或在「调整」里追加。早期签发的邀请可在「调整」里补加次数。每次查询也计入总请求。大陆试用使用 DeepSeek 时每次从预算里预留 $0.001，使用其他搜索服务时预留 $0.01。DeepSeek 按成功且返回结果的请求计费。 [DeepSeek Search & Fetch 计费说明](https://api-docs.deepseek.com/guides/search/#billing)
 
 ## 请求配额
 

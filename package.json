@@ -1,6 +1,6 @@
 {
   "name": "gloss-local",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Gloss: a local-first bilingual meeting copilot with live translation, glosses, screen understanding and answers.",
   "license": "MIT",
@@ -34,7 +34,7 @@
     "screenshots": "vite build && node --experimental-strip-types scripts/readme-screenshots.mjs",
     "app": "vite build && electron .",
     "invite": "node --experimental-sqlite scripts/invite-gateway.mjs",
-    "app:dist": "vite build --outDir dist-app --emptyOutDir && electron-builder --win"
+    "app:dist": "vite build --outDir dist-app --emptyOutDir && node scripts/prepare-vosk.mjs --package && electron-builder --win"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
@@ -45,7 +45,8 @@
     "multer": "^2.0.2",
     "onnxruntime-web": "^1.31.1",
     "paddleocr": "^1.2.1",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "sherpa-onnx-node": "2.0.3"
   },
   "devDependencies": {
     "@huggingface/transformers": "^4.3.2",
@@ -109,7 +110,13 @@
       "!**/node_modules/paddleocr/src/**",
       "!**/node_modules/paddleocr/dist/*.map"
     ],
+    "extraResources": [
+      { "from": "output/desktop-models/asr-preview", "to": "asr-preview", "filter": ["vosk-model-small-en-us-0.15.zip"] }
+    ],
     "asarUnpack": [
+      "server/local-voice-worker.mjs",
+      "node_modules/sherpa-onnx-node/**",
+      "node_modules/sherpa-onnx-win-*/**",
       "node_modules/pdfjs-dist/**",
       "node_modules/onnxruntime-web/**",
       "node_modules/onnxruntime-common/**",

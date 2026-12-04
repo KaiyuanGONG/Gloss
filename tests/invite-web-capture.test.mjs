@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import path from "node:path";
 import test from "node:test";
-import { cleanup, launchBrowser, speechWav } from "./e2e/helpers.mjs";
+import { encodeWav } from "../src/lib/audio-segmenter.mjs";
+import { cleanup, launchBrowser, tempDir } from "./e2e/helpers.mjs";
 
 test("A browser microphone can retry denial, pause and resume with complete tails, and release capture", async (t) => {
   t.after(cleanup);
-  const browser = await launchBrowser(speechWav());
+  // A continuous WAV goes through Chromium's fake microphone, on the same
+  // audio-device clock as the capture graph even when several tests share CI.
+  const rate = 48_000;
+  const tone = Float32Array.from({ length: rate * 4 }, (_, n) => 0.35 * Math.sin(2 * Math.PI * 220 * n / rate));
+  const file = path.join(tempDir("continuous-mic"), "tone.wav");
+  writeFileSync(file, Buffer.from(encodeWav(tone, rate)));
+  const browser = await launchBrowser(file);
   if (!browser) return t.skip("No supported Chromium browser");
   const assets = {
     "/capture.mjs": "../server/invite-web/capture.mjs",
@@ -37,6 +45,11 @@ test("A browser microphone can retry denial, pause and resume with complete tail
       window.requestedInClick = navigator.userActivation.isActive;
       if (window.deny) throw new DOMException("Test permission denial", "NotAllowedError");
       const stream = await getMic(constraints);
+      window.track = stream.getAudioTracks()[0];
+      return stream;
+    };
+    window.tonePermission = async () => {
+      const stream = await getMic({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false } });
       window.track = stream.getAudioTracks()[0];
       return stream;
     };
@@ -70,26 +83,18 @@ test("A browser microphone can retry denial, pause and resume with complete tail
   // An uninterrupted tone is still inside a segment when the user stops.
   await page.evaluate(() => {
     window.toneSamples = 0;
+    window.frameCount = 0;
     window.AudioWorkletNode = class extends window.AudioWorkletNode {
       constructor(...args) {
         super(...args);
         this.port.addEventListener("message", ({ data }) => {
-          if (data instanceof Float32Array && data.some(sample => Math.abs(sample) > 0.05))
-            window.toneSamples += data.length;
+          if (data instanceof Float32Array) {
+            window.frameCount++;
+            if (data.some(sample => Math.abs(sample) > 0.05)) window.toneSamples += data.length;
+          }
         });
+        window.captureContext = this.context;
       }
-    };
-    window.tonePermission = async () => {
-      const tone = new AudioContext();
-      window.tone = tone;
-      const speaker = tone.createOscillator();
-      const microphone = tone.createMediaStreamDestination();
-      window.oscillator = speaker;
-      speaker.connect(microphone);
-      speaker.start();
-      await tone.resume();
-      window.track = microphone.stream.getAudioTracks()[0];
-      return microphone.stream;
     };
     navigator.mediaDevices.getUserMedia = window.tonePermission;
     window.samples.length = 0;
@@ -97,8 +102,21 @@ test("A browser microphone can retry denial, pause and resume with complete tail
   await page.click("button");
   assert.equal(await page.evaluate(() => window.prepared), "ready");
   await page.evaluate(() => window.mic.start());
-  await page.waitForFunction(() => window.toneSamples > window.tone.sampleRate * 0.4,
-    null, { timeout: 8000 });
+  async function waitForTone() {
+    try {
+      await page.waitForFunction(() => window.toneSamples > window.captureContext.sampleRate * 0.4,
+        null, { polling: 50, timeout: 15_000 });
+    } catch (error) {
+      const state = await page.evaluate(() => ({
+        samples: window.toneSamples, packets: window.frameCount,
+        capture: [window.captureContext.state, window.captureContext.currentTime],
+        track: [window.track.readyState, window.track.enabled, window.track.muted],
+        errors: window.errors,
+      }));
+      throw new Error("Audio timeout: " + JSON.stringify(state), { cause: error });
+    }
+  }
+  await waitForTone();
   assert.deepEqual(await page.evaluate(() => window.samples), []);
   await page.evaluate(() => {
     const paused = window.mic.pause();
@@ -109,9 +127,9 @@ test("A browser microphone can retry denial, pause and resume with complete tail
   const tail = await page.evaluate(() => window.samples);
   assert.equal(tail.length, 1);
   assert.ok(tail[0].bytes >= 16000 * 2 * 0.2);
-  await page.evaluate(async () => {
-    await window.tone.close();
+  await page.evaluate(() => {
     window.toneSamples = 0;
+    window.frameCount = 0;
     navigator.mediaDevices.getUserMedia = async () => {
       throw new DOMException("Test permission denial", "NotAllowedError");
     };
@@ -136,13 +154,11 @@ test("A browser microphone can retry denial, pause and resume with complete tail
   await page.evaluate(() => window.resumed);
   assert.equal(await page.evaluate(() => window.resumeRequests), 1);
   assert.ok(await page.evaluate(() => window.requestedInClick));
-  await page.waitForFunction(() => window.toneSamples > window.tone.sampleRate * 0.4,
-    null, { timeout: 8000 });
+  await waitForTone();
   assert.deepEqual(await page.evaluate(() => window.samples), tail);
   await page.evaluate(() => window.mic.pause());
   assert.equal(await page.evaluate(() => window.samples.length), 2);
-  await page.evaluate(async () => {
-    await window.tone.close();
+  await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
       window.grant = resolve;
     });
@@ -157,6 +173,5 @@ test("A browser microphone can retry denial, pause and resume with complete tail
   await page.waitForFunction(() => window.track.readyState === "ended");
   assert.equal(await page.evaluate(() => window.samples.length), 2);
   assert.deepEqual(await page.evaluate(() => window.errors), []);
-  await page.evaluate(() => window.tone.close());
   await page.close();
 });

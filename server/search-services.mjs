@@ -7,7 +7,7 @@ const fail = (kind, message) => Object.assign(new Error(message), { kind });
 
 export const MAX_RESULTS = 5;
 const TIMEOUT_MS = 10_000;
-export const SEARCH_NAMES = { tavily: "Tavily", brave: "Brave Search", searxng: "SearXNG", bocha: "博查" };
+export const SEARCH_NAMES = { tavily: "Tavily", brave: "Brave Search", searxng: "SearXNG", bocha: "博查", deepseek: "DeepSeek" };
 
 /** @typedef {{ title: string, url: string, snippet: string, date?: string }} WebResult */
 
@@ -68,6 +68,14 @@ const SEARCHERS = {
     }, signal);
     return (data?.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: r.content, date: r.published_date }));
   },
+  async deepseek(query, { key, count, signal }) {
+    const data = await call("DeepSeek", "https://api.deepseek.com/v1/tools/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ query: [...query].slice(0, 128).join(""), count }),
+    }, signal);
+    return (data?.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: r.summary || r.snippet, date: r.date }));
+  },
   async brave(query, { key, count, lang, signal }) {
     const params = new URLSearchParams({ q: query, count: String(count) });
     if (lang && lang !== "auto") params.set("search_lang", lang === "zh" ? "zh-hans" : lang);
@@ -85,14 +93,14 @@ const SEARCHERS = {
     return (data?.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: r.content, date: r.publishedDate }));
   },
   // Through the Gloss trial gateway, with the invitation's own token.
-  async trial(query, { baseUrl, key, count, signal }) {
+  async trial(query, { baseUrl, key, count, signal, onRemaining }) {
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     let res;
     try {
       res = await fetch(`${baseUrl}/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query }), redirect: "error",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
@@ -100,9 +108,16 @@ const SEARCHERS = {
       throw fail("network", "连不上联网查询服务（Gloss 试用）。");
     }
     const data = await res.json().catch(() => null);
-    if (res.status === 429 && data?.error?.code === "INVITE_SEARCH_QUOTA_EXHAUSTED") throw fail("config", "试用的联网查询次数用完了。");
+    if (res.status === 429 && ["INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_QUOTA_EXHAUSTED"].includes(data?.error?.code)) {
+      onRemaining?.({ webSearches: 0 });
+      throw fail("config", "试用的联网查询次数用完了。");
+    }
     if (res.status === 404) throw fail("config", "这个试用不含联网查询。");
     if (!res.ok) throw fail("provider", `联网查询服务返回 ${res.status}`);
+    const remaining = res.headers.get("X-Gloss-Trial-Remaining");
+    if (remaining) {
+      try { onRemaining?.(JSON.parse(remaining)); } catch { /* Older gateways may omit usage. */ }
+    }
     return (data?.results ?? []).slice(0, count);
   },
   async bocha(query, { key, count, signal }) {

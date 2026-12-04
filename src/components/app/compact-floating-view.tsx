@@ -1,20 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Captions, ChevronDown, ChevronUp, Pin } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useThumb } from "./screen-panel";
 import { TermText } from "./term-text";
-import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
+import { FloatingQuestionQueue } from "./floating-question-queue";
 import { useAppearance } from "@/lib/appearance";
-import { setFloatingContentHeight, setFloatingDetailOpen } from "@/lib/floating";
+import { setFloatingContentHeight } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
-import { describedScreen, useGlossStore, type AnswerCard, type ScreenCard } from "@/lib/store";
+import { describedScreen, useGlossStore, type ScreenCard } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
-
-const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
-function openingLine(answer?: AnswerCard) {
-  const { englishReply } = splitAnswer(answer?.raw ?? "");
-  const spoken = stripCitations(englishReply).replace(/\*\*/g, "").trim();
-  return sentences.segment(spoken).containing(0)?.segment.trim() ?? "";
-}
 
 function CurrentCaption() {
   const { tr: t } = useTr();
@@ -22,7 +15,7 @@ function CurrentCaption() {
   const config = useGlossStore((s) => s.config);
   const display = useAppearance((s) => s.display);
   const interim = useGlossStore((s) => s.cloudDraft || s.interim);
-  const interimTranslation = useGlossStore((s) => s.cloudDraft ? "" : s.interimZh);
+  const interimTranslation = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
   const listening = useGlossStore((s) => s.listening);
   const source = interim || row?.en;
   const mode = config?.translateMode ?? "full";
@@ -35,11 +28,11 @@ function CurrentCaption() {
     <div data-compact-caption className="px-3.5 py-2.5 [overflow-wrap:anywhere]">
       {source ? (
         <>
-          {(display !== "target" || !hasTranslation) && <p data-asr-draft={interim ? "" : undefined} className={cn("caption-source", display === "both" && hasTranslation ? "text-muted" : "text-fg", interim && "caret")}>
+          {(display !== "target" || !hasTranslation) && <p data-asr-draft={interim ? "" : undefined} className={cn("caption-source max-h-24 overflow-y-auto", display === "both" && hasTranslation ? "text-muted" : "text-fg", interim && "caret")}>
             <TermText text={source} notes={!interim && mode !== "off" ? row?.notes : undefined} />
           </p>}
           {display !== "source" && hasTranslation && (
-            <p className="caption-target mt-0.5 text-fg">{translation}</p>
+            <p className="caption-target mt-0.5 max-h-24 overflow-y-auto text-fg">{translation}</p>
           )}
         </>
       ) : (
@@ -48,65 +41,6 @@ function CurrentCaption() {
         </p>
       )}
     </div>
-  );
-}
-
-type Prompt = { id: string; question: string; answer?: AnswerCard };
-
-function CompactSpeech() {
-  const { tr: t } = useTr();
-  const interview = useGlossStore((s) => s.config?.scene === "interview" && s.qaMode);
-  const rows = useGlossStore((s) => s.utterances);
-  const answers = useGlossStore((s) => s.answers);
-  const draft = useGlossStore((s) => s.cloudDraft);
-  const [pinned, setPinned] = useState<Prompt | null>(null);
-  const [dismissed, setDismissed] = useState<string>();
-
-  // Use recognition order for spoken questions. A slow answer finishing later
-  // must never be shown against a different question.
-  let spoken;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (row.speaker !== "me" && (row.addressed || (interview && row.isQuestion))) {
-      spoken = row;
-      break;
-    }
-  }
-  const manual = answers.find((a) => a.typed && a.mode === "reply");
-  let latest: Prompt | undefined;
-  if (manual && (!spoken || manual.at >= spoken.at)) {
-    latest = { id: manual.id, question: manual.question, answer: manual };
-  } else if (spoken) {
-    latest = { id: spoken.id, question: spoken.en };
-  }
-  const prompt = pinned ?? (latest?.id === dismissed ? undefined : latest);
-  if (!prompt || (draft && !pinned)) return <CurrentCaption />;
-  const answer = answers.find((a) => a.id === prompt.id ||
-    (a.utteranceId === prompt.id && a.mode !== "explain")) ?? prompt.answer;
-  const reply = openingLine(answer);
-  const another = pinned && latest && latest.id !== pinned.id;
-  return (
-    <section className="px-3.5 py-2.5 [overflow-wrap:anywhere]">
-      <div className="mb-1 flex items-center gap-2 text-xs">
-        <span className="font-medium text-muted">{answer?.typed ? t("我的提问", "My question") : t("听到的问题", "Question heard")}</span>
-        {another && <button type="button" className="font-medium text-brand" onClick={() => setPinned(null)}>
-          {t("查看新问题", "Show new question")}
-        </button>}
-        <button type="button" className={cn("ml-auto inline-flex size-6 items-center justify-center rounded text-muted hover:bg-surface-2",
-          pinned && "text-brand")} aria-pressed={!!pinned} aria-label={t("固定此题", "Pin this question")}
-          title={t("固定此题", "Pin this question")} onClick={() => setPinned(pinned ? null : prompt)}><Pin className="size-3.5" /></button>
-        <button type="button" className="inline-flex items-center gap-1 rounded px-1 text-muted hover:bg-surface-2"
-          onClick={() => { setPinned(null); setDismissed(latest?.id); }}>
-          <Captions className="size-3.5" />{t("回到字幕", "Captions")}
-        </button>
-      </div>
-      <p data-compact-question className="text-[15px] leading-snug text-muted">{prompt.question}</p>
-      <p data-compact-reply className={cn("mt-1 text-[17px] leading-snug", reply ? "font-semibold text-fg" : "text-sm text-faint")}>
-        {reply || (answer && answer.status !== "pending"
-          ? t("未生成可说的回答，可在完整视图查看。", "No spoken reply available. Open full view for details.")
-          : t("等待开场句…", "Waiting for a reply…"))}
-      </p>
-    </section>
   );
 }
 
@@ -154,7 +88,6 @@ export function CompactFloatingView({ header }: { header: ReactNode }) {
   const content = useRef<HTMLDivElement>(null);
   const screens = useGlossStore((s) => s.screens);
   const screenOn = useGlossStore((s) => s.screenOn);
-  const meetingId = useGlossStore((s) => s.meetingId);
   const [openId, setOpenId] = useState<string>();
   let latest: ScreenCard | undefined;
   if (screenOn) {
@@ -165,24 +98,27 @@ export function CompactFloatingView({ header }: { header: ReactNode }) {
   const detailOpen = !!latest && !!openId && screens.some((s) => s.id === openId);
   useLayoutEffect(() => {
     if (!detailOpen) setOpenId(undefined);
-    setFloatingDetailOpen(detailOpen);
-    return () => setFloatingDetailOpen(false);
   }, [detailOpen]);
   useLayoutEffect(() => {
     const node = content.current;
     if (!node) return;
-    const measure = () => setFloatingContentHeight(node.getBoundingClientRect().height);
+    const view = node.ownerDocument.defaultView;
+    const measure = () => {
+      node.style.setProperty("--floating-limit", Math.min(780, (view?.screen.availHeight || 800) * 0.8) + "px");
+      setFloatingContentHeight(node.getBoundingClientRect().height);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
   return (
-    <div data-floating-layout="compact" className="h-dvh overflow-y-auto bg-bg text-fg">
-      <div ref={content} data-compact-content>
+    <div data-floating-layout="compact" className="overflow-hidden bg-bg text-fg">
+      <div ref={content} data-compact-content style={{ maxHeight: "calc(var(--floating-limit, 600px) / var(--ui-zoom, 1))" }} className="flex flex-col">
         {header}
-        <div hidden={detailOpen}><CompactSpeech key={meetingId} /></div>
-        {latest && <CompactScreen screens={screens} latest={latest} openId={openId} setOpenId={setOpenId} />}
+        <FloatingQuestionQueue />
+        {latest && <div className="max-h-44 shrink overflow-y-auto"><CompactScreen screens={screens} latest={latest} openId={openId} setOpenId={setOpenId} /></div>}
+        <div className="shrink-0"><CurrentCaption /></div>
       </div>
     </div>
   );

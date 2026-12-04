@@ -142,3 +142,17 @@ test("audio that is not base64 is refused before any provider call", async () =>
   assert.match((await res.json()).error, /无效的音频数据/);
   assert.equal(upstream.length, 0);
 });
+
+test("A mixed English/French meeting sends both hints to its invite and a single explicit language stays compatible", async () => {
+  const { saveProviders, saveProviderKey } = await import("../server/config.mjs");
+  const invite = { id: "speech-invite", name: "Trial", kind: "openrouter", baseUrl: "https://trial.example/v1",
+    inviteExpiresAt: new Date(Date.now() + 60_000).toISOString(), defaults: { stt: "gpt-transcribe", chat: "fixture" } };
+  saveProviders([invite], { inviteService: invite.id, meetingLang: "en-fr" });
+  saveProviderKey(invite.id, "fixture-lease-key");
+  assert.equal((await json("/api/transcribe", "POST", { audioBase64: AUDIO })).status, 200);
+  assert.deepEqual(upstream.at(-1).body.languages, ["en", "fr"]);
+  assert.equal(upstream.at(-1).body.language, undefined);
+  assert.equal((await json("/api/transcribe", "POST", { audioBase64: AUDIO, languages: ["fr"] })).status, 200);
+  assert.equal(upstream.at(-1).body.language, "fr");
+  assert.equal(upstream.at(-1).body.languages, undefined);
+});

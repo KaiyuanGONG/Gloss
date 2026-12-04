@@ -231,7 +231,7 @@ export function pickSttEngine({ setting = "auto", privacy = false, cloud = false
   const usesMic = source === "mic" || source === "both",
     usesSystem = source === "tab" || source === "both";
   // The browser's recognizer hears one known language, and not in the desktop app.
-  const browserOk = browser && !desktop && lang !== "auto";
+  const browserOk = browser && !desktop && lang !== "auto" && lang !== "en-fr";
   const uploaded = cloud ? "cloud" : "local";
   let mic, system;
   if (privacy || setting === "local") mic = system = "local";

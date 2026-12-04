@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { BookA, ChevronRight, FileText, Plus, Trash2, Upload, LoaderCircle } from "lucide-react";
 import { DOCUMENT_TYPES, addTextDocument, keepDocument, reindexDocument, removeDocument, uploadDocument } from "./document-actions";
+import { DocumentScanControls, useScanOffer } from "./document-scan-controls";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,7 +17,7 @@ import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { useGlossStore, type KnowledgeDoc } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
-function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
+function DocRow({ doc, busy, offer, privacy }: { doc: KnowledgeDoc; busy: boolean; offer: ReturnType<typeof useScanOffer>; privacy: boolean }) {
   const { tr: t } = useTr();
   const [open, setOpen] = useState(false);
   const [indexing, setIndexing] = useState(false);
@@ -52,6 +53,7 @@ function DocRow({ doc, busy }: { doc: KnowledgeDoc; busy: boolean }) {
               {t("预览", "Preview")}
             </button>
           </p>
+          <DocumentScanControls doc={doc} offer={offer} privacy={privacy} />
           {doc.indexStale && (
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-5 text-warn" data-index-stale>
               <span>{t("向量模型换过了，这份资料现在按关键词检索。", "The embedding model has changed; this document is searched by keywords for now.")}</span>
@@ -97,6 +99,8 @@ export function KnowledgeDialog() {
   const open = useGlossStore((s) => s.knowledgeOpen),
     docs = useGlossStore((s) => s.docs),
     terms = useGlossStore((s) => s.glossary.length);
+  const privacy = useGlossStore(s => s.config?.privacy ?? true);
+  const offer = useScanOffer(open && docs.some(d => d.scan));
   const fileRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(""),
     [text, setText] = useState(""),
@@ -159,7 +163,7 @@ export function KnowledgeDialog() {
               ) : (
                 <ul className="divide-y divide-line">
                   {docs.map((doc) => (
-                    <DocRow key={doc.id} doc={doc} busy={!!busy} />
+                    <DocRow key={doc.id} doc={doc} busy={!!busy} offer={offer} privacy={privacy} />
                   ))}
                 </ul>
               )}
@@ -182,8 +186,8 @@ export function KnowledgeDialog() {
             </Button>
             <p className="text-[13px] leading-5 text-faint">
               {t(
-                "每份最多 20 MB / 40 万字。PDF 里的扫描页在 Windows 上用系统自带的文字识别在本机读取（每份最多 40 页），其他系统需要先做 OCR。",
-                "Up to 20 MB or 400,000 characters each. Scanned PDF pages are read on this computer with the text recognition built into Windows (up to 40 pages each); elsewhere they need OCR first.",
+                "每份最多 20 MB / 40 万字。上传时在本机识别最多 40 张扫描页，页图随资料删除。",
+                "Up to 20 MB or 400,000 characters per document. Up to 40 scanned pages are read locally on upload. Page images are removed with the document.",
               )}
             </p>
           </div>

@@ -28,6 +28,9 @@ export class ScreenWatcher {
   private quiet: ReturnType<typeof setTimeout> | undefined;
   /** Full-size copy of the candidate screen, taken while it was new. */
   private snapshot: ImageBitmap | null = null;
+  private revision = 0;
+  private automatic: () => boolean;
+  private sensitivity: Sensitivity;
   crop: Crop | null;
 
   constructor(
@@ -36,6 +39,7 @@ export class ScreenWatcher {
     options: {
       sensitivity?: Sensitivity;
       crop?: Crop | null;
+      automatic?: () => boolean;
       onError?: (error: unknown) => void;
     } = {},
   ) {
@@ -44,6 +48,8 @@ export class ScreenWatcher {
       settleMs: 700,
     });
     this.crop = options.crop ?? null;
+    this.automatic = options.automatic ?? (() => true);
+    this.sensitivity = options.sensitivity ?? "normal";
     this.onError = options.onError;
   }
   private onError?: (error: unknown) => void;
@@ -78,16 +84,23 @@ export class ScreenWatcher {
   }
 
   setSensitivity(sensitivity: Sensitivity) {
+    this.sensitivity = sensitivity;
     this.tracker.setSensitivity(sensitivity);
+  }
+
+  observedText(boxes: Crop[]) { this.tracker.markText(boxes); }
+  setBackoff(similar: number) {
+    this.tracker.minGapMs = similar >= 4 ? 30_000 : similar >= 2 ? 10_000 : 3000;
   }
 
   /** The cropped region changed: start over from the next sample. */
   setCrop(crop: Crop | null) {
     this.crop = crop;
-    this.tracker.reference = null;
-    this.tracker.candidate = null;
-    this.tracker.last = null;
-    this.tracker.history = [];
+    this.revision++;
+    this.tracker = new ChangeTracker({ sensitivity: this.sensitivity, settleMs: 700 });
+    clearTimeout(this.quiet);
+    this.snapshot?.close();
+    this.snapshot = null;
   }
 
   /** Capture the current screen right away, whether or not it changed. */
@@ -180,7 +193,8 @@ export class ScreenWatcher {
     width: number,
     height: number,
   ) {
-    if (this.stopped || !width || !height) return;
+    if (this.stopped || !width || !height || !this.automatic()) return;
+    const revision = this.revision;
     this.busy = true;
     try {
       const { sx, sy, sw, sh } = this.region(width, height);
@@ -190,7 +204,7 @@ export class ScreenWatcher {
       if (decision !== "same") {
         // Keep the newest frame of the candidate; it is what gets recognized.
         const bitmap = await this.copy(source, sx, sy, sw, sh);
-        if (this.stopped) {
+        if (this.stopped || revision !== this.revision) {
           bitmap.close();
           return;
         }
@@ -215,7 +229,7 @@ export class ScreenWatcher {
   private armQuiet() {
     clearTimeout(this.quiet);
     this.quiet = setTimeout(() => {
-      if (this.stopped || !this.tracker.candidate) return;
+      if (this.stopped || !this.tracker.candidate || !this.automatic()) return;
       if (this.tracker.ready(performance.now())) void this.commit();
       else this.armQuiet();
     }, 1200);
@@ -230,10 +244,11 @@ export class ScreenWatcher {
   }
 
   private async emit(bitmap: ImageBitmap, manual: boolean) {
+    const revision = this.revision;
     try {
       if (this.stopped) return;
       const shot = await shotFromBitmap(bitmap);
-      if (!this.stopped) this.onShot(shot, manual);
+      if (!this.stopped && revision === this.revision && (manual || this.automatic())) this.onShot(shot, manual);
     } finally {
       bitmap.close();
     }

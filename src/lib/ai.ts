@@ -48,14 +48,22 @@ export type SttEngine = "auto" | "cloud" | "browser" | "local";
 export type WebResult = { title: string; url: string; snippet: string; date?: string };
 /** The web search service, without its key (only the last four characters). */
 /** `trial`: the invitation in use searches through its gateway (no setup here). */
-export type SearchService = { kind: "tavily" | "brave" | "searxng" | "bocha" | "trial"; name: string; baseUrl?: string; key: string | null; usable: boolean };
+export type SearchService = {
+  kind: "tavily" | "brave" | "searxng" | "bocha" | "deepseek" | "trial";
+  name: string;
+  baseUrl?: string;
+  key: string | null;
+  usable: boolean;
+  provider?: string | null;
+  status?: "ready" | "unavailable" | "expired" | "exhausted" | "privacy";
+};
 export type AiConfig = {
   providers: Provider[];
   roles: Roles;
   inviteService?: string | null;
   inviteDeepModel?: string;
   resolved: Record<Role, ResolvedRole>;
-  /** Searching the web for a question, when the user turns it on; null when not set up. */
+  /** The search route for the selected service mode. Invitations enable it for manual questions by default. */
   search?: SearchService | null;
   /** How speech is recognized; "auto" picks from what is connected. */
   sttEngine: SttEngine;
@@ -93,6 +101,7 @@ export type AiConfig = {
   annotateLevel: "fewer" | "more";
   /** Tell apart the voices on the other side by voiceprint. */
   diarize: boolean;
+  speakerMax: number;
   separation: "fewer" | "normal" | "more";
   /** Meeting type (scenes.mjs) and the user's note about the meeting. */
   scene: string;
@@ -154,7 +163,12 @@ export type SourceHit = {
   offset?: number;
 };
 export type StreamPacket = Timing & {
+  truncated?: boolean;
   type: "delta" | "reset" | "done" | "sources" | "error" | "notice" | "stored" | "ocr" | "web";
+  processed?: number;
+  total?: number;
+  failed?: number[];
+  saved?: number;
   /** Web search: the query sent, the service and what it found. */
   query?: string;
   service?: string;

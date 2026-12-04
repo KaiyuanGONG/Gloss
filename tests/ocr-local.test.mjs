@@ -14,6 +14,8 @@ import { letterImage, makePdf } from "./fixtures/pdf.mjs";
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-ocr-local-test-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
+// Exercise PaddleOCR even on hosts where the default scan reader is Windows OCR.
+process.env.GLOSS_DOC_OCR = "local";
 const { LOCAL_OCR_MB, LOCAL_OCR_MODEL, ensureLocalOcrModel, localOcrDownloaded, modelUrl, readImageLocally, readPdfPagesLocally, stopLocalOcr } =
   await import("../server/ocr-local.mjs");
 const { extractDocument, scannedPageReader, systemCovers } = await import("../server/document-text.mjs");

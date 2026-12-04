@@ -1,4 +1,5 @@
 import { Globe } from "lucide-react";
+import { DraftDownloadStatus } from "./draft-download-status";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
 import { formatCost } from "@/lib/ai";
 import { activeInvite, BAR_JOBS, dataRoutes, modeLabel, shortJob, shortWhere } from "@/lib/data-routes.mjs";
@@ -19,7 +20,7 @@ export function StatusBar() {
   const env = useRouteEnv();
   const cost = useSessionCost();
   const invite = config ? activeInvite(config) : null;
-  const usage = useInviteUsage(invite?.id);
+  const usage = useInviteUsage(invite);
   // Narrow windows keep the bottom for the answers; the top bar shows the mode there.
   const wide = useMediaQuery("(min-width: 860px)");
   if (!config || !wide) return null;
@@ -62,6 +63,7 @@ export function StatusBar() {
           {t("听写用的是浏览器厂商的服务", "Speech goes to the browser maker's service")}
         </span>
       )}
+      <DraftDownloadStatus />
       <span className="ml-auto flex shrink-0 items-center gap-3 tabular-nums">
         {invite && (
           <span data-status-trial className="text-warn">

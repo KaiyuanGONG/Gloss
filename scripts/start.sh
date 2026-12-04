@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts the Gloss web app on macOS or Linux: installs dependencies on first
-# run, builds, starts the local server in the background and opens the browser.
+# Starts the Gloss web app on macOS or Linux: installs dependencies as needed,
+# builds, starts the local server in the background and opens the browser.
 # Usage: scripts/start.sh [--no-browser]
 set -euo pipefail
 
@@ -15,22 +15,13 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-port=3210
-if [ -f .env ]; then
-  match="$(grep -E '^PORT=[0-9]+[[:space:]]*$' .env | head -n 1 || true)"
-  if [ -n "$match" ]; then port="$(printf '%s' "${match#PORT=}" | tr -d '[:space:]')"; fi
-fi
-url="http://127.0.0.1:$port"
-
 if ! command -v node >/dev/null 2>&1; then
-  echo "Install Node.js 22 or newer, then run scripts/start.sh again." >&2
+  echo "Install Node.js 22.12 or newer, then run scripts/start.sh again." >&2
   exit 1
 fi
-major="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$major" -lt 22 ]; then
-  echo "Install Node.js 22 or newer, then run scripts/start.sh again (found $(node --version))." >&2
-  exit 1
-fi
+config="$(node scripts/start-config.mjs)"
+read -r port _ <<< "$config"
+url="http://127.0.0.1:$port"
 
 healthy() {
   node -e '
@@ -52,10 +43,8 @@ ready() {
 
 if healthy 2000; then ready; fi
 
-if [ ! -d node_modules ]; then
-  npm ci --no-audit --no-fund || { echo "Dependency installation failed." >&2; exit 1; }
-fi
-npm run build || { echo "Build failed. See the output above." >&2; exit 1; }
+node scripts/start-config.mjs --ensure-dependencies || { echo "Dependency installation failed." >&2; exit 1; }
+node scripts/start-build.mjs || { echo "Build failed. See the output above." >&2; exit 1; }
 
 mkdir -p data
 nohup node "$root/server/index.mjs" >"data/server.log" 2>"data/server-error.log" </dev/null &

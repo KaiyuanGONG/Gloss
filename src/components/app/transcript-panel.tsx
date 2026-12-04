@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ArrowDown,
   AudioLines,
+  ChevronDown,
   ChevronRight,
   Headphones,
   Languages,
@@ -22,12 +23,15 @@ import { ImageViewer, RouteTag, useThumb } from "./screen-panel";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { CAPTION_SCALES, useAppearance, type DisplayMode } from "@/lib/appearance";
-import { readAloudBlocked, speechSupported, useInterpreter } from "@/lib/interpreter";
+import { useInterpreter } from "@/lib/interpreter";
+import { interpretationBlocked, naturalVoiceCapable, refreshLocalVoice, unlockInterpreterAudio, warmInterpreterVoice } from "@/lib/interpreter-playback";
 import { formatCost } from "@/lib/ai";
+import { speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import {
   describedScreen,
+  openSettings,
   showScreens,
   useGlossStore,
   type Checkpoint,
@@ -95,7 +99,7 @@ export function TranscriptPanel() {
   const screens = useGlossStore((s) => s.screens);
   const checkpoints = useGlossStore((s) => s.checkpoints);
   const interim = useGlossStore((s) => s.cloudDraft || s.interim);
-  const interimZh = useGlossStore((s) => s.cloudDraft ? "" : s.interimZh);
+  const interimZh = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
   const listening = useGlossStore((s) => s.listening);
   const config = useGlossStore((s) => s.config);
   const display = useAppearance((s) => s.display);
@@ -280,8 +284,14 @@ function InterpretButton() {
   const { tr: t } = useTr();
   const on = useInterpreter((s) => s.on);
   const speaking = useInterpreter((s) => s.speaking);
-  if (!speechSupported) return null;
+  const target = useGlossStore(s => s.config?.targetLang ?? "zh");
+  useEffect(() => {
+    if (naturalVoiceCapable && /^(zh|zh-CN|zh-Hans)$/i.test(target)) void refreshLocalVoice();
+  }, [target]);
+  if (!naturalVoiceCapable && !window.speechSynthesis) return null;
+  const openVoices = () => openSettings("interpreter");
   return (
+    <div role="group" aria-label={t("译文朗读", "Translation audio")} className="flex items-center">
     <IconButton
       label={
         on
@@ -291,26 +301,24 @@ function InterpretButton() {
       aria-pressed={on}
       className={cn(on && "bg-live/10 text-live hover:bg-live/15 hover:text-live")}
       onClick={() => {
-        const target = useGlossStore.getState().config?.targetLang ?? "zh";
-        if (!on && readAloudBlocked(target))
-          return void toast.message(
-            t(
-              "隐私模式下只用这台电脑上的系统语音，这里没有本机的语音，不能朗读。",
-              "Privacy mode only uses voices on this computer, and there is none here, so nothing can be read aloud.",
-            ),
-          );
-        useInterpreter.getState().set({ on: !on });
-        if (!on)
-          toast.message(
-            t(
-              "同传朗读已打开：对方每句话的译文会被读出来。请戴耳机，免得被会议收进去。",
-              "Spoken translation is on. Wear headphones so the meeting doesn't pick it up.",
-            ),
-          );
+        const prefs = useInterpreter.getState();
+        if (prefs.on) return prefs.set({ on: false });
+        unlockInterpreterAudio();
+        if (interpretationBlocked(target, prefs.voice)) {
+          openVoices();
+          return;
+        }
+        warmInterpreterVoice(target, prefs.voice);
+        prefs.set({ on: true });
+        toast.message(t("同传朗读已打开，请戴耳机听译文。", "Spoken translation is on. Wear headphones to listen."));
       }}
     >
       {on && speaking ? <AudioLines className="animate-pulse" /> : <Headphones />}
     </IconButton>
+    <IconButton size="icon-xs" className="w-6" label={t("选择同传音色", "Choose interpretation voice")} onClick={openVoices}>
+      <ChevronDown />
+    </IconButton>
+    </div>
   );
 }
 
@@ -391,7 +399,8 @@ function EmptyTranscript({ listening }: { listening: boolean }) {
 
 /** A running note between the sentences: the gist of the last few minutes. */
 const NoteRow = memo(function NoteRow({ c, fresh }: { c: Checkpoint; fresh: boolean }) {
-  const { tr: t } = useTr();
+  const { tr: t, lang } = useTr();
+  const speakers = useGlossStore(s => s.speakers);
   const pending = c.status === "pending";
   return (
     <li className={cn("my-3 rounded-xl bg-bg px-4 py-3", fresh && "arrive")}>
@@ -406,7 +415,7 @@ const NoteRow = memo(function NoteRow({ c, fresh }: { c: Checkpoint; fresh: bool
         ) : null}
       </p>
       {c.title ? (
-        <p className="mt-1 text-[15px] font-semibold tracking-[-0.01em]">{c.title}</p>
+        <p className="mt-1 text-[15px] font-semibold tracking-[-0.01em]">{speakerText(c.title, speakers, lang)}</p>
       ) : (
         pending && <p className="shimmer-text mt-1 text-[15px]">{t("正在小结最近的讨论", "Summarizing the recent discussion")}</p>
       )}
@@ -415,7 +424,7 @@ const NoteRow = memo(function NoteRow({ c, fresh }: { c: Checkpoint; fresh: bool
           {c.points.map((p, i) => (
             <li key={i} className="flex gap-2">
               <span className="mt-[9px] size-1 shrink-0 rounded-full bg-faint" />
-              <span className={cn(/^✓/.test(p) && "text-live", /^→/.test(p) && "text-warn")}>{p}</span>
+              <span className={cn(/^✓/.test(p) && "text-live", /^→/.test(p) && "text-warn")}>{speakerText(p, speakers, lang)}</span>
             </li>
           ))}
         </ul>
@@ -511,7 +520,7 @@ const UtteranceRow = memo(function UtteranceRow({
   const target = u.tl ?? "zh";
   const invalid =
     !!u.zh &&
-    (isRunawayTranslation(u.en, u.zh, target) ||
+    (isRunawayTranslation(u.translationLead ? u.translationLead + " " + u.en : u.en, u.zh, target) ||
       (u.status === "error" && !!u.error?.includes("模型输出超过长度限制")));
   const translation = u.zh && !invalid ? u.zh : "";
   // A glossed sentence (a language the user follows) has no translation line.
@@ -594,7 +603,8 @@ const UtteranceRow = memo(function UtteranceRow({
           <TermText text={u.en} notes={u.notes} />
         </p>
       )}
-      {showTarget &&
+      {showTarget && u.translatedWithNext && <p className="text-[12px] text-muted">{t("译文接在下句", "Translation continues below")}</p>}
+      {showTarget && !u.translatedWithNext &&
         (translation ? (
           <p lang={target} className={cn("caption-target mt-0.5 text-fg", u.status === "translating" && "caret")}>
             {translation}

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { providerKey, readJson, saveJson, saveProviderKey, saveProviders, settings } from "./config.mjs";
 import { fail } from "./errors.mjs";
+import { readInviteStatus, rememberInviteStatus, searchGrant } from "./invite-status.mjs";
 
 function invitation(input) {
   const value = typeof input === "string" ? input.trim() : "";
@@ -92,23 +93,21 @@ export async function redeemInvite(input) {
         typeof item?.model === "string" && /^[\w./:~-]{1,160}$/.test(item.model) && typeof item.source === "string")
         .map(({ model, source }) => ({ model, source: source.slice(0, 60) })) : [],
       // The gateway searches the web for questions, counted per invitation.
-      ...(grant.webSearch === true ? { webSearch: true } : {}),
+      ...searchGrant(grant),
     },
   };
   const previousDeep = raw.inviteService === id && provider.invite.deepChoices.some(({ model }) => model === raw.inviteDeepModel)
     ? raw.inviteDeepModel : "";
   saveProviderKey(id, token);
   saveProviders([...raw.providers.filter(p => p.id !== id), provider], { inviteService: id, inviteDeepModel: previousDeep });
+  rememberInviteStatus(provider, token, grant);
   return id;
 }
 
 export async function inviteUsage(id) {
-  const provider = settings({ raw: true }).providers.find((item) => item.id === id && item.inviteExpiresAt);
-  if (!provider || Date.parse(provider.inviteExpiresAt) <= Date.now()) return null;
-  const response = await fetch(provider.baseUrl + "/invites/status", {
-    headers: { Authorization: "Bearer " + providerKey(provider.id, provider) },
-    redirect: "error", signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok) return null;
-  return (await response.json()).remaining ?? null;
+  const raw = settings({ raw: true });
+  const provider = raw.providers.find((item) => item.id === id && item.inviteExpiresAt);
+  if (!provider || raw.privacy || Date.parse(provider.inviteExpiresAt) <= Date.now()) return null;
+  const key = providerKey(provider.id, provider);
+  return key ? readInviteStatus(provider, key, { force: true }) : null;
 }

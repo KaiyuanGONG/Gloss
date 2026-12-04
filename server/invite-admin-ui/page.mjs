@@ -103,6 +103,15 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
           <span class="metric-note" id="pending-note"></span>
         </button>` : ""}
       </section>
+      <details class="card" id="upstream-errors" hidden>
+        <summary>最近的上游错误</summary>
+        <p id="route-recovery" class="hint"></p>
+        <div class="route-table-scroll"><table id="route-outcomes"><caption>本次网关启动以来</caption>
+          <thead><tr><th>用途</th><th>首选失败</th><th>暂跳首选</th><th>备用成功</th><th>最终失败</th><th>输出截断</th><th>结束原因</th></tr></thead>
+          <tbody id="route-outcome-list"></tbody>
+        </table></div>
+        <ol id="upstream-error-list" class="hint"></ol>
+      </details>
       <div class="toolbar">
         ${allowApplications ? `<div class="tabs" role="tablist" aria-label="列表">
           <button type="button" role="tab" id="tab-invites" aria-selected="true" aria-controls="panel-invites">邀请</button>

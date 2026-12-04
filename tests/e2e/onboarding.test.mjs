@@ -1,8 +1,11 @@
 // The first start: the guide appears once on a fresh data folder, the tour
 // runs on the built-in example meeting without a single model request, and
-// More → Guided tour shows it again.
+// The same meeting guide is available read-only under Settings → Help.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createInviteGateway, defaultInviteModels } from "../../server/invite-gateway.mjs";
+import { openInviteStore } from "../../server/invite-store.mjs";
 import { cleanup, fakeOpenAI, fakeProvider, launchBrowser, openApp, startGloss } from "./helpers.mjs";
 
 const browser = await launchBrowser();
@@ -48,7 +51,7 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     await page.locator("[data-sample]").waitFor();
     assert.equal(await page.locator("[data-utterance]").count(), 8, "the example is shown whole at once");
     assert.equal(await page.locator('[data-action="add-first-service"]').count(), 0, "no service banner during the tour");
-    assert.match(await at.popover.innerText(), /1 \/ 4/);
+    assert.match(await at.popover.innerText(), /1 \/ 5/);
     await at.next.click();
     await stop(page, "字幕");
     await at.next.click();
@@ -56,9 +59,11 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     assert.ok((await page.locator("[data-answer]").count()) >= 1, "the highlighted answers are there");
     await at.next.click();
     await stop(page, "共享画面");
+    assert.ok((await page.locator("[data-screen-marker]").count()) >= 1);
+    await at.next.click();
+    await stop(page, "结束并保存");
     assert.equal(await at.skip.count(), 0, "the last stop only has Done");
     assert.equal(await at.next.innerText(), "完成");
-    assert.ok((await page.locator("[data-screen-marker]").count()) >= 1);
     await at.next.click();
     await at.popover.waitFor({ state: "detached" });
 
@@ -79,12 +84,17 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     assert.equal(await page.locator("[data-welcome]").count(), 0);
     assert.equal(await at.popover.count(), 0);
 
-    // More → Guided tour shows it again; Skip leaves it at once.
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: "新手引导" }).click();
-    await stop(page, "从这里开始");
-    await at.skip.click();
-    await at.popover.waitFor({ state: "detached" });
+    // Reviewing the guide keeps the real meeting and the settings dialog in place.
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    await page.getByRole("dialog").locator("aside").getByRole("button", { name: "使用帮助" }).click();
+    await page.getByRole("button", { name: "打开新手引导" }).click();
+    const help = page.locator("[data-help-guide]");
+    await help.getByRole("heading", { name: /连接 AI 服务/ }).waitFor();
+    assert.match(await help.innerText(), /Tavily.*DeepSeek/);
+    await help.getByRole("button", { name: "下一步" }).click();
+    await help.getByRole("heading", { name: /从这里开始/ }).waitFor();
+    await page.getByRole("button", { name: "收起引导" }).click();
+    await help.waitFor({ state: "detached" });
     assert.equal(await page.locator("[data-sample]").count(), 0);
   } finally {
     await app.close();
@@ -156,4 +166,86 @@ test("Skipping the guide closes it for good; someone with a service is never sho
     await second.close();
     await set.stop();
   }
+});
+
+test("a fresh user redeems a real trial in the guide without entering a personal key", { skip, timeout: 60_000 }, async t => {
+  const store = openInviteStore(":memory:");
+  const issued = store.issue("Onboarding test", "direct", { models: defaultInviteModels });
+  const gateway = createInviteGateway({
+    store, upstreamKey: "test-operator-key", directModels: defaultInviteModels, search: { kind: "tavily", key: "test-search-key" },
+    upstreamFetch: async () => { throw Error("Onboarding should not call a model"); },
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => { await new Promise(resolve => gateway.close(resolve)); store.close(); });
+  const gloss = await startGloss(await fakeProvider(), FRESH, { key: false });
+  t.after(() => gloss.stop());
+  const app = await openApp(browser, gloss.url);
+  t.after(() => app.close());
+  const { page } = app;
+  await page.locator('[data-action="welcome-next"]').click();
+  const setup = page.locator('[data-welcome="2"]');
+  assert.match(await setup.innerText(), /Tavily.*DeepSeek/);
+  await setup.getByRole("button", { name: /使用邀请码/ }).click();
+  await setup.getByLabel("邀请码或邀请链接").fill(`http://127.0.0.1:${gateway.address().port}/v1#invite=${issued.code}`);
+  await setup.getByRole("button", { name: "兑换并使用" }).click();
+  await page.locator('[data-welcome="3"]').waitFor();
+  const config = await gloss.api("/api/config");
+  assert.equal(config.providers.length, 1);
+  assert.equal(config.inviteService, config.providers[0].id);
+  assert.equal(config.providers[0].invite.webSearch, true);
+  assert.equal(config.providers[0].invite.webSearchProvider, "tavily");
+  assert.equal(config.resolved.answer.provider, config.inviteService);
+  assert.equal(config.resolved.translate.provider, config.inviteService);
+  assert.equal(config.resolved.stt.provider, config.inviteService);
+});
+
+test("narrow-window Help can be replayed while live without interrupting captions or discarding a settings draft", { skip, timeout: 60_000 }, async t => {
+  const gloss = await startGloss(await fakeProvider(), {
+    onboarded: true, sttEngine: "browser", meetingLang: "en", targetLang: "en", translateMode: "off", checkpoints: false,
+  });
+  t.after(() => gloss.stop());
+  const app = await openApp(browser, gloss.url, { uiLang: "en", width: 390, height: 844 });
+  t.after(() => app.close());
+  const { page } = app;
+  await page.addInitScript(() => {
+    window.SpeechRecognition = window.webkitSpeechRecognition = class {
+      start() {
+        const results = [];
+        window.feedHelpLine = text => {
+          const row = [{ transcript: text }]; row.isFinal = true;
+          results.push(row); this.onresult({ results });
+        };
+      }
+      stop() { this.onend?.(); }
+      abort() { this.stop(); }
+    };
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator("header").getByRole("button", { name: "Start listening", exact: true }).click();
+  await page.waitForFunction(() => window.feedHelpLine);
+  await page.evaluate(() => window.feedHelpLine("First meeting line."));
+  await page.locator("[data-utterance]").filter({ hasText: "First meeting line." }).waitFor();
+  await page.locator("header").getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const languageTab = dialog.locator('[data-section="language"]');
+  await languageTab.click();
+  await dialog.getByLabel("My language", { exact: true }).selectOption("fr");
+  await dialog.locator("footer").getByRole("button", { name: "Help", exact: true }).click();
+  await dialog.getByRole("button", { name: "Open meeting guide" }).click();
+  const guide = dialog.locator("[data-help-guide]");
+  assert.match(await guide.innerText(), /Tavily.*DeepSeek/);
+  await page.evaluate(() => window.feedHelpLine("Second meeting line."));
+  for (const title of ["Start here", "Captions", "Answers", "Share screen", "End and save"]) {
+    await guide.getByRole("button", { name: "Next", exact: true }).click();
+    await guide.getByRole("heading", { name: new RegExp(title) }).waitFor();
+  }
+  await guide.getByRole("button", { name: "Done" }).click();
+  await languageTab.click();
+  assert.equal(await dialog.getByLabel("My language", { exact: true }).inputValue(), "fr", "unsaved draft survives");
+  assert.equal((await gloss.api("/api/config")).targetLang, "en", "the guide has not saved the draft");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.locator("header").getByRole("button", { name: "Pause listening", exact: true }).waitFor();
+  for (const text of ["First meeting line.", "Second meeting line."])
+    await page.locator("[data-utterance]").filter({ hasText: text }).waitFor();
+  assert.equal(await page.locator("[data-sample]").count(), 0);
 });

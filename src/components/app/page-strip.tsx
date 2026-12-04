@@ -19,6 +19,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/segmented";
 import { ImageViewer, RouteTag, askAboutScreen, useThumb } from "./screen-panel";
+import { ScreenReadingControls } from "./screen-reading-controls";
+import { useAppearance } from "@/lib/appearance";
+import { THREE_COLUMN_MIN } from "@/lib/columns.mjs";
+import { useWindowWidth } from "@/hooks/use-shortcuts";
 import { useScreenControls } from "./session-fields";
 import { useActions } from "@/hooks/meeting-context";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
@@ -92,6 +96,8 @@ export function PageStrip() {
   const sheetOpen = useGlossStore((s) => s.answersOpen);
   const narrow = !useMediaQuery("(min-width: 860px)");
   const slim = narrow && sheetOpen;
+  const showColumn = useAppearance(s => s.screensColumnHidden);
+  const wide = useWindowWidth() >= THREE_COLUMN_MIN;
   if (!sharing && !total) return null;
 
   const pending = latest?.status === "pending";
@@ -179,7 +185,7 @@ export function PageStrip() {
             onClick={() => showScreens()}
           >
             <Images />
-            <span className="hidden @2xl:inline">{t("全部画面", "All screens")}</span>
+            <span>{t("画面", "Screens")}</span>
             <span className="text-faint tabular-nums">{total}</span>
           </Button>
           {showScreen && <DropdownMenu>
@@ -224,6 +230,10 @@ export function PageStrip() {
           </div>
         </div>
       )}
+      {state === "on" && <div className="mx-auto max-w-[836px]"><ScreenReadingControls />
+        {wide && showColumn && <Button variant="ghost" size="sm" onClick={() => useAppearance.getState().set({ screensColumn: true })}>
+          {t("展开画面栏", "Expand screens column")}</Button>}
+      </div>}
       <input
         ref={file}
         type="file"

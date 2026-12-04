@@ -10,6 +10,7 @@ import {
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
 import { tr, useTr } from "@/lib/i18n";
+import { availableSearch } from "@/lib/search-client";
 import { currentScreen, meetingStarted, showAnswers, useGlossStore, type AnswerMode } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -92,10 +93,14 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState<AnswerMode>("reply");
   const [deep, setDeep] = useState(false);
-  // Searching costs a request at the search service: it is on for one question at a time.
-  const [web, setWeb] = useState(false);
-  const search = useGlossStore((s) => (s.config?.search?.usable && !s.config.privacy ? s.config.search : null));
-  const [attach, setAttach] = useState(true);
+  const config = useGlossStore((s) => s.config);
+  const search = availableSearch(config);
+  const invite = config?.providers.find((p) => p.id === config.inviteService);
+  const searchRoute = search && [search.kind, search.provider, search.baseUrl, invite?.id, invite?.inviteExpiresAt, invite?.invite?.profile, invite?.key].join("|");
+  const [webChoice, setWebChoice] = useState<{ route: string; on: boolean } | null>(null);
+  const web = webChoice && webChoice.route === searchRoute ? webChoice.on : search?.kind === "trial";
+  useEffect(() => setWebChoice(null), [searchRoute]);
+  const [screenChoice, setScreenChoice] = useState<"auto" | "image" | "text" | "off">("auto");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const screens = useGlossStore((s) => s.screens);
   const pinnedId = useGlossStore((s) => s.pinnedScreenId);
@@ -153,13 +158,15 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
       question,
       mode: overrides.mode ?? mode,
       deep,
-      attach: !!target && (overrides.attach ?? attach),
+      attach: screenChoice !== "text" && screenChoice !== "off",
       asker: "typed",
-      screenId: target?.id,
+      screenId: screenChoice !== "off" && (pinned || overrides.attach || screenChoice !== "auto") ? target?.id : undefined,
+      excludeScreen: screenChoice === "off",
       web: !!search && web,
     });
     if (question === text) setText("");
-    setWeb(false);
+    setScreenChoice("auto");
+    setWebChoice(null);
   }
 
   return (
@@ -258,7 +265,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
                 `联网：这个问题先用 ${search.name} 搜一次，只发一句搜索词；结果和来源附在回答里`,
                 `Web: search ${search.name} once for this question, sending only a short query; results and sources come with the answer`,
               )}
-              onClick={() => setWeb(!web)}
+              onClick={() => searchRoute && setWebChoice({ route: searchRoute, on: !web })}
               className={cn(
                 "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-200",
                 web ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
@@ -272,19 +279,25 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
             <span
               className={cn(
                 "inline-flex h-8 min-w-0 items-center rounded-full text-[13px] font-medium transition-colors duration-200",
-                attach ? "bg-screen/12 text-screen" : "text-muted hover:bg-surface-2",
+                pinned || screenChoice === "image" || screenChoice === "text" ? "bg-screen/12 text-screen" : "text-muted hover:bg-surface-2",
               )}
             >
-              <button
-                type="button"
-                aria-pressed={attach}
-                title={attach ? t("会把这页截图一起发给模型", "The screenshot is sent with the question") : t("只用画面的文字摘要，不发截图", "Only the screen summary is used, no screenshot")}
-                onClick={() => setAttach(!attach)}
-                className="inline-flex h-8 min-w-0 items-center gap-1 px-2.5"
-              >
-                <Image className="size-3 shrink-0" />
-                <span className="truncate">{t(`画面 ${target.n}`, `Screen ${target.n}`)}</span>
-              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label={t("选择提问使用的画面", "Choose screen context")}
+                    className="inline-flex h-8 min-w-0 items-center gap-1 px-2">
+                    <Image className="size-3 shrink-0" />
+                    <span className="truncate">{screenChoice === "off" ? t("仅对话", "Speech only")
+                      : screenChoice === "auto" && !pinned ? t("自动", "Auto") : t(`画面 ${target.n}`, `Screen ${target.n}`)}</span>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" side="top">
+                  <DropdownMenuItem onSelect={() => { useGlossStore.setState({ pinnedScreenId: null }); setScreenChoice("auto"); }}>{t("问到画面时自动使用", "Use a screen for visual questions")}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setScreenChoice("image")}>{t(`附画面 ${target.n} 的截图`, `Attach screenshot ${target.n}`)}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setScreenChoice("text")}>{t("只附画面文字", "Attach screen text only")}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setScreenChoice("off")}>{t("仅用对话", "Use speech only")}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               {pinned && (
                 <button
                   type="button"

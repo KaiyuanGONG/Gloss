@@ -163,10 +163,11 @@ export function dataRoutes(config, env = {}) {
   const embed = placeOf(config, "search", r.embed);
   routes.push(embed.place === "none" ? { job: "search", place: "device", how: "keyword" } : { job: "search", ...embed, how: "embed" });
 
-  // Web search: only for a question it is turned on for, straight to the search service.
+  // An invitation sponsors manual questions; a personal route is opt-in per question.
   if (config.privacy) routes.push({ job: "web", place: "off", how: "privacy" });
+  else if (config.search?.kind === "trial" && !config.search.usable) routes.push({ job: "web", place: "off", how: "trialUnavailable" });
   else if (!config.search?.usable) routes.push({ job: "web", place: "off", how: "unset" });
-  else if (config.search.kind === "trial") routes.push({ job: "web", place: "trial", service: config.search.name, how: "trialQuery" });
+  else if (config.search.kind === "trial") routes.push({ job: "web", place: "trial", service: config.search.name, upstream: config.search.provider ? config.search.name : undefined, how: "trialQuery" });
   else routes.push({ job: "web", place: "service", service: config.search.name, how: "query" });
 
   return { mode: dataMode(config), routes };
@@ -254,9 +255,10 @@ function sentence(job, w, lang) {
       return say(`这台电脑没有自带的文字识别，截图${to}。`, `This computer has no built-in text recognition, so screenshots are ${to}.`);
     case "web":
       if (w.how === "privacy") return say("隐私模式下不联网查询。", "Privacy mode never searches the web.");
+      if (w.how === "trialUnavailable") return say("当前邀请的联网查询不可用。", "Web search is unavailable for this invitation.");
       if (w.how === "unset") return say("没有设置搜索服务，不联网查询。", "No search service is set up, so nothing is searched.");
       if (w.how === "trialQuery")
-        return say("只在提问时打开「联网」才搜索：一句搜索词经 Gloss 试用网关转给它的搜索服务，按试用次数计；搜到的结果和问题一起交给回答模型。", "Only when you turn on Web for a question: a short query goes through the Gloss trial gateway to its search service and counts against the trial; the results go to the answer model with the question.");
+        return say(`手动提问默认联网，发送前可以关闭。Gloss 试用网关把一句搜索词交给${w.upstream ? " " + w.upstream : "邀请提供的搜索服务"}，使用邀请的联网额度。回答模型会收到搜索结果和问题。自动听写和自动回应不触发搜索。`, `Web is on by default for manual questions. You can turn it off before sending. The Gloss trial gateway sends a short query to ${w.upstream ?? "the invitation’s search service"} using the invitation’s allowance. The answer model receives the results with the question. Transcription and automatic replies do not trigger searches.`);
       return say(`只在提问时打开「联网」才搜索：一句搜索词${to}，搜到的结果和问题一起交给回答模型。`, `Only when you turn on Web for a question: a short search query is ${to}, and the results go to the answer model with the question.`);
     case "search":
       if (w.how === "keyword") return say("在本机按关键词检索。", "Keyword search on this computer.");

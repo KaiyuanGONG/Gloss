@@ -17,7 +17,7 @@ type Uploaded = KnowledgeDoc & {
   notice?: string;
 };
 
-const OCR_PAGE_LIMIT = 40;
+export const OCR_PAGE_LIMIT = 40;
 const pages = (n: number) => tr(`${n} 页`, n === 1 ? "1 page" : `${n} pages`);
 
 /** Scanned pages: how many were read on this computer and how many stay empty. */
@@ -46,6 +46,7 @@ function scanNotice(doc: Uploaded) {
 
 // New documents feed the glossary in the background (setting: autoGlossary).
 function glossaryFrom(doc: KnowledgeDoc) {
+  if (!doc.text.replace(/\[第 \d+ 页\]/g, "").trim()) return;
   if (!useGlossStore.getState().config?.autoGlossary) return;
   toast.message(tr(`正在从「${doc.name}」提取术语…`, `Building glossary terms from "${doc.name}"…`));
   void extractGlossary(doc.id, true).catch((e) =>

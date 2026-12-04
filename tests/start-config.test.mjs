@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const script = fileURLToPath(new URL("../scripts/start-config.mjs", import.meta.url));
+
+test("the launcher reads the server's port and identifies a changed dependency lockfile", (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "gloss-start-config-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.PORT;
+  writeFileSync(path.join(cwd, ".env"), 'PORT="3211" # custom port\n');
+  const lock = path.join(cwd, "package-lock.json");
+  writeFileSync(lock, "initial lockfile");
+
+  const initial = spawnSync(process.execPath, [script], { cwd, env, encoding: "utf8" });
+  assert.equal(initial.status, 0, initial.stderr);
+  assert.match(initial.stdout, /^3211 [a-f0-9]{64}\s*$/);
+
+  writeFileSync(lock, "updated lockfile");
+  const updated = spawnSync(process.execPath, [script], { cwd, env: { ...env, PORT: "3212" }, encoding: "utf8" });
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.match(updated.stdout, /^3212 [a-f0-9]{64}\s*$/);
+  assert.notEqual(initial.stdout.trim().split(" ")[1], updated.stdout.trim().split(" ")[1]);
+});
+
+test("the launcher reuses its build until a source, public asset, imported fixture or output changes", t => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "gloss-start-build-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const buildScript = fileURLToPath(new URL("../scripts/start-build.mjs", import.meta.url));
+  const put = (name, value) => {
+    mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+    writeFileSync(path.join(cwd, name), value);
+  };
+  put("package.json", JSON.stringify({ scripts: { build: "node build.mjs" } }));
+  put("build.mjs", `import fs from 'node:fs';
+    fs.mkdirSync('dist', { recursive: true });
+    fs.writeFileSync('dist/index.html', 'Gloss');
+    fs.writeFileSync('dist/app.js', 'bundle');
+    fs.appendFileSync('runs', '1');`);
+  const run = () => {
+    const result = spawnSync(process.execPath, [buildScript], { cwd, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(path.join(cwd, "runs"), "utf8").length;
+  };
+  assert.equal(run(), 1);
+  assert.equal(run(), 1);
+  put("src/main.tsx", "export {};");
+  assert.equal(run(), 2);
+  put("public/worklet.js", "audio");
+  assert.equal(run(), 3);
+  put("scripts/fixtures/readme-meeting.zh.json", "{}");
+  assert.equal(run(), 4);
+  put("dist/app.js", "broken"); // Even when the replacement has the same size.
+  assert.equal(run(), 5);
+  assert.equal(run(), 5);
+});
+
+test("a release-number change reuses the verified install, a missing or changed dependency calls npm ci", t => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "gloss-start-deps-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const lock = {
+    name: "gloss-local", version: "1.1.0", lockfileVersion: 3,
+    packages: {
+      "": { version: "1.1.0" },
+      "node_modules/vite": { version: "7.0.0", integrity: "test-digest" },
+      "node_modules/required": { version: "1.0.0", integrity: "required-digest" },
+    },
+  };
+  const put = (name, value) => writeFileSync(path.join(cwd, name), value);
+  const updateLock = version => {
+    lock.version = lock.packages[""].version = version;
+    const raw = JSON.stringify(lock, null, 2) + "\n";
+    put("package-lock.json", raw);
+    return createHash("sha256").update(raw).digest("hex");
+  };
+  mkdirSync(path.join(cwd, "node_modules/vite/bin"), { recursive: true });
+  put("node_modules/vite/bin/vite.js", "");
+  const installed = () => put("node_modules/vite/package.json", JSON.stringify({ version: "7.0.0" }));
+  installed();
+  mkdirSync(path.join(cwd, "node_modules/required"));
+  put("node_modules/required/package.json", JSON.stringify({ version: "1.0.0" }));
+  const tree = { version: "1.1.0", packages: { ...lock.packages } };
+  delete tree.packages[""];
+  const recordTree = () => put("node_modules/.package-lock.json", JSON.stringify(tree));
+  recordTree();
+  put("node_modules/.gloss-lock-sha256", updateLock("1.1.0"));
+  // The fake npm exits before touching node_modules, so failed installs must
+  // leave the last successful hash intact. No registry access in this test.
+  writeFileSync(path.join(cwd, process.platform === "win32" ? "npm.cmd" : "npm"),
+    process.platform === "win32" ? "@exit /b 31\r\n" : "#!/bin/sh\nexit 31\n", { mode: 0o755 });
+  const env = { ...process.env, PATH: cwd + path.delimiter + process.env.PATH, PORT: "3212" };
+  const ensure = () => spawnSync(process.execPath, [script, "--ensure-dependencies"], { cwd, env, encoding: "utf8" });
+  for (const version of ["1.1.1", "1.1.2"]) {
+    const expected = updateLock(version);
+    assert.equal(ensure().status, 0);
+    assert.equal(readFileSync(path.join(cwd, "node_modules/.gloss-lock-sha256"), "utf8").trim(), expected);
+  }
+  updateLock("1.1.3");
+  rmSync(path.join(cwd, "node_modules/vite/package.json"));
+  assert.equal(ensure().status, 31);
+  installed();
+  delete tree.packages["node_modules/required"];
+  recordTree();
+  assert.equal(ensure().status, 31);
+  tree.packages["node_modules/required"] = lock.packages["node_modules/required"];
+  recordTree();
+  lock.packages["node_modules/vite"].integrity = "another-digest";
+  updateLock("1.1.3");
+  assert.equal(ensure().status, 31);
+});

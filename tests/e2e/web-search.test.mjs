@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
+import { createInviteGateway } from "../../server/invite-gateway.mjs";
+import { openInviteStore } from "../../server/invite-store.mjs";
 import { cleanup, fakeProvider, launchBrowser, onExit, openApp, startGloss } from "./helpers.mjs";
 
 const browser = await launchBrowser();
@@ -120,4 +123,102 @@ test("Settings: set up SearXNG, check it, and privacy mode takes Web away", { sk
     await close();
     await gloss.stop();
   }
+});
+
+test("Sponsored Web follows the selected invitation in AI services and in each manual question", { skip, timeout: 90_000 }, async (t) => {
+  const provider = await fakeProvider();
+  const personal = await fakeSearxng();
+  const localFetch = globalThis.fetch;
+  const searches = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const address = new URL(url);
+    if (address.hostname === "127.0.0.1") return localFetch(url, init);
+    assert.ok(["api.tavily.com", "api.deepseek.com"].includes(address.hostname), address.hostname);
+    searches.push(address.hostname);
+    return Response.json({ results: [{ title: "Test SLA", url: "https://acme.example/sla", snippet: "One public result." }] });
+  });
+  const store = openInviteStore(":memory:");
+  const gateway = createInviteGateway({
+    store, upstreamKey: "fixture", mainlandEnabled: true,
+    search: { kind: "tavily", key: "fixture-tavily" }, mainlandSearch: { kind: "deepseek", key: "fixture-deepseek" },
+    upstreamFetch: (url, init) => url.endsWith("/endpoints")
+      ? Promise.resolve(Response.json({ data: { endpoints: [{ tag: "alibaba", pricing: { prompt: "0", completion: "0" } }] } }))
+      : localFetch(provider.url + new URL(url).pathname.replace(/^\/api\/v1/, ""), init),
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(() => new Promise(resolve => { gateway.closeAllConnections(); gateway.close(() => { store.close(); resolve(); }); }));
+  const gloss = await startGloss(provider, { search: { kind: "searxng", baseUrl: personal.url } }, { env: { GLOSS_SEARCH_API_KEY: "" } });
+  const { page, close } = await openApp(browser, gloss.url);
+  try {
+    const dialog = page.getByRole("dialog");
+    const group = dialog.locator("[data-web-search]");
+    const web = page.locator("[data-web-toggle]");
+    const box = page.getByRole("textbox", { name: "向 Gloss 提问" });
+    const openSettings = async () => {
+      await page.locator("header").getByRole("button", { name: "设置" }).click();
+      await dialog.locator("aside").getByRole("button", { name: "AI 服务" }).click();
+    };
+    const save = async () => {
+      await dialog.getByRole("button", { name: "保存", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+    };
+    for (const [region, name, answers] of [["default", "Tavily", 30], ["mainland", "DeepSeek", 42]]) {
+      const { code } = store.issue("Browser fixture", region, { limits: { webSearches: 1, requests: 50, answers } });
+      if (region === "default") await openSettings();
+      await dialog.getByRole("button", { name: "添加服务" }).click();
+      await dialog.getByRole("button", { name: /使用邀请码/ }).click();
+      await dialog.getByLabel("邀请码或邀请链接", { exact: true }).fill(`http://127.0.0.1:${gateway.address().port}/v1#invite=${code}`);
+      await dialog.getByRole("button", { name: "兑换并使用" }).click();
+      await group.getByText(name, { exact: true }).waitFor();
+      await dialog.getByText(new RegExp(`问答 ${answers} 次 · 联网 1 次`)).waitFor();
+      assert.equal(await dialog.getByLabel("模型服务", { exact: true }).inputValue(), "gloss-invite", "another code from this gateway replaces the lease in the same service slot");
+      assert.equal(await group.locator("input,select").count(), 0, "the host owns the search settings");
+      await save();
+      await web.waitFor();
+      assert.equal(await web.getAttribute("aria-pressed"), "true");
+
+      if (region === "mainland") {
+        const english = await openApp(browser, gloss.url, { uiLang: "en" });
+        try {
+          await english.page.locator("header").getByRole("button", { name: "Settings" }).click();
+          const settings = english.page.getByRole("dialog");
+          await settings.locator("aside").getByRole("button", { name: "AI services" }).click();
+          await settings.locator("[data-web-search]").getByText("DeepSeek", { exact: true }).waitFor();
+          await settings.getByText(/On by default for manual questions/).waitFor();
+        } finally { await english.close(); }
+      }
+      await web.click();
+      await box.fill("Answer without looking this up");
+      await page.route("**/api/ask", route => route.fulfill({ status: 503, json: { error: "Test interruption" } }), { times: 1 });
+      let request = page.waitForRequest(r => r.url().endsWith("/api/ask"));
+      await box.press("Enter");
+      assert.equal((await request).postDataJSON().web, false);
+      assert.equal(await web.getAttribute("aria-pressed"), "true", "next question returns to the invitation default");
+      request = page.waitForRequest(r => r.url().endsWith("/api/ask"));
+      const retried = page.waitForResponse(r => r.url().endsWith("/api/ask"));
+      await page.getByRole("button", { name: "重新生成" }).last().click();
+      assert.equal((await request).postDataJSON().web, false, "retry preserves this question’s opt-out");
+      await (await retried).finished();
+      assert.equal((await gloss.api("/api/config")).search.status, "ready", "a question without web preserves the allowance");
+      await page.reload();
+      await web.waitFor();
+      assert.equal(await web.getAttribute("aria-pressed"), "true");
+      await box.fill("What SLA does Acme publish?");
+      request = page.waitForRequest(r => r.url().endsWith("/api/ask"));
+      await box.press("Enter");
+      assert.equal((await request).postDataJSON().web, true);
+      await page.locator("[data-web-results]").filter({ hasText: name }).first().waitFor();
+      await web.waitFor({ state: "detached" });
+      await openSettings();
+      await group.getByText("本邀请的联网查询额度已用完。").waitFor();
+      await dialog.getByText(/联网 0 次/).waitFor();
+      assert.equal(await group.locator("input,select").count(), 0);
+    }
+    await dialog.getByLabel("模型服务", { exact: true }).selectOption("");
+    await save();
+    await web.waitFor();
+    assert.equal(await web.getAttribute("aria-pressed"), "false", "personal search is opt-in");
+    assert.deepEqual(searches, ["api.tavily.com", "api.deepseek.com"]);
+    assert.equal(personal.queries.length, 0, "the saved personal service was never charged");
+  } finally { await close(); await gloss.stop(); }
 });

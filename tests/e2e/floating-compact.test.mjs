@@ -69,13 +69,13 @@ function installDesktopFixture() {
   };
 }
 
-async function desktopMeeting(t, scene = "general") {
+async function desktopMeeting(t, scene = "general", session = {}, clockTime, expirySeconds) {
   const provider = await fakeProvider();
   const gloss = await startGloss(provider, {
     scene, sttEngine: "cloud", translateMode: "full", meetingLang: "en", targetLang: "zh",
     screenMode: "image", checkpoints: false, autoMinutes: false,
   }, { extraFiles: { "session.json": {
-    source: "tab", qaMode: scene === "interview", utterances: [], answers: [], screens: [],
+    source: "tab", qaMode: scene === "interview", utterances: [], answers: [], screens: [], ...session,
   } } });
   const viewport = { width: 1366, height: 768 };
   const context = await browser.newContext({
@@ -87,18 +87,25 @@ async function desktopMeeting(t, scene = "general") {
   let popup;
   await context.exposeBinding("resizeFixturePopup", async (_source, layout, height) => {
     if (popup && !popup.isClosed()) await popup.setViewportSize({
-      width: 420, height: layout === "full" ? 640 : height,
+      width: 500, height: layout === "full" ? 640 : height,
     });
   });
   await context.addInitScript(installDesktopFixture);
+  if (expirySeconds !== undefined)
+    await context.addInitScript(value => localStorage.setItem("gloss-floating-question-seconds", String(value)), expirySeconds);
   const page = await context.newPage();
+  if (clockTime) await page.clock.install({ time: new Date(clockTime) });
   page.once("popup", opened => { popup = opened; });
   await page.goto(gloss.url, { waitUntil: "networkidle" });
   assert.deepEqual(await page.evaluate(() => [screen.width, screen.height]), [1366, 768]);
-  await page.locator("header").getByRole("button", { name: "更多" }).click();
+  let open = page.locator("header").getByRole("button", { name: /^悬浮窗/ });
+  if (!await open.count()) {
+    await page.locator("header").getByRole("button", { name: "更多" }).click();
+    open = page.getByRole("menuitem", { name: /^悬浮窗/ });
+  }
   const [floating] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("menuitem", { name: /^悬浮窗/ }).click(),
+    open.click(),
   ]);
   await floating.locator('[data-floating-layout="compact"]').waitFor();
   return { page, floating, provider };
@@ -143,12 +150,13 @@ function fixtureLineIndex(body) {
 
 test("On one screen the desktop popup switches between full and compact, shows the current caption and answers the current interview question", options, async t => {
   const { page, floating, provider } = await desktopMeeting(t, "interview");
+  assert.ok(await page.getByText("在 Gloss 的共享选择器中选择会议窗口。桌面版会同时收录电脑播放的声音。").isVisible());
   await floating.getByRole("button", { name: "切换到完整视图" }).click();
   await floating.locator('[data-floating-layout="full"]').waitFor();
   await floating.getByRole("textbox", { name: "向 Gloss 提问" }).waitFor();
   await floating.getByRole("button", { name: "切换到紧凑视图" }).click();
   await floating.locator('[data-floating-layout="compact"]').waitFor();
-  await floating.waitForFunction(() => window.innerWidth === 420 && window.innerHeight < 768 / 2);
+  await floating.waitForFunction(() => window.innerWidth === 500 && window.innerHeight < 768 / 2);
   await floating.getByRole("button", { name: /透明度.*100/ }).click();
   assert.equal(await page.evaluate(() => window.fixtureOpacity), 0.85);
 
@@ -174,10 +182,14 @@ test("On one screen the desktop popup switches between full and compact, shows t
     await startListening(page);
     await page.waitForFunction(() => window.fixtureSamples >= 16000);
     const caption = floating.locator("[data-compact-caption]");
+    const finalRows = page.locator("[data-utterance]");
     for (const [index, line] of lines.slice(0, 2).entries()) {
       await speak(index);
       await caption.getByText(line, { exact: true }).waitFor();
       await caption.getByText("我们可以下周开始试点。", { exact: true }).waitFor();
+      // The popup can show a draft before the audio segment ends. Wait for the
+      // committed transcript row so the next tone starts a separate utterance.
+      await finalRows.nth(index).getByText(line, { exact: true }).waitFor();
     }
     assert.doesNotMatch(await caption.innerText(), /Our team is hiring/);
     const display = page.getByRole("radiogroup", { name: "字幕显示" });
@@ -187,30 +199,93 @@ test("On one screen the desktop popup switches between full and compact, shows t
     const question = floating.locator("[data-compact-question]");
     await speak(2);
     await question.filter({ hasText: lines[2] }).waitFor();
+    await finalRows.nth(2).waitFor();
     await oldRequested.promise;
     await speak(3);
     await question.filter({ hasText: lines[3] }).waitFor();
+    await finalRows.nth(3).waitFor();
     const reply = floating.locator("[data-compact-reply]");
     await reply.filter({ hasText: newReply }).waitFor();
-    assert.doesNotMatch(await reply.innerText(), /check the details|private outline|---/);
+    assert.doesNotMatch((await reply.allInnerTexts()).join(" "), /check the details|private outline|---/);
     releaseOld.resolve();
     await page.locator("[data-answer]").filter({ hasText: oldReply }).waitFor();
-    assert.ok((await question.innerText()).includes(lines[3]));
-    assert.ok((await reply.innerText()).includes(newReply));
+    assert.deepEqual(await question.allTextContents(), lines.slice(2));
+    assert.deepEqual(await reply.allTextContents(), [oldReply, newReply]);
+    assert.ok(await caption.getByText("我们可以下周开始试点。", { exact: true }).isVisible());
+    await floating.getByRole("button", { name: "切换到完整视图" }).click();
+    const full = floating.locator('[data-floating-layout="full"]');
+    assert.deepEqual(await full.locator("[data-compact-question]").allTextContents(), lines.slice(2));
+    await full.locator("[data-floating-captions] li").filter({ hasText: lines[3] }).waitFor();
   } finally { releaseOld.resolve(); }
 });
+
+test("Older questions expand and a pinned question stays while the completed answer expires", options, async t => {
+  const at = Date.now();
+  const utterances = ["How would you", "plan the release?", "How would you test it?", "What would it cost?"].map((en, i) => ({
+    id: "utt_qa_clock_" + i, status: "final", spk: "A", isQuestion: true, speaker: "them", channel: "system",
+    at: at - 2400 + 500 * i, en, zh: "测试字幕", lang: "en", tl: "zh",
+  }));
+  const answers = utterances.slice(1).reverse().map(u => ({
+    id: "ans_qa_clock_" + u.id.slice(-1), at, completedAt: at, mode: "reply", status: "ready", utteranceId: u.id,
+    question: u.en, raw: "---REPLY---\nMy answer.", sources: [],
+  }));
+  const { page, floating } = await desktopMeeting(t, "interview", { utterances, answers }, at + 1000);
+  const questions = floating.locator("[data-floating-question]");
+  assert.equal(await questions.count(), 2);
+  const older = floating.getByRole("button", { name: "还有 1 题" });
+  await older.click();
+  await questions.getByText("How would you plan the release?", { exact: true }).waitFor();
+  await older.click();
+  const pin = questions.filter({ hasText: "How would you test it?" }).getByRole("button", { name: "固定此题" });
+  await pin.click();
+  await floating.mouse.move(1, 1);
+  await page.clock.fastForward(31_000);
+  await questions.getByText("What would it cost?", { exact: true }).waitFor({ state: "hidden" });
+  assert.deepEqual(await floating.locator("[data-compact-question]").allTextContents(), ["How would you test it?"]);
+  assert.ok(await floating.locator("[data-compact-caption]").isVisible());
+});
+
+for (const seconds of [15, 60, 0]) {
+  test("Floating card timeout and held interactions at " + seconds + " seconds", options, async t => {
+    const at = Date.now(), question = "Who owns the pilot?";
+    const utterances = [{ id: "utt_qa_timed", at, en: question, zh: "谁负责试点？", lang: "en", tl: "zh",
+      isQuestion: true, status: "final", spk: "A", speaker: "them", channel: "system" }];
+    const answers = [{ id: "ans_qa_timed", at, completedAt: at, mode: "reply", status: "ready", utteranceId: utterances[0].id,
+      question, raw: "---REPLY---\nAlex owns it.", sources: [] }];
+    const { page, floating } = await desktopMeeting(t, "interview", { utterances, answers }, at + 100, seconds);
+    const card = floating.locator("[data-floating-question]");
+    await card.waitFor();
+    if (seconds === 15) await card.hover();
+    if (seconds === 60) await card.getByRole("button", { name: "固定此题" }).focus();
+    await page.clock.fastForward((seconds || 120) * 1000 + 1000);
+    assert.ok(await card.isVisible());
+    if (seconds === 0) return;
+    if (seconds === 60) await card.getByRole("button", { name: "固定此题" }).blur();
+    await floating.mouse.move(1, 1);
+    await page.clock.fastForward((seconds - 5) * 1000);
+    assert.ok(await card.isVisible());
+    await page.clock.fastForward(6000);
+    await card.waitFor({ state: "detached" });
+    assert.ok(await floating.locator("[data-compact-caption]").isVisible());
+  });
+}
 
 test("A slide thumbnail expands on demand and keeps its summary in place through a page change", options, async t => {
   const { page, floating } = await desktopMeeting(t);
   let captures = 0;
+  let slideText = "Project Alpha 15";
+  await page.route("**/api/screens/inspect", route => route.fulfill({ json: { text: slideText, boxes: [] } }));
   await page.route("**/api/screens", async route => {
     if (route.request().method() !== "POST") return route.continue();
     const n = ++captures;
     await route.fulfill(eventStream("TITLE: 投影片 " + n + "\nSUMMARY: 本页小结 " + n + "\n- 要点 " + n));
   });
   assert.equal(await floating.locator("[data-compact-screen]").count(), 0);
-  await page.getByRole("radio", { name: "线上 · 声音和画面" }).click();
+  await page.getByRole("radio", { name: "线上会议" }).click();
+  await page.getByRole("switch", { name: "也收我的麦克风" }).uncheck();
+  await page.getByRole("switch", { name: "读共享画面" }).check();
   await startListening(page);
+  await page.getByRole("button", { name: "读整个画面" }).click();
   const card = floating.locator("[data-compact-screen]");
   await card.filter({ hasText: "投影片 1" }).waitFor();
   await floating.waitForFunction(() => {
@@ -221,8 +296,9 @@ test("A slide thumbnail expands on demand and keeps its summary in place through
   await toggle.click();
   await card.getByText("本页小结 1", { exact: true }).waitFor();
   assert.equal(captures, 1, "opening a recognized page must not request another model description");
+  slideText = "Project Beta 42";
   await page.evaluate(() => window.fixtureNextSlide());
-  await page.locator("[data-page-strip]").getByText(/投影片 2/).waitFor();
+  await card.getByRole("button", { name: "查看新画面" }).waitFor();
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
   assert.ok(await card.getByText("本页小结 1", { exact: true }).isVisible());
   await toggle.click();

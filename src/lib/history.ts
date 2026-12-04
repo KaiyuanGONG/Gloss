@@ -34,8 +34,8 @@ export type SavedScreen = {
   /** The screen whose picture stands for this one (a page that filled in step by step). */
   imageOf?: number;
 };
-export type SavedLine = { at: number; en: string; zh?: string; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean };
-export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number };
+export type SavedLine = { id?: string; at: number; en: string; zh?: string; draftZh?: string; joinedFrom?: string; translationLead?: string; translatedWithNext?: boolean; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean };
+export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number; incomplete?: boolean; truncated?: boolean; screenLabel?: string };
 /** A meeting as it is kept in the library (server/history.mjs). */
 export type SavedMeeting = {
   id: string;
@@ -48,6 +48,7 @@ export type SavedMeeting = {
   returns?: { at: number; n: number }[];
   checkpoints: { from: number; to: number; title: string; points: string[] }[];
   minutes: MinutesData | null;
+  minutesCoveredTo?: number;
   answers: SavedAnswer[];
   speakers: Record<string, { name?: string }>;
   speechUsage?: ReturnType<typeof normalizeSpeechUsage>;
@@ -71,8 +72,10 @@ export type SearchHit = PassageLabel & {
 export type HistorySource = SourceHit & PassageLabel & { meetingId?: string; at?: number; startedAt?: number; time?: string };
 
 /** What the library would keep of a meeting: a line, a screen that was read, or a finished answer. */
-export const hasSavableContent = (s: { utterances: unknown[]; screens: { status: string }[]; answers: { status: string; raw?: string }[] }) =>
-  s.utterances.length > 0 || s.screens.some((c) => c.status === "ready") || s.answers.some((a) => a.status === "ready" && !!a.raw);
+export const hasSavableContent = (s: { utterances: unknown[]; screens: { status: string }[]; answers: { status: string; raw?: string }[];
+  checkpoints?: { status: string; raw?: string }[]; minutes?: { data?: MinutesData } | null }) =>
+  s.utterances.length > 0 || s.screens.some((c) => c.status === "ready") || s.answers.some((a) => !!a.raw) ||
+  !!s.checkpoints?.some(n => n.status === "ready" || n.raw?.trim()) || !!s.minutes?.data;
 
 /**
  * "saved": in the library; "pictures": saved, but `failed` screenshots could
@@ -119,15 +122,13 @@ export function waitForMeeting(
  */
 export async function saveMeetingToHistory({
   saveScreens = false,
-  skipMinutes = false,
+  generateMinutes = false,
+  checkpointOnly = false,
   signal,
-}: { saveScreens?: boolean; skipMinutes?: boolean; signal?: AbortSignal } = {}): Promise<SaveResult> {
+}: { saveScreens?: boolean; generateMinutes?: boolean; checkpointOnly?: boolean; signal?: AbortSignal } = {}): Promise<SaveResult> {
   const s = useGlossStore.getState();
   if (!hasSavableContent(s)) return { status: "empty" };
   if (signal?.aborted) return { status: "failed" };
-  const utterances = s.utterances.map((u) =>
-    u.status === "translating" ? { ...u, zh: undefined } : u,
-  );
   try {
     const saved = await api<{ failedScreens?: number }>("/api/meetings", {
       method: "POST",
@@ -135,11 +136,16 @@ export async function saveMeetingToHistory({
       body: JSON.stringify({
         id: s.meetingId,
         saveScreens,
+        generateMinutes,
+        checkpointOnly,
         session: {
-          utterances,
+          utterances: s.utterances,
           screens: s.screens,
           checkpoints: s.checkpoints,
-          minutes: skipMinutes ? null : s.minutes,
+          minutes: s.minutes,
+          minutesTemplate: s.minutesTemplate,
+          meetingLang: s.config?.meetingLang,
+          targetLang: s.config?.targetLang,
           speakers: s.speakers,
           answers: s.answers,
           speechUsage: s.speechUsage,
@@ -150,7 +156,7 @@ export async function saveMeetingToHistory({
       }),
     });
     if (saved.failedScreens) return { status: "pictures", failed: saved.failedScreens };
-    toast.success(tr("这场会议已存入会议库，可以随时回放、搜索和提问。", "Saved to the meeting library, to replay, search and ask about."));
+    if (!checkpointOnly) toast.success(tr("会议已保存，可在会议库查看记录和会后整理。", "Meeting saved. Find the record and minutes in the library."));
     return { status: "saved" };
   } catch (error) {
     if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return { status: "failed" };
@@ -224,6 +230,10 @@ export async function generateBrief(topic: string, participants: string) {
 
 export const listMeetings = () => api<MeetingSummary[]>("/api/meetings");
 export const readMeeting = (id: string) => api<SavedMeeting>(`/api/meetings/${id}`);
+export const archivedMinutesJob = (id: string, start = false, signal?: AbortSignal) =>
+  api<{ state: "idle" | "pending" | "ready" | "error"; reason?: string }>(`/api/meetings/${id}/minutes`, {
+    method: start ? "POST" : "GET", signal,
+  });
 export const removeMeeting = (id: string) => api(`/api/meetings/${id}`, { method: "DELETE" });
 /** Adds what was on a saved meeting's screens to the documents. */
 export const screensToDocuments = (id: string) => api<{ name: string }>(`/api/meetings/${id}/documents`, { method: "POST", body: "{}" });

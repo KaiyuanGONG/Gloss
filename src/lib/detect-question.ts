@@ -31,10 +31,10 @@ export function isQuestion(text: string, lang = "en"): boolean {
   if (QUESTION_MARK.test(t)) return true;
   const first = (t.split(/[.!。！]/)[0] ?? t).trim();
   const all = lang === "auto";
-  if ((all || lang === "en") && (EN_START.test(first) || EN_MID.test(t)))
+  if ((all || lang === "en-fr" || lang === "en") && (EN_START.test(first) || EN_MID.test(t)))
     return true;
   if (
-    (all || lang === "fr") &&
+    (all || lang === "en-fr" || lang === "fr") &&
     (FR_START.test(first) || FR_INVERSION.test(first) || FR_MID.test(t))
   )
     return true;

@@ -23,6 +23,17 @@ const LETTERS = {
   it: /[àèéìòù]/,
 };
 
+// These words distinguish English and French in a mixed sentence. Shared words
+// such as "on" and "a" are intentionally excluded.
+const englishClue = /\b(?:we|they|you|will|can|the|this|with|need|please|would|should|have|from)\b/i;
+const frenchClue = /\b(?:nous|vous|les|une|des|pour|avec|est|demain|bonjour|envoyer|vendredi|jeudi|le|du)\b/i;
+export function captionLanguage(text, setting) {
+  if (setting === "en-fr") return "en-fr";
+  if (setting !== "auto") return setting;
+  if (englishClue.test(text) && frenchClue.test(text)) return "auto";
+  return detectLang(text) ?? "auto";
+}
+
 /**
  * @param {string} text
  * @returns {string | null} a language code from languages.mjs

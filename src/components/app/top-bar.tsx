@@ -6,25 +6,21 @@ import {
   Brain,
   ChevronDown,
   CircleHelp,
-  Compass,
   Download,
   Ellipsis,
   LibraryBig,
   FileText,
   Images,
   Info,
-  Keyboard,
   Languages,
   LoaderCircle,
   Mic,
   MonitorPlay,
-  Moon,
   NotebookPen,
   PictureInPicture2,
   Settings,
   ShieldCheck,
   Square,
-  Sun,
   Ticket,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -36,13 +32,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { selectClass } from "@/components/ui/form-list";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Kbd, Segmented } from "@/components/ui/segmented";
+import { Segmented } from "@/components/ui/segmented";
 import { SmoothWidth } from "@/components/ui/smooth-width";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useActions } from "@/hooks/meeting-context";
-import { resolvedTheme, useAppearance } from "@/lib/appearance";
 import { formatCost } from "@/lib/ai";
 import { downloadText, meetingMarkdown } from "@/lib/export";
 import { floatingSupported, toggleFloating, useFloating } from "@/lib/floating";
@@ -50,19 +44,18 @@ import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import { estimateTokens } from "@/lib/memory.mjs";
 import { isElectron } from "@/lib/platform";
-import { SCENE_IDS, sceneHint, sceneLabel } from "@/lib/scenes.mjs";
+import { presetLabel } from "@/lib/scenes.mjs";
 import { openSettings, showLibrary, showMeeting, showScreens, useGlossStore } from "@/lib/store";
-import { startTour } from "@/lib/tour";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
 import {
   MeetingLanguageSelect,
   MyLanguage,
-  SessionSwitches,
+  AssistanceField,
   SourceField,
+  PhotoButton,
   TranslateSwitch,
   sourceLabel,
-  useChangeScene,
   useScreenControls,
 } from "./session-fields";
 import { enCount } from "@/lib/count.mjs";
@@ -152,11 +145,10 @@ export function StatusPill({ compact = false }: { compact?: boolean }) {
  * change in the middle of a meeting. The start screen has the full version.
  */
 function SessionForm({ preparing }: { preparing: boolean }) {
-  const { lang, tr: t } = useTr();
+  const { tr: t } = useTr();
   const listening = useGlossStore((s) => s.listening),
     starting = useGlossStore((s) => s.starting),
     config = useGlossStore((s) => s.config);
-  const changeScene = useChangeScene();
   const busy = listening || starting || preparing;
   if (!config) return null;
   const row = "grid gap-1.5 px-3.5 py-3";
@@ -165,10 +157,15 @@ function SessionForm({ preparing }: { preparing: boolean }) {
     <div className="divide-y divide-line">
       <div className={row}>
         <div className="flex items-center justify-between gap-2">
-          <span className={label}>{t("参会方式", "How you are attending")}</span>
-          {busy && <span className="text-[12px] text-faint">{t("停止后可改", "Stop to change")}</span>}
+          <span className={label}>{t("声音从哪来", "Audio source")}</span>
+          {busy && <span className="text-[12px] text-faint">{t("暂停后可改", "Pause to change")}</span>}
         </div>
         <SourceField busy={busy} />
+        <ShareHelp />
+      </div>
+      <div className={row}>
+        <span className={label}>{t("Gloss 帮到什么程度", "How Gloss helps")}</span>
+        <AssistanceField />
       </div>
       <div className={row}>
         <span className={label}>{t("会上说什么语言", "Language spoken in the meeting")}</span>
@@ -179,23 +176,7 @@ function SessionForm({ preparing }: { preparing: boolean }) {
         <TranslateSwitch />
         <MyLanguage />
       </div>
-      <div className={row}>
-        <span className={label}>{t("会议类型", "Meeting type")}</span>
-        <select
-          aria-label={t("会议类型", "Meeting type")}
-          className={selectClass}
-          value={config.scene}
-          onChange={(e) => changeScene(e.target.value)}
-        >
-          {SCENE_IDS.map((id) => (
-            <option key={id} value={id}>
-              {sceneLabel(id, lang)}
-            </option>
-          ))}
-        </select>
-        <p className="text-[13px] leading-[1.5] text-faint">{sceneHint(config.scene, lang)}</p>
-      </div>
-      <SessionSwitches />
+      <UsageSummary />
     </div>
   );
 }
@@ -222,14 +203,14 @@ function SessionButton({ preparing }: { preparing: boolean }) {
           type="button"
           className="group inline-flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-[15px] text-fg transition-colors hover:bg-surface-2 data-[open]:bg-surface-2"
           // Cut short when the bar is crowded; the whole of it on hover.
-          title={`${pair} · ${sourceLabel(source, lang)} · ${sceneLabel(config.scene, lang)}`}
+          title={`${pair} · ${sourceLabel(source, lang)} · ${presetLabel(config.scene, lang)}`}
         >
           <Languages className="size-4 shrink-0 text-muted" />
           <span className="truncate">
             {pair}
             <span className="text-faint"> · {sourceLabel(source, lang)}</span>
             {/* Only where it fits whole; the session panel always names it. */}
-            <span className="hidden text-faint 2xl:inline"> · {sceneLabel(config.scene, lang)}</span>
+            <span className="hidden text-faint 2xl:inline"> · {presetLabel(config.scene, lang)}</span>
           </span>
           <ChevronDown className="size-3.5 shrink-0 text-faint transition-transform duration-200 group-data-[open]:rotate-180" />
         </button>
@@ -241,7 +222,7 @@ function SessionButton({ preparing }: { preparing: boolean }) {
   );
 }
 
-/** What this meeting has used so far; shown at the top of the More menu. */
+/** What this meeting has used so far, shown in its session popover. */
 function UsageSummary() {
   const { tr: t } = useTr();
   const utterances = useGlossStore((s) => s.utterances);
@@ -284,12 +265,9 @@ function UsageSummary() {
   );
 }
 
-/**
- * How to share so that the right thing is read: next to the button that
- * shares on wide windows; on narrow ones it opens from More, anchored to the
- * share button, so the bar keeps its room.
- */
-function ShareHelp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
+/** Sharing guidance in the session popover at any window width. */
+function ShareHelp() {
+  const [open, setOpen] = useState(false);
   const { tr: t } = useTr();
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -298,16 +276,19 @@ function ShareHelp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) 
           type="button"
           aria-label={t("怎么共享最合适", "How best to share")}
           title={t("怎么共享最合适", "How best to share")}
-          className="-ml-1 inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-fg data-[open]:bg-surface-2 data-[open]:text-fg one:pointer-events-none one:-ml-0 one:w-0 one:overflow-hidden one:opacity-0"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg text-[13px] text-muted hover:text-fg"
         >
-          <CircleHelp className="size-4" />
+          <CircleHelp className="size-4" />{t("怎么共享最合适", "How best to share")}
         </button>
       </PopoverTrigger>
       <PopoverContent label={t("怎么共享最合适", "How best to share")} align="end" className="w-[380px] max-w-[calc(100vw/var(--ui-zoom,1)-24px)]">
         <div className="grid gap-2 px-3 py-2.5 text-[13px] leading-relaxed text-muted">
           <p className="text-[15px] font-semibold text-fg">{t("怎么共享最合适", "How best to share")}</p>
           <p>{t("只需要画面：共享会议软件的窗口，或网页会议的标签页。Gloss 自己不会被拍进去。", "Picture only: share the meeting app's window or the web meeting's tab. Gloss itself stays out of the picture.")}</p>
-          <p>{t("还要电脑声音：Windows 上要选「整个屏幕」才能带系统音频。这时 Gloss 的窗口也在画面里，建议用悬浮窗，或在「这一页」的 ⋯ 菜单里选「只读这一块」，只看幻灯片的区域。", "With computer audio: on Windows only Entire Screen carries system audio, so Gloss is in the picture too. Use the floating window, or choose Read only this part in the ⋯ menu of This page to read just the slide area.")}</p>
+          <p>{isElectron
+            ? t("在 Gloss 选择会议窗口或屏幕，电脑播放的声音会一起收录。", "Choose the meeting window or screen in Gloss. Audio playing on the computer is included.")
+            : t("需要声音时，在浏览器的共享选择框里选会议标签页或可分享系统音频的屏幕，勾选同时分享音频。", "For audio, choose the meeting tab or a screen that offers system audio in the browser picker, then enable audio sharing.")}</p>
+          <p>{t("选好共享来源后可以框出幻灯片。会中点「改读屏范围」可以重选。", "After choosing a source, mark the slide area. Use Change area during the meeting to select it again.")}</p>
           <p>{t("画面停稳约 1 秒后识别；连续变化的视频和摄像头画面会被忽略，只有 Gloss 自己的界面时会自动跳过。", "A screen is read after it holds still for about a second; video and camera feeds are ignored, and a screen showing only Gloss is skipped.")}</p>
           <p className="flex items-start gap-1.5 text-fg/80">
             <Info className="mt-0.5 size-3.5 shrink-0" />
@@ -332,7 +313,7 @@ function BarButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={label} className={cn("px-2 xl:px-2.5", className)} {...props}>
+        <Button variant="ghost" size="sm" aria-label={label} className={cn("px-1.5 w480:px-2 xl:px-2.5", className)} {...props}>
           {icon}
           <span className="hidden xl:inline">{label}</span>
         </Button>
@@ -346,15 +327,13 @@ export function TopBar({
   onStart,
   preparing,
   onClear,
-  onHelp,
 }: {
   onStart: () => void;
   preparing: boolean;
   onClear: () => void;
-  onHelp: () => void;
 }) {
   const { startScreen, stopScreen } = useActions();
-  const { lang, tr: t } = useTr();
+  const { tr: t } = useTr();
   const listening = useGlossStore((s) => s.listening),
     starting = useGlossStore((s) => s.starting),
     loaded = useGlossStore((s) => s.loaded),
@@ -374,15 +353,11 @@ export function TopBar({
   const invite = useGlossStore((s) => (s.config ? activeInvite(s.config) : null));
   const sample = useGlossStore((s) => s.sample);
   const library = useGlossStore((s) => s.view === "library");
-  const theme = useAppearance((s) => s.theme);
   const floating = useFloating((s) => !!s.win);
-  const dark = resolvedTheme(theme) === "dark";
   const busy = listening || starting;
   const onReadyScreen = !library && !hasContent && !busy;
   const watching = screenOn || screenState !== "off";
   const showScreen = useScreenControls();
-  const toggleTheme = () => useAppearance.getState().set({ theme: dark ? "light" : "dark" });
-  const toggleUiLang = () => useAppearance.getState().set({ uiLang: lang === "zh" ? "en" : "zh" });
   function exportMeeting() {
     downloadText(
       `Gloss-${new Date().toISOString().slice(0, 10)}.md`,
@@ -390,9 +365,8 @@ export function TopBar({
     );
   }
   const hint = "menu-hint ml-auto text-[13px] tabular-nums";
-  const [shareHelp, setShareHelp] = useState(false);
   return (
-    <header className="material relative z-30 flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-2 w480:gap-1.5 w480:px-3 two:gap-2 two:px-4">
+    <header className="material relative z-30 flex min-h-[48px] shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1 w480:flex-nowrap w480:gap-1.5 w480:px-3 two:gap-2 two:px-4">
       <span className="flex shrink-0 items-center gap-1.5 select-none">
         <GlossMark className="size-[26px]" />
         <span className="hidden font-display text-[15px] font-semibold tracking-[-0.02em] w460:inline">Gloss</span>
@@ -408,6 +382,9 @@ export function TopBar({
           { value: "library", label: t("会议库", "Library") },
         ]}
       />
+      <BarButton className="two:hidden" data-action="toggle-library" icon={<LibraryBig />}
+        label={library ? t("回到当前会议", "Back to the current meeting") : t("会议库", "Meeting library")}
+        onClick={() => library ? showMeeting() : showLibrary()} />
       {title && !library && (
         <span className="hidden max-w-48 truncate text-[15px] text-muted w1180:inline" title={title}>
           {title}
@@ -471,7 +448,14 @@ export function TopBar({
           </div>
         </>
       )}
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+      <div className="ml-auto flex shrink-0 items-center gap-0 two:gap-0.5">
+        {!library && !onReadyScreen && <PhotoButton compact />}
+        {!library && <BarButton data-tour="end" label={t("结束", "End meeting")} icon={<Archive />}
+          tip={t("结束并保存会议", "End and save this meeting")} disabled={!hasContent && !listening} onClick={onClear} />}
+        {!library && floatingSupported && <BarButton label={floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
+          icon={<PictureInPicture2 />} aria-pressed={floating}
+          onClick={() => void toggleFloating().catch((e) => toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open the floating window")))} />}
+
         {/* The library and a replay have no live meeting to share a screen with or start. */}
         {!library && showScreen && (
           <>
@@ -489,12 +473,12 @@ export function TopBar({
                 else useGlossStore.setState({ screenOn: true });
               }}
             />
-            <ShareHelp open={shareHelp} setOpen={setShareHelp} />
           </>
         )}
-        {hasContent && !library && (
+        {!library && (
           <BarButton
             label={t("会后整理", "Minutes")}
+            disabled={!hasContent}
             icon={minutesState === "pending" ? <LoaderCircle className="animate-spin" /> : <NotebookPen />}
             className={cn(minutesState === "ready" && "text-brand hover:text-brand")}
             onClick={() => useGlossStore.setState({ minutesOpen: true })}
@@ -504,7 +488,7 @@ export function TopBar({
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" aria-label={t("更多", "More")} className="px-2 xl:px-2.5">
+                <Button variant="ghost" size="sm" aria-label={t("更多", "More")} className="px-1.5 w480:px-2 xl:px-2.5">
                   <Ellipsis />
                   <span className="hidden xl:inline">{t("更多", "More")}</span>
                 </Button>
@@ -513,21 +497,6 @@ export function TopBar({
             <TooltipContent>{t("更多", "More")}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end" className="min-w-64">
-            <UsageSummary />
-            <DropdownMenuSeparator />
-            {floatingSupported && (
-              <DropdownMenuItem
-                onSelect={() =>
-                  void toggleFloating().catch((e) =>
-                    toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open the floating window")),
-                  )
-                }
-              >
-                <PictureInPicture2 />
-                {floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
-                <Kbd className="ml-auto">P</Kbd>
-              </DropdownMenuItem>
-            )}
             <DropdownMenuItem onSelect={() => showScreens()}>
               <Images />
               {t("全部画面", "All screens")}
@@ -544,18 +513,6 @@ export function TopBar({
               {t("术语表", "Glossary")}
               <span className={hint}>{terms}</span>
             </DropdownMenuItem>
-            {/* Narrow windows have no room for the help beside the share button. */}
-            {!library && (
-              <DropdownMenuItem className="two:hidden" onSelect={() => setTimeout(() => setShareHelp(true), 0)}>
-                <CircleHelp />
-                {t("怎么共享最合适", "How best to share")}
-              </DropdownMenuItem>
-            )}
-            {/* Narrow windows have no room for the switch next to the logo. */}
-            <DropdownMenuItem className="two:hidden" data-action="toggle-library" onSelect={() => (library ? showMeeting() : showLibrary())}>
-              <LibraryBig />
-              {library ? t("回到当前会议", "Back to the current meeting") : t("会议库", "Meeting library")}
-            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => useGlossStore.setState({ briefOpen: true })}>
               <FileText />
               {t("会前简报", "Pre-meeting brief")}
@@ -570,43 +527,17 @@ export function TopBar({
               <Download />
               {t("导出 Markdown", "Export Markdown")}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!hasContent && !listening} onSelect={onClear}>
-              <Archive />
-              {t("结束并保存…", "End and save…")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={toggleTheme}>
-              {dark ? <Sun /> : <Moon />}
-              {dark ? t("浅色外观", "Light appearance") : t("深色外观", "Dark appearance")}
-              <Kbd className="ml-auto">T</Kbd>
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={toggleUiLang}>
-              <Languages />
-              {lang === "zh" ? "English interface" : "中文界面"}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onHelp}>
-              <Keyboard />
-              {t("快捷键", "Keyboard shortcuts")}
-              <Kbd className="ml-auto">?</Kbd>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={busy}
-              onSelect={() => void startTour()}
-            >
-              <Compass />
-              {t("新手引导", "Guided tour")}
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <BarButton label={t("设置", "Settings")} icon={<Settings />} onClick={() => openSettings()} />
         {!library && (
         <Button
           data-tour="start"
-          className="ml-1 h-10 shrink-0 rounded-full px-3.5 text-[15px] w480:ml-1.5 w480:px-4"
+          className="ml-0.5 h-9 shrink-0 rounded-full px-2.5 text-[15px] w480:ml-1.5 w480:px-4"
           variant={busy ? "rec" : onReadyScreen ? "secondary" : "brand"}
           disabled={!loaded || preparing}
-          aria-label={busy ? t("停止聆听", "Stop listening") : t("开始聆听", "Start listening")}
-          title={busy ? t("停止（L）", "Stop (L)") : t("开始（L）", "Start (L)")}
+          aria-label={busy ? t("暂停聆听", "Pause listening") : t("开始聆听", "Start listening")}
+          title={busy ? t("暂停（L）", "Pause (L)") : t("开始（L）", "Start (L)")}
           onClick={onStart}
         >
           <SmoothWidth className="gap-1.5">
@@ -617,8 +548,8 @@ export function TopBar({
             ) : (
               <Mic className="size-4" />
             )}
-            <span key={busy ? "stop" : "start"} className="swap-in">
-              {busy ? t("停止", "Stop") : t("开始", "Start")}
+            <span key={busy ? "stop" : "start"} className="swap-in hidden w480:inline">
+              {busy ? t("暂停", "Pause") : t("开始", "Start")}
             </span>
           </SmoothWidth>
         </Button>

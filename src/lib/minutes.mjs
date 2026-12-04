@@ -44,7 +44,22 @@ export function cleanMinutes(value) {
 }
 
 /** "ME" / "THEM" from the model, in the user's UI language. */
-export function ownerLabel(owner, ui = "zh") {
+/** Render model speaker tokens only in derived text. Verbatim transcripts keep the original words. */
+export function speakerText(text, speakers = {}, ui = "zh") {
+  return String(text ?? "").replace(/(?<![a-z0-9_])(?:THEM|SPEAKER)-([A-H])(?![a-z0-9_])/gi,
+    (_, id) => speakers[id.toUpperCase()]?.name || (ui === "en" ? "Speaker " : "说话人 ") + id.toUpperCase());
+}
+
+export function displayMinutes(minutes, speakers = {}, ui = "zh") {
+  const m = cleanMinutes(minutes);
+  const show = s => speakerText(s, speakers, ui);
+  const letter = e => ({ subject: show(e.subject), body: show(e.body) });
+  return { ...m, title: show(m.title), summary: m.summary.map(show), decisions: m.decisions.map(show), open: m.open.map(show),
+    actions: m.actions.map(a => ({ ...a, owner: show(a.owner), task: show(a.task) })), email: letter(m.email), emailTranslation: letter(m.emailTranslation) };
+}
+
+export function ownerLabel(owner, ui = "zh", speakers = {}) {
+  owner = speakerText(owner, speakers, ui);
   if (ui === "en") {
     if (/^me$/i.test(owner)) return "Me";
     if (/^them$/i.test(owner)) return "Other";

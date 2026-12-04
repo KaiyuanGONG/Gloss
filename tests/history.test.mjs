@@ -24,6 +24,19 @@ test.after(() => {
 });
 
 const T = Date.UTC(2026, 10, 10, 9, 0, 0);
+
+test("an older retry with the same meeting ID preserves later rows and screens while updating a corrected line", () => {
+  const id = "mtg_older_retry";
+  const lines = [{id:"line1",at:T,en:"first",status:"final"}, {id:"line2",at:T+1,en:"second",status:"final"}];
+  const screen = {id:"scr_retry_1",at:T+2,n:1,title:"Existing page",points:[],status:"ready"};
+  try {
+    archiveMeeting({utterances:lines,screens:[screen]},id);
+    archiveMeeting({utterances:[{...lines[0],en:"corrected"}]},id);
+    const saved=getMeeting(id);
+    assert.deepEqual(saved.utterances.map(u=>u.en),["corrected","second"]);
+    assert.equal(saved.screens[0].title,"Existing page");
+  } finally { deleteMeeting(id); }
+});
 const pricing = {
   utterances: [
     { at: T, en: "We have about two hundred seats in three regions.", zh: "我们在三个地区大约有两百个席位。", speaker: "them", spk: "A", status: "final" },

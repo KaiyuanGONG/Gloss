@@ -1,14 +1,15 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { langHeader, tr } from "./i18n";
+import { SCENES } from "./scenes.mjs";
 import { uid } from "./utils";
 import { isQuestion } from "./detect-question";
-import { api, type AiConfig, type AppError, type Timing, type SourceHit, type WebResult } from "./ai";
+import { api, type AiConfig, type AppError, type Timing, type SourceHit, type SearchService, type WebResult } from "./ai";
 import type { GlossaryEntry } from "./glossary.mjs";
 import type { Checkpoint as CheckpointBase } from "./checkpoints.mjs";
 import type { MinutesData } from "./minutes.mjs";
 import type { HardWord } from "./hard-words.mjs";
-import { detectLang } from "./detect-lang.mjs";
+import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
 
 export type { GlossaryEntry };
@@ -41,6 +42,8 @@ export type KnowledgeDoc = {
   scope?: "meeting";
   /** The meeting a "meeting" document belongs to. */
   meetingId?: string;
+  scan?: { pages: number[]; local: number[]; available: number[]; refined: number[] };
+  scanChecked?: boolean;
   indexWarning?: string;
   /** Indexed by another embedding model than the one in use: searched by keywords until indexed again. */
   indexStale?: boolean;
@@ -55,6 +58,11 @@ export type Utterance = Timing &
     en: string;
     /** Translation into the user's language. */
     zh?: string;
+    joinedFrom?: string;
+    translationLead?: string;
+    translatedWithNext?: boolean;
+    /** When capture completed, before transcription or retries. */
+    heardAt?: number;
     /** Meeting language when recognized ("auto" when detected per segment). */
     lang?: string;
     /** Language of the translation. */
@@ -88,7 +96,7 @@ export type Brief = Timing & {
 /** Voices told apart in this meeting, with the names the user gave them. */
 export type Speakers = Record<
   string,
-  { name?: string; centroid?: number[]; count?: number }
+  { name?: string; centroid?: number[]; count?: number; featureVersion?: string }
 >;
 /** "addressed": someone turned to the user; a quick recap and a reply. */
 export type AnswerMode = "reply" | "explain" | "addressed";
@@ -97,9 +105,11 @@ export type Alert = { at: number; answerId: string; name?: string };
 export type AnswerCard = Timing & {
   id: string;
   utteranceId?: string;
+  completedAt?: number;
   question: string;
   raw: string;
   sources: SourceHit[];
+  truncated?: boolean;
   at: number;
   status: "pending" | "ready" | "error" | "cancelled";
   error?: string;
@@ -112,8 +122,11 @@ export type AnswerCard = Timing & {
   /** Screen the question was about, and whether its screenshot was sent. */
   screenId?: string;
   screenN?: number;
+  screenLabel?: string;
   imageAttached?: boolean;
   notice?: string;
+  /** Retry a question with the same search choice and funding source. */
+  searchKind?: SearchService["kind"];
   /** Addressed answers: the user's name that was said, if any. */
   name?: string;
   /** Searched the web for this question: the query, the service and the results (cited as [W1]…). */
@@ -167,6 +180,8 @@ export type Session = {
   title?: string;
   brief: Brief | null;
   source: CaptureSource;
+  onlineMic?: boolean;
+  minutesTemplate?: string;
   qaMode: boolean;
   /** Recognize the screen whenever listening starts. */
   screenOn: boolean;
@@ -184,6 +199,7 @@ type State = Session & {
   startedAt: number | null;
   interim: string;
   cloudDraft: string;
+  cloudDraftZh: string;
   interimZh: string;
   docs: KnowledgeDoc[];
   glossary: GlossaryEntry[];
@@ -239,7 +255,7 @@ type State = Session & {
   recordSpeechUsage: (seconds: number, cost?: number) => void;
   setError: (error: AppError | string | null) => void;
   setKnowledgeOpen: (knowledgeOpen: boolean) => void;
-  addFinal: (en: string, origin?: Origin, spk?: string) => Utterance;
+  addFinal: (en: string, origin?: Origin, spk?: string, previousTranslation?: string, heardAt?: number) => Utterance;
   updateUtterance: (id: string, patch: Partial<Utterance>) => void;
   startAnswer: (card: Omit<AnswerCard, "id" | "raw" | "sources" | "at" | "status">) => string;
   updateAnswer: (id: string, patch: Partial<AnswerCard>) => void;
@@ -259,6 +275,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   loaded: false,
   sample: false,
   source: "mic",
+  onlineMic: true,
   listening: false,
   starting: false,
   startedAt: null,
@@ -276,6 +293,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   brief: null,
   interim: "",
   cloudDraft: "",
+  cloudDraftZh: "",
   interimZh: "",
   docs: [],
   glossary: [],
@@ -305,11 +323,11 @@ export const useGlossStore = create<State>()((set, get) => ({
   focusScreenId: null,
   focusUtteranceId: null,
   alert: null,
-  setSource: (source) => set({ source }),
+  setSource: (source) => set({ source, ...((source === "both" || source === "tab") && { onlineMic: source === "both" }) }),
   setMeetingSetup: (setup) => set((s) => {
     if (setup === "in-person") return { source: "mic", screenOn: false, crop: null };
     if (setup === "demo") return { source: "demo", screenOn: false, crop: null };
-    return { source: s.source === "both" ? "both" : "tab", screenOn: setup === "online-slides" };
+    return { source: s.onlineMic !== false ? "both" : "tab", screenOn: setup === "online-slides" };
   }),
   setListening: (listening) =>
     set((s) => ({
@@ -318,17 +336,17 @@ export const useGlossStore = create<State>()((set, get) => ({
       startedAt: listening ? (s.startedAt ?? Date.now()) : null,
     })),
   setQaMode: (qaMode) => set({ qaMode }),
-  setInterim: (interim) => set({ interim, interimZh: "" }),
+  setInterim: (interim) => set(interim ? { interim } : { interim, interimZh: "" }),
   setInterimZh: (interimZh) => set({ interimZh }),
   recordSpeechUsage: (seconds, cost) =>
     set((state) => ({ speechUsage: addSpeechUsage(state.speechUsage, seconds, cost) })),
   setError: (error) => set({ error: typeof error === "string" ? { message: error } : error }),
   setKnowledgeOpen: (knowledgeOpen) => set({ knowledgeOpen }),
-  addFinal: (en, origin, spk) => {
+  addFinal: (en, origin, spk, previousTranslation, heardAt) => {
     const config = get().config;
     const meeting = config?.meetingLang ?? "en";
     // "auto" meetings: each sentence's own language, when it can be told.
-    const lang = meeting === "auto" ? (detectLang(en) ?? "auto") : meeting;
+    const lang = captionLanguage(en, meeting);
     const row: Utterance = {
       id: uid("utt"),
       en,
@@ -338,6 +356,8 @@ export const useGlossStore = create<State>()((set, get) => ({
       at: Date.now(),
       // Detection can be wrong; "auto" checks the patterns of every language.
       isQuestion: isQuestion(en, meeting),
+      ...(previousTranslation && { zh: previousTranslation }),
+      ...(heardAt !== undefined && { heardAt }),
       ...origin,
       ...(spk ? { spk } : {}),
     };
@@ -373,7 +393,9 @@ export const useGlossStore = create<State>()((set, get) => ({
   },
   updateAnswer: (id, patch) =>
     set((s) => ({
-      answers: s.answers.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+      answers: s.answers.map((a) => a.id === id ? { ...a, ...patch,
+        ...(a.status === "pending" && patch.status && patch.status !== "pending" ? { completedAt: Date.now() } : {}),
+      } : a),
     })),
   addScreen: (card) =>
     set((s) => ({ screens: [...s.screens, card].slice(-400) })),
@@ -412,6 +434,7 @@ export const useGlossStore = create<State>()((set, get) => ({
       screens: [],
       checkpoints: [],
       minutes: null,
+      minutesTemplate: undefined,
       speakers: {},
       // A new meeting starts (the brief was for the one that ended).
       meetingId: uid("mtg"),
@@ -426,6 +449,7 @@ export const useGlossStore = create<State>()((set, get) => ({
       alert: null,
       interim: "",
       cloudDraft: "",
+      cloudDraftZh: "",
       interimZh: "",
       error: null,
     });
@@ -471,11 +495,14 @@ export async function hydrateGlossStore() {
     docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
     glossary: glossary.entries,
     loaded: true,
+    qaMode: SCENES[config.scene]?.autoAnswer ?? false,
     ...(session
       ? {
           source: session.source || "mic",
           speechUsage: normalizeSpeechUsage(session.speechUsage),
-          qaMode: !!session.qaMode,
+          onlineMic: session.onlineMic ?? session.source !== "tab",
+          minutesTemplate: session.minutesTemplate,
+          qaMode: session.qaMode ?? SCENES[config.scene]?.autoAnswer ?? false,
           // Resuming a saved meeting keeps its notes and audio source. Reading
           // a new screen needs a fresh choice for this browser session.
           screenOn: false,
@@ -533,6 +560,8 @@ export const sessionOf = (s: State): Session => ({
   title: s.title,
   brief: s.brief,
   source: s.source,
+  onlineMic: s.onlineMic,
+  minutesTemplate: s.minutesTemplate,
   qaMode: s.qaMode,
   screenOn: s.screenOn,
   crop: s.crop,
@@ -582,6 +611,8 @@ export function watchGlossStore() {
         s.title === prev.title &&
         s.meetingId === prev.meetingId &&
         s.source === prev.source &&
+        s.onlineMic === prev.onlineMic &&
+        s.minutesTemplate === prev.minutesTemplate &&
         s.qaMode === prev.qaMode &&
         s.screenOn === prev.screenOn &&
         s.crop === prev.crop)

@@ -135,20 +135,34 @@ async function openInput(onSegment, onError, signal, onNativeText) {
     silent = context.createGain();
     silent.gain.value = 0;
     const strategy = captureStrategy();
+    let loading = false, localDrafts = strategy === "native";
+    function enableEnglishDrafts() {
+      if (loading || phase !== "running" || (strategy !== "adaptive" && !localDraftCapture(strategy))) return;
+      loading = true;
+      void import("./live-preview.mjs")
+        .then(({ openLivePreview }) => openLivePreview({ signal, onText: text => {
+          if (phase === "running" && localDrafts && text) onNativeText?.(text);
+        } }))
+        .then(engine => { if (phase === "running") live = engine; else engine.close(); })
+        .catch(() => { /* Keep the cloud draft and final pipeline active. */ });
+    }
     segmenter = new AudioSegmenter(SPEECH_RATE, (wav, info) => {
-      if (!info.draft) live?.reset();
+      if (!info.draft && localDrafts) live?.reset();
       const mark = info.draft ? "gloss:speech-draft" : "gloss:speech-segment";
       performance.clearMarks(mark);
       performance.mark(mark);
-      onSegment(wav, info);
-    }, strategy);
+      onSegment(wav, info.draft ? { ...info, localDrafts } : info);
+    }, strategy === "nativeAdaptive" ? "adaptive" : strategy);
     const toSpeechRate = resample(context.sampleRate);
     worklet.port.onmessage = ({ data }) => {
       if (phase !== "running" && phase !== "draining") return;
       if (data === "flushed") finish();
       else {
         const frame = toSpeechRate(data);
-        if (phase === "running") live?.push(frame);
+        if (phase === "running" && live) {
+          if (!localDrafts) localDrafts = segmenter.startLocalDrafts(carry => live.push(carry));
+          if (localDrafts) live.push(frame);
+        }
         segmenter.push(frame);
       }
     };
@@ -160,15 +174,9 @@ async function openInput(onSegment, onError, signal, onNativeText) {
         if (phase !== "ready") throw new Error("麦克风已关闭，请重新开始会议。");
         phase = "running";
         source.connect(filter).connect(worklet).connect(silent).connect(context.destination);
-        if (localDraftCapture(strategy)) {
-          void import("./live-preview.mjs")
-            .then(({ openLivePreview }) => openLivePreview({ signal, onText: text => {
-              if (phase === "running" && text) onNativeText?.(text);
-            } }))
-            .then(engine => { if (phase === "running") live = engine; else engine.close(); })
-            .catch(() => { /* Cloud final transcription continues. */ });
-        }
+        if (localDraftCapture(strategy)) enableEnglishDrafts();
       },
+      enableEnglishDrafts,
       stop,
     };
   } catch (error) {
@@ -185,7 +193,7 @@ async function openInput(onSegment, onError, signal, onNativeText) {
 export async function prepareMicrophone(onSegment, onError, onNativeText) {
   let controller = new AbortController();
   let input = await openInput(onSegment, onError, controller.signal, onNativeText);
-  let paused = false, ended = false, resuming;
+  let paused = false, ended = false, resuming, englishDrafts = false;
 
   function pause() {
     paused = true;
@@ -205,6 +213,7 @@ export async function prepareMicrophone(onSegment, onError, onNativeText) {
       opening.signal.throwIfAborted();
       next.start();
       input = next;
+      if (englishDrafts) next.enableEnglishDrafts();
       paused = false;
     }).catch(error => {
       opening.abort();
@@ -214,6 +223,10 @@ export async function prepareMicrophone(onSegment, onError, onNativeText) {
   }
   return {
     start() { input.start(); },
+    enableEnglishDrafts() {
+      englishDrafts = true;
+      input.enableEnglishDrafts();
+    },
     pause,
     resume,
     stop() {

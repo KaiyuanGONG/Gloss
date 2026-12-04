@@ -40,7 +40,7 @@ export function EndMeetingDialog({
   const [failed, setFailed] = useState(false);
   // Screenshots that could not be copied on the last try.
   const [pictures, setPictures] = useState(0);
-  const minutesFailed = useGlossStore((s) => s.minutes?.status === "error");
+  const autoMinutes = useGlossStore((s) => s.config?.autoMinutes ?? true);
   const [skipMinutes, setSkipMinutes] = useState(false);
   const [forcePartial, setForcePartial] = useState(false);
   const [sizes, setSizes] = useState<{ count: number; bytes: number } | null>(null);
@@ -52,7 +52,7 @@ export function EndMeetingDialog({
     setFailed(false);
     setPictures(0);
     setArchived(false);
-    setSkipMinutes(false);
+    setSkipMinutes(!autoMinutes);
     setForcePartial(false);
     setSizes(null);
     const screens = useGlossStore.getState().screens.map(({ id, status, repeatOf, ocr }) => ({ id, status, repeatOf, ocr }));
@@ -72,8 +72,8 @@ export function EndMeetingDialog({
           <DialogDescription>
             {savable
               ? t(
-                  "转写、画面文字、小结、回答和会后整理会存进会议库的一个文件夹，之后可以回放、搜索原话、跨会议提问。资料库、术语表和设置都会保留。",
-                  "The transcript, screen text, notes, answers and minutes go into a folder of the meeting library, where you can replay the meeting, search it and ask across meetings. Documents, glossary and settings stay as they are.",
+                  "会议记录和选中的截图会先保存到会议库。你也可以在回放里生成会后整理。",
+                  "Your meeting record and selected screenshots are saved to the library first. You can also generate minutes from the replay.",
                 )
               : t(
                   "没有可保存的内容：没有转写，没有识别出的画面，也没有完成的回答。可以清空，开始新会议。",
@@ -82,6 +82,10 @@ export function EndMeetingDialog({
           </DialogDescription>
         </DialogHeader>
         {savable && dir && <p className="font-mono text-[12px] leading-5 break-all text-faint">{dir}</p>}
+        {savable && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={!skipMinutes} disabled={saving} onChange={(e) => setSkipMinutes(!e.target.checked)} />
+          {t("保存后在后台生成会后整理", "Generate minutes in the background after saving")}
+        </label>}
         <div className={cn("grid gap-1 rounded-xl bg-surface-2 px-3.5 py-2.5", !savable && "hidden")}>
           <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-[15px] text-fg">
             <input
@@ -116,12 +120,7 @@ export function EndMeetingDialog({
                 `${pictures === 1 ? "1 screenshot" : `${pictures} screenshots`} could not be copied into the meeting's folder. The meeting and its screenshots are still here. Retry, or untick the screenshots to save the text only.`,
               )
             : t("当前会议仍保留，可以重试。", "The meeting is still open. Retry when you're ready.")}</p>}
-        {failed && !archived && !pictures && minutesFailed &&
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={skipMinutes} disabled={saving} onChange={(e) => setSkipMinutes(e.target.checked)} />
-            {t("跳过会后整理，保存已完成的会议内容", "Skip minutes and save the completed meeting content")}
-          </label>}
-        {failed && !archived && !pictures && !minutesFailed &&
+        {failed && !archived && !pictures &&
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={forcePartial} disabled={saving} onChange={(e) => setForcePartial(e.target.checked)} />
             {t("直接保存已有内容（跳过未完成收尾）", "Save completed content now (skip unfinished tail)")}

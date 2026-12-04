@@ -83,7 +83,7 @@ test("Quick trial and the full WebApp share one invitation, with separate person
       await page.reload();
       await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
       await page.locator("[data-utterance]").filter({ hasText: "邀请会议的第一句话" }).first().waitFor();
-      await page.locator("header").getByRole("button", { name: "停止聆听" }).click();
+      await page.locator("header").getByRole("button", { name: "暂停聆听" }).click();
       assert.ok(calls.includes("/audio/transcriptions"));
     } finally {
       await close();

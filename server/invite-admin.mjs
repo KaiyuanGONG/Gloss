@@ -32,7 +32,7 @@ function loginAttempts() {
 }
 
 export function attachInviteAdmin(app, {
-  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, openRouterStatus, modelSummary,
+  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, openRouterStatus, modelSummary, upstreamErrors, routeHealth,
 }) {
   const base = new URL(publicAddress);
   const secure = base.protocol === "https:";
@@ -96,7 +96,8 @@ export function attachInviteAdmin(app, {
     auth.logout(res.locals.adminToken);
     res.clearCookie(cookie, cookieOptions).json({ ok: true });
   });
-  app.get(api + "/overview", async (_req, res) => res.json({ ...store.overview(), openrouter: await openRouterStatus() }));
+  app.get(api + "/overview", async (_req, res) => res.json({ ...store.overview(), openrouter: await openRouterStatus(),
+    upstreamErrors: upstreamErrors?.() ?? [], routeHealth: routeHealth?.() }));
   app.get(api + "/invitations", (req, res) => {
     const { before, q, profile, status } = req.query;
     const result = store.listInvites({ before, q, profile, status, includeUsage: true });

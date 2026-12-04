@@ -1,7 +1,7 @@
 // Run on the operator's host, under the same account and database path for
 // issuing, serving and revoking. Only "serve" needs the upstream key.
 import path from "node:path";
-import { openInviteStore } from "../server/invite-store.mjs";
+import { DEFAULT_TRIAL_LIMITS, openInviteStore } from "../server/invite-store.mjs";
 import { openAdminAuth } from "../server/invite-admin-auth.mjs";
 import { createInviteGateway, defaultInviteModels } from "../server/invite-gateway.mjs";
 
@@ -33,6 +33,11 @@ function configuredModels(env, prefix) {
     ...(translate ? { translate } : {}),
     ...(deep ? { deep } : {}),
   };
+}
+
+function configuredSearch(env, name) {
+  const kind = env[name]?.trim();
+  return kind ? { kind, key: env[`${name}_KEY`]?.trim(), baseUrl: env[`${name}_URL`]?.trim() } : undefined;
 }
 
 function run() {
@@ -70,9 +75,8 @@ function run() {
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
-        search: env.GLOSS_INVITE_SEARCH
-          ? { kind: env.GLOSS_INVITE_SEARCH, key: env.GLOSS_INVITE_SEARCH_KEY, baseUrl: env.GLOSS_INVITE_SEARCH_URL }
-          : undefined,
+        search: configuredSearch(env, "GLOSS_INVITE_SEARCH"),
+        mainlandSearch: configuredSearch(env, "GLOSS_INVITE_SEARCH_MAINLAND"),
         applications: env.GLOSS_INVITE_RESEND_API_KEY ? {
           publicAddress: env.GLOSS_INVITE_PUBLIC_LINK_URL,
           sender: env.GLOSS_INVITE_MAIL_FROM,
@@ -107,7 +111,8 @@ function run() {
           console.log(JSON.stringify({ ...login, login: address.href }, null, 2));
         } finally { auth.close(); }
       } else {
-        const invitation = command === "issue-direct" ? store.issue("官方 API 混搭", "direct") : store.issue();
+        const policy = { limits: { webSearches: DEFAULT_TRIAL_LIMITS.webSearches } };
+        const invitation = command === "issue-direct" ? store.issue("官方 API 混搭", "direct", policy) : store.issue("", "default", policy);
         if (address) address.hash = "invite=" + invitation.code;
         console.log(JSON.stringify({ ...invitation, ...(address ? { invitation: address.href } : {}) }, null, 2));
       }

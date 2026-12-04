@@ -1,4 +1,4 @@
-import { Headphones, ImagePlus, Mic, MonitorPlay, Play } from "lucide-react";
+import { Headphones, ImagePlus, Mic, Play } from "lucide-react";
 import { toast } from "sonner";
 import { selectClass } from "@/components/ui/form-list";
 import { Segmented } from "@/components/ui/segmented";
@@ -10,7 +10,7 @@ import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, langLabel } from "@/lib/languages.mjs";
 import { isElectron } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
-import { SCENES } from "@/lib/scenes.mjs";
+import { SCENES, presetLabel, activeScene } from "@/lib/scenes.mjs";
 import { speechSupported } from "@/lib/speech";
 import { openSettings, useGlossStore, type CaptureSource, type MeetingSetup } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,7 @@ const SOURCE_LABELS = {
   mic: { zh: "麦克风", en: "Mic" },
   tab: { zh: "电脑声音", en: "System" },
   both: { zh: "两路", en: "Both" },
-  demo: { zh: "演示", en: "Demo" },
+  demo: { zh: "示例会议", en: "Example meeting" },
 };
 export const sourceLabel = (value: CaptureSource, lang: UiLang) =>
   (SOURCE_LABELS[value] ?? SOURCE_LABELS.mic)[lang];
@@ -38,6 +38,8 @@ export function saveSetting(patch: Partial<AiConfig>) {
 type Translate = (zh: string, en: string) => string;
 /** Hint under the audio source: what will be captured and how. */
 function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
+  if (source === "tab" && isElectron)
+    return t("在 Gloss 的共享选择器中选择会议窗口。桌面版会同时收录电脑播放的声音。", "Choose the meeting window in the Gloss picker. The desktop app also captures the audio playing on your computer.");
   if (source === "tab")
     return t(
       "浏览器会通过共享窗口取得电脑声音。请选择会议标签页，或选「整个屏幕」并勾选系统音频。",
@@ -78,26 +80,30 @@ export function SourceField({ busy }: { busy: boolean }) {
   const config = useGlossStore((s) => s.config);
   if (!config) return null;
   const online = source === "tab" || source === "both";
-  const setup: MeetingSetup = online ? (screenOn ? "online-slides" : "online-audio") : source === "demo" ? "demo" : "in-person";
+  const selected: MeetingSetup = online ? "online-audio" : source === "demo" ? "demo" : "in-person";
+  function select(setup: MeetingSetup) {
+    if (setup === selected) return;
+    if (useGlossStore.getState().screenState !== "off") stopScreen();
+    useGlossStore.getState().setMeetingSetup(setup);
+  }
   return (
     <div className="grid gap-1.5">
       <Segmented
         stretch
         className="grid grid-cols-2"
-        label={t("参会方式", "How you are attending")}
-        value={setup}
+        label={t("声音从哪来", "Audio source")}
+        value={selected}
         disabled={busy}
-        onChange={(v: MeetingSetup) => {
-          if (useGlossStore.getState().screenState !== "off") stopScreen();
-          useGlossStore.getState().setMeetingSetup(v);
-        }}
+        onChange={select}
         options={[
           { value: "in-person", label: <><Mic />{t("线下会议", "In person")}</> },
-          { value: "online-audio", label: <><Headphones />{t("线上 · 只听声音", "Online · audio only")}</> },
-          { value: "online-slides", label: <><MonitorPlay />{t("线上 · 声音和画面", "Online · audio + screen")}</> },
-          { value: "demo", label: <><Play />{t("演示", "Demo")}</> },
+          { value: "online-audio", label: <><Headphones />{t("线上会议", "Online meeting")}</> },
         ]}
       />
+      <button type="button" disabled={busy} aria-pressed={source === "demo"} onClick={() => select("demo")}
+        className="inline-flex min-h-8 items-center gap-1.5 justify-self-start text-[13px] text-brand hover:underline disabled:opacity-50">
+        <Play className="size-3.5" />{t("示例会议", "Example meeting")}
+      </button>
       {online && (
         <label className="flex items-center justify-between gap-3 py-1.5 text-[14px]">
           {t("也收我的麦克风", "Include my microphone")}
@@ -111,6 +117,8 @@ export function SourceField({ busy }: { busy: boolean }) {
           : t("只听麦克风，无需共享屏幕。", "Microphone only. Screen sharing is off. "))}
         {sourceHint(t, source, config)}
       </p>
+      {(online || source === "demo") && <ScreenSwitch />}
+      <PhotoButton />
     </div>
   );
 }
@@ -131,8 +139,8 @@ export function MeetingLanguageSelect({ busy, className }: { busy: boolean; clas
     >
       {MEETING_LANGS.map((code) => (
         <option key={code} value={code}>
-          {code === "auto"
-            ? t("自动识别", "Auto-detect")
+          {!LANGUAGES[code]
+            ? langLabel(code, lang)
             : LANGUAGES[code].native === langLabel(code, lang)
               ? LANGUAGES[code].native
               : `${LANGUAGES[code].native} · ${langLabel(code, lang)}`}
@@ -230,8 +238,8 @@ export function useScreenControls() {
 
 const row = "flex items-center gap-3 px-3.5 py-3";
 
-function ScreenSwitches() {
-  const { startScreen, stopScreen, addScreenImage } = useActions();
+function ScreenSwitch() {
+  const { startScreen, stopScreen } = useActions();
   const { tr: t } = useTr();
   const source = useGlossStore((s) => s.source),
     listening = useGlossStore((s) => s.listening),
@@ -257,9 +265,17 @@ function ScreenSwitches() {
           }}
         />
       </label>
-      <label className={cn(row, "relative cursor-pointer text-[14px] text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand")}>
+    </>
+  );
+}
+
+export function PhotoButton({ compact = false }: { compact?: boolean } = {}) {
+  const { addScreenImage } = useActions();
+  const { tr: t } = useTr();
+  return (
+      <label title={t("拍照或添加图片", "Take or add a picture")} className={cn(compact ? "inline-flex size-8 items-center justify-center" : row, "relative cursor-pointer text-[14px] text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand")}>
         <ImagePlus className="size-4" />
-        {t("添加单张图片", "Add one picture")}
+        {!compact && t("拍照或添加图片", "Take or add a picture")}
         <input type="file" accept="image/*" aria-label={t("添加单张图片", "Add one picture")}
           className="absolute inset-0 w-full cursor-pointer opacity-0"
           onChange={(e) => {
@@ -268,28 +284,41 @@ function ScreenSwitches() {
             if (file) void addScreenImage(file);
           }} />
       </label>
-    </>
   );
 }
 
-/** Per-meeting controls in the setup card and the session popover. */
-export function SessionSwitches({ className }: { className?: string }) {
-  const { tr: t } = useTr();
+/** Uses the existing per-meeting Q&A and name-alert preferences, including older settings. */
+export function AssistanceField() {
+  const { tr: t, lang } = useTr();
+  const config = useGlossStore((s) => s.config);
+  const qa = useGlossStore((s) => s.qaMode);
   const { toggleQa } = useActions();
-  const showScreen = useScreenControls();
-  const qaMode = useGlossStore((s) => s.qaMode);
-  return (
-    <div className={cn("divide-y divide-line", className)}>
-      {showScreen && <ScreenSwitches />}
-      <label className={row}>
-        <span className="grid flex-1 gap-0.5">
-          <span className="text-[15px] text-fg">{t("自动回答", "Answer automatically")}</span>
-          <span className={hintClass}>
-            {t("听到对方提问时，自动起草要点和一句可以直接说的回复。关掉后只在你点「生成回复」时作答。", "When the other side asks something, draft key points and a reply you can say. Off: answers only when you ask.")}
-          </span>
-        </span>
-        <Switch checked={qaMode} onCheckedChange={toggleQa} aria-label={t("自动回答对方的问题", "Answer their questions automatically")} />
-      </label>
-    </div>
-  );
+  const changeScene = useChangeScene();
+  if (!config) return null;
+  const mode = qa ? "all" : config.alertOn ? "addressed" : "captions";
+  async function choose(next: string) {
+    const alerts = next !== "captions";
+    if (useGlossStore.getState().config?.alertOn !== alerts) {
+      try { await saveSetting({ alertOn: alerts }); } catch { return; }
+    }
+    const auto = next === "all";
+    if (useGlossStore.getState().qaMode !== auto) toggleQa(auto);
+  }
+  return <div className="grid gap-3">
+    <Segmented stretch className="grid grid-cols-1 items-stretch" label={t("Gloss 帮到什么程度", "How Gloss helps")}
+      value={mode} onChange={(v) => void choose(v)}
+      options={[
+        { value: "captions", label: t("只看字幕和翻译", "Captions and translations only") },
+        { value: "addressed", label: t("点到我时提醒，并给一句回应", "Alert me and suggest a reply when addressed") },
+        { value: "all", label: t("别人的每个问题都给回答", "Answer every question from others") },
+      ]} />
+    <label className="grid gap-1 text-[13px] font-medium text-muted">
+      {t("场景预设（可选）", "Scene preset (optional)")}
+      <select className={selectClass} value={activeScene(config.scene)} onChange={(e) => changeScene(e.target.value)}>
+        <option value="general">{t("不选场景", "No preset")}</option>
+        {["interview", "client", "presentation"].map(id =>
+          <option value={id} key={id}>{presetLabel(id, lang)}</option>)}
+      </select>
+    </label>
+  </div>;
 }

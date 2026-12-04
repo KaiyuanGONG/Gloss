@@ -1,8 +1,13 @@
+import { FloatingQuestionTimeoutSetting } from "./floating-question-queue";
+import { invitationGuide, meetingGuide } from "@/lib/tour";
+import { MeetingNamesInput } from "./meeting-names-input";
+import { ScreenManualOption } from "./screen-reading-controls";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   BellRing,
   ChevronRight,
+  CircleHelp,
   Cpu,
   FolderOpen,
   Info,
@@ -31,7 +36,6 @@ import {
   formatCost,
   type AiConfig,
   type Effort,
-  type InviteUsage,
   type ModelCatalog,
   type ModelOption,
   type ProviderCaps,
@@ -40,7 +44,12 @@ import {
 } from "@/lib/ai";
 import { CAPTION_SCALES, useAppearance, type ThemePref, type UiLangPref } from "@/lib/appearance";
 import { chime, flashTitle } from "@/lib/attention";
-import { interpreter, speechSupported, useInterpreter, voicesFor } from "@/lib/interpreter";
+import { useInviteUsage } from "@/lib/route-env";
+import { interpreter, useInterpreter } from "@/lib/interpreter";
+import {
+  interpretationBlocked, naturalVoiceCapable, prepareLocalVoice, refreshLocalVoice, systemVoicesFor,
+  unlockInterpreterAudio, useLocalVoice, warmInterpreterVoice,
+} from "@/lib/interpreter-playback";
 import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { bitmapFromSvg, blobToBase64, encodeJpeg } from "@/lib/image";
 import { useTr, type UiLang } from "@/lib/i18n";
@@ -73,7 +82,7 @@ const MAINLAND_RECOMMENDATIONS: Partial<Record<Role, string>> = {
 const HF_MIRROR = "https://hf-mirror.com";
 // A sentence to try the interpreter voice with, in the language it reads.
 const VOICE_SAMPLE: Record<string, string> = {
-  zh: "这是同传朗读的试听：如果价格合适，我们可以先签两百个席位。",
+  zh: "如果价格合适，我们可以先签两百个席位。",
   en: "This is a preview: if the price works, we can start with two hundred seats.",
   fr: "Ceci est un aperçu : si le prix convient, nous pouvons commencer avec deux cents postes.",
   de: "Das ist eine Hörprobe: Wenn der Preis passt, starten wir mit zweihundert Plätzen.",
@@ -87,7 +96,7 @@ const VOICE_SAMPLE: Record<string, string> = {
 };
 
 type TestKind = "translate" | "qa" | "deep" | "screen";
-type Section = "language" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "advanced";
+type Section = "language" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "advanced" | "help";
 type SetDraft = (patch: Partial<AiConfig>) => void;
 type T = (zh: string, en: string) => string;
 
@@ -101,6 +110,7 @@ const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; b
   { id: "me", icon: BellRing, zh: "称呼与提醒", en: "Name & alerts", basic: true },
   { id: "look", icon: Palette, zh: "外观", en: "Appearance", basic: true },
   { id: "advanced", icon: SlidersHorizontal, zh: "高级", en: "Advanced", basic: false },
+  { id: "help", icon: CircleHelp, zh: "使用帮助", en: "Help", basic: false },
 ];
 const isSection = (id: unknown): id is Section => SECTIONS.some((s) => s.id === id);
 
@@ -122,10 +132,16 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
 }
 
 /** A group of advanced settings, folded until asked for. */
-function Fold({ id, title, summary, children }: { id: string; title: string; summary: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function Fold({ id, title, summary, children, initiallyOpen = false }: { id: string; title: string; summary: string; children: ReactNode; initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!initiallyOpen) return;
+    const frame = requestAnimationFrame(() => sectionRef.current?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [initiallyOpen]);
   return (
-    <section data-fold={id} className="border-b border-line last:border-b-0">
+    <section ref={sectionRef} data-fold={id} className="border-b border-line last:border-b-0">
       <button
         type="button"
         aria-expanded={open}
@@ -147,7 +163,7 @@ function Fold({ id, title, summary, children }: { id: string; title: string; sum
   );
 }
 
-export function SettingsDialog() {
+export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
   const { lang, tr: t } = useTr();
   const open = useGlossStore((s) => s.settingsOpen);
   const requested = useGlossStore((s) => s.settingsSection);
@@ -167,7 +183,9 @@ export function SettingsDialog() {
     [result, setResult] = useState(""),
     [saving, setSaving] = useState(false);
   const [section, setSection] = useState<Section>("language");
-  const [inviteUsage, setInviteUsage] = useState<InviteUsage | null>(null);
+  const usageInvite = open && section === "ai" && !draft?.privacy
+    ? draft?.providers.find((provider) => provider.id === draft.inviteService) : undefined;
+  const inviteUsage = useInviteUsage(usageInvite ?? null);
   const uiLang = useAppearance((s) => s.uiLang);
   const testAbort = useRef<AbortController | null>(null);
   // Narrow windows: whether more section tabs are off to the right.
@@ -207,12 +225,15 @@ export function SettingsDialog() {
       })
       .catch((error) => setCatalogState(error instanceof Error ? error.message : t("模型列表加载失败", "Could not load the model list")));
   }, [t]);
+  const configReady = !!config;
   useEffect(() => {
     if (open) {
+      if (!config) return;
       touched.current.clear();
       setDraft(config);
       loadModels();
-      if (isSection(requested)) setSection(requested);
+      if (requested === "interpreter") setSection("advanced");
+      else if (isSection(requested)) setSection(requested);
       else if (config && !config.available) setSection("ai");
       setAdding(intent === "add-service");
     } else {
@@ -222,8 +243,9 @@ export function SettingsDialog() {
       setPicking(null);
       setResult("");
     }
-    // Only when the dialog opens; saving keys reloads the list itself.
-  }, [open]);
+    // An early click waits for the first configuration. Later refreshes must
+    // preserve any edits already made in this draft.
+  }, [open, configReady]);
   // Services are saved the moment they change; the draft follows them. Jobs
   // not changed here take what the server now has (adding OpenRouter sets a
   // deep model there, and Save must not undo it), and a job that pointed at a
@@ -248,15 +270,6 @@ export function SettingsDialog() {
       return { ...d, providers: config.providers, roles, inviteService: config.inviteService, inviteDeepModel: config.inviteDeepModel };
     });
   }, [config?.providers]);
-  useEffect(() => {
-    setInviteUsage(null);
-    const inviteId = draft?.inviteService;
-    if (!open || section !== "ai" || !inviteId) return;
-    const abort = new AbortController();
-    api<InviteUsage | null>(`/api/invites/usage?service=${encodeURIComponent(inviteId)}`, { signal: abort.signal })
-      .then(setInviteUsage).catch(() => {});
-    return () => abort.abort();
-  }, [open, section, draft?.inviteService]);
   const errors = useMemo(
     () =>
       models.services
@@ -645,7 +658,7 @@ export function SettingsDialog() {
               })}
             </Group>
             </>}
-            <WebSearchSettings privacy={draft.privacy} />
+            <WebSearchSettings privacy={draft.privacy} inviteService={draft.inviteService ?? null} />
           </>
         )}
       </>
@@ -694,8 +707,12 @@ export function SettingsDialog() {
       <>
         <Heading title={t("外观", "Appearance")}>{t("这些设置立即生效，只保存在这个浏览器里。", "These apply right away and are kept in this browser only.")}</Heading>
         <Appearance />
+        <Group>
+          <div className="px-3.5"><FloatingQuestionTimeoutSetting /></div>
+        </Group>
       </>
     ),
+    help: <HelpSection onShortcuts={onHelp} />,
     advanced: (
       <>
         <Heading title={t("高级", "Advanced")}>
@@ -808,6 +825,15 @@ export function SettingsDialog() {
               >
                 <Switch checked={draft.diarize} onCheckedChange={(on) => set({ diarize: on })} aria-label={t("区分对方的不同说话人", "Tell their voices apart")} />
               </Row>
+              <Row label={t("大概几个人", "Expected speakers")}
+                hint={t("可选。只限制自动新增的声音数，不合并已确认的人。", "Optional upper limit for new voices. Existing speakers keep their labels.")}>
+                <select className={selectClass} value={draft.speakerMax ?? 0}
+                  aria-label={t("大概几个人", "Expected speakers")} disabled={!draft.diarize}
+                  onChange={e => set({ speakerMax: Number(e.target.value) })}>
+                  <option value={0}>{t("自动", "Automatic")}</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </Row>
               <Row
                 label={t("区分程度", "Separation")}
                 hint={t("一个人被分成两个：选「少分」。两个人被当成一个：选「多分」。", "One person split into two: choose Fewer. Two people merged into one: choose More.")}
@@ -898,8 +924,8 @@ export function SettingsDialog() {
           <Fold id="alerts" title={t("提醒", "Alerts")} summary={t("什么时候提醒、提醒声音", "When to alert, the sound")}>
             <AlertDetails draft={draft} set={set} />
           </Fold>
-          {speechSupported && (
-            <Fold id="interpreter" title={t("同传朗读", "Spoken translation")} summary={t("在耳机里读出对方的译文", "Their translations read into your headphones")}>
+          {(naturalVoiceCapable || "speechSynthesis" in window) && (
+            <Fold id="interpreter" initiallyOpen={requested === "interpreter"} title={t("同传朗读", "Spoken translation")} summary={t("音色、语速和试听", "Voice, speed and preview")}>
               <InterpreterSettings targetLang={draft.targetLang} />
             </Fold>
           )}
@@ -962,7 +988,7 @@ export function SettingsDialog() {
         >
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
-            {t("基础：语言、AI 服务、保存位置、隐私、数据去向、称呼与提醒、外观。其余在高级里。", "Basics: languages, AI services, save location, privacy, where data goes, name and alerts, appearance. Everything else is under Advanced.")}
+            {t("选择设置分类。使用帮助里可以查看快捷键和新手引导。", "Choose a settings category. Open Help for keyboard shortcuts and the meeting guide.")}
           </DialogDescription>
           {[true, false].map((basic) => (
             <div key={String(basic)} className={cn("flex gap-1 sm:grid sm:gap-0.5", !basic && "sm:mt-3 sm:border-t sm:border-line sm:pt-3")}>
@@ -1004,6 +1030,11 @@ export function SettingsDialog() {
           </div>
         </div>
         <footer className="flex items-center gap-2 border-t border-line bg-elevated px-5 py-3 sm:col-start-2">
+          {section !== "help" && (
+            <Button size="sm" variant="ghost" className="sm:hidden" onClick={() => setSection("help")}>
+              <CircleHelp />{t("使用帮助", "Help")}
+            </Button>
+          )}
           <p className="hidden min-w-0 flex-1 truncate text-[13px] text-faint md:block">
             {section === "look"
               ? t("外观已经生效；其余改动点「保存」后生效。", "Appearance has applied; other changes take effect when you save.")
@@ -1045,11 +1076,11 @@ function langOption(code: string, lang: UiLang) {
 }
 
 type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string; code?: "address" };
-type OcrInfo = { supported: boolean; languages: string[]; platform: string };
+type OcrInfo = { supported: boolean; languages: string[]; platform: string; engine?: "paddle" | "windows" };
 /** What the text recognition of this computer can do; none when it cannot be asked. */
 const readOcr = () =>
   api<OcrInfo>("/api/ocr")
-    .then((info) => ({ supported: !!info.supported, languages: info.languages ?? [], platform: info.platform ?? "" }))
+    .then((info) => ({ supported: !!info.supported, languages: info.languages ?? [], platform: info.platform ?? "", engine: info.engine }))
     .catch(() => ({ supported: false, languages: [], platform: "" }));
 
 /** One thing privacy mode needs, whether it is ready, and a button to look again. */
@@ -1157,6 +1188,8 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
         ? t(`已就绪 · 本机文字识别（${ocr.languages.join("、")}）`, `Ready · on-device text recognition (${ocr.languages.join(", ")})`)
         : chosen?.vision
           ? t(`已就绪 · 用 ${local(chosen.id)} 看图`, `Ready · ${local(chosen.id)} reads the images`)
+          : ocr.engine === "paddle"
+            ? t("首次读屏将下载本机 PaddleOCR 模型，下载完成后可离线使用。", "The first screen read downloads PaddleOCR. The cached model works offline.")
           : ocr.supported
             ? t("缺文字识别语言：在 Windows 设置 → 时间和语言 → 语言里添加。", "No text recognition language: add one in Windows Settings → Time & language → Language.")
             : t("本机文字识别只支持 Windows；这里需要选一个能看图的本机模型。", "On-device text recognition is Windows-only; here a local model that reads images is needed.");
@@ -1268,56 +1301,69 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
   const { lang, tr: t } = useTr();
   const prefs = useInterpreter();
   const privacy = useGlossStore((s) => !!s.config?.privacy);
-  const [voices, setVoices] = useState(() => voicesFor(targetLang));
+  const model = useLocalVoice();
+  const [voices, setVoices] = useState(() => systemVoicesFor(targetLang));
+  const mandarin = /^(zh|zh-CN|zh-Hans)$/i.test(targetLang);
   useEffect(() => {
-    if (!speechSupported) return;
-    const load = () => setVoices(voicesFor(targetLang));
+    const load = () => setVoices(systemVoicesFor(targetLang));
     load();
-    speechSynthesis.addEventListener("voiceschanged", load);
-    return () => speechSynthesis.removeEventListener("voiceschanged", load);
+    window.speechSynthesis?.addEventListener("voiceschanged", load);
+    return () => window.speechSynthesis?.removeEventListener("voiceschanged", load);
   }, [targetLang, privacy]);
-  // Privacy mode reads only with voices on this computer; with none there is nothing to read with.
-  const blocked = privacy && !voices.length;
-  if (!speechSupported) return null;
+  useEffect(() => { if (mandarin && naturalVoiceCapable) void refreshLocalVoice(); }, [mandarin]);
+  const localOffered = mandarin && naturalVoiceCapable && model.available;
+  const savedLocal = mandarin && (prefs.voice === "gloss-local:female" || prefs.voice === "gloss-local:male");
+  const localSelected = localOffered && savedLocal;
+  // Keep the stored preference when switching languages or running on an older server.
+  const selected = savedLocal || voices.some(v => v.voiceURI === prefs.voice) ? prefs.voice : "";
+  const blocked = interpretationBlocked(targetLang, selected) || (savedLocal && !localOffered && !voices.some(v => v.localService));
+  const voiceLabel = t(`声音（${langLabel(targetLang, lang)}）`, `Voice (${langLabel(targetLang, lang)})`);
+  const percentage = model.total > 0 ? Math.min(100, Math.round(100 * model.bytes / model.total)) : undefined;
+  const downloadMiB = model.total > 0 ? Math.round(model.total / 1_048_576 * 10) / 10 : 30;
+  const startAudio = () => {
+    unlockInterpreterAudio();
+    warmInterpreterVoice(targetLang, selected);
+  };
   return (
     <Group
-      footer={t(
-        "对方每句话翻译完就用系统语音读出来；跟不上时跳过较早的句子。转写栏的耳机按钮可以随时开关。请戴耳机，外放会被会议收进去（Gloss 会忽略收回来的自己的声音）。这些设置只保存在这个浏览器里。",
-        "Each of their lines is read aloud with a system voice once translated; older lines are skipped if it falls behind. The headphones button in the transcript toggles it. Wear headphones, or the meeting will hear it (Gloss ignores its own voice coming back). Kept in this browser only.",
-      )}
+      footer={t("请戴耳机，避免麦克风收进译文。转写栏的耳机按钮可以随时开关朗读。", "Wear headphones to keep translations out of the microphone. Use the headphones button in the transcript to turn reading on or off.")}
     >
       <Row
         label={t("在耳机里读出对方的译文", "Read their translations aloud")}
         hint={
-          blocked
-            ? t(
-                `隐私模式下只用这台电脑上的系统语音，这里没有本机的${langLabel(targetLang, lang)}语音，所以朗读已停用。`,
-                `Privacy mode only uses voices on this computer, and there is no local ${langLabel(targetLang, lang)} voice, so reading aloud is off.`,
-              )
-            : undefined
+          blocked ? t("当前译文语言没有可用音色。可以选择本机音色，或在系统设置中添加语音。", "No voice is available for this language. Choose an on-device voice or add a voice in system settings.") : undefined
         }
       >
-        <Switch checked={prefs.on && !blocked} disabled={blocked} onCheckedChange={(on) => prefs.set({ on })} aria-label={t("同传朗读", "Spoken translation")} />
+        <Switch checked={prefs.on && !blocked} disabled={blocked} onCheckedChange={(on) => { if (on) startAudio(); prefs.set({ on }); }} aria-label={t("同传朗读", "Spoken translation")} />
       </Row>
-      <Row
-        label={t(`声音（${langLabel(targetLang, lang)}）`, `Voice (${langLabel(targetLang, lang)})`)}
-        hint={
-          !voices.length
-            ? privacy
-              ? t(`隐私模式下不用在线语音。可以在系统的语音设置里添加本机的${langLabel(targetLang, lang)}语音。`, `Online voices are not used in privacy mode. Add a local ${langLabel(targetLang, lang)} voice in the system's speech settings.`)
-              : t(`这台电脑没有${langLabel(targetLang, lang)}语音，可以在系统的语音设置里添加。`, `This computer has no ${langLabel(targetLang, lang)} voice; add one in the system's speech settings.`)
-            : undefined
-        }
-      >
-        <select className={cn(selectClass, "w-48")} value={prefs.voice} onChange={(e) => prefs.set({ voice: e.target.value })}>
-          <option value="">{t("自动选择", "Automatic")}</option>
-          {voices.map((v) => (
-            <option key={v.voiceURI} value={v.voiceURI}>
-              {v.name}
-            </option>
-          ))}
+      <Row stack label={voiceLabel} htmlFor="interpreter-voice" hint={privacy
+        ? t("隐私模式仅列出在本机朗读的音色。", "Privacy mode only shows on-device voices.")
+        : voices.some(v => !v.localService) ? t("使用在线音色时，系统会将译文发给语音服务。", "With an online voice, your system sends the translation to its speech service.") : undefined}>
+        <select id="interpreter-voice" className={cn(selectClass, "w-full")} value={selected} onChange={(e) => prefs.set({ voice: e.target.value })}>
+          <option value="">{localOffered && model.ready ? t("自动选择 · 本机中文女声", "Automatic · on-device Mandarin female voice") : t("自动选择 · 系统音色", "Automatic · system voice")}</option>
+          {savedLocal && !localOffered && <option value={prefs.voice} disabled>{t("本机语音包不可用 · 仅用系统本机音色", "On-device pack unavailable · local system voices only")}</option>}
+          {localOffered && <optgroup label={t("免费本机自然语音", "Free on-device natural voices")}>
+            <option value="gloss-local:female">{t("中文自然女声 · 本机", "Natural Mandarin · Female · On device")}</option>
+            <option value="gloss-local:male">{t("中文自然男声 · 本机", "Natural Mandarin · Male · On device")}</option>
+          </optgroup>}
+          {voices.length > 0 && <optgroup label={t("系统音色", "System voices")}>
+            {voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name}{v.localService === false && t(" · 在线", " · Online")}</option>)}
+          </optgroup>}
         </select>
       </Row>
+      {localOffered && (localSelected || model.downloading) && (
+        <Row stack label={t("本机语音包", "On-device voice pack")} hint={model.ready
+          ? t("男女声均已就绪，可离线使用。", "Both voices are ready for offline use.")
+          : t(`男女声共用约 ${downloadMiB} MiB。首次下载后可离线朗读，开启所选音色也会开始下载。`, `Both voices share a ${downloadMiB} MiB download. Enabling the selected voice also starts the download. After that, reading works offline.`)}>
+          {model.downloading ? <div role="status" className="grid gap-1">
+            <span className="text-[13px] text-muted">{t("正在下载语音包", "Downloading voice pack")}{percentage !== undefined && ` · ${percentage}%`}</span>
+            <progress aria-label={t("下载进度", "Download progress")} max={100} value={percentage} className="h-1 w-full accent-brand" />
+          </div> : !model.ready && <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void prepareLocalVoice()}>{model.error ? t("重试下载", "Retry download") : t("下载语音包", "Download voice pack")}</Button>
+            {model.error && <span role="alert" className="text-[13px] text-danger">{t("未能下载。请检查网络或下载镜像。", "Download failed. Check your connection or download mirror.")}</span>}
+          </div>}
+        </Row>
+      )}
       <Row label={t("语速", "Speed")}>
         <Segmented
           size="sm"
@@ -1331,16 +1377,20 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
         <Switch checked={prefs.onlyThem} onCheckedChange={(on) => prefs.set({ onlyThem: on })} aria-label={t("只读对方的话", "Only their lines")} />
       </Row>
       <Row label={t("试听", "Preview")}>
-        <Button size="sm" variant="secondary" disabled={blocked} onClick={() => interpreter.say(VOICE_SAMPLE[targetLang] ?? VOICE_SAMPLE.en, targetLang)}>
+        <Button size="sm" variant="secondary" disabled={blocked || (localSelected && !model.ready)} onClick={() => {
+          startAudio();
+          interpreter.say(VOICE_SAMPLE[targetLang] ?? VOICE_SAMPLE.en, targetLang);
+        }}>
           <Volume2 />
           {t("播放一句", "Play a line")}
         </Button>
+        {localSelected && model.ready && model.error === "playback" && <span role="alert" className="text-[13px] text-danger">{t("播放失败，请重试。", "Playback failed. Try again.")}</span>}
       </Row>
     </Group>
   );
 }
 
-const PLATFORM: Record<string, string> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
+
 
 /** How screens are read; on-device OCR exists only on Windows. */
 function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
@@ -1350,7 +1400,6 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
     void readOcr().then(setOcr);
   }, []);
   const unsupported = ocr !== null && !ocr.supported;
-  const platform = ocr ? (PLATFORM[ocr.platform] ?? ocr.platform) : "";
   return (
     <Group
       title={t("怎么读屏幕", "How screens are read")}
@@ -1363,6 +1412,7 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
             )
       }
     >
+      <Row label={t("自动或手动读屏", "Screen reading trigger")}><ScreenManualOption /></Row>
       <Row stack label={t("方式", "Method")}>
         <Segmented
           stretch
@@ -1376,7 +1426,7 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
               value: "local",
               label: t("只在本机", "On device only"),
               disabled: unsupported,
-              title: unsupported ? t("本机文字识别只支持 Windows", "On-device text recognition is Windows-only") : undefined,
+              title: unsupported ? t("本机识字服务暂不可用", "Local text recognition is unavailable") : undefined,
             },
           ]}
         />
@@ -1387,21 +1437,13 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
             <LoaderCircle className="size-3.5 animate-spin" />
             {t("正在检查本机文字识别…", "Checking on-device text recognition…")}
           </p>
+        ) : ocr.engine === "paddle" ? (
+          <p className="text-[13px] leading-5 text-muted">
+            {ocr.languages.length ? t("PaddleOCR 本机模型已就绪。", "The on-device PaddleOCR model is ready.")
+              : t("首次读屏将下载本机 PaddleOCR 模型，之后可离线识字。", "The first read downloads the on-device PaddleOCR model. It then works offline.")}
+          </p>
         ) : unsupported ? (
-          <Callout tone="info">
-            <Info />
-            <span>
-              {t(
-                `系统自带的文字识别（OCR）只支持 Windows${platform ? `，当前是 ${platform}` : ""}。「只在本机」不可用；「智能」会自动改为把截图发给能看图的画面模型来理解。`,
-                `The system's own text recognition (OCR) is Windows-only${platform ? `; this is ${platform}` : ""}. On device only is unavailable, and Smart sends the screenshot to the vision-capable screen model instead.`,
-              )}
-              {draft.screenMode === "local" && (
-                <button type="button" className="ml-1 font-medium underline underline-offset-2" onClick={() => set({ screenMode: "smart" })}>
-                  {t("改用智能", "Switch to Smart")}
-                </button>
-              )}
-            </span>
-          </Callout>
+          <p className="text-[13px] leading-5 text-warn">{t("暂时无法检查本机识字服务。", "Cannot check local text recognition right now.")}</p>
         ) : ocr.languages.length ? (
           <p className="text-[13px] leading-5 text-live">
             {t(
@@ -1419,32 +1461,21 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
   );
 }
 
-const NAME_SPLIT = /[,，、;；\n]+/;
-
 /** What colleagues call the user, and whether to be alerted when they do. */
 function NameAndAlert({ draft, set }: { draft: AiConfig; set: SetDraft }) {
   const { tr: t } = useTr();
-  const [names, setNames] = useState(() => draft.myNames.join(", "));
   return (
     <Group footer={t("什么时候算点到你、要不要响一声，在「高级 → 提醒」里。", "What counts as being addressed, and the sound, are under Advanced → Alerts.")}>
       <Row
         stack
         label={t("同事怎么称呼你", "What colleagues call you")}
-        hint={t("可以写多个，用逗号隔开：英文名、中文名、昵称，以及识别常写错的样子。", "Several, separated by commas: your English name, other names, nicknames, and how recognition tends to misspell them.")}
+        hint={t("按回车或逗号添加英文名、中文名或昵称，也可以一次粘贴多个称呼。", "Press Enter or comma to add a name or nickname, or paste several at once.")}
       >
-        <Input
-          aria-label={t("同事怎么称呼你", "What colleagues call you")}
-          value={names}
-          placeholder={t("例如：Kevin, Kaiyuan, 开元", "e.g. Kevin, Kaiyuan")}
-          onChange={(e) => {
-            setNames(e.target.value);
-            set({ myNames: e.target.value.split(NAME_SPLIT).map((n) => n.trim()).filter(Boolean) });
-          }}
-        />
+        <MeetingNamesInput names={draft.myNames} onChange={myNames => set({ myNames })} />
       </Row>
       <Row
         label={t("被点名时提醒", "Alert me when addressed")}
-        hint={t("悬浮窗闪一下并切到回答页。桌面版还会闪任务栏，悬浮窗没开时自动弹出（不抢焦点）。", "The floating window flashes and shows the answer. The desktop app also flashes the taskbar and opens the floating window without taking focus.")}
+        hint={t("悬浮窗闪一下并显示回答卡。桌面版还会闪任务栏，悬浮窗没开时自动弹出（不抢焦点）。", "The floating window flashes and shows the answer card. The desktop app also flashes the taskbar and opens the floating window without taking focus.")}
       >
         <Switch checked={draft.alertOn} onCheckedChange={(on) => set({ alertOn: on })} aria-label={t("被点名时提醒", "Alert me when addressed")} />
       </Row>
@@ -1498,18 +1529,56 @@ function AlertDetails({ draft, set }: { draft: AiConfig; set: SetDraft }) {
 /** Very wide windows: keep every screen in view as a third column. */
 function ScreensColumnRow() {
   const { tr: t } = useTr();
-  const screensColumn = useAppearance((s) => s.screensColumn);
+  const screensColumn = useAppearance((s) => !s.screensColumnHidden);
   return (
     <Row
-      label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column on very wide windows")}
-      hint={t("窗口宽于 1560 像素时，全部画面一直显示在字幕和回答之间。立即生效。", "Above 1560 px, every screen stays visible between the transcript and the answers. Applies right away.")}
+      label={t("宽屏读屏时展开画面栏", "Show the screens column when sharing on wide windows")}
+      hint={t("字幕、画面与回答三栏放得下时自动展开，较窄时在字幕区查看。", "Show screens between the transcript and answers when all three fit. Narrow windows keep the screen above the transcript.")}
     >
       <Switch
         checked={screensColumn}
         onCheckedChange={(on) => useAppearance.getState().set({ screensColumn: on })}
-        aria-label={t("超宽屏时把画面固定为第三栏", "Pin screens as a third column")}
+        aria-label={t("宽屏读屏时展开画面栏", "Show screens in a third column")}
       />
     </Row>
+  );
+}
+
+function HelpSection({ onShortcuts }: { onShortcuts: () => void }) {
+  const { tr: t } = useTr();
+  const [step, setStep] = useState<number | null>(null);
+  const steps = [
+    { title: t("连接 AI 服务", "Connect an AI service"), description: invitationGuide(t) },
+    ...meetingGuide(t),
+  ];
+  return (
+    <>
+      <Heading title={t("使用帮助", "Help")} />
+      <Group>
+        <Row label={t("新手引导", "Meeting guide")} hint={t("会中也可以边听边看。", "You can read it while listening to a meeting.")}>
+          <Button size="sm" variant="secondary" aria-expanded={step !== null} onClick={() => setStep(step === null ? 0 : null)}>
+            {step === null ? t("打开新手引导", "Open meeting guide") : t("收起引导", "Close guide")}
+          </Button>
+        </Row>
+        {step !== null && (
+          <div className="grid gap-3 px-3.5 pb-4" data-help-guide>
+            <div className="grid gap-1" aria-live="polite">
+              <h3 className="text-[15px] font-semibold">{steps[step].title} <span className="font-normal text-muted">{step + 1} / {steps.length}</span></h3>
+              <p className="text-[14px] leading-relaxed text-muted">{steps[step].description}</p>
+            </div>
+            <div className="flex gap-2">
+              {step > 0 && <Button size="sm" variant="secondary" onClick={() => setStep(step - 1)}>{t("上一步", "Back")}</Button>}
+              <Button size="sm" variant="secondary" onClick={() => setStep(step === steps.length - 1 ? null : step + 1)}>
+                {step === steps.length - 1 ? t("完成", "Done") : t("下一步", "Next")}
+              </Button>
+            </div>
+          </div>
+        )}
+        <Row label={t("快捷键", "Keyboard shortcuts")}>
+          <Button size="sm" variant="secondary" onClick={onShortcuts}>{t("查看快捷键", "View shortcuts")}</Button>
+        </Row>
+      </Group>
+    </>
   );
 }
 

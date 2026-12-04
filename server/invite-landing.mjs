@@ -4,6 +4,7 @@ import express from "express";
 
 import { fileURLToPath } from "node:url";
 import { renderInvitePage } from "./invite-web/page.mjs";
+import { attachVoskRoutes, createVoskCache, voskDirectory } from "./vosk-model.mjs";
 
 // sendFile with the folder as its root, so an install under a folder whose
 // name starts with a dot (such as ~/.local) still serves its files.
@@ -18,6 +19,7 @@ const webAssets = {
   "capture.mjs": "./invite-web/capture.mjs",
   "live-preview.mjs": "./invite-web/live-preview.mjs",
   "meeting.mjs": "./invite-web/meeting.mjs",
+  "invite-model-errors.mjs": "../src/lib/invite-model-errors.mjs",
   "photo.mjs": "./invite-web/photo.mjs",
   "styles.css": "./invite-web/styles.css",
   "audio-segmenter.mjs": "../src/lib/audio-segmenter.mjs",
@@ -38,9 +40,10 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
     throw new Error("GLOSS_INVITE_WEBAPP_URL must be an HTTPS address.");
   const previewAssets = [
     ["vosk-0.0.8-worker.js", "text/javascript"],
-    ["en-us-0.15.tar.gz", "application/gzip"],
+    ["draft-worker.js", "text/javascript"],
     ["COPYING.txt", "text/plain"], ["NOTICE.txt", "text/plain"], ["MODEL-NOTICE.txt", "text/plain"],
   ];
+  attachVoskRoutes(app, "/v1/web/asr-preview", createVoskCache({ dir: voskDirectory({ gateway: true }) }));
   for (const [asset, mime] of previewAssets) {
     const file = fileURLToPath(new URL("../public/asr-preview/" + asset, import.meta.url));
     app.get("/v1/web/asr-preview/" + asset, (_req, res) => {

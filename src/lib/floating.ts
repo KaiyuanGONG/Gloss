@@ -40,14 +40,13 @@ export const useFloating = create<{
 /** Desktop app only (a browser window cannot let clicks through). */
 export const clickThroughSupported = isElectron && !!native?.setClickThrough;
 
-let detailOpen = false;
 let contentHeight = initialCompactHeight;
 let lastHeight = 0;
 
 function fitCompact() {
   const { win, layout } = useFloating.getState();
   if (!win || layout !== "compact") return;
-  const height = Math.max(100, Math.min(detailOpen ? 450 : 276, Math.ceil(contentHeight)));
+  const height = Math.max(100, Math.min(780, Math.ceil(contentHeight)));
   if (height === lastHeight) return;
   lastHeight = height;
   native?.setFloatingLayout?.("compact", height);
@@ -59,14 +58,8 @@ export function setFloatingContentHeight(height: number) {
   fitCompact();
 }
 
-export function setFloatingDetailOpen(open: boolean) {
-  detailOpen = open;
-  fitCompact();
-}
-
 export function setFloatingLayout(layout: FloatingLayout) {
   if (!compactFloatingSupported || useFloating.getState().layout === layout) return;
-  detailOpen = false;
   contentHeight = initialCompactHeight;
   lastHeight = 0;
   useFloating.setState({ layout });
@@ -134,10 +127,9 @@ export async function openFloating() {
     if (!isElectron) current.focus();
     return current;
   }
-  detailOpen = false;
   contentHeight = initialCompactHeight;
   lastHeight = 0;
-  const size = { width: 420, height: useFloating.getState().layout === "compact" ? initialCompactHeight : 640 };
+  const size = { width: Math.min(500, window.screen.availWidth || 500), height: useFloating.getState().layout === "compact" ? initialCompactHeight : 640 };
   const pip = (window as unknown as { documentPictureInPicture?: PipApi })
     .documentPictureInPicture;
   let win: Window | null;

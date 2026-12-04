@@ -51,7 +51,7 @@ test("Opening or previewing an invitation serves instructions without sending it
   }
   assert.deepEqual(requests, [["HEAD", "/v1"], ["GET", "/v1"], ["HEAD", "/v1/"], ["GET", "/v1/"]]);
   assert.equal((await fetch(address + "/v1/download/windows", { method: "POST" })).status, 404);
-  for (const name of ["app.mjs", "identity.mjs", "capture.mjs", "meeting.mjs", "audio-segmenter.mjs", "pcm-worklet.js", "stream-events.mjs", "styles.css"]) {
+  for (const name of ["app.mjs", "identity.mjs", "capture.mjs", "meeting.mjs", "invite-model-errors.mjs", "audio-segmenter.mjs", "pcm-worklet.js", "stream-events.mjs", "styles.css"]) {
     const asset = await fetch(address + "/v1/web/" + name);
     assert.equal(asset.status, 200, name);
     assert.match(asset.headers.get("content-type"), name.endsWith(".css") ? /css/ : /javascript/);

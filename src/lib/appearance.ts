@@ -20,6 +20,7 @@ type Prefs = {
   screensWidth: number;
   /** Very wide windows: keep the screens in a third column. */
   screensColumn: boolean;
+  screensColumnHidden: boolean;
   /** Interface size: 0.9, 1, 1.1 or 1.25 (src/lib/ui-scale.mjs). Captions have their own size on top. */
   uiScale: number;
 };
@@ -37,6 +38,7 @@ const defaults: Prefs = {
   rightWidth: null,
   screensWidth: 360,
   screensColumn: false,
+  screensColumnHidden: false,
   uiScale: 1,
 };
 
@@ -67,12 +69,12 @@ export const useAppearance = create<Appearance>()((set, get) => ({
   ...defaults,
   ...load(),
   set: (patch) => {
-    set(patch);
-    const { theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn, uiScale } = get();
+    set(patch.screensColumn === undefined ? patch : { ...patch, screensColumnHidden: !patch.screensColumn });
+    const { theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn, screensColumnHidden, uiScale } = get();
     try {
       localStorage.setItem(
         KEY,
-        JSON.stringify({ theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn, uiScale }),
+        JSON.stringify({ theme, uiLang, captionScale, display, rightWidth, screensWidth, screensColumn, screensColumnHidden, uiScale }),
       );
     } catch {
       /* private window or blocked storage: keep it for this session only */

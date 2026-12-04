@@ -117,13 +117,17 @@ export class ChangeTracker {
     volatileHits = 4,
   } = {}) {
     this.setSensitivity(sensitivity);
-    Object.assign(this, { settleMs, minGapMs, window, volatileHits });
+    Object.assign(this, { settleMs, window, volatileHits });
+    this.minGapMs = minGapMs;
     /** @type {Uint8Array | null} */ this.reference = null;
     /** @type {{ sample: Uint8Array, since: number } | null} */
     this.candidate = null;
     /** @type {Uint8Array | null} */ this.last = null;
     /** @type {Uint8Array[]} */ this.history = [];
     this.lastCommitAt = -Infinity;
+    this.motion = new Float32Array(BLOCKS);
+    this.textMask = new Uint8Array(BLOCKS);
+    this.hasTextMap = false;
   }
 
   /** @param {Sensitivity} sensitivity */
@@ -136,24 +140,40 @@ export class ChangeTracker {
   /** Blocks that changed in most of the recent consecutive samples. */
   volatileMask() {
     const mask = new Uint8Array(BLOCKS);
-    if (this.history.length < this.volatileHits) return mask;
     for (let i = 0; i < BLOCKS; i++) {
+      if (this.textMask[i]) continue;
       let hits = 0;
       for (const flags of this.history) hits += flags[i];
-      mask[i] = hits >= this.volatileHits ? 1 : 0;
+      mask[i] = hits >= this.volatileHits || (this.hasTextMap && this.motion[i] >= 5) ? 1 : 0;
     }
     return mask;
   }
 
+  /** OCR boxes normalized to the currently selected capture region. */
+  markText(boxes) {
+    this.textMask.fill(0);
+    this.hasTextMap = true;
+    for (const b of boxes) {
+      for (let y = Math.max(0, Math.floor(b.y * GRID_H)); y < Math.min(GRID_H, Math.ceil((b.y + b.h) * GRID_H)); y++)
+        for (let x = Math.max(0, Math.floor(b.x * GRID_W)); x < Math.min(GRID_W, Math.ceil((b.x + b.w) * GRID_W)); x++)
+          this.textMask[y * GRID_W + x] = 1;
+    }
+  }
+
   /** @param {Uint8Array} a @param {Uint8Array} b @param {Uint8Array} mask */
   changed(a, b, mask) {
-    return countChanged(blockDiffs(a, b), this.threshold, mask);
+    const diffs = blockDiffs(a, b);
+    // A changed digit or negation in a known text line can occupy one block.
+    const changed = countChanged(diffs, this.threshold, mask);
+    return this.hasTextMap && diffs.some((d, i) => this.textMask[i] && d > this.threshold + 3)
+      ? Math.max(this.minBlocks, changed) : changed;
   }
 
   /** @param {Uint8Array} sample @param {number} now ms */
   push(sample, now) {
     if (this.last) {
       const diffs = blockDiffs(sample, this.last);
+      for (let i = 0; i < BLOCKS; i++) this.motion[i] = this.motion[i] * 0.96 + (diffs[i] > this.threshold ? 1 : 0);
       this.history.push(diffs.map((d) => (d > this.threshold ? 1 : 0)));
       if (this.history.length > this.window) this.history.shift();
     }
@@ -184,10 +204,13 @@ export class ChangeTracker {
 
   /** The candidate has been still long enough and the last capture is not too recent. */
   ready(now) {
+    // Break the noise backoff for a large page change in an established text region.
+    const newSlide = this.minGapMs > 3000 && this.reference && this.candidate && this.textMask.some(Boolean)
+      && this.changed(this.candidate.sample, this.reference, this.volatileMask()) > BLOCKS / 3;
     return (
       !!this.candidate &&
       now - this.candidate.since >= this.settleMs &&
-      now - this.lastCommitAt >= this.minGapMs
+      now - this.lastCommitAt >= (newSlide ? 3000 : this.minGapMs)
     );
   }
 

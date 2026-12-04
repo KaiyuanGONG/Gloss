@@ -178,7 +178,7 @@ export const AnswerCard = memo(function AnswerCard({
             title={card.imageAttached ? t("发送了截图", "The screenshot was sent") : t("只用了画面文字", "Used the screen text only")}
           >
             {card.imageAttached && <Image className="size-3" />}
-            {t(`画面 ${card.screenN}`, `Screen ${card.screenN}`)}
+            <span className="max-w-40 truncate">{card.screenLabel || t(`画面 ${card.screenN}`, `Screen ${card.screenN}`)}</span>
           </button>
         ) : null}
         <span className="text-faint">
@@ -215,6 +215,11 @@ export const AnswerCard = memo(function AnswerCard({
         />
       )}
       {englishReply && <ReplyBox text={englishReply} lang={meetingLang} pending={pending} />}
+      {card.truncated && !pending && <Button variant="secondary" size="sm" className="mt-2"
+        onClick={() => ask({ question: card.question, mode: card.mode ?? "reply", deep: card.deep,
+          asker: card.typed ? "typed" : "them", utteranceId: card.utteranceId, continueId: card.id })}>
+        {t("继续回答", "Continue answer")}
+      </Button>}
       {(card.status === "error" || card.status === "cancelled") && (
         <div className="mt-3 flex items-center gap-2">
           <p className={cn("min-w-0 flex-1 text-[13px]", card.status === "error" ? "text-danger" : "text-muted")}>
@@ -232,6 +237,7 @@ export const AnswerCard = memo(function AnswerCard({
                 utteranceId: card.utteranceId,
                 asker: card.typed ? "typed" : "them",
                 screenId: card.screenId,
+                web: !!card.searchKind && card.searchKind === useGlossStore.getState().config?.search?.kind,
               })
             }
           >

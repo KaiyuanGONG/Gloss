@@ -3,10 +3,10 @@
 // browser holds it and as it is saved (the saved form has fewer fields).
 import { splitAnswer } from "./answer-format.mjs";
 import { langLabel } from "./languages.mjs";
-import { cleanMinutes, minutesMarkdown as writtenMinutes } from "./minutes.mjs";
+import { displayMinutes, speakerText, minutesMarkdown as writtenMinutes } from "./minutes.mjs";
 
 // Minutes read back from a file may lack a part; they are completed first.
-const minutesMarkdown = (minutes, ui) => writtenMinutes(cleanMinutes(minutes), ui);
+const minutesMarkdown = (minutes, ui, speakers) => writtenMinutes(displayMinutes(minutes, speakers, ui), ui);
 
 /** "14:03:27", in local time. */
 export const clockOf = (ts) =>
@@ -22,14 +22,14 @@ export function speakerOf(u, speakers = {}, ui = "zh") {
   return "";
 }
 
-export function notesMarkdown(checkpoints = [], _ui = "zh") {
+export function notesMarkdown(checkpoints = [], ui = "zh", speakers = {}) {
   return checkpoints
     .filter(ready)
     .map(
       (c) =>
         `### ${clockOf(c.from).slice(0, 5)}–${clockOf(c.to).slice(0, 5)} · ${c.title}\n${c.points.map((p) => `- ${p}`).join("\n")}`,
     )
-    .join("\n\n");
+    .map(note => speakerText(note, speakers, ui)).join("\n\n");
 }
 
 /** The screens in a few lines each; going back to an earlier one is one line. */
@@ -52,7 +52,8 @@ export function transcriptMarkdown(utterances = [], speakers = {}, ui = "zh") {
   return utterances
     .map((u) => {
       const who = speakerOf(u, speakers, ui);
-      return `**${clockOf(u.at)}${who ? ` · ${who}` : ""}**  \n${u.en}${u.zh ? `  \n${u.zh}` : ""}${u.error ? (en ? `  \n(${u.error})` : `  \n（${u.error}）`) : ""}`;
+      const translation = u.zh || (u.draftZh ? pick(ui, "临时译文 · ", "Draft translation · ") + u.draftZh : "");
+      return `**${clockOf(u.at)}${who ? ` · ${who}` : ""}**  \n${u.en}${translation && !u.translatedWithNext ? `  \n${translation}` : ""}${u.error ? (en ? `  \n(${u.error})` : `  \n（${u.error}）`) : ""}`;
     })
     .join("\n\n");
 }
@@ -80,7 +81,7 @@ export function meetingMarkdown({ utterances = [], screens = [], answers = [], c
   const date = new Date(utterances[0]?.at ?? screens[0]?.at ?? Date.now());
   // The meeting in progress wraps its minutes; a saved one holds them directly.
   const written = minutes?.data ?? (minutes?.summary ? minutes : null);
-  const notes = notesMarkdown(checkpoints, ui),
+  const notes = notesMarkdown(checkpoints, ui, speakers),
     shown = screensMarkdown(screens, ui),
     transcript = transcriptMarkdown(utterances, speakers, ui),
     qa = answersMarkdown(answers, ui);
@@ -88,7 +89,7 @@ export function meetingMarkdown({ utterances = [], screens = [], answers = [], c
   return [
     `# ${title || pick(ui, "Gloss 会议记录", "Gloss Meeting Record")} · ${date.toLocaleDateString(en ? "en-US" : "zh-CN")}`,
     langs && `${pick(ui, "语言：", "Languages: ")}${langs}`,
-    written && `## ${pick(ui, "会后整理", "Minutes")}\n\n${minutesMarkdown(written, ui)}`,
+    written && `## ${pick(ui, "会后整理", "Minutes")}\n\n${minutesMarkdown(written, ui, speakers)}`,
     notes && `## ${pick(ui, "小结", "Notes")}\n\n${notes}`,
     shown && `## ${pick(ui, "画面", "Screens")}\n\n${shown}`,
     `## ${pick(ui, "转写", "Transcript")}\n\n${transcript || pick(ui, "（无）", "(none)")}`,
@@ -132,7 +133,7 @@ export function screensDocument(meeting, ui = "zh") {
  */
 export function meetingFiles(meeting, ui = "zh") {
   const files = {};
-  const notes = notesMarkdown(meeting.checkpoints, ui);
+  const notes = notesMarkdown(meeting.checkpoints, ui, meeting.speakers);
   if (meeting.utterances.length)
     files["transcript.md"] = [
       heading(meeting, pick(ui, "转写", "Transcript"), ui),
@@ -142,7 +143,7 @@ export function meetingFiles(meeting, ui = "zh") {
       .filter(Boolean)
       .join("\n\n")
       .concat("\n");
-  if (meeting.minutes) files["minutes.md"] = `${heading(meeting, pick(ui, "会后整理", "Minutes"), ui)}\n\n${minutesMarkdown(meeting.minutes, ui)}\n`;
+  if (meeting.minutes) files["minutes.md"] = `${heading(meeting, pick(ui, "会后整理", "Minutes"), ui)}\n\n${minutesMarkdown(meeting.minutes, ui, meeting.speakers)}\n`;
   if (meeting.answers?.length) files["answers.md"] = `${heading(meeting, pick(ui, "问答", "Q&A"), ui)}\n\n${answersMarkdown(meeting.answers, ui)}\n`;
   if (meeting.screens.length) files["screens.md"] = screensDocument(meeting, ui);
   return files;

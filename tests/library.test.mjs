@@ -322,6 +322,7 @@ test("UNC network paths are rejected for the library and path-traversal screen I
   const meeting = getMeeting("mtg_sec_screens_01");
   assert.equal(meeting.utterances[0].zh, "检查屏幕边界。");
   assert.equal(meeting.utterances[1].zh, undefined);
+  assert.equal(meeting.utterances[1].draftZh, "半截未定");
   assert.equal(meeting.screens.length, 1);
   assert.equal(meeting.screens[0].n, 1);
   assert.equal(meeting.screens[0].image, undefined);

@@ -36,7 +36,8 @@ import { useMediaQuery, useWindowWidth } from "@/hooks/use-shortcuts";
 import { columnWidths } from "@/lib/columns.mjs";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { useAppearance } from "@/lib/appearance";
-import { readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
+import { archivedMinutesJob, readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
+import { displayMinutes, speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import { nearestIndex, pictureOf, screenAt, screenEvents, timeline } from "@/lib/replay.mjs";
@@ -186,7 +187,7 @@ function Line({
   const { tr: t } = useTr();
   const display = useAppearance((s) => s.display);
   const showSource = display !== "target" || !u.zh;
-  const showTarget = display !== "source" && !!u.zh;
+  const showTarget = display !== "source" && (!!u.zh || !!u.draftZh || !!u.translatedWithNext);
   const who = u.speaker === "me" || u.spk || u.speaker === "them" ? voiceLabel(u, speakers) : "";
   return (
     <li
@@ -230,7 +231,7 @@ function Line({
       )}
       {showTarget && (
         <p lang={u.tl ?? "zh"} className="caption-target mt-0.5 text-fg">
-          {u.zh}
+          {u.translatedWithNext ? t("译文接在下句", "Translation continues in the next line") : u.zh || t(`临时译文 · ${u.draftZh}`, `Draft translation · ${u.draftZh}`)}
         </p>
       )}
     </li>
@@ -268,8 +269,8 @@ function Marker({ screen, back, at, selected, picture, onSelect }: { screen: Sav
   );
 }
 
-function Note({ n, c }: { n: number; c: SavedMeeting["checkpoints"][number] }) {
-  const { tr: t } = useTr();
+function Note({ n, c, speakers }: { n: number; c: SavedMeeting["checkpoints"][number]; speakers: SavedMeeting["speakers"] }) {
+  const { tr: t, lang } = useTr();
   return (
     <li className="my-3 rounded-xl bg-bg px-4 py-3">
       <p className="flex items-center gap-1.5 text-[12px] text-muted">
@@ -279,13 +280,13 @@ function Note({ n, c }: { n: number; c: SavedMeeting["checkpoints"][number] }) {
           {formatClock(c.from).slice(0, 5)}–{formatClock(c.to).slice(0, 5)}
         </span>
       </p>
-      {c.title && <p className="mt-1 text-[15px] font-semibold tracking-[-0.01em]">{c.title}</p>}
+      {c.title && <p className="mt-1 text-[15px] font-semibold tracking-[-0.01em]">{speakerText(c.title, speakers, lang)}</p>}
       {c.points.length > 0 && (
         <ul className="mt-1.5 grid gap-1 text-[15px] leading-6 text-fg/85">
           {c.points.map((p, i) => (
             <li key={i} className="flex gap-2">
               <span className="mt-[9px] size-1 shrink-0 rounded-full bg-faint" />
-              <span className={cn(/^✓/.test(p) && "text-live", /^→/.test(p) && "text-warn")}>{p}</span>
+              <span className={cn(/^✓/.test(p) && "text-live", /^→/.test(p) && "text-warn")}>{speakerText(p, speakers, lang)}</span>
             </li>
           ))}
         </ul>
@@ -318,13 +319,14 @@ function Answer({ a, i, nearest, meetingLang, onScreen }: { a: SavedAnswer; i: n
           {kind.label}
         </span>
         {a.deep && <span className="rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium text-muted">{t("深度", "Deep")}</span>}
+        {(a.truncated || a.incomplete) && <span className="text-[12px] text-warn">{t("回答未完", "Partial answer")}</span>}
         {a.screenN ? (
           <button
             type="button"
             onClick={() => onScreen(a.screenN!)}
             className="-my-1 inline-flex h-8 items-center rounded-full bg-screen/10 px-2.5 text-[12px] font-medium text-screen transition-colors hover:bg-screen/15"
           >
-            {t(`画面 ${a.screenN}`, `Screen ${a.screenN}`)}
+            {t(`画面 ${a.screenN}`, `Screen ${a.screenN}`)}{a.screenLabel ? ` · ${a.screenLabel}` : ""}
           </button>
         ) : null}
         <span className="text-faint tabular-nums">{formatClock(a.at).slice(0, 5)}</span>
@@ -356,6 +358,44 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
   const width = useWindowWidth();
   const display = useAppearance((s) => s.display);
   const [meeting, setMeeting] = useState<SavedMeeting | null>(null);
+  const [minutesState, setMinutesState] = useState<"idle" | "pending" | "ready" | "error">("idle");
+  const [minutesError, setMinutesError] = useState("");
+  const [failureReason, setFailureReason] = useState<string>();
+  const [pollVersion, setPollVersion] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const job = await archivedMinutesJob(id, false, abort.signal);
+        if (abort.signal.aborted) return;
+        setMinutesState(job.state);
+        setFailureReason(job.reason);
+        if (job.state === "pending") timer = setTimeout(check, 900);
+        if (job.state === "ready") {
+          const updated = await readMeeting(id);
+          if (!abort.signal.aborted) setMeeting(updated);
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) setMinutesError(error instanceof Error ? error.message : String(error));
+      }
+    }
+    setMinutesError("");
+    void check();
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [id, pollVersion]);
+  async function generateMinutes() {
+    setMinutesError("");
+    setFailureReason(undefined);
+    setMinutesState("pending");
+    try {
+      await archivedMinutesJob(id, true);
+      setPollVersion(n => n + 1);
+    } catch (error) {
+      setMinutesState("error");
+      setMinutesError(error instanceof Error ? error.message : String(error));
+    }
+  }
   const [error, setError] = useState("");
   /** The chosen moment, and the row it was chosen on. */
   const [moment, setMoment] = useState<{ at: number; key: string } | null>(null);
@@ -369,10 +409,12 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
   useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
+    let active = true;
     readMeeting(id)
       .then((m) => {
+        if (!active) return;
         setMeeting(m);
-        if (!m.answers.length && m.minutes) setTab("minutes");
+        if (!m.answers.length) setTab("minutes");
         // Opened from a search result: at that screen when it was one (or when
         // there is no transcript), else at the sentence closest to that moment.
         if (at === undefined) return;
@@ -388,9 +430,21 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
         setMoment({ at: m.utterances[i].at, key: `line-${i}` });
         requestAnimationFrame(() => left.current?.querySelector(`[data-replay-line="${i}"]`)?.scrollIntoView({ block: "center" }));
       })
-      .catch((e) => setError(e instanceof Error ? e.message : t("读取失败", "Could not open it")));
+      .catch((e) => { if (active) setError(e instanceof Error ? e.message : t("读取失败", "Could not open it")); });
+    return () => { active = false; };
   }, [id]);
 
+  const failureText = {
+    interrupted: t("上次整理已中断，会议记录仍在。可以重新生成。", "Minutes generation was interrupted. The saved meeting is available to retry."),
+    length: t("模型达到长度上限。切换到支持更长输入和输出的纪要模型后重试。", "The model hit its length limit. Select a minutes model with a longer context and output limit, then retry."),
+    quota: t("模型服务的额度不足。检查服务余额或邀请额度后重试。", "The service has insufficient allowance. Check your balance or invitation allowance, then retry."),
+    access: t("纪要模型无法访问。请检查 AI 服务中的模型和邀请码或密钥。", "The minutes model is unavailable. Check your AI service, invitation or key."),
+    network: t("模型连接失败或超时。网络恢复后可以重试。", "The model connection failed or timed out. Retry when the connection is available."),
+    rate: t("模型正在限流，请稍后重试。", "The model is rate limiting requests. Retry in a moment."),
+    storage: t("写入纪要失败。检查会议库文件夹权限和磁盘空间后重试。", "Minutes could not be written. Check the library folder permissions and free space, then retry."),
+    model: t("模型未生成可用纪要。可重试或更换纪要模型。", "The model did not produce usable minutes. Retry or select another minutes model."),
+  };
+  const jobError = failureText[failureReason as keyof typeof failureText] || failureText.model;
   const rows = useMemo(() => (meeting ? timeline(meeting) : []), [meeting]);
   const events = useMemo(() => (meeting ? screenEvents(meeting) : []), [meeting]);
   // Answers in the order they were given, as the meeting is read from the top.
@@ -535,7 +589,7 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
                       onSelect={() => select(row.at, `screen-${row.at}`)}
                     />
                   ) : (
-                    <Note key={`note-${row.n}`} n={row.n} c={row.c} />
+                    <Note key={`note-${row.n}`} n={row.n} c={row.c} speakers={meeting.speakers} />
                   ),
                 )}
               </ol>
@@ -633,18 +687,24 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
           ))}
         </TabsContent>
         <TabsContent value="minutes" className="pt-1">
+          {minutesState !== "ready" && <div className="grid justify-items-start gap-2 px-1 py-3">
+            {minutesState === "pending"
+              ? <p role="status">{t("记录已保存，正在后台整理。", "Meeting saved. Minutes are being generated.")}</p>
+              : <Button size="sm" variant="secondary" data-generate-archived-minutes onClick={() => void generateMinutes()}>
+                  {minutesState === "error" ? t("重试会后整理", "Retry minutes") : t("用已存记录生成会后整理", "Generate minutes from saved records")}
+                </Button>}
+            {(minutesState === "error" || minutesError) && <p role="alert" className="text-sm text-danger">{minutesError || jobError}</p>}
+          </div>}
           {meeting.minutes ? (
             <MinutesBody
-              data={meeting.minutes}
+              data={displayMinutes(meeting.minutes, meeting.speakers, lang)}
               langs={{ meeting: meetingLang, target: first?.tl ?? "" }}
               onLine={(time) => {
                 const i = meeting.utterances.findIndex((u) => formatClock(u.at) === time || formatClock(u.at).slice(0, 5) === time.slice(0, 5));
                 if (i >= 0) goTo(meeting.utterances[i].at, `line-${i}`, `[data-replay-line="${i}"]`);
               }}
             />
-          ) : (
-            <p className="px-1 py-6 text-[15px] leading-relaxed text-muted">{t("这场会议没有生成会后整理。", "No minutes were written for this meeting.")}</p>
-          )}
+          ) : null}
         </TabsContent>
       </div>
       {askBox}

@@ -2,6 +2,7 @@
 // capabilities, reasoning settings per model, JSON audio transcription.
 // Every call takes the service it goes to ({ id, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
+import { inviteModelFailure } from "../src/lib/invite-model-errors.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget, openrouterBudgetMessage } from "../src/lib/openrouter-budget.mjs";
 import { fail } from "./errors.mjs";
 import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
@@ -69,8 +70,11 @@ function modelError(provider, status, upstream) {
     return fail("config", trialLimits[upstream.code], { status, code: upstream.code });
   if (provider.inviteExpiresAt && status === 402 && upstream?.code === OPENROUTER_IN_FLIGHT_BUDGET)
     return fail("provider", openrouterBudgetMessage(upstream.retryAfterSeconds), { status });
-  if (provider.inviteExpiresAt && [401, 402, 403].includes(status))
+  if (provider.inviteExpiresAt && [401, 402, 403].includes(status)) {
+    const failure = inviteModelFailure(status, upstream);
+    if (failure) return fail(failure.accessLost ? "config" : "provider", failure.message, { status });
     return fail("config", "邀请服务无法继续使用，请联系邀请方或选择自己的服务。", { status });
+  }
   return apiError(status, upstream?.message, upstream?.metadata);
 }
 
@@ -208,6 +212,7 @@ export async function chatStream({
       ],
       ...extra,
       ...(provider.inviteExpiresAt && purpose ? { gloss_purpose: purpose } : {}),
+      ...(provider.inviteExpiresAt && purpose === "deep" ? { gloss_effort: effort, gloss_output_tokens: maxTokens } : {}),
     }),
   });
   if (!response.ok) {
@@ -253,7 +258,7 @@ export async function chatStream({
     error.code = "OUTPUT_LIMIT";
     throw error;
   }
-  if (!ended && !finishReason)
+  if ((!ended && !finishReason) || finishReason === "aborted" || finishReason === "error")
     throw new Error("连接提前断开，内容可能不完整，请重试。");
   if (!text.trim()) throw new Error("模型返回了空内容，请更换模型。");
   return {
@@ -297,7 +302,7 @@ export function transcriptionResult(data, model, started, audioBase64) {
  * `hint` is a vocabulary prompt. OpenRouter forwards provider options only to
  * that provider, and only Groq's Whisper documents one, so others ignore it.
  */
-export async function transcribe(provider, audioBase64, model, signal, language, hint) {
+export async function transcribe(provider, audioBase64, model, signal, language, hint, languages) {
   if (!provider.key) throw fail("config", NO_KEY_MESSAGE);
   const started = performance.now();
   const once = async () => {
@@ -312,7 +317,7 @@ export async function transcribe(provider, audioBase64, model, signal, language,
       body: JSON.stringify({
         model,
         input_audio: { data: audioBase64, format: "wav" },
-        ...(language ? { language } : {}),
+        ...(provider.inviteExpiresAt && languages?.length > 1 ? { languages } : language ? { language } : {}),
         temperature: 0,
         ...(hint ? { provider: { options: { groq: { prompt: hint.slice(0, 800) } } } } : {}),
       }),

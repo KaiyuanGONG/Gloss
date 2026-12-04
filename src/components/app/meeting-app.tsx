@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { CropDialog } from "./crop-dialog";
@@ -16,6 +16,7 @@ import { PageStrip } from "./page-strip";
 import { QaPanel } from "./qa-panel";
 import { ReadyPanel } from "./ready-panel";
 import { ScreenPanel } from "./screen-panel";
+import { SharedAudioNotice } from "./shared-audio-notice";
 import { useScreenControls } from "./session-fields";
 import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
@@ -42,7 +43,7 @@ import {
   useShortcuts,
   useWindowWidth,
 } from "@/hooks/use-shortcuts";
-import { RIGHT_MIN, SCREENS_MIN, columnWidths } from "@/lib/columns.mjs";
+import { RIGHT_MIN, SCREENS_MIN, THREE_COLUMN_MIN, columnWidths } from "@/lib/columns.mjs";
 import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
 import { tr, useTr } from "@/lib/i18n";
@@ -129,9 +130,9 @@ export function MeetingApp() {
             onStart={onStart}
             preparing={preparing}
             onClear={() => setConfirmClear(true)}
-            onHelp={showHelp}
           />
           {!library && <CompactSession preparing={preparing} />}
+          {!library && <SharedAudioNotice />}
           <Banners onStart={onStart} />
           {/* The meeting stays mounted and goes on under the library. */}
           <div className={cn("flex min-h-0 flex-1 flex-col", library && "hidden")} inert={library}>
@@ -142,7 +143,7 @@ export function MeetingApp() {
           <KnowledgeDialog />
           <GlossaryDialog />
           <MinutesDialog />
-          <SettingsDialog />
+          <SettingsDialog onHelp={showHelp} />
           <MemoryDialog />
           <CropDialog />
           <ShortcutsDialog open={help} onOpenChange={setHelp} />
@@ -336,7 +337,7 @@ function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
 }
 
 /** The transcript, or the start screen before anything has been said. */
-function Stage({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
+function Stage({ onStart, preparing, showStrip = true }: { onStart: () => void; preparing: boolean; showStrip?: boolean }) {
   // Stays on the start screen while starting up and its checks run, and
   // comes back to it when a check fails before anything was heard.
   const idle = useGlossStore(
@@ -345,7 +346,7 @@ function Stage({ onStart, preparing }: { onStart: () => void; preparing: boolean
   const checking = useGlossStore((s) => !!s.preflight);
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <PageStrip />
+      {showStrip && <PageStrip />}
       <div key={idle ? "ready" : "live"} className="swap-in relative min-h-0 flex-1">
         {idle ? <ReadyPanel onStart={onStart} preparing={preparing} /> : <TranscriptPanel />}
         {/* Restarting in the middle of a meeting: the checks float over the transcript. */}
@@ -378,14 +379,12 @@ function ScreensDrawer() {
 }
 
 /** "What should I do": the answers and the question box. */
-function RightPane({ drawer }: { drawer: boolean }) {
-  // The answers stay mounted under the drawer (the question being typed).
+function RightPane() {
   return (
     <div data-tour="answers" className="relative h-full min-h-0 min-w-0 bg-bg">
-      <div className="absolute inset-0" inert={drawer}>
+      <div className="absolute inset-0">
         <QaPanel />
       </div>
-      {drawer && <ScreensDrawer />}
     </div>
   );
 }
@@ -455,19 +454,42 @@ function AnswerSheet() {
 
 function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
   const two = useMediaQuery("(min-width: 860px)");
-  const ultra = useMediaQuery("(min-width: 1560px)");
+  const area = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState<number | null>(null);
+  useEffect(() => {
+    if (!two || !area.current) return;
+    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
+    observer.observe(area.current);
+    return () => observer.disconnect();
+  }, [two]);
   const rightWidth = useAppearance((s) => s.rightWidth);
   const screensWidth = useAppearance((s) => s.screensWidth);
   const screenControls = useScreenControls();
   const hasScreens = useGlossStore((s) => s.screens.length > 0);
-  const pinned = useAppearance((s) => s.screensColumn) && ultra && (screenControls || hasScreens);
+  const forced = useAppearance(s => s.screensColumn);
+  const dismissed = useAppearance(s => s.screensColumnHidden);
+  const screenOn = useGlossStore(s => s.screenOn);
   const screensOpen = useGlossStore((s) => s.screensOpen);
-  const width = useWindowWidth();
+  const windowWidth = useWindowWidth();
+  const width = available ?? windowWidth;
+  const pinned = width >= THREE_COLUMN_MIN && (screensOpen || (!dismissed && (hasScreens || screenOn || forced && screenControls)));
+  useEffect(() => {
+    if (!pinned || !screensOpen) return;
+    if (dismissed) useAppearance.getState().set({ screensColumn: true });
+    const close = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target as Element | null)?.closest?.("[role='dialog'],[role='menu']")) return;
+      useGlossStore.setState({ screensOpen: false });
+      useAppearance.getState().set({ screensColumn: false });
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [pinned, screensOpen, dismissed]);
   const columns = columnWidths({ width, right: rightWidth, screens: screensWidth, pinned });
 
   if (two)
     return (
       <div
+        ref={area}
         className="grid min-h-0 flex-1 bg-surface"
         style={{
           gridTemplateColumns: pinned
@@ -475,17 +497,23 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
             : `minmax(0,1fr) 1px ${columns.right}px`,
         }}
       >
-        <Stage onStart={onStart} preparing={preparing} />
+        <div className="relative min-h-0 min-w-0">
+          <Stage onStart={onStart} preparing={preparing} showStrip={!pinned} />
+          {screensOpen && !pinned && <ScreensDrawer />}
+        </div>
         {pinned && (
           <>
             <Resizer pref="screensWidth" />
-            <div className="min-h-0 min-w-0 bg-bg">
-              <ScreenPanel />
+            <div data-screens-column className="min-h-0 min-w-0 bg-bg">
+              <ScreenPanel onClose={() => {
+                useGlossStore.setState({ screensOpen: false });
+                useAppearance.getState().set({ screensColumn: false });
+              }} />
             </div>
           </>
         )}
         <Resizer pref="rightWidth" />
-        <RightPane drawer={screensOpen && !pinned} />
+        <RightPane />
       </div>
     );
   return (

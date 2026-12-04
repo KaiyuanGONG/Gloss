@@ -108,6 +108,20 @@ test("Meeting context accompanies only the sentence as separate background data"
   assert.doesNotMatch(messages[0].content, /A product trial/);
 });
 
+test("The final draft is quoted data so corrected names and amounts can override it", async (t) => {
+  let messages;
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    messages = JSON.parse(options.body).messages;
+    return completion(["陈琳没有批准 15,000 元。"]);
+  });
+  const previousTranslation = "陈玲批准了 15,000 元。";
+  await translateStream({ input: "Chen Lin did not approve 15,000 yuan.", previousTranslation,
+    model: "openrouter::test/model", send() {} });
+  assert.equal(JSON.parse(messages[1].content).previous_translation, previousTranslation);
+  assert.ok(!messages[0].content.includes(previousTranslation));
+  assert.match(messages[0].content, /names, numbers and negation/);
+});
+
 test("Normal translations need one request and cancellation never starts a fallback", async (t) => {
   let calls = 0;
   const abort = new AbortController();

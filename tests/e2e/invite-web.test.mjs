@@ -30,6 +30,7 @@ test("A browser invitation drains and exports the last words, then reopens in ei
   const tailRequested = Promise.withResolvers();
   const allowTail = Promise.withResolvers();
   let clips = 0;
+  const translationInputs = [];
   const app = createInviteGateway({
     store, upstreamKey: "local-test-model-key",
     upstreamFetch: async (url, options) => {
@@ -43,7 +44,11 @@ test("A browser invitation drains and exports the last words, then reopens in ei
       }
       assert.ok(url.endsWith("/chat/completions"));
       const content = body.messages.at(-1).content;
-      if (translated.has(content)) return chatResponse(translated.get(content));
+      const input = content.startsWith("{") ? JSON.parse(content) : { source_text: content };
+      if (translated.has(input.source_text)) {
+        translationInputs.push(input);
+        return chatResponse(translated.get(input.source_text));
+      }
       assert.ok(content.includes(firstText));
       assert.ok(content.includes(question));
       return chatResponse(answer);
@@ -99,6 +104,7 @@ test("A browser invitation drains and exports the last words, then reopens in ei
     assert.ok(download.suggestedFilename().endsWith(".txt"));
     const saved = await readFile(await download.path(), "utf8");
     for (const text of [firstText, tailText, ...translated.values(), question, answer]) assert.ok(saved.includes(text), text);
+    assert.ok(translationInputs.some(input => input.source_text === tailText && input.preceding_speech === firstText));
     assert.ok(saved.indexOf(firstText) < saved.indexOf(tailText));
 
     now += 60_000;

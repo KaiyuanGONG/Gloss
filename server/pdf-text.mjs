@@ -71,11 +71,10 @@ export function scanLanguages(textPages, { meetingLang, targetLang } = {}) {
 /**
  * The document text with a `[第 n 页]` heading per page.
  * @param {Uint8Array} buffer
- * @param {{ ocr?: PdfOcr | null, langs?: { meetingLang?: string, targetLang?: string } }} [options]
+ * @param {{ ocr?: PdfOcr | null, langs?: { meetingLang?: string, targetLang?: string }, keepScans?: boolean }} [options]
  *   `ocr` reads pages of the same PDF; leave it out where there is none.
- * @returns {Promise<{ content: string, pageCount: number, scannedPages: number[], ocrPages: number[], ocrRan: boolean, ocrError?: string }>}
  */
-export async function extractPdf(buffer, { ocr = null, langs = {} } = {}) {
+export async function extractPdf(buffer, { ocr = null, langs = {}, keepScans = false } = {}) {
   const pages = await pdfPages(buffer);
   const scannedPages = pages.filter((p) => solid(p.text) < SCANNED_BELOW).map((p) => p.page);
   const ocrPages = [];
@@ -108,7 +107,7 @@ export async function extractPdf(buffer, { ocr = null, langs = {} } = {}) {
   }
   ocrPages.sort((a, b) => a - b);
   const content = pages.map((p) => `[第 ${p.page} 页]\n${p.text}`).join("\n\n");
-  if (content.replace(/\[第 \d+ 页\]/g, "").trim().length < 8) {
+  if ((!keepScans || !scannedPages.length) && content.replace(/\[第 \d+ 页\]/g, "").trim().length < 8) {
     if (!tried) throw new Error("这是扫描版 PDF，没有可提取的文字。请先 OCR 或粘贴文字。");
     throw new Error(
       `这是扫描版 PDF，本机文字识别也没有读出文字${ocrError ? `（${ocrError}）` : ""}。请粘贴文字。`,
@@ -120,6 +119,7 @@ export async function extractPdf(buffer, { ocr = null, langs = {} } = {}) {
     scannedPages,
     ocrPages,
     ocrRan: tried,
+    ...(keepScans && scannedPages.length ? { localPages: pages } : {}),
     ...(ocrError ? { ocrError } : {}),
   };
 }

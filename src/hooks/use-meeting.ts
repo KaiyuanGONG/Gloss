@@ -1,3 +1,4 @@
+import { captureComputerAudio, clearAudioRepair, useSharedAudio } from "@/lib/shared-audio";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import {
@@ -10,12 +11,12 @@ import {
   type StreamPacket,
   type Timing,
 } from "@/lib/ai";
+import { availableSearch, refreshInvitationSearch } from "@/lib/search-client";
 import type { HardWord } from "@/lib/hard-words.mjs";
 import { tr } from "@/lib/i18n";
 import { isLang, sttLanguage } from "@/lib/languages.mjs";
 import { loadLocalStt, transcribeLocally } from "@/lib/local-stt";
 import {
-  currentScreen,
   describedScreen,
   useGlossStore,
   hydrateGlossStore,
@@ -39,20 +40,23 @@ import { getSpeechRecognition, speechSupported } from "@/lib/speech";
 import { captureAudio, audioBase64 } from "@/lib/audio-capture";
 import { adaptiveCapture, captureStrategy, SpeechDraft, splitConfirmedQuestions, trimSeamRepeat } from "@/lib/audio-segmenter.mjs";
 import { isRunawayTranslation } from "@/lib/translation-guard.mjs";
+import { LiveTranslation, streamedTranslation } from "@/lib/live-translation";
+import { finishesPriorQuestion, openQuestionFragment } from "@/lib/floating-questions";
 import { LiveTranscriptSegmenter } from "@/lib/live-transcript.mjs";
 import { buildMemory, participants } from "@/lib/meeting-memory";
 import { saveMeetingToHistory, waitForMeeting } from "@/lib/history";
 import { screenMemoryText } from "@/lib/screen-format.mjs";
+import { questionScreen } from "@/lib/question-screen.mjs";
+import { captionContext } from "@/lib/caption-context.mjs";
 import { ScreenController } from "@/lib/screen-controller";
 import { CheckpointRunner } from "@/lib/checkpoint-runner";
 import { introducedName } from "@/lib/introductions.mjs";
 import {
-  SEPARATION,
-  SpeakerTracker,
   to16k,
   voiceprint,
   wavSamples,
 } from "@/lib/voiceprint.mjs";
+import { MeetingSpeakers, SEGMENT_SEPARATION } from "@/lib/meeting-speakers.mjs";
 import { isElectron } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
 import {
@@ -167,45 +171,6 @@ const sameText = (a: string, b: string) =>
   a.replace(/[\s\p{P}]/gu, "").toLowerCase() ===
   b.replace(/[\s\p{P}]/gu, "").toLowerCase();
 
-// Computer audio comes from a shared screen or tab. Windows only attaches it
-// when the user turns on the audio switch in Chrome's picker, so a missing
-// track gets advice that matches what was picked.
-async function captureComputerAudio() {
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 5, max: 10 } },
-      audio: true,
-      systemAudio: "include",
-      windowAudio: "system",
-      selfBrowserSurface: "exclude",
-    } as DisplayMediaStreamOptions);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "NotAllowedError")
-      throw new Error(tr("共享已取消，没有开始收音。", "Sharing cancelled. Audio capture did not start."));
-    throw error;
-  }
-  if (stream.getAudioTracks().length) return stream;
-  const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
-  stream.getTracks().forEach((t) => t.stop());
-  throw new Error(
-    surface === "window"
-      ? tr(
-          "共享单个窗口时没有带上声音。请重新开始，改选「整个屏幕」并打开系统音频开关；网页会议也可以选会议所在的标签页。",
-          "Sharing a single window did not include audio. Restart and choose Entire Screen with system audio enabled, or share the meeting browser tab.",
-        )
-      : surface === "browser"
-        ? tr(
-            "共享标签页时没有打开音频开关。请重新开始，并在共享窗口里打开分享标签页音频。",
-            "No audio track on shared tab. Restart and toggle 'Share tab audio' in the picker.",
-          )
-        : tr(
-            "共享屏幕时没有打开系统音频开关。请重新开始，并在共享窗口里打开分享系统音频。",
-            "No audio track on shared screen. Restart and enable 'Share system audio' in the picker.",
-          ),
-  );
-}
-
 export type AskInput = {
   question: string;
   mode: AnswerMode;
@@ -217,6 +182,8 @@ export type AskInput = {
   automatic?: boolean;
   /** Screen the question is about; the current one when omitted. */
   screenId?: string;
+  excludeScreen?: boolean;
+  continueId?: string;
   /** Search the web for this question first. */
   web?: boolean;
 };
@@ -242,10 +209,21 @@ export function useMeeting() {
   const answers = useRef(new Map<string, AbortController>());
   const automaticAnswers = useRef(new Set<string>());
   const audioRequests = useRef(new Set<AbortController>());
-  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  const previewRequest = useRef<AbortController | null>(null);
+  const previews = useMemo(() => {
+    const translate = async (text: string, source: string, target: string, signal: AbortSignal) => {
+      let result = "";
+      await streamRequest("/api/translate", { text, source, target, preview: true }, packet => {
+        if (packet.type === "reset") result = "";
+        if (packet.type === "delta") result += packet.delta ?? "";
+      }, signal);
+      return result;
+    };
+    const available = () => wantListen.current && !translationQueue.current.length && !translationRequests.current.size;
+    return {
+      mic: new LiveTranslation(translate, interimZh => useGlossStore.setState({ interimZh }), available),
+      cloud: new LiveTranslation(translate, cloudDraftZh => useGlossStore.setState({ cloudDraftZh }), available),
+    };
+  }, []);
   const autoTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const screenRef = useRef<ScreenController | null>(null);
   screenRef.current ??= new ScreenController();
@@ -255,47 +233,45 @@ export function useMeeting() {
   const notes = notesRef.current;
 
   // Voices on the other side, told apart by voiceprint (setting: diarize).
-  const voices = useRef<SpeakerTracker | null>(null);
+  const voices = useRef<MeetingSpeakers | null>(null);
+  const applyVoiceChanges = useCallback(() => {
+    const changes = voices.current?.drainChanges();
+    if (!changes?.size) return;
+    useGlossStore.setState(s => ({
+      utterances: s.utterances.map(row => changes.has(row.id) ? { ...row, spk: changes.get(row.id) } : row),
+    }));
+  }, []);
+  const refineVoices = useCallback(() => {
+    const names = Object.entries(useGlossStore.getState().speakers)
+      .filter(([, speaker]) => speaker.name).map(([id]) => id);
+    voices.current?.refine(names);
+    applyVoiceChanges();
+  }, [applyVoiceChanges]);
   const whoIsSpeaking = useCallback((wav: ArrayBuffer, previous?: string) => {
     const { config, speakers } = useGlossStore.getState();
-    if (!config?.diarize) return undefined;
+    if (!config?.diarize) return;
     if (!voices.current) {
-      voices.current = new SpeakerTracker({ threshold: SEPARATION[config.separation] });
-      voices.current.restore(
-        Object.entries(speakers).map(([id, s]) => ({
-          id,
-          centroid: s.centroid ?? [],
-          count: s.count ?? 1,
-        })),
-      );
+      voices.current = new MeetingSpeakers();
+      voices.current.restore(Object.entries(speakers).map(([id, s]) => ({ id, ...s })));
     }
-    voices.current.threshold = SEPARATION[config.separation];
+    voices.current.threshold = SEGMENT_SEPARATION[config.separation];
+    voices.current.max = config.speakerMax || 8;
     const wave = wavSamples(wav);
     const print = wave ? voiceprint(to16k(wave.samples, wave.rate)) : null;
-    // Too short to tell ("Yes.", "OK"): no label rather than a guess.
-    const hit = voices.current.assign(print?.vector ?? null, previous);
-    if (!hit) return undefined;
-    const known = voices.current.snapshot();
-    useGlossStore.setState((s) => ({
-      speakers: Object.fromEntries(
-        known.map((v) => [
-          v.id,
-          {
-            ...s.speakers[v.id],
-            centroid: v.centroid.map((x) => Math.round(x * 1000) / 1000),
-            count: v.count,
-          },
-        ]),
-      ),
+    const ticket = voices.current.observe(print, previous);
+    const snapshot = voices.current.snapshot();
+    useGlossStore.setState(s => ({
+      speakers: {
+        ...s.speakers,
+        ...Object.fromEntries(snapshot.map(v => [v.id, {
+          ...s.speakers[v.id], count: v.count, featureVersion: v.featureVersion,
+          centroid: v.centroid.map(x => Math.round(x * 1000) / 1000),
+        }])),
+      },
     }));
-    return hit.id;
-  }, []);
-  const stopPreview = () => {
-    clearTimeout(previewTimer.current);
-    previewRequest.current?.abort();
-    previewRequest.current = null;
-  };
-
+    applyVoiceChanges();
+    return ticket;
+  }, [applyVoiceChanges]);
   const pumpTranslations = useCallback(() => {
     while (
       translationRequests.current.size < 3 &&
@@ -312,6 +288,8 @@ export function useMeeting() {
       // local model (or the browser's translator) has nothing to translate with.
       const config = state.config;
       const mode = config?.translateMode ?? "full";
+      const { preceding, joinedFrom } = captionContext(state.utterances, id);
+      const inputText = joinedFrom ? preceding + " " + row.en : row.en;
       const startedMode = mode;
       const staleConfig = () => {
         const cur = useGlossStore.getState().config;
@@ -372,14 +350,13 @@ export function useMeeting() {
       }
       state.updateUtterance(id, {
         status: "translating",
-        zh: "",
         error: undefined,
         firstTokenMs: undefined,
         totalMs: undefined,
       });
       void (async () => {
         try {
-          if (state.config?.localTranslate && source !== "auto") {
+          if (state.config?.localTranslate && isLang(source) && !joinedFrom) {
             const began = performance.now();
             const local = await Promise.race([
               translateOnDeviceIfReady(row.en, source, target),
@@ -394,6 +371,7 @@ export function useMeeting() {
             }
             if (local && !isRunawayTranslation(row.en, local, target)) {
               const ms = Math.round(performance.now() - began);
+              interpreter.translationProgress(id, local, true);
               state.updateUtterance(id, {
                 zh: local,
                 status: "final",
@@ -404,10 +382,11 @@ export function useMeeting() {
               return;
             }
           }
-          let zh = "";
+          let zh = "", visible = row.zh ?? "";
           await streamRequest(
             "/api/translate",
-            { text: row.en, source, target },
+            { text: inputText, source, target, preceding: joinedFrom ? undefined : preceding,
+              ...(row.zh && !joinedFrom && { previousTranslation: row.zh }) },
             (p) => {
               if (controller.signal.aborted || staleConfig()) {
                 controller.abort();
@@ -417,28 +396,34 @@ export function useMeeting() {
               if (p.type === "reset") {
                 zh = "";
                 state.updateUtterance(id, {
-                  zh: "",
                   firstTokenMs: undefined,
                   totalMs: undefined,
                 });
               }
               if (p.type === "delta") {
                 zh += p.delta || "";
+                interpreter.translationProgress(id, zh);
+                visible = streamedTranslation(visible, zh);
                 state.updateUtterance(id, {
-                  zh,
+                  zh: visible,
+                  ...(joinedFrom && { translationLead: preceding }),
                   firstTokenMs: p.firstTokenMs,
                   model: p.model,
                 });
               }
-              if (p.type === "done")
+              if (p.type === "done") {
+                interpreter.translationProgress(id, zh, true);
                 state.updateUtterance(id, {
                   status: "final",
                   totalMs: p.totalMs,
                   cached: p.cached,
                   usage: p.usage,
                   // Already in the user's language (auto-detected meetings).
-                  ...(sameText(zh, row.en) ? { zh: undefined } : {}),
+                  zh: sameText(zh, inputText) ? undefined : zh || row.zh,
+                  ...(joinedFrom && zh && { joinedFrom, translationLead: preceding }),
                 });
+                if (joinedFrom && zh && !sameText(zh, inputText)) state.updateUtterance(joinedFrom, { translatedWithNext: true });
+              }
             },
             controller.signal,
           );
@@ -500,6 +485,10 @@ export function useMeeting() {
       const store = useGlossStore.getState();
       const question = input.question.trim();
       if (!question || saving.current) return;
+      const prior = input.continueId ? store.answers.find(a => a.id === input.continueId) : undefined;
+      if (input.continueId && (!prior?.truncated || answers.current.has(prior.id))) return;
+      const search = availableSearch(store.config);
+      const web = !prior && !!search && (input.web ?? (!input.automatic && search.kind === "trial"));
       if (
         input.utteranceId &&
         store.answers.some(
@@ -513,38 +502,46 @@ export function useMeeting() {
         else if (input.automatic) return;
         else stopAnswer(answers.current.keys().next().value!);
       }
-      const picked = input.screenId
-        ? store.screens.find((s) => s.id === input.screenId)
-        : currentScreen(store.screens);
+      const utterance = input.utteranceId ? store.utterances.find(u => u.id === input.utteranceId) : undefined;
+      const picked = questionScreen(store.screens, {
+        question, screenId: prior?.screenId ?? input.screenId,
+        excludeScreen: prior ? !prior.screenId : input.excludeScreen,
+        at: utterance?.heardAt ?? utterance?.at,
+      });
       const shown =
         picked && picked.status === "ready"
           ? describedScreen(store.screens, picked)
           : undefined;
-      const id = store.startAnswer({
+      const id = prior?.id ?? store.startAnswer({
         question,
         utteranceId: input.utteranceId,
         mode: input.mode,
         deep: input.deep,
         typed: input.asker === "typed",
-        screenId: shown?.id,
+        screenId: picked?.id,
         screenN: picked?.n || undefined,
+        screenLabel: picked && [shown?.title, new Date(picked.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })].filter(Boolean).join(" · "),
+        searchKind: web ? search?.kind : undefined,
       });
+      if (prior) store.updateAnswer(id, { status: "pending", error: undefined });
       const controller = new AbortController();
       answers.current.set(id, controller);
       if (input.automatic) automaticAnswers.current.add(id);
       if (input.utteranceId)
         store.updateUtterance(input.utteranceId, { answered: true });
-      let raw = "";
+      let raw = prior?.raw ? prior.raw.trimEnd() + "\n\n" : "";
       void streamRequest(
         "/api/ask",
         {
           question,
+          supportsContinuation: true,
+          ...(prior && { continuation: { text: prior.raw, web: prior.web } }),
           mode: input.mode,
           deep: !!input.deep,
           asker: input.asker,
           automatic: !!input.automatic,
           allowBuiltin: store.source === "demo" || store.sample,
-          memory: buildMemory(store.utterances, store.screens),
+          memory: buildMemory(store.utterances, picked ? store.screens.filter(s => s.at <= picked.at) : []),
           notes: store.checkpoints
             .filter((c) => c.status === "ready")
             .map(({ from, to, title, points }) => ({ from, to, title, points })),
@@ -554,8 +551,8 @@ export function useMeeting() {
           screen: shown
             ? { id: shown.id, n: picked?.n, text: screenMemoryText(shown) }
             : undefined,
-          attachImage: !!input.attach && !!shown,
-          web: !!input.web,
+          attachImage: !!shown && (prior ? prior.imageAttached === true : input.attach ?? !input.automatic),
+          web,
         },
         (p: StreamPacket) => {
           if (controller.signal.aborted) return;
@@ -578,6 +575,7 @@ export function useMeeting() {
           if (p.type === "done")
             store.updateAnswer(id, {
               status: "ready",
+              truncated: p.truncated === true,
               totalMs: p.totalMs,
               firstTokenMs: p.firstTokenMs,
               usage: p.usage,
@@ -599,6 +597,7 @@ export function useMeeting() {
         .finally(() => {
           answers.current.delete(id);
           automaticAnswers.current.delete(id);
+          if (web && search?.kind === "trial") void refreshInvitationSearch(store.config).catch(() => {});
         });
       return id;
     },
@@ -666,13 +665,13 @@ export function useMeeting() {
         setTimeout(() => {
           autoTimers.current.delete(id);
           if (useGlossStore.getState().qaMode) runAnswer(question, id, true);
-        }, 100),
+        }, openQuestionFragment(question) ? 4000 : 100),
       );
     },
     [runAnswer],
   );
   const ingestFinal = useCallback(
-    (input: string, origin?: Origin, voice?: string, answer = true) => {
+    (input: string, origin?: Origin, voice?: string, cloudTranslation?: string, heardAt?: number) => {
       const text = input.replace(/\s+/g, " ").trim();
       if (!text) return;
       // Our own interpretation in the headphones, heard back through computer audio.
@@ -682,8 +681,9 @@ export function useMeeting() {
       )
         return;
       // The live caption belongs to the microphone; computer audio leaves it alone.
-      const ownsInterim = origin?.channel !== "system";
-      if (ownsInterim) stopPreview();
+      const ownsInterim = cloudTranslation === undefined && origin?.channel !== "system";
+      const previous = cloudTranslation ?? (ownsInterim ? previews.mic.finalText(text) : "");
+      if (ownsInterim) previews.mic.reset();
       const store = useGlossStore.getState(),
         last = store.utterances.at(-1),
         now = Date.now();
@@ -703,7 +703,7 @@ export function useMeeting() {
           if (origin.speaker === "them" && echo.speaker === "me") {
             store.updateUtterance(echo.id, { speaker: "them" });
             if (
-              answer && !maybeAlert({ ...echo, speaker: "them" }) &&
+              !maybeAlert({ ...echo, speaker: "them" }) &&
               echo.isQuestion &&
               !echo.answered
             )
@@ -721,7 +721,12 @@ export function useMeeting() {
           return;
         }
       }
-      const row = store.addFinal(text, origin, voice);
+      const row = store.addFinal(text, origin, voice, previous, heardAt);
+      const continued = finishesPriorQuestion(last, row);
+      if (continued && last) {
+        clearTimeout(autoTimers.current.get(last.id));
+        autoTimers.current.delete(last.id);
+      }
       retryTranslation(row.id);
       // "Hi, I'm Marc": name the voice, unless the user already did.
       if (voice && !store.speakers[voice]?.name) {
@@ -736,54 +741,28 @@ export function useMeeting() {
           );
         }
       }
-      if (!answer || saving.current || maybeAlert(row)) return row.id;
+      if (saving.current || maybeAlert(row)) return row.id;
       // Questions you ask yourself are not answered automatically.
-      if (row.isQuestion && row.speaker !== "me") autoAnswer(row.id, text);
+      if ((row.isQuestion || continued) && row.speaker !== "me" && !(continued && last?.answered)) autoAnswer(row.id, text);
       return row.id;
     },
-    [retryTranslation, autoAnswer, maybeAlert],
+    [retryTranslation, autoAnswer, maybeAlert, previews],
   );
 
-  const updateInterim = useCallback((text: string) => {
+  const updateInterim = useCallback((text: string, lane: "mic" | "cloud" = "mic", recognitionEvent = true) => {
     if (!wantListen.current) return;
     const store = useGlossStore.getState();
-    if (store.interim === text) return;
-    store.setInterim(text);
-    clearTimeout(previewTimer.current);
-    const { meetingLang = "en", targetLang = "zh", translateMode = "full" } = store.config ?? {};
-    // A live translation only when sentences are translated in full.
-    if (meetingLang === targetLang || translateMode !== "full" || text.trim().length < 12 || !wantListen.current) return;
-    // Wait for a short pause; final subtitles never wait for this speculative request.
-    previewTimer.current = setTimeout(() => {
-      if (translationQueue.current.length || translationRequests.current.size) return;
-      previewRequest.current?.abort();
-      const controller = new AbortController();
-      previewRequest.current = controller;
-      let zh = "";
-      void streamRequest(
-        "/api/translate",
-        { text, source: meetingLang, target: targetLang, preview: true },
-        (packet) => {
-          if (controller.signal.aborted) return;
-          if (
-            packet.type === "reset" &&
-            useGlossStore.getState().interim === text
-          ) {
-            zh = "";
-            store.setInterimZh("");
-          }
-          if (
-            packet.type === "delta" &&
-            useGlossStore.getState().interim === text
-          ) {
-            zh += packet.delta || "";
-            store.setInterimZh(zh);
-          }
-        },
-        controller.signal,
-      ).catch(() => {});
-    }, 650);
-  }, []);
+    const current = lane === "cloud" ? store.cloudDraft : store.interim;
+    if (text === current && !recognitionEvent) return;
+    if (text !== current) {
+      if (lane === "cloud") useGlossStore.setState({ cloudDraft: text });
+      else store.setInterim(text);
+    }
+    const config = store.config;
+    const eligible = config && config.translateMode === "full" && config.meetingLang !== config.targetLang &&
+      config.resolved.translate;
+    previews[lane].observe(eligible ? text : "", config?.meetingLang ?? "en", config?.targetLang ?? "zh", recognitionEvent);
+  }, [previews]);
 
   // Minutes and a follow-up email. Automatic after a real meeting (enough new
   // speech since the last minutes), or on demand from the minutes dialog.
@@ -811,6 +790,7 @@ export function useMeeting() {
         signal: controller.signal,
         body: JSON.stringify({
           memory: buildMemory(store.utterances, store.screens),
+          template: store.minutesTemplate,
           notes: store.checkpoints
             .filter((c) => c.status === "ready")
             .map(({ from, to, title, points }) => ({ from, to, title, points })),
@@ -840,6 +820,7 @@ export function useMeeting() {
   }, []);
 
   const stop = useCallback((): Promise<boolean> => {
+    clearAudioRepair();
     if (draining.current) return draining.current;
     const store = useGlossStore.getState();
     const id = store.meetingId;
@@ -854,16 +835,20 @@ export function useMeeting() {
     media.current = [];
     timers.current.forEach(clearTimeout);
     timers.current = [];
-    stopPreview();
+    previews.mic.reset();
+    previews.cloud.reset();
     store.setListening(false);
     store.setInterim("");
-    useGlossStore.setState({ cloudDraft: "" });
+    useGlossStore.setState({ cloudDraft: "", cloudDraftZh: "" });
     // A failed check stays on screen; checks that were only interrupted go.
     if (!store.preflight?.some((item) => item.status === "failed"))
       useGlossStore.setState({ preflight: null });
     void notes.stop();
     const drained = Promise.all([browserEnd, ...channels])
-      .then((results) => !results.includes(false))
+      .then(results => {
+        if (id === useGlossStore.getState().meetingId) refineVoices();
+        return !results.includes(false);
+      })
       .catch((error) => {
         if (id === useGlossStore.getState().meetingId) store.setError(appError(error));
         return false;
@@ -877,7 +862,7 @@ export function useMeeting() {
         await makeMinutes(true);
     });
     return drained;
-  }, [screen, notes, makeMinutes]);
+  }, [screen, notes, makeMinutes, refineVoices]);
   const cancelSave = useCallback(() => {
     saveAbort.current?.abort();
   }, []);
@@ -886,88 +871,45 @@ export function useMeeting() {
     saving.current = true;
     const controller = new AbortController();
     saveAbort.current = controller;
-    controller.signal.addEventListener("abort", () => {
-      notes.abort();
-      minutesRequest.current?.abort();
-    }, { once: true });
-    const id = useGlossStore.getState().meetingId;
-    const saveSignal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-    const raceDeadline = <T,>(promise: Promise<T>): Promise<"ok" | "timeout" | "aborted"> => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let onAbort = () => {};
-      return Promise.race([
-        promise.then((): "ok" => "ok"),
-        new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), 15_000); }),
-        new Promise<"aborted">((resolve) => {
-          if (controller.signal.aborted) resolve("aborted");
-          else {
-            onAbort = () => resolve("aborted");
-            controller.signal.addEventListener("abort", onAbort, { once: true });
-          }
-        }),
-      ]).finally(() => {
-        clearTimeout(timer);
-        controller.signal.removeEventListener("abort", onAbort);
-      });
-    };
-    const finishSave = async (skip: boolean) => {
-      if (id !== useGlossStore.getState().meetingId) return false;
-      const result = await saveMeetingToHistory({ saveScreens, skipMinutes: skip, signal: saveSignal() });
-      if (result.status === "saved" || result.status === "empty") return "saved" as const;
-      return result.status === "pictures" ? result : false;
-    };
+    const before = useGlossStore.getState();
+    const id = before.meetingId;
+    const saveSignal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]);
+    const archive = (checkpointOnly = false) => saveMeetingToHistory({
+      saveScreens, checkpointOnly, generateMinutes: !checkpointOnly && !skipMinutes, signal: saveSignal(),
+    });
     try {
+      minutesRequest.current?.abort();
+      const receiving = before.listening || !!draining.current;
+      const drained = stop();
+      let snapshotSaved = false;
+      if (receiving && !forcePartial) {
+        const snapshot = await archive(true);
+        if (snapshot.status === "pictures") return snapshot;
+        if (snapshot.status === "failed") return false;
+        snapshotSaved = snapshot.status === "saved";
+      }
       if (forcePartial) {
         translationQueue.current = [];
         translationRequests.current.forEach((c) => c.abort());
         answers.current.forEach((c) => c.abort());
-        notes.abort();
-        minutesRequest.current?.abort();
         audioRequests.current.forEach((c) => c.abort());
-        void stop();
-        return await finishSave(true);
+      } else {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+        const ok = await Promise.race([
+          drained,
+          new Promise<false>(resolve => signal.addEventListener("abort", () => resolve(false), { once: true })),
+        ]);
+        if (!ok) {
+          toast.error(snapshotSaved
+            ? tr("已收到的记录已存入会议库。最后一段听写尚未完成，可以重试。", "The received material is saved in the library. Retry to include the last speech segment.")
+            : tr("听写仍有未完成的发言。可以重试，或只保留已收到的内容。", "Some speech is still unfinished. Retry or keep the material already received."));
+          return false;
+        }
       }
-      const stopped = await Promise.race([
-        stop().then((ok): "ok" | "failed" => (ok ? "ok" : "failed")),
-        new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 15_000)),
-        new Promise<"aborted">((resolve) => {
-          if (controller.signal.aborted) resolve("aborted");
-          else controller.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
-        }),
-      ]);
-      if (stopped === "failed") {
-        toast.error(tr("还有音频未能转写。请检查听写服务后重试保存，当前会议仍然保留。", "Some audio is still untranscribed. Check the speech service and retry saving. Your meeting is still here."));
-        return false;
-      }
-      if (stopped !== "ok") {
-        toast.error(tr("收尾等待超时或已取消，可重试或选择跳过未完成部分直接保存。", "Finishing timed out or was cancelled. Retry, or save completed content directly."));
-        return false;
-      }
-      if (!await waitForMeeting(id, (s) => !s.checkpoints.some((n) => n.status === "pending"), { timeoutMs: 15_000, signal: controller.signal }))
-        return false;
       if (id !== useGlossStore.getState().meetingId || controller.signal.aborted) return false;
-      const finalNote = await raceDeadline(notes.stop(true));
-      if (finalNote !== "ok") {
-        notes.abort();
-        if (finalNote === "timeout")
-          toast.error(tr("收尾小结超时，可重试或选择跳过未完成部分直接保存。", "Closing summary timed out. Retry, or save completed content directly."));
-        return false;
-      }
-      if (!await waitForMeeting(id, (s) => s.minutes?.status !== "pending", { timeoutMs: 15_000, signal: controller.signal }))
-        return false;
-      if (id !== useGlossStore.getState().meetingId || controller.signal.aborted) return false;
-      if (!skipMinutes && await makeMinutes(true, true) === false) {
-        if (!controller.signal.aborted)
-          toast.error(tr("会后整理未完成。可以重试，或保存已有转写和回答。", "Minutes could not finish. Retry, or save the transcript and answers."));
-        return false;
-      }
-      if (!await waitForMeeting(
-        id,
-        (s) => !s.utterances.some((u) => u.status === "translating") && !s.answers.some((a) => a.status === "pending") && s.minutes?.status !== "pending",
-        { timeoutMs: 15_000, signal: controller.signal },
-      ))
-        return false;
-      return await finishSave(skipMinutes);
+      const result = await archive();
+      if (result.status === "saved" || result.status === "empty") return "saved" as const;
+      return result.status === "pictures" ? result : false;
     } catch (error) {
       toast.error(errorText(error));
       return false;
@@ -975,7 +917,7 @@ export function useMeeting() {
       if (saveAbort.current === controller) saveAbort.current = null;
       saving.current = false;
     }
-  }, [stop, notes, makeMinutes]);
+  }, [stop]);
   const clear = useCallback(() => {
     notes.reset();
     minutesRequest.current?.abort();
@@ -1052,7 +994,7 @@ export function useMeeting() {
         return ended;
       };
       speechTimer.current = setInterval(() => {
-        if (attempt === startAttempt.current) updateInterim(segmenter.tick());
+        if (attempt === startAttempt.current) updateInterim(segmenter.tick(), "mic", false);
       }, 200);
       let failures = 0;
       rec.onresult = (event) => {
@@ -1142,14 +1084,14 @@ export function useMeeting() {
       let closing = false;
       let onIdle: (() => void) | undefined;
       const completed = new Map<number, string>();
+      const capturedAt = new Map<number, number>();
       // Segments cut inside a word start with the previous one's last words.
       const overlapping = new Set<number>();
       let lastText = "";
       // Which voice each segment is, decided in order as segments arrive.
-      const voicesOf = new Map<number, string | undefined>();
+      const voicesOf = new Map<number, ReturnType<typeof whoIsSpeaking>>();
       let lastVoice: string | undefined;
       let consecutiveFailures = 0;
-      let lastAutoCandidateId: string | undefined;
       const drafts = new SpeechDraft();
       let draftSeq: number | undefined;
       const config = store.config;
@@ -1164,7 +1106,7 @@ export function useMeeting() {
       const displayDraft = (text: string) => {
         if (closing || origin?.speaker === "me" || epoch.current !== currentEpoch || attempt !== startAttempt.current) return;
         draftSeq = serial;
-        useGlossStore.setState({ cloudDraft: text });
+        updateInterim(text, "cloud");
       };
       const recognize = (wav: ArrayBuffer, controller: AbortController): Promise<Recognition> => {
         const config = useGlossStore.getState().config;
@@ -1196,7 +1138,7 @@ export function useMeeting() {
           void recognized
             .then((result) => {
               completed.set(job.seq, result.text);
-              if (consecutiveFailures > 0) store.setError(null);
+              if (consecutiveFailures > 0 && !closing && wantListen.current) store.setError(null);
               consecutiveFailures = 0;
             })
             .catch((error) => {
@@ -1227,41 +1169,27 @@ export function useMeeting() {
               }
               while (completed.has(next)) {
                 let text = completed.get(next)!;
-                const voice = voicesOf.get(next);
+                const heardAt = capturedAt.get(next);
+                capturedAt.delete(next);
+                const ticket = voicesOf.get(next);
                 voicesOf.delete(next);
                 const hadOverlap = overlapping.delete(next);
                 if (hadOverlap) text = trimSeamRepeat(lastText, text);
-                if (draftSeq === next) {
+                const ownsDraft = draftSeq === next;
+                const draftTranslation = ownsDraft ? previews.cloud.finalText(text) : "";
+                if (ownsDraft) {
+                  previews.cloud.reset();
                   draftSeq = undefined;
-                  useGlossStore.setState({ cloudDraft: "" });
+                  useGlossStore.setState({ cloudDraft: "", cloudDraftZh: "" });
                 }
                 completed.delete(next++);
                 if (text) {
                   lastText = text;
-                  if (adaptive) {
-                    const lines = splitConfirmedQuestions(text);
-                    if (lines.length > 1 && hadOverlap && lastAutoCandidateId && useGlossStore.getState().qaMode) {
-                      const timer = autoTimers.current.get(lastAutoCandidateId);
-                      if (timer !== undefined) {
-                        clearTimeout(timer);
-                        autoTimers.current.delete(lastAutoCandidateId);
-                      }
-                      for (const id of automaticAnswers.current) {
-                        const card = useGlossStore.getState().answers.find(a => a.id === id);
-                        if (card?.mode === "reply" && !card.raw && card.utteranceId === lastAutoCandidateId)
-                          stopAnswer(id);
-                      }
-                    }
-                    lastAutoCandidateId = undefined;
-                    lines.forEach((line, i) => {
-                      const rowId = ingestFinal(line, origin, voice, i === lines.length - 1);
-                      if (rowId && i === lines.length - 1) lastAutoCandidateId = rowId;
-                    });
-                  } else {
-                    lastAutoCandidateId = ingestFinal(text, origin, voice);
+                  const lines = adaptive ? splitConfirmedQuestions(text) : [text];
+                  for (const line of lines) {
+                    const rowId = ingestFinal(line, origin, ticket?.id, lines.length === 1 ? draftTranslation : "", heardAt);
+                    voices.current?.attach(ticket, rowId);
                   }
-                } else {
-                  lastAutoCandidateId = undefined;
                 }
               }
               pumpAudio();
@@ -1285,8 +1213,9 @@ export function useMeeting() {
         if (tellVoices) {
           const voice = whoIsSpeaking(wav, lastVoice);
           voicesOf.set(serial, voice);
-          if (voice) lastVoice = voice;
+          if (voice?.id) lastVoice = voice.id;
         }
+        capturedAt.set(serial, Date.now());
         pending.push({ seq: serial++, wav, reuse });
         // Backlog is visible and capture stops, rather than silently dropping words.
         if (pending.length >= 12) {
@@ -1322,7 +1251,7 @@ export function useMeeting() {
       if (attempt !== startAttempt.current) void stopCapture();
       else stopAudio.current.add(finish);
     },
-    [ingestFinal, stop, stopAnswer, whoIsSpeaking],
+    [ingestFinal, stop, updateInterim, previews, whoIsSpeaking],
   );
 
   const playDemo = useCallback(() => {
@@ -1415,7 +1344,7 @@ export function useMeeting() {
             { id: "ai", status: "waiting", label: tr("翻译", "Translation") },
           ],
     });
-    if (config?.localTranslate && lang !== "auto")
+    if (config?.localTranslate && isLang(lang))
       void warmOnDeviceTranslator(lang, config.targetLang);
     // The local speech model loads while the share picker is open.
     if (config && used.includes("local")) void loadLocalStt(config.localStt, config.hfMirror).catch(() => {});
@@ -1508,8 +1437,21 @@ export function useMeeting() {
         translationReady(config);
         check("ai", { status: "ok" });
         // Computer audio is the other side, with or without the microphone.
-        if (shared)
-          await transcribeStream(shared, { channel: "system", speaker: "them" }, attempt, currentEpoch, engines.system ?? "cloud");
+        if (shared) {
+          const startSystem = (stream: MediaStream) =>
+            transcribeStream(stream, { channel: "system", speaker: "them" }, attempt, currentEpoch, engines.system ?? "cloud");
+          if (shared.getAudioTracks().length) await startSystem(shared);
+          else useSharedAudio.setState({
+            surface: shared.getVideoTracks()[0]?.getSettings().displaySurface ?? "",
+            repair: async stream => {
+              if (attempt !== startAttempt.current || currentEpoch !== epoch.current) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+              }
+              await startSystem(stream);
+            },
+          });
+        }
         if (attempt !== startAttempt.current) { releaseOwned(); return; }
         if (usesMic) {
           const origin: Origin | undefined = both ? { channel: "mic", speaker: "me" } : undefined;
@@ -1643,6 +1585,9 @@ export function useMeeting() {
         const prevTarget = prev.config?.targetLang;
         const nextTarget = s.config?.targetLang;
         if ((nextMode && prevMode && nextMode !== prevMode) || (nextTarget && prevTarget && nextTarget !== prevTarget)) {
+          previews.mic.reset();
+          previews.cloud.reset();
+          useGlossStore.setState({ cloudDraftZh: "", interimZh: "" });
           for (const [uid, controller] of translationRequests.current) {
             controller.abort();
             if (s.utterances.find((u) => u.id === uid)?.status === "translating")
@@ -1728,8 +1673,10 @@ export function useMeeting() {
         useGlossStore.getState().mergeSpeaker(from, into);
       },
       /** This sentence was someone else (or nobody known: undefined). */
-      setLineVoice: (id: string, voice: string | undefined) =>
-        useGlossStore.getState().updateUtterance(id, { spk: voice }),
+      setLineVoice: (id: string, voice: string | undefined) => {
+        voices.current?.lockRow(id);
+        useGlossStore.getState().updateUtterance(id, { spk: voice });
+      },
     }),
     [
       start,

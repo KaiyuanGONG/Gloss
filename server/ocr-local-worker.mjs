@@ -63,7 +63,7 @@ async function read(image) {
   return readingOrder(results).join("\n");
 }
 
-async function readImage(bytes) {
+async function readImage(bytes, layout = false) {
   const { createCanvas, loadImage } = await import("@napi-rs/canvas");
   let picture;
   try {
@@ -79,7 +79,12 @@ async function readImage(bytes) {
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
   context.drawImage(picture, 0, 0, width, height);
-  return read(pixels(canvas));
+  const image = pixels(canvas);
+  if (!layout) return read(image);
+  const boxes = await (await getEngine()).recognize(image);
+  const lines = boxes.filter(b => b.text?.trim() && b.box).map(({ text, box }) =>
+    ({ t: text.trim(), x: box.x, y: box.y, w: box.width, h: box.height }));
+  return { width, height, lines };
 }
 
 const require = createRequire(import.meta.url);
@@ -133,6 +138,7 @@ parentPort.on("message", async ({ id, type, data, pages }) => {
       await getEngine();
       parentPort.postMessage({ id, ok: true });
     } else if (type === "image") parentPort.postMessage({ id, text: await readImage(data) });
+    else if (type === "screen") parentPort.postMessage({ id, ...(await readImage(data, true)) });
     else if (type === "pdf") parentPort.postMessage({ id, ...(await readPdf(data, pages ?? [])) });
     else parentPort.postMessage({ id, error: `unknown request ${type}` });
   } catch (error) {

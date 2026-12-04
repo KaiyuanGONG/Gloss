@@ -14,6 +14,10 @@ import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/
 import { OPENROUTER_MODELS } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { SEARCH_NAMES, searchWith } from "./search-services.mjs";
+import { classifyUpstream, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
+import { appendSpeechLanguages, languageHints } from "./transcription-languages.mjs";
+import { claudeThinking, directDeepSettings } from "./invite-deep-answer.mjs";
+import { routeHealth, streamCompletion } from "./invite-route-health.mjs";
 
 export const defaultInviteModels = {
   chat: OPENROUTER_MODELS.translate,
@@ -79,16 +83,21 @@ function parseTargetChain(spec, role, pool) {
   });
 }
 
-async function upstreamFailure(response, inspectQuota = false) {
+async function upstreamFailure(response, target, history, baseUrl) {
   const status = response.status >= 400 && response.status <= 599 ? response.status : 502;
   const error = inviteError(status, "The meeting model is unavailable.");
+  if (status === 401 || status === 403) error.code = "INVITE_UPSTREAM_ACCESS";
+  if (status === 402) error.code = "INVITE_UPSTREAM_BILLING";
   const retryAfter = response.headers.get("retry-after");
   if (retryAfter && retryAfter.length < 64) {
     error.retryAfter = retryAfter;
     withRetryAfter(error, response);
   }
-  if ((status !== 402 && !(status === 429 && inspectQuota)) || !response.body) {
+  const googleEdgePage = status === 403 && target.provider === "gemini" && baseUrl === DEFAULT_BASES.gemini &&
+    /^text\/html(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "");
+  if ((!googleEdgePage && ![400, 402, 404, 422, 429].includes(status)) || !response.body) {
     await response.body?.cancel().catch(() => {});
+    history.record(target, status, {});
     return error;
   }
   // The upstream error may contain request text. Read only a bounded body
@@ -101,31 +110,64 @@ async function upstreamFailure(response, inspectQuota = false) {
       if (bytes > MAX_ERROR_BYTES) return error;
       chunks.push(chunk);
     }
-    const upstream = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.error;
+    const body = Buffer.concat(chunks).toString("utf8");
+    // This is Google's fixed front-door response before a model receives the request.
+    // Other 403 pages, credential errors and model policy rejections stay terminal.
+    if (googleEdgePage) {
+      if (body.includes("<title>Error 403 (Forbidden)!!1</title>") &&
+          body.includes("google.com/images/errors/robot.png") &&
+          body.includes("Your client does not have permission to get URL <code>/v1beta/openai/chat/completions</code> from this server.")) {
+        error.upstreamInfo = { reason: "provider_endpoint_unavailable" };
+      }
+      return error;
+    }
+    const parsed = JSON.parse(body);
+    const upstream = (Array.isArray(parsed) ? parsed[0] : parsed)?.error;
+    error.upstreamInfo = classifyUpstream(target.provider, status, upstream);
     if (isOpenRouterInFlightBudget(status, upstream?.metadata)) error.code = OPENROUTER_IN_FLIGHT_BUDGET;
-    if (status === 429 && upstream?.code === "insufficient_quota") error.payment = true;
+    if (target.provider === "openai" && status === 429 && upstream?.code === "insufficient_quota") error.payment = true;
   } catch {
     // Unknown or incomplete upstream response. Keep the generic error.
-  }
+  } finally { history.record(target, status, error.upstreamInfo); }
   return error;
 }
 
-function catalog(models, transcription) {
+const mainlandEfforts = ["none", "low", "medium", "high"];
+const isMainlandQwen = (profile, model) => profile === "mainland" &&
+  (model === mainlandInviteModels.chat || model === mainlandInviteModels.deep);
+
+function catalog(models, transcription, profile, deepChoices) {
   const ids = transcription
     ? [models.stt]
-    : [...new Set([models.chat, models.vision, models.translate, models.deep].filter(Boolean))];
-  return ids.map((id) => ({
-    id, name: id,
-    architecture: {
-      input_modalities: transcription ? ["audio"] : id === models.vision ? ["text", "image"] : ["text"],
-      output_modalities: [transcription ? "transcription" : "text"],
-    },
-    supported_parameters: transcription ? [] : id === defaultInviteModels.chat
-      ? ["max_tokens", "temperature", "response_format"] : ["max_tokens", "temperature"],
-  }));
+    : [...new Set([models.chat, models.vision, models.translate, models.deep, ...deepChoices.keys()].filter(Boolean))];
+  return ids.map((id) => {
+    const parameters = transcription ? [] : ["max_tokens", "temperature"];
+    if (!transcription && id === defaultInviteModels.chat) parameters.push("response_format");
+    const hybrid = !transcription && (isMainlandQwen(profile, id) || (profile === "direct" && deepChoices.has(id)));
+    if (hybrid) parameters.push("reasoning");
+    return {
+      id, name: id,
+      architecture: {
+        input_modalities: transcription ? ["audio"] : id === models.vision ? ["text", "image"] : ["text"],
+        output_modalities: [transcription ? "transcription" : "text"],
+      },
+      supported_parameters: parameters,
+      ...(hybrid ? { reasoning: { mandatory: false, supported_efforts: mainlandEfforts } } : {}),
+    };
+  });
 }
 
-function chatPayload(body, models, allowedModels) {
+function meetingReasoning(body, profile) {
+  if (body.reasoning?.enabled === false) return { enabled: false };
+  if (!isMainlandQwen(profile, body.model)) return undefined;
+  const effort = body.reasoning?.effort;
+  if (mainlandEfforts.includes(effort))
+    return effort === "none" ? { enabled: false } : { effort, exclude: true };
+  // Clients that loaded the old trial catalog omit reasoning even for fast answers.
+  return body.model === mainlandInviteModels.chat ? { enabled: false } : undefined;
+}
+
+function chatPayload(body, models, allowedModels, profile, purpose) {
   if (!allowedModels.has(body?.model)) bad("This chat model is not offered by the invitation.");
   if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > 8)
     bad("Expected one to eight meeting messages.");
@@ -156,7 +198,8 @@ function chatPayload(body, models, allowedModels) {
   return { model: body.model, messages, stream: true, max_tokens: Math.min(body.max_tokens, 4096),
     ...(typeof body.temperature === "number" && body.temperature >= 0 && body.temperature <= 2 ? { temperature: body.temperature } : {}),
     ...(body.response_format?.type === "json_object" ? { response_format: { type: "json_object" } } : {}),
-    ...(body.reasoning?.enabled === false ? { reasoning: { enabled: false } } : {}),
+    reasoning: meetingReasoning(body, profile),
+    ...(profile === "direct" && purpose === "deep" ? directDeepSettings(body) : {}),
     provider: { sort: "latency" }, usage: { include: true } };
 }
 
@@ -176,10 +219,13 @@ function speechPayload(body, models) {
       bytes.length - 44 > bytes.readUInt32LE(24) * 2 * 12)
     bad("Expected a short mono PCM16 meeting segment.");
   if (body.language !== undefined && !/^[a-z]{2,3}$/.test(body.language)) bad("Unsupported language code.");
+  const languages = languageHints(body.languages);
+  if (body.languages !== undefined && (!languages.length || body.language !== undefined)) bad("Unsupported language hints.");
   const hint = body.provider?.options?.groq?.prompt;
   return {
     model: models.stt, input_audio: { data, format: "wav" }, temperature: 0,
     ...(body.language ? { language: body.language } : {}),
+    ...(languages.length ? { languages } : {}),
     ...(typeof hint === "string" && hint ? { provider: { options: { groq: { prompt: hint.slice(0, 800) } } } } : {}),
   };
 }
@@ -220,7 +266,8 @@ async function* anthropicStreamToOpenAI(body, model, observe) {
         : stopReason === "refusal"
           ? "content_filter"
           : "stop";
-      yield `data: ${JSON.stringify({ model, choices: [{ delta: {}, finish_reason }] })}\n\n`;
+      yield `data: ${JSON.stringify({ model, choices: [{ delta: {}, finish_reason,
+        ...(stopReason === "model_context_window_exceeded" ? { native_finish_reason: stopReason } : {}) }] })}\n\n`;
     } else if (packet.type === "message_stop") {
       doneSent = true;
       yield "data: [DONE]\n\n";
@@ -243,16 +290,22 @@ function openAICompatChatBody(target, payload) {
   };
   if (openaiReasoning) {
     body.max_completion_tokens = payload.max_tokens;
-    if (gpt5 && payload.reasoning?.enabled === false) body.reasoning_effort = gpt5Dot1Plus ? "none" : "minimal";
+    if (payload.reasoning?.effort) body.reasoning_effort = payload.reasoning.effort;
+    else if (gpt5 && payload.reasoning?.enabled === false) body.reasoning_effort = gpt5Dot1Plus ? "none" : "minimal";
   } else {
     body.max_tokens = payload.max_tokens;
     if (typeof payload.temperature === "number") body.temperature = payload.temperature;
     if (geminiThinking && payload.reasoning?.enabled === false) body.reasoning_effort = "none";
+    else if (geminiThinking && payload.reasoning?.effort) {
+      body.reasoning_effort = payload.reasoning.effort === "medium" && /gemini-3(?:\.0)?-pro/.test(target.model)
+        ? "low" : payload.reasoning.effort;
+      delete body.temperature;
+    }
   }
   return { body, geminiThinking };
 }
 
-function anthropicChatBody(target, payload) {
+function anthropicChatBody(target, payload, purpose) {
   const systemParts = [];
   const messages = [];
   for (const message of payload.messages) {
@@ -276,13 +329,16 @@ function anthropicChatBody(target, payload) {
       }),
     });
   }
+  const effort = payload.reasoning?.effort ?? (purpose === "deep" && payload.reasoning?.enabled === false ? "none" : undefined);
+  const thinking = claudeThinking(target.model, effort, payload.max_tokens);
   return {
     model: target.model,
     max_tokens: payload.max_tokens,
     stream: true,
+    ...thinking,
     ...(systemParts.length ? { system: systemParts.join("\n\n") } : {}),
     messages,
-    ...(typeof payload.temperature === "number" && !/^claude-sonnet-5-5(?:-|$)/.test(target.model)
+    ...(typeof payload.temperature === "number" && !thinking.thinking && !/^claude-(?:sonnet|haiku|opus)-5(?:-|$)/.test(target.model)
       ? { temperature: payload.temperature }
       : {}),
   };
@@ -343,18 +399,27 @@ function meetingPurpose(body, routing, locked) {
   bad("This model is not offered for this meeting task.");
 }
 
-// A mainland invitation's dollar budget is reserved per request: a web search
-// takes a flat, conservative share (search services charge about a cent or less).
+// Reserve a conservative amount per mainland search. DeepSeek's standalone
+// Search API lists $0.75 per 1,000 successful queries.
 const SEARCH_COST_MICROS = 10_000;
+const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 
-export function createInviteGateway({ store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [], mainlandEnabled = false, upstreamFetch = fetch, windowsZip, webappUrl, admin, applications, search }) {
+export function createInviteGateway({ store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [], mainlandEnabled = false, upstreamFetch = fetch, windowsZip, webappUrl, admin, applications, search, mainlandSearch, logUpstreamError }) {
+  const upstreamErrors = recentUpstreamErrors(logUpstreamError);
+  const health = routeHealth();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
-  // Web search for invitations, with the operator's search service and key.
-  if (search) {
-    if (!Object.hasOwn(SEARCH_NAMES, search.kind)) throw new Error("GLOSS_INVITE_SEARCH must be tavily, brave, bocha or searxng.");
-    if (search.kind === "searxng" ? !/^https?:\/\//.test(search.baseUrl ?? "") : !search.key)
-      throw new Error("Set GLOSS_INVITE_SEARCH_KEY, or GLOSS_INVITE_SEARCH_URL for SearXNG.");
+  for (const [name, service] of [["GLOSS_INVITE_SEARCH", search], ["GLOSS_INVITE_SEARCH_MAINLAND", mainlandSearch]]) {
+    if (!service) continue;
+    if (!Object.hasOwn(SEARCH_NAMES, service.kind)) throw new Error(`${name} must be one of: ${Object.keys(SEARCH_NAMES).join(", ")}.`);
+    if (service.kind === "searxng") {
+      if (!/^https?:\/\//.test(service.baseUrl ?? "")) throw new Error(`Set ${name}_URL for SearXNG.`);
+    } else if (!service.key?.trim()) {
+      throw new Error(`Set ${name}_KEY.`);
+    }
   }
+  const searchFor = (profile) => profile === "mainland" ? mainlandSearch : search;
+  const searchCostFor = (profile) => profile === "mainland" && mainlandSearch
+    ? (mainlandSearch.kind === "deepseek" ? DEEPSEEK_SEARCH_COST_MICROS : SEARCH_COST_MICROS) : 0;
   if (!Object.keys(pool).length) throw new Error("Set the operator's upstream API key on the gateway.");
   const defaultRouting = buildRouting(models, pool);
   const directRouting = directModels && buildRouting(directModels, pool);
@@ -400,6 +465,8 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
   trialApplications?.registerPublic(app);
   if (admin) attachInviteAdmin(app, {
     ...admin, store, issueProfile, mainlandEnabled, snapshot, trialApplications,
+    upstreamErrors: upstreamErrors.list,
+    routeHealth: health.summary,
     openRouterStatus: openRouterKeyStatus(pool.openrouter, upstreamFetch),
     modelSummary: (profile, policy) => {
       try {
@@ -411,9 +478,10 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
   function describe(token, grant, routing) {
     return {
       expiresAt: new Date(grant.expiresAt).toISOString(), defaults: routing.publicModels,
-      profile: grant.profile, sources: routing.sources, remaining: store.remaining(token),
+      profile: grant.profile, sources: routing.sources, remaining: store.remaining(token, searchCostFor(grant.profile)),
       deepChoices: [...routing.deepChoices].map(([model, chain]) => ({ model, source: PROVIDER_LABELS[chain[0].provider] })),
-      webSearch: Boolean(search),
+      webSearch: Boolean(searchFor(grant.profile)),
+      webSearchProvider: searchFor(grant.profile)?.kind ?? null,
     };
   }
   app.post("/v1/invites/redeem", express.json({ limit: "1kb", inflate: false }), (req, res) => {
@@ -450,34 +518,41 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
     next();
   }
   app.get("/v1/models", authorize, (req, res) =>
-    res.json({ data: catalog(res.locals.routing.publicModels, req.query.output_modalities === "transcription") }));
+    res.json({ data: catalog(res.locals.routing.publicModels, req.query.output_modalities === "transcription",
+      res.locals.invitation.profile, res.locals.routing.deepChoices) }));
   app.get("/v1/invites/status", authorize, (_req, res) =>
     res.json(describe(res.locals.inviteToken, res.locals.invitation, res.locals.routing)));
   // One web search for a question, counted against the invitation's searches.
   // The search service gets the query; its key stays here.
   app.post("/v1/search", authorize, limitBodyReads, express.json({ limit: "4kb", inflate: false }), async (req, res) => {
     res.locals.releaseBodyRead?.();
-    if (!search) throw inviteError(404, "This trial does not include web search.");
+    const profile = res.locals.invitation.profile;
+    const service = searchFor(profile);
+    if (!service) throw inviteError(404, "This trial does not include web search.");
     const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
     if (!query || query.length > 300) bad("Invalid search query.");
     const token = res.locals.inviteToken;
-    const mainland = res.locals.invitation.profile === "mainland";
-    const grant = store.reserve(token, mainland ? SEARCH_COST_MICROS : 0, { purpose: "search" });
+    const searchCost = searchCostFor(profile);
+    const grant = store.reserve(token, searchCost, { purpose: "search" });
     const controller = new AbortController();
     res.once("close", () => controller.abort());
     try {
-      const found = await searchWith(search, query, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(grant.timeoutMs)]) });
-      res.set("X-Gloss-Trial-Remaining", JSON.stringify(store.remaining(token)));
+      const found = await searchWith(service, query, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(grant.timeoutMs)]) });
+      res.set("X-Gloss-Trial-Remaining", JSON.stringify(store.remaining(token, searchCost)));
       res.json(found);
     } finally {
       grant.release();
     }
   });
 
-  async function invokeUpstream(target, payload, route, signal) {
+  async function invokeUpstream(target, payload, route, signal, purpose) {
     const upstream = pool[target.provider];
     if (target.provider === "openrouter") {
       const body = { ...payload, model: target.model };
+      if (route === "audio/transcriptions" && body.languages) {
+        if (body.languages.length === 1) body.language = body.languages[0];
+        delete body.languages;
+      }
       if (ROUTER_REQUIRED_REASONING.has(target.model)) {
         if (body.reasoning?.enabled === false) body.reasoning = { effort: "low", exclude: true };
         delete body.temperature;
@@ -489,7 +564,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
         redirect: "error",
         signal,
       });
-      if (!response.ok || !response.body) throw await upstreamFailure(response);
+      if (!response.ok || !response.body) throw await upstreamFailure(response, target, upstreamErrors);
       return { response, format: route === "chat/completions" ? "openai-sse" : "json" };
     }
     if (target.provider === "anthropic") {
@@ -500,11 +575,11 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
           "x-api-key": upstream.key,
           "anthropic-version": "2023-06-01",
         },
-        body: JSON.stringify(anthropicChatBody(target, payload)),
+        body: JSON.stringify(anthropicChatBody(target, payload, purpose)),
         redirect: "error",
         signal,
       });
-      if (!response.ok || !response.body) throw await upstreamFailure(response);
+      if (!response.ok || !response.body) throw await upstreamFailure(response, target, upstreamErrors);
       return { response, format: "anthropic-sse" };
     }
     if (route === "audio/transcriptions") {
@@ -512,21 +587,27 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
       const form = new FormData();
       form.append("file", new Blob([bytes], { type: "audio/wav" }), "audio.wav");
       form.append("model", target.model);
-      if (payload.language) {
-        const usesLanguageList = /^gpt-transcribe(?:-|$)/.test(target.model);
-        form.append(usesLanguageList ? "languages[]" : "language", payload.language);
-      }
+      appendSpeechLanguages(form, target.model, payload.language, payload.languages);
       const hint = payload.provider?.options?.groq?.prompt;
       if (hint) form.append("prompt", hint);
       form.append("temperature", "0");
-      const response = await upstreamFetch(upstream.baseUrl + "/audio/transcriptions", {
+      const send = () => upstreamFetch(upstream.baseUrl + "/audio/transcriptions", {
         method: "POST",
         headers: { Authorization: "Bearer " + upstream.key },
         body: form,
         redirect: "error",
         signal,
       });
-      if (!response.ok || !response.body) throw await upstreamFailure(response, true);
+      let response = await send();
+      if (response.status === 400 && form.has("languages[]")) {
+        const failure = await upstreamFailure(response, target, upstreamErrors);
+        const info = failure.upstreamInfo;
+        if (info?.reason !== "unsupported_parameter" || !["languages", "languages[]"].includes(info.param)) throw failure;
+        // On compatibility servers that explicitly reject hints, let the same model detect the language.
+        form.delete("languages[]");
+        response = await send();
+      }
+      if (!response.ok || !response.body) throw await upstreamFailure(response, target, upstreamErrors);
       return { response, format: "json" };
     }
     const { body, geminiThinking } = openAICompatChatBody(target, payload);
@@ -538,7 +619,8 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
       signal,
     });
     if (response.status === 400 && geminiThinking && body.reasoning_effort === "none") {
-      await response.body?.cancel().catch(() => {});
+      const failure = await upstreamFailure(response, target, upstreamErrors);
+      if (failure.upstreamInfo?.reason !== "unsupported_parameter") throw failure;
       const retryBody = { ...body, reasoning_effort: "low" };
       delete retryBody.temperature;
       response = await upstreamFetch(upstream.baseUrl + "/chat/completions", {
@@ -549,7 +631,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
         signal,
       });
     }
-    if (!response.ok || !response.body) throw await upstreamFailure(response, target.provider === "openai");
+    if (!response.ok || !response.body) throw await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
     return { response, format: "openai-sse" };
   }
 
@@ -563,10 +645,15 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
       const { publicModels, sttChain, chatChains } = routing;
       const speech = route === "audio/transcriptions";
       const purpose = speech ? "stt" : meetingPurpose(req.body, routing, Boolean(res.locals.invitation.policy?.models));
-      const payload = makePayload(req.body, publicModels, chatChains);
-      const chain = speech ? sttChain : chatChains.get(payload.model);
+      const payload = makePayload(req.body, publicModels, chatChains, res.locals.invitation.profile, purpose);
+      let chain = speech ? sttChain : chatChains.get(payload.model);
       const token = res.locals.inviteToken;
       const mainland = res.locals.invitation.profile === "mainland";
+      if (purpose === "translate" && !mainland && publicModels.chat !== payload.model) {
+        const extra = chatChains.get(publicModels.chat).filter(t =>
+          !chain.some(existing => t.provider === existing.provider && t.model === existing.model));
+        chain = [...chain, ...extra];
+      }
       const cost = mainland ? await quoteMainland(route, payload) : 0;
       if (res.destroyed) return;
       let speechMs = 0;
@@ -576,7 +663,10 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
       }
       const grant = store.reserve(token, cost, { purpose, speechMs });
       const controller = new AbortController();
-      const cancel = () => controller.abort();
+      const cancel = () => {
+        // A successful HTTP close can fire before the response pipeline resolves.
+        if (!res.writableFinished) controller.abort();
+      };
       res.once("close", cancel);
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(grant.timeoutMs)]);
       let queueMs = 0, upstreamMs = 0;
@@ -587,7 +677,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
         const timer = deadline && setTimeout(() => deadline.abort(), SPEECH_PRIMARY_HEADERS_MS);
         const attemptSignal = deadline ? AbortSignal.any([signal, deadline.signal]) : signal;
         try {
-          return await invokeUpstream(target, payload, route, attemptSignal);
+          return await invokeUpstream(target, payload, route, attemptSignal, purpose);
         } catch (error) {
           if ((error.status === 402 && error.code !== OPENROUTER_IN_FLIGHT_BUDGET) || error.payment) {
             try { store.noteUpstreamPayment(target.provider); } catch { /* Monitoring must not prevent fallback. */ }
@@ -604,11 +694,12 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
         res.set("X-Accel-Buffering", "no");
         res.set("X-Gloss-Upstream", target.provider);
         res.set("X-Gloss-Model", target.model);
-        res.set("X-Gloss-Trial-Remaining", JSON.stringify(store.remaining(token)));
+        res.set("X-Gloss-Trial-Remaining", JSON.stringify(store.remaining(token, searchCostFor(res.locals.invitation.profile))));
         const relayMs = Math.max(0, performance.now() - res.locals.forwardingStarted - queueMs - upstreamMs);
         res.set("Server-Timing", `vps;dur=${relayMs.toFixed(2)}, queue;dur=${queueMs.toFixed(2)}, upstream;dur=${upstreamMs.toFixed(2)}`);
         res.flushHeaders();
         const spend = observeInviteSpend(target, outcome.format, speechMs, grant.recordCost);
+        const completion = speech ? null : streamCompletion();
         const recordSpend = (completed) => {
           try { spend?.finish(completed); } catch { /* Spending estimates must not interrupt the response. */ }
         };
@@ -618,6 +709,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
             bytes += chunk.length;
             if (bytes > MAX_RESPONSE_BYTES) return done(new Error("Meeting response exceeded the size limit."));
             spend?.push(chunk);
+            completion?.push(chunk);
             done(null, chunk);
           },
           flush(done) { recordSpend(true); done(); },
@@ -627,6 +719,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
           : Readable.fromWeb(outcome.response.body);
         try { await pipeline(source, bounded, res, { signal }); }
         catch (error) { recordSpend(false); throw error; }
+        return completion?.result() ?? "complete";
       };
 
       const runTarget = (target, isLast) => {
@@ -651,7 +744,8 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
               throw error;
             }
           }
-          await streamOutcome(outcome, target);
+          if (target.provider === "gemini") health.geminiResult();
+          return streamOutcome(outcome, target);
         };
         return serialize ? scheduleProvider(speechQueue, "live", signal, execute, { serial: true }) : execute();
       };
@@ -660,12 +754,24 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
         for (let i = 0; i < chain.length; i++) {
           const target = chain[i];
           const isLast = i === chain.length - 1;
+          if (target.provider === "gemini" && health.skipGemini(!isLast)) {
+            health.count(purpose, "skipped");
+            continue;
+          }
           try {
-            await runTarget(target, isLast);
+            const result = await runTarget(target, isLast);
+            if (result === "length" || result === "context_window") health.count(purpose, "truncated", result);
+            else if (result !== "complete") {
+              if (!i) health.count(purpose, "primaryFailures");
+              health.count(purpose, "failures", result);
+            }
+            else if (i > 0) health.count(purpose, "backupSuccesses");
             return;
           } catch (error) {
+            if (target.provider === "gemini") health.geminiResult(error.upstreamInfo?.reason);
+            if (!i && !res.headersSent && !signal.aborted) health.count(purpose, "primaryFailures");
             if (signal.aborted || res.headersSent) throw error;
-            if (!isLast && (RETRYABLE_UPSTREAM.has(error.status) || !error.status)) continue;
+            if (!isLast && (RETRYABLE_UPSTREAM.has(error.status) || !error.status || (!speech && error.upstreamInfo?.reason))) continue;
             throw error;
           }
         }
@@ -673,6 +779,10 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
 
       try {
         await forward();
+      } catch (error) {
+        if (!res.destroyed || res.writableFinished || signal.reason?.name === "TimeoutError")
+          health.count(purpose, "failures", signal.reason?.name === "TimeoutError" ? "timeout" : res.headersSent ? "incomplete" : "request_error");
+        throw error;
       } finally {
         controller.abort();
         res.off("close", cancel);
@@ -689,7 +799,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
     const status = Number.isInteger(error.status) ? error.status : 502;
     // In particular, never echo parse errors containing request text, codes or credentials.
     const message = error.type ? "Invalid meeting request." : error.status ? error.message : "The meeting gateway could not complete this request.";
-    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
+    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
     const retryAfterSeconds = code === OPENROUTER_IN_FLIGHT_BUDGET && error.retryAfterMs > 0
       ? Math.ceil(error.retryAfterMs / 1000) : undefined;
     if (error.retryAfter) res.set("Retry-After", error.retryAfter);

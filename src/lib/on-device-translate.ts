@@ -1,3 +1,5 @@
+import { isLang } from "./languages.mjs";
+
 type Translator = {
   translate: (text: string) => Promise<string>;
   destroy?: () => void;
@@ -20,6 +22,7 @@ export function warmOnDeviceTranslator(
   sourceLanguage = "en",
   targetLanguage = "zh",
 ): Promise<boolean> {
+  if (!isLang(sourceLanguage) || !isLang(targetLanguage)) return Promise.resolve(false);
   const key = `${sourceLanguage}>${targetLanguage}`;
   if (handle && handlePair === key) return Promise.resolve(true);
   if (pending) return pending;

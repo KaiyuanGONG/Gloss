@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
 import {
-  Camera,
   ChevronRight,
   ImagePlus,
   MessageCircleQuestion,
@@ -19,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { IconButton } from "./icon-button";
+import { ScreenReadingControls } from "./screen-reading-controls";
 import { focusAskBox } from "./ask-box";
 import { useScreenControls } from "./session-fields";
 import { useActions } from "@/hooks/meeting-context";
@@ -94,7 +94,7 @@ export function RouteTag({ card }: { card: ScreenCard }) {
 
 /** Every screen of the meeting; `onClose` when it is a drawer over the answers. */
 export function ScreenPanel({ onClose }: { onClose?: () => void }) {
-  const { startScreen, stopScreen, captureScreen, addScreenImage } = useActions();
+  const { startScreen, stopScreen, addScreenImage } = useActions();
   const { tr: t } = useTr();
   const screens = useGlossStore((s) => s.screens);
   const state = useGlossStore((s) => s.screenState);
@@ -139,6 +139,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
     >
       <header className="flex h-11 shrink-0 items-center gap-2 px-3 md:px-4">
         <h2 className="text-[15px] font-semibold">{t("全部画面", "All screens")}</h2>
+        {visible.length > 0 && <span className="text-[13px] tabular-nums text-muted">{visible.length}</span>}
         <span className={cn("inline-flex items-center gap-1.5 text-[13px]", state === "on" ? "text-screen" : "text-faint")}>
           {state === "on" && <span className="live-dot size-1.5 rounded-full bg-screen" />}
           {state === "on" ? t("识别中", "Watching") : state === "starting" ? t("连接中", "Connecting") : t("未共享", "Not sharing")}
@@ -151,9 +152,6 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           )}
           {state === "on" && (
             <>
-              <IconButton label={t("立即识别当前画面", "Read the screen now")} shortcut="S" onClick={() => void captureScreen()}>
-                <Camera />
-              </IconButton>
               <IconButton label={t("停止识别屏幕", "Stop watching the screen")} onClick={stopScreen}>
                 <MonitorX />
               </IconButton>
@@ -185,6 +183,7 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
           )}
         </div>
       </header>
+      {state === "on" && <ScreenReadingControls />}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 md:px-4">
         {stream && (
           <div className="mb-3">

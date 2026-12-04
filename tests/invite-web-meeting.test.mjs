@@ -23,7 +23,8 @@ test("two clear questions in one final are exported and translated independently
   const rows = await meeting.finish();
   assert.deepEqual(rows.map(x => x.text), questions);
   assert.equal(new Set(rows.map(x => x.id)).size, 2);
-  assert.deepEqual(translations, questions);
+  assert.equal(translations[0], questions[0]);
+  assert.deepEqual(JSON.parse(translations[1]), { preceding_speech: questions[0], source_text: questions[1] });
   assert.deepEqual(rows.map(x => x.translation), ["译 1", "译 2"]);
 });
 
@@ -242,6 +243,31 @@ test("aborting a paused meeting discards its unposted audio", async t => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test("upstream access or billing errors keep the meeting open and the next utterance can translate", async t => {
+  for (const [status, error, expected] of [
+    [401, { code: "INVITE_UPSTREAM_ACCESS", message: "private detail" }, /模型服务拒绝/],
+    [403, { message: "The meeting model is unavailable." }, /模型服务拒绝/],
+    [402, { code: "INVITE_UPSTREAM_BILLING", message: "private detail" }, /计费/],
+    [403, { message: "private detail" }, /403/],
+  ]) {
+    let translates = 0;
+    const lost = [], notices = [];
+    const fetch = t.mock.method(globalThis, "fetch", async url => {
+      if (url.endsWith("/audio/transcriptions")) return Response.json({ text: "Two apples." });
+      return ++translates === 1 ? Response.json({ error }, { status }) : stream("两个苹果。");
+    });
+    const meeting = createMeeting({ ...config, onStatus: message => notices.push(message), onAccessLost: message => lost.push(message) });
+    meeting.enqueue(wav());
+    await tick();
+    assert.match(notices[0], expected);
+    assert.doesNotMatch(notices[0], /private detail/);
+    assert.deepEqual(lost, []);
+    assert.equal(meeting.enqueue(wav()), true);
+    assert.equal((await meeting.finish()).at(-1).translation, "两个苹果。");
+    fetch.mock.restore();
+  }
+});
+
 test("a missed segment reports its index; a revoked invitation stops scheduling and alerts the UI once", async t => {
   const messages = [], lost = [], requests = [];
   t.mock.method(globalThis, "fetch", async () => {
@@ -259,11 +285,12 @@ test("a missed segment reports its index; a revoked invitation stops scheduling 
   await tick();
   assert.match(messages[0], /第 1 段音频未能转写/);
   assert.equal(lost.length, 0);
-  requests[1].resolve(Response.json({}, { status: 403 }));
-  requests[2].resolve(Response.json({}, { status: 403 }));
+  const revoked = { error: { message: "This invitation has expired or was revoked." } };
+  requests[1].resolve(Response.json(revoked, { status: 403 }));
+  requests[2].resolve(Response.json(revoked, { status: 403 }));
   assert.deepEqual(await meeting.finish(), []);
   assert.equal(lost.length, 1);
-  assert.match(lost[0], /过期/);
+  assert.match(lost[0], /到期.*撤销/);
   assert.equal(meeting.enqueue(wav()), false);
 });
 

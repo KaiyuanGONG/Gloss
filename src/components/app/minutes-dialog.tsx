@@ -19,12 +19,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SCENE_IDS, presetLabel } from "@/lib/scenes.mjs";
+import { selectClass } from "@/components/ui/form-list";
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
 import { formatCost } from "@/lib/ai";
 import { tr, useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
-import { minutesMarkdown, ownerLabel, type MinutesData } from "@/lib/minutes.mjs";
+import { displayMinutes, minutesMarkdown, ownerLabel, type MinutesData } from "@/lib/minutes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { formatClock } from "@/lib/utils";
 
@@ -230,8 +232,11 @@ export function MinutesDialog() {
   const lines = useGlossStore((s) => s.utterances.length);
   const listening = useGlossStore((s) => s.listening);
   const deepModel = useGlossStore((s) => s.config?.resolved.deep?.model);
+  const template = useGlossStore(s => s.minutesTemplate);
+  const scene = useGlossStore(s => s.config?.scene ?? "general");
   const pending = minutes?.status === "pending";
-  const data = minutes?.data;
+  const speakers = useGlossStore(s => s.speakers);
+  const data = minutes?.data ? displayMinutes(minutes.data, speakers, lang) : undefined;
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ minutesOpen: v })}>
       <DialogContent className="flex max-h-[calc(90dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden">
@@ -244,6 +249,14 @@ export function MinutesDialog() {
             )}
           </DialogDescription>
         </DialogHeader>
+        <label className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          {t("纪要和邮件模板", "Minutes and email template")}
+          <select className={selectClass} value={template ?? ""} disabled={pending}
+            onChange={(e) => useGlossStore.setState({ minutesTemplate: e.target.value || undefined })}>
+            <option value="">{t("跟随会议场景", "Use meeting scene")} · {presetLabel(scene, lang)}</option>
+            {SCENE_IDS.map(id => <option value={id} key={id}>{presetLabel(id, lang)}</option>)}
+          </select>
+        </label>
         <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-1">
           {pending && (
             <p className="swap-in mb-4 flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-[15px] text-muted">

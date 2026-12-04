@@ -26,13 +26,13 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **Phonetic glossary.** Gloss builds a glossary from your documents: product names, acronyms, technical terms, each with a fixed translation. When speech recognition mishears a term, Gloss finds it by how it sounds: Latin-script terms by their consonants and one-letter spelling slips ("cuber netties" → Kubernetes), Chinese terms by their pinyin ("红蒙" → 鸿蒙; in terms of three or more characters, the easily confused zh/z, ch/c, sh/s, n/l and -ng/-n also count as the same sound). The translation uses the intended term, and the transcript underlines the suspect word with the likely term on hover.
 
-**OCR-first screen reading.** On Windows, shared slides and documents are read with the text recognition built into Windows, and only the text goes to the model. Screenshots are sent only for charts, diagrams, photos and screens with little text. On macOS and Linux, Gloss sends the screenshot to a vision model instead.
+**Content-aware screen reading.** After choosing a shared screen, accept a suggested region, draw a box or use the whole screen. Automatic reading compares the text in settled frames on your computer. Press S to read a diagram on demand. Windows uses system OCR and macOS/Linux use PaddleOCR.
 
-**Scans, slides and spreadsheets too.** Documents can be PDF, Word, PowerPoint (with speaker notes), Excel, web pages, pictures and plain text. Scanned PDF pages and pictures are read on your computer: with the text recognition built into Windows where it covers the language, and with PaddleOCR (PP-OCRv6, a one-time download of about 31 MB, 50 languages including Chinese, English and French) everywhere else. Nothing is sent to the cloud.
+**Scans, slides and spreadsheets.** On upload, scanned PDFs and pictures are read on your computer using Windows OCR when available or PaddleOCR (about 31 MB downloaded once). For tables, handwriting or formulas, **AI transcription** in Documents sends selected page images to your screen-reading model. You see the recipient and estimated cost first and can restore the local text.
 
 **Answers when you need them.** When someone asks you a question, Gloss drafts a few points and a reply in the meeting language, based on what was said, what was on screen and your documents. It alerts you when someone addresses you by name.
 
-**The web, when you ask for it.** Turn on **Web** in the question box and Gloss sends a short search query, and only that, to the search service you chose (Tavily, Brave Search, Bocha, or a SearXNG you host); the answer marks web sources as [W1] and links them. You decide per question, and privacy mode never searches.
+**Web sources for questions.** Manual questions use web search by default with an invitation. Standard and Direct invitations use Tavily, and Mainland invitations use DeepSeek. Turn off **Web** before sending to skip a search. With your own AI service, you can turn it on for individual questions using your configured search provider. The search provider receives a short query, and sources appear below the answer. Privacy mode keeps web search off.
 
 **After the meeting.** Gloss writes running notes every few minutes. When the meeting ends, it writes minutes with decisions, action items with owners and dates, and a bilingual follow-up email. Meetings you end go to the meeting library, one folder each with Markdown files you can open directly; there you can replay them, search them, ask across them, and prepare a brief for the next one.
 
@@ -46,9 +46,11 @@ The app runs on your computer: a local server, a browser or desktop window, and 
 
 **JavaScript only.** Node.js, Express, React and Electron. Local speech recognition runs Whisper through Transformers.js in the browser. There is no Python to install.
 
-Also included: separating and naming the voices on the other side, meeting scenes (interview, client call, team sync, presentation), headphone interpretation with text-to-speech, a floating window that stays on top of the meeting app, and an interface size from 90% to 125%.
+Choose in-person or online audio, the assistance level and an optional preset for an interview, client meeting, or presentation and Q&A. The floating window can show two question cards above live captions. You can also name speakers, hear translations through headphones and scale the interface from 90% to 125%.
 
-<img src="docs/images/start-light-en.webp" alt="The New meeting page: what to listen to, the language spoken, translation, meeting type, documents, and the switches for reading the shared screen and answering automatically." width="720">
+<img src="docs/images/start-light-en.webp" alt="Earlier New meeting page showing language, translation and document settings." width="720">
+
+Screenshots show an earlier release. Current controls are described in the [user guide](docs/guide.md).
 
 ## Where data goes: this computer, your services, the Gloss trial
 
@@ -77,12 +79,13 @@ flowchart LR
 | Answers | Answer model | Local model | Sends your question, the recent transcript, screen text and document excerpts; a question carries the current screenshot unless you turn it off |
 | Deep answers and minutes | Deep model | Local model | Minutes send the whole transcript |
 | Running notes | Answer model (or its own) | Local model | Can be turned off under Advanced |
-| Screen reading | Windows: text read on your computer, only the text is sent, charts and photos go as screenshots; macOS / Linux: screenshots | Only the text read here goes to the local model; screenshots only to a local model that sees images | Screen mode **On this computer only** sends nothing; in privacy mode without Windows text recognition or a local model that sees images, screens are not read |
+| Screen reading | Automatic reading checks new content locally, then sends text or a screenshot according to screen mode | On-device OCR or a local vision model | On device only uses OCR. Press S to read a diagram on demand |
+| Document AI transcription | Selected scan images go to the screen service after you choose AI transcription | Off | One trial request per page. You can restore the local OCR text |
 | Document search | Excerpts sent for semantic search when an embedding model is set, otherwise keywords on your computer | Local embedding model or keywords | |
-| Web search | Only for a question you turn **Web** on for: a short query to the search service you chose | Never | The results go to the answer model with the question; the sources are listed under the answer |
+| Web search | A short query when Web is on for a manual question. On by default with an invitation and off by default with personal services. | Never | The results go to the answer model with the question. Sources appear below the answer. |
 | Reading aloud | System or browser voices | Voices on your computer only | The browser's online voices (such as Chrome's Google voices) receive the text |
 
-Speech splitting, speaker separation, sound-alike term correction, name alerts, reading text out of documents (scanned pages and pictures included, once the recognition model is downloaded), keyword search and the meeting library always run on your computer, whatever the settings.
+Speech splitting, speaker separation, sound-alike term correction, name alerts, text recognition on document upload, keyword search and the meeting library run on your computer.
 
 ### Common setups
 
@@ -103,13 +106,13 @@ Model names change as providers update them. These combinations were measured on
 | Answers, notes, minutes, meeting library | ✓ | ✓ | ✓ |
 | Microphone | ✓ | ✓ | ✓ |
 | Computer audio (the other side of a call) | ✓ any window | when sharing the entire screen or a browser tab | browser tab; system audio depends on the browser and OS |
-| Screen reading | OCR first | OCR first | screenshots to a vision model |
+| Screen reading | System OCR | System OCR | PaddleOCR (downloaded on first use) |
 | Scanned PDF pages and pictures read locally | ✓ | ✓ | ✓ (PaddleOCR, about 31 MB downloaded once) |
-| Privacy mode | ✓ | ✓ | ✓ (screens need a local vision model) |
+| Privacy mode | ✓ | ✓ | ✓ (local OCR, optional local vision model) |
 | Floating window | always on top, hidden from screen sharing | Chrome / Edge 116+ | Chrome / Edge 116+ |
 | Global shortcuts | ✓ | — | — |
 
-The web app needs Chrome or Edge. The desktop app is built for Windows only.
+Desktop Chrome and Edge are the primary browsers for the full web app. On a phone, scan an invitation to hear the room, follow bilingual captions, photograph a slide, ask questions and export the meeting. The desktop installer is for Windows.
 
 ## Quick start
 
@@ -121,7 +124,15 @@ cd Gloss
 cp .env.example .env    # then add your key, or enter it later in Settings
 ```
 
-**Windows:** double-click `Start-Gloss.cmd`. It installs dependencies on the first run, builds the app, starts the server and opens http://127.0.0.1:3210. `Stop-Gloss.cmd` stops the server.
+**Windows source checkout.** Run these PowerShell commands from the project directory. The default local address is `http://127.0.0.1:3210`. Set `PORT` in `.env` to change it.
+
+```powershell
+.\Start-Gloss.cmd              # Build and start the local app, then open the browser
+.\Start-Gloss.cmd -NoBrowser   # Start or reuse Gloss without opening a browser
+.\Stop-Gloss.cmd               # Stop the local service recorded by this checkout's launcher
+```
+
+Invitation operators can open their VPS dashboard with `.\Open-Gloss-Invites.cmd`. Run `.\Open-Gloss-Invites.cmd -Check` to sign in, check the overview and sign out of that check's session. Both use the configured `vps` SSH connection. [Operator instructions](docs/invite-gateway.zh-CN.md)
 
 **macOS / Linux:**
 
@@ -130,9 +141,11 @@ scripts/start.sh            # add --no-browser to skip opening the browser
 scripts/stop.sh
 ```
 
+The launchers install dependencies on the first run and whenever `package-lock.json` changes. After updating the source, stop any running Gloss server and start it again to load the new version.
+
 The server log is in `data/server.log` and `data/server-error.log`.
 
-On a first start, a guide of three steps asks for your languages, one AI service and where meetings are saved, then tours an example meeting. **See the example first** skips straight to the example and keeps the default save location.
+On first launch, choose your languages, redeem an invitation or connect your own AI service, then confirm where to save meetings. **See the example first** takes you straight to the sample meeting. Open **Settings → Help** to revisit the guide or see keyboard shortcuts.
 
 **Development:**
 

@@ -29,7 +29,7 @@ export const SCENES = {
     autoAnswer: true,
     reply:
       "This is a job interview and the user is the candidate. Replies are in the first person, confident and specific, structured as situation, task, action and result when telling an experience, and use only experience found in the REFERENCE DOCUMENTS (such as the user's CV); never invent employers, numbers or skills. Accuracy overrides format: if the documents do not support a specific example, price, SLA or date, never invent one — give a brief holding reply. 3-5 sentences.",
-    email: "The email is a short thank-you note to the interviewers that recalls one or two points from the conversation.",
+    email: "In the minutes, highlight the role, interview questions and follow-ups discussed. The email is a short thank-you note to the interviewers that recalls one or two points from the conversation.",
   },
   client: {
     label: "客户电话",
@@ -41,7 +41,7 @@ export const SCENES = {
     autoAnswer: true,
     reply:
       "This is a call with a client or prospect and the user represents their company. Be accurate and courteous: never offer discounts, dates, features or commitments that the documents do not support; when unsure, say the user will confirm after the call. Accuracy overrides format: if the documents do not support a specific price, SLA, commitment or date, never invent one — give a brief holding reply. 2-3 sentences.",
-    email: "The email recaps what the client needs, what was agreed, the open questions and the next steps with dates.",
+    email: "In the minutes, highlight customer needs, commitments and unresolved terms. The email recaps what the client needs, what was agreed, the open questions and the next steps with dates.",
   },
   internal: {
     label: "内部会议",
@@ -53,7 +53,7 @@ export const SCENES = {
     autoAnswer: false,
     reply:
       "This is an internal team meeting. Replies are short and direct (1-2 sentences), focused on decisions, owners and dates.",
-    email: "The email is an internal recap: decisions, action items with owners and dates, open questions.",
+    email: "In the minutes, highlight team decisions, owners and deadlines. The email is an internal recap: decisions, action items with owners and dates, open questions.",
   },
   presentation: {
     label: "演讲 / 汇报",
@@ -65,14 +65,22 @@ export const SCENES = {
     autoAnswer: true,
     reply:
       "The user is presenting and the questions come from the audience. Answer clearly at the audience's level, tie the answer to the CURRENT SCREEN when relevant, and keep it under 3 sentences.",
-    email: "The email thanks the audience and answers or lists the questions raised, with any promised follow-ups.",
+    email: "In the minutes, highlight the presentation topics, audience questions and promised answers. The email thanks the audience and answers or lists the questions raised, with any promised follow-ups.",
   },
 };
 
+/** New meetings use the default for the former team preset. Archived labels stay available. */
+export const activeScene = (id) => ["interview", "client", "presentation"].includes(id) ? id : "general";
 export const SCENE_IDS = Object.keys(SCENES);
 export const isScene = (id) => Object.hasOwn(SCENES, id);
 export const sceneLabel = (id, ui = "zh") =>
   ui === "en" ? (SCENES[id]?.labelEn ?? id) : (SCENES[id]?.label ?? id);
+/** Current setup names. The library uses the original meeting-type labels above. */
+export function presetLabel(id, ui = "zh") {
+  if (id === "client") return ui === "en" ? "Client meeting" : "客户沟通";
+  if (id === "presentation") return ui === "en" ? "Presentation and Q&A" : "汇报答辩";
+  return sceneLabel(id, ui);
+}
 /** One line for the card of a meeting type. */
 export const sceneBrief = (id, ui = "zh") =>
   ui === "en" ? (SCENES[id]?.briefEn ?? "") : (SCENES[id]?.brief ?? "");

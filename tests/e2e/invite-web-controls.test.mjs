@@ -22,7 +22,9 @@ async function invitePage(t, viewport, beforeTranslation) {
     upstreamFetch: async (url, request) => {
       if (url.endsWith("/audio/transcriptions")) return Response.json({ text: "Meeting line " + ++clips + "." });
       assert.ok(url.endsWith("/chat/completions"));
-      const source = JSON.parse(request.body).messages.at(-1).content;
+      const content = JSON.parse(request.body).messages.at(-1).content;
+      const source = content.startsWith("{") ? JSON.parse(content).source_text : content;
+      assert.equal(typeof source, "string", "the translator must receive the current utterance");
       await beforeTranslation?.(source);
       const delta = JSON.stringify({ choices: [{ delta: { content: translation(source) } }] });
       return new Response("data: " + delta + "\n\ndata: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });

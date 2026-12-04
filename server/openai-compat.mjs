@@ -2,6 +2,7 @@
 // only standard OpenAI fields, speech as multipart/form-data. Every call
 // takes the service it goes to ({ name, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
+import { appendSpeechLanguages } from "./transcription-languages.mjs";
 import { isLocalUrl, namedChat, namedEmbed, namedStt, namedVision } from "../src/lib/providers.mjs";
 import { fail } from "./errors.mjs";
 import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
@@ -217,16 +218,16 @@ export async function compatChatStream({
 }
 
 /** Transcribes WAV audio via standard multipart/form-data /audio/transcriptions. */
-export async function compatTranscribe(provider, audioBase64, model, signal, language, hint) {
+export async function compatTranscribe(provider, audioBase64, model, signal, language, hint, languages) {
   ready(provider);
   const url = base(provider);
   const started = performance.now();
   const bytes = Buffer.from(audioBase64, "base64");
-  const once = async () => {
+  const once = async (allowHints = true) => {
     const form = new FormData();
     form.append("file", new Blob([bytes], { type: "audio/wav" }), "audio.wav");
     form.append("model", model);
-    if (language) form.append("language", language);
+    if (allowHints) appendSpeechLanguages(form, model, language, languages);
     if (hint) form.append("prompt", hint.slice(0, 800));
     form.append("temperature", "0");
     const response = await fetchFor(provider)(`${url}/audio/transcriptions`, {
@@ -239,6 +240,9 @@ export async function compatTranscribe(provider, audioBase64, model, signal, lan
       body: form,
     });
     const data = await response.json().catch(() => ({}));
+    if (response.status === 400 && form.has("languages[]") && ["languages", "languages[]"].includes(data.error?.param)
+      && ["unknown_parameter", "unsupported_parameter", "invalid_parameter", "unsupported_value"].includes(data.error?.code))
+      return once(false);
     if (!response.ok) throw withRetryAfter(refused(provider, response.status, data.error?.message ?? data.message), response);
     if (data.error) throw new Error(data.error.message || "语音转写失败。");
     return data;

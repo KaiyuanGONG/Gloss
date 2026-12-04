@@ -26,18 +26,22 @@ test("An automatic question never evicts the user's three pending replies", opti
   });
   try {
     for (const text of ["First question", "Second question", "Third question"]) {
-      await page.getByRole("textbox", { name: "向 Gloss 提问" }).fill(text);
-      await page.keyboard.press("Enter");
+      const box = page.getByRole("textbox", { name: "向 Gloss 提问" });
+      await box.fill(text);
+      await box.press("Enter");
+      await page.locator("[data-answer]").filter({ hasText: text }).waitFor();
     }
     await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
     await page.locator("[data-utterance]").filter({ hasText: automatic }).waitFor();
     // The next line is delivered after the automatic reply timer has fired.
     await page.locator("[data-utterance]").filter({ hasText: "next agenda item" }).waitFor();
     release.resolve();
-    for (const text of ["First question", "Second question", "Third question"]) {
-      await page.locator("[data-answer]").filter({ hasText: text }).getByText("可以这样说").waitFor();
-    }
     assert.deepEqual(questions, ["First question", "Second question", "Third question"]);
+    for (const text of ["First question", "Second question", "Third question"]) {
+      const card = page.locator("[data-answer]").filter({ hasText: text });
+      try { await card.getByText("可以这样说").waitFor({timeout:10000}); }
+      catch(error) { assert.fail(text + ": " + (await card.allTextContents()).join(" ") + " — " + error.message); }
+    }
   } finally {
     release.resolve();
     await close();
@@ -61,7 +65,7 @@ test("Enabling on-device mode ends an already running browser recognizer", optio
     await page.reload({ waitUntil: "networkidle" });
     const header = page.locator("header");
     await header.getByRole("button", { name: "开始聆听" }).click();
-    await header.getByRole("button", { name: "停止聆听" }).waitFor();
+    await header.getByRole("button", { name: "暂停聆听" }).waitFor();
     await header.getByRole("button", { name: "设置" }).click();
     const settings = page.getByRole("dialog");
     await settings.getByRole("button", { name: "隐私", exact: true }).click();

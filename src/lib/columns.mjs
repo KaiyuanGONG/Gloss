@@ -6,6 +6,7 @@
 export const RIGHT_MIN = 340;
 export const SCREENS_MIN = 300;
 export const TRANSCRIPT_MIN = 360;
+export const THREE_COLUMN_MIN = RIGHT_MIN + SCREENS_MIN + TRANSCRIPT_MIN + 2;
 const clamp = (value, min, max) => Math.round(Math.min(max, Math.max(min, value)));
 
 /**

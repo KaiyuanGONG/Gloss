@@ -10,16 +10,14 @@ import { PreflightList } from "./preflight-list";
 import {
   MeetingLanguageSelect,
   MyLanguage,
-  SessionSwitches,
+  AssistanceField,
   SourceField,
   saveSetting,
   translateOptions,
-  useChangeScene,
   useSameLanguage,
 } from "./session-fields";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
-import { SCENES, SCENE_IDS, sceneBrief, sceneLabel } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
@@ -44,14 +42,12 @@ function Choice({
   disabled,
   title,
   hint,
-  tag,
   onSelect,
 }: {
   selected: boolean;
   disabled?: boolean;
   title: string;
   hint: string;
-  tag?: ReactNode;
   onSelect: () => void;
 }) {
   return (
@@ -70,7 +66,6 @@ function Choice({
     >
       <span className="flex items-center gap-1.5 pr-5 text-[15px] font-medium text-fg">{title}</span>
       <span className="text-[13px] leading-[1.45] text-muted">{hint}</span>
-      {tag}
       {selected && <Check className="absolute top-3 right-3 size-4 text-brand" />}
     </button>
   );
@@ -105,39 +100,14 @@ function TranslateChoice() {
   );
 }
 
-/** The kind of meeting, and anything the answers should know about it. */
-function MeetingType() {
-  const { lang, tr: t } = useTr();
-  const scene = useGlossStore((s) => s.config?.scene ?? "general");
+/** Optional background for answers, translation and minutes. */
+function MeetingBackground() {
+  const { tr: t } = useTr();
   const saved = useGlossStore((s) => s.config?.sceneNote ?? "");
-  const changeScene = useChangeScene();
   const [note, setNote] = useState(saved);
   useEffect(() => setNote(saved), [saved]);
   return (
-    <Section title={t("会议类型", "Meeting type")}>
-      <div role="radiogroup" aria-label={t("会议类型", "Meeting type")} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {SCENE_IDS.map((id) => {
-          const auto = SCENES[id].autoAnswer;
-          return (
-            <Choice
-              key={id}
-              selected={scene === id}
-              title={sceneLabel(id, lang)}
-              hint={sceneBrief(id, lang)}
-              tag={
-                <span className={cn("text-[12px] font-medium", auto ? "text-brand" : "text-faint")}>
-                  {auto === true
-                    ? t("自动回答对方的问题", "Answers their questions automatically")
-                    : auto === false
-                      ? t("不自动回答", "Does not answer automatically")
-                      : t("自动回答由你决定", "Automatic answers are up to you")}
-                </span>
-              }
-              onSelect={() => changeScene(id)}
-            />
-          );
-        })}
-      </div>
+    <div>
       <label className="mt-1 grid gap-1.5">
         <span className="px-1 text-[13px] font-medium text-muted">{t("会议背景（可选，用于字幕选词、问答和纪要）", "Background for translation, answers and minutes (optional)")}</span>
         <Textarea
@@ -155,7 +125,7 @@ function MeetingType() {
           )}
         />
       </label>
-    </Section>
+    </div>
   );
 }
 
@@ -374,17 +344,24 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
                   )}
             </p>
           </div>
-          <Section title={t("参会方式", "How you are attending")}>
+          <Section title={t("声音从哪来", "Audio source")}>
             <div className={cn(card, "overflow-hidden")}>
               <div className="px-3.5 py-3"><SourceField busy={busy} /></div>
-              <SessionSwitches className="border-t border-line" />
             </div>
           </Section>
-          <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
-            <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
+          <Section title={t("Gloss 帮到什么程度", "How Gloss helps")}>
+            <AssistanceField />
           </Section>
-          <TranslateChoice />
-          <MeetingType />
+          <details className="grid gap-3">
+            <summary className="cursor-pointer py-2 text-[15px] font-medium">{t("语言、翻译与会议背景", "Languages, translation and background")}</summary>
+            <div className="mt-3 grid gap-4">
+              <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
+                <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
+              </Section>
+              <TranslateChoice />
+              <MeetingBackground />
+            </div>
+          </details>
           <Documents />
         </div>
       </div>

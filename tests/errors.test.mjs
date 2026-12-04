@@ -146,6 +146,30 @@ test("OpenRouter reports distinct budget failures without echoing upstream detai
   }
 });
 
+test("invited chat reports provider access and billing separately from an invalid or expired invitation in both languages", async () => {
+  const { chatStream } = await import("../server/openrouter.mjs");
+  const { englishBody } = await import("../server/messages.mjs");
+  const provider = { id: "gloss-invite", baseUrl: "https://gateway.example/v1", key: "test", inviteExpiresAt: "2099-01-01" };
+  for (const [status, error, kind, zh, en] of [
+    [403, { code: "INVITE_UPSTREAM_ACCESS", message: "private detail" }, "provider", /模型服务拒绝/, /model service denied/i],
+    [401, { message: "The meeting model is unavailable." }, "provider", /模型服务拒绝/, /model service denied/i],
+    [402, { code: "INVITE_UPSTREAM_BILLING", message: "private detail" }, "provider", /计费/, /billing/i],
+    [402, { message: "The meeting model is unavailable." }, "provider", /计费/, /billing/i],
+    [401, { message: "Unknown invitation token." }, "config", /重新兑换/, /redeem/i],
+    [403, { message: "This invitation has expired or was revoked." }, "config", /到期.*撤销/, /expired or was revoked/i],
+    [429, { code: "INVITE_ANSWER_QUOTA_EXHAUSTED" }, "config", /问答额度已用完/, /answer/i],
+  ]) {
+    upstream = async () => Response.json({ error }, { status });
+    await assert.rejects(() => chatStream({ provider, model: "test", user: "Hello" }), failure => {
+      assert.equal(failure.kind, kind);
+      assert.match(failure.message, zh);
+      assert.match(englishBody({ error: failure.message }).error, en);
+      assert.doesNotMatch(failure.message, /private detail/);
+      return true;
+    });
+  }
+});
+
 test("Only a brief, confirmed OpenRouter budget wait is retried in speech and chat", async () => {
   const busy = (seconds) => Response.json({
     error: { metadata: { limit_source: "openrouter_in_flight_budget" } },

@@ -8,47 +8,74 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useActions } from "@/hooks/meeting-context";
+import { api } from "@/lib/ai";
 import { useTr } from "@/lib/i18n";
+import { FULL_EDGE, sampleOf } from "@/lib/image";
+import { stableTextBoxes, textCrop } from "@/lib/screen-content.mjs";
+import { useScreenPrefs } from "@/lib/screen-prefs";
 import { useGlossStore, type Crop } from "@/lib/store";
 
 /** A still frame of the shared screen, as a data URL. */
-async function grabFrame(stream: MediaStream) {
+async function grabFrame(stream: MediaStream, signal: AbortSignal) {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
   video.srcObject = stream;
-  await video.play();
-  if (video.readyState < 2)
-    await new Promise((r) => video.addEventListener("loadeddata", r, { once: true }));
-  const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext("2d")?.drawImage(video, 0, 0);
-  video.srcObject = null;
-  return canvas.toDataURL("image/jpeg", 0.85);
+  const release = () => { video.pause(); video.srcObject = null; };
+  signal.addEventListener("abort", release, { once: true });
+  try {
+    await video.play();
+    signal.throwIfAborted();
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, FULL_EDGE / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return { image: canvas.toDataURL("image/jpeg", 0.82), sample: sampleOf(video) };
+  } finally { signal.removeEventListener("abort", release); release(); }
 }
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
 /** Drag a rectangle over the shared screen to recognize only that part. */
 export function CropDialog() {
-  const { setCrop } = useActions();
+  const { setCrop, stopScreen } = useActions();
   const { tr: t } = useTr();
   const open = useGlossStore((s) => s.cropOpen);
   const stream = useGlossStore((s) => s.screenStream);
   const saved = useGlossStore((s) => s.crop);
   const [frame, setFrame] = useState("");
+  const [suggested, setSuggested] = useState<Crop | null>(null);
   const [rect, setRect] = useState<Crop | null>(saved);
   const area = useRef<HTMLDivElement>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !stream) return;
+    const request = new AbortController();
     setRect(saved);
     setFrame("");
-    if (stream) void grabFrame(stream).then(setFrame).catch(() => setFrame(""));
-    // Once per opening: the saved crop and the stream are read as they are then.
-  }, [open]);
+    setSuggested(null);
+    void grabFrame(stream, request.signal).then(async snap => {
+      if (request.signal.aborted) return;
+      setFrame(snap.image);
+      const [reading, later] = await Promise.all([
+        api<{ boxes: Crop[] }>("/api/screens/inspect", {
+          method: "POST", body: JSON.stringify({ image: snap.image.split(",")[1] }), signal: request.signal,
+        }),
+        new Promise(resolve => setTimeout(resolve, 750)).then(() => {
+          request.signal.throwIfAborted();
+          return grabFrame(stream, request.signal);
+        }),
+      ]);
+      if (!request.signal.aborted) {
+        const proposal = textCrop(stableTextBoxes(reading.boxes, snap.sample, later.sample));
+        setSuggested(proposal);
+        setRect(current => current ?? proposal);
+      }
+    }).catch(() => { /* Choosing the whole screen or dragging also works without OCR. */ });
+    return () => request.abort();
+  }, [open, stream, saved]);
 
   const point = (e: React.PointerEvent) => {
     const box = area.current!.getBoundingClientRect();
@@ -57,13 +84,21 @@ export function CropDialog() {
       y: clamp((e.clientY - box.top) / box.height),
     };
   };
-  const close = () => useGlossStore.setState({ cropOpen: false });
+  const close = () => {
+    if (useScreenPrefs.getState().choosing) stopScreen();
+    useGlossStore.setState({ cropOpen: false });
+  };
+  const apply = (value: Crop | null) => {
+    setCrop(value);
+    useScreenPrefs.setState({ choosing: false });
+    useGlossStore.setState({ cropOpen: false });
+  };
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
       <DialogContent className="max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{t("框选识别区域", "Choose the area to read")}</DialogTitle>
+          <DialogTitle>{t("读哪一块画面？", "Which area should Gloss read?")}</DialogTitle>
           <DialogDescription>
             {t(
               "在画面上拖出一个框，只识别框内的内容，例如只看幻灯片，不看聊天栏和摄像头。",
@@ -118,13 +153,13 @@ export function CropDialog() {
             variant="ghost"
             size="sm"
             className="mr-auto"
-            onClick={() => {
-              setCrop(null);
-              close();
-            }}
+            onClick={() => apply(null)}
           >
             {t("读整个画面", "Use the whole screen")}
           </Button>
+          {suggested && <Button variant="secondary" size="sm" onClick={() => setRect(suggested)}>
+            {t("采用建议范围", "Use suggested area")}
+          </Button>}
           <Button variant="secondary" size="sm" onClick={close}>
             {t("取消", "Cancel")}
           </Button>
@@ -132,10 +167,7 @@ export function CropDialog() {
             variant="brand"
             size="sm"
             disabled={!rect || rect.w < 0.05 || rect.h < 0.05}
-            onClick={() => {
-              setCrop(rect);
-              close();
-            }}
+            onClick={() => apply(rect)}
           >
             {t("只读框内", "Read this area")}
           </Button>

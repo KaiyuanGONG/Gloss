@@ -163,7 +163,7 @@ async function runChat(options, queueMs) {
       result = await call(tracked);
     } catch (error) {
       const retryable = !/^INVITE_.*QUOTA_EXHAUSTED$/.test(error.code ?? "") && (RETRY.has(error.status) || canRetryOpenRouterBudget(error));
-      if (streamed || !retryable || combinedSignal?.aborted) throw error;
+      if (options.retry === false || streamed || !retryable || combinedSignal?.aborted) throw error;
       await waitForRetry(error, 1500, combinedSignal);
       combinedSignal?.throwIfAborted();
       const fresh = target(options.model);
@@ -188,7 +188,7 @@ export function sttTarget(ref, meetingLang) {
   return { provider, model: provider.kind === "openrouter" && !provider.inviteExpiresAt ? sttModelFor(meetingLang, model) : model };
 }
 
-export async function transcribeAudio(audioBase64, ref, signal, language, hint, meetingLang = language) {
+export async function transcribeAudio(audioBase64, ref, signal, language, hint, meetingLang = language, languages) {
   try {
     const queued = sttTarget(ref, meetingLang);
     // Qwen can hit OpenRouter's in-flight budget on the second audio upload.
@@ -203,7 +203,7 @@ export async function transcribeAudio(audioBase64, ref, signal, language, hint, 
       const cloud = provider.kind !== "local" ? registerCloudAbort(signal) : null;
       const combinedSignal = cloud ? cloud.signal : signal;
       try {
-        const result = await recognize(provider, audioBase64, model, combinedSignal, language, hint);
+        const result = await recognize(provider, audioBase64, model, combinedSignal, language, hint, languages);
         return provider.kind === "local" ? { ...result, local: true } : result;
       } finally {
         cloud?.release();

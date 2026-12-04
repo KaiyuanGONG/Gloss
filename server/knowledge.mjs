@@ -3,6 +3,7 @@ import { readJson, saveJson, providerKey, settings } from "./config.mjs";
 import { allowed, registerCloudAbort } from "./llm.mjs";
 import { compatEmbed } from "./openai-compat.mjs";
 import { openrouterBase } from "./openrouter.mjs";
+import { dropScanFiles, extendScanFiles, scanSummary, scanText } from "./document-scans.mjs";
 
 export const MAX_DOC_CHARS = 400_000;
 const stop = new Set(
@@ -60,8 +61,9 @@ export function documents() {
  */
 export function publicDocs() {
   const tag = embedConfig()?.tag;
-  return documents().map(({ vectors, index, ...doc }) => ({
-    ...doc,
+  return documents().map(({ vectors, index, scanData, indexPending, ...doc }) => ({
+    ...doc, ...(scanData ? { scan: scanSummary(scanData) } : {}),
+    ...(tag && indexPending ? { indexStale: true } : {}),
     ...(tag && vectors?.length && index !== tag ? { indexStale: true } : {}),
   }));
 }
@@ -121,10 +123,11 @@ export async function reindexDocument(id) {
   // Read again after the (slow) embedding, so changes made meanwhile stay.
   const all = documents();
   const current = all.find((d) => d.id === id);
-  if (!current) return null;
+  if (!current || current.text !== doc.text) return null;
   delete current.vectors;
   delete current.index;
   delete current.indexWarning;
+  delete current.indexPending;
   Object.assign(current, vectors ? { vectors, index } : {}, indexWarning ? { indexWarning } : {});
   saveJson("documents.json", all);
   return publicDocs().find((d) => d.id === id);
@@ -135,22 +138,24 @@ export async function reindexDocument(id) {
  *   document from before scopes existed): used in every meeting.
  * @param {string} [meetingId] the meeting a "meeting" document belongs to
  */
-export async function addDocument(name, text, builtin = false, scope = "library", meetingId = "") {
+export async function addDocument(name, text, builtin = false, scope = "library", meetingId = "", scanData = undefined, scanChecked = false) {
   if (text.length > MAX_DOC_CHARS)
     throw new Error(
       `文档超过 ${MAX_DOC_CHARS.toLocaleString()} 字，请拆成多个文件。`,
     );
-  if (text.trim().length < 8)
+  if (text.trim().length < 8 && !scanData)
     throw new Error("没有提取到足够的文字。扫描版 PDF 请先进行 OCR。");
   if (documents().length >= 32)
     throw new Error("已达到 32 份资料，请先删除不再使用的文档。");
   // Pay the document embedding cost once, at import, not on every question.
-  const { vectors, index, indexWarning } = await indexOf(text);
+  const { vectors, index, indexWarning } = text.trim() ? await indexOf(text) : {};
   const doc = {
     id: randomUUID(),
     name,
     text,
     builtin,
+    ...(scanData ? { scanData } : {}),
+    ...(scanChecked ? { scanChecked: true } : {}),
     ...(scope === "meeting" && !builtin ? { scope: "meeting", ...(MEETING_ID.test(meetingId) ? { meetingId } : {}) } : {}),
     addedAt: Date.now(),
     vectors,
@@ -162,8 +167,7 @@ export async function addDocument(name, text, builtin = false, scope = "library"
   const current = documents();
   if (current.length >= 32) throw new Error("已达到 32 份资料。");
   saveJson("documents.json", [...current, doc]);
-  const { vectors: _, ...visible } = doc;
-  return visible;
+  return publicDocs().find(d => d.id === doc.id);
 }
 /** Keeps a document of this meeting for every later one. */
 export function keepDocument(id) {
@@ -172,8 +176,7 @@ export function keepDocument(id) {
   if (!doc) return null;
   delete doc.scope;
   saveJson("documents.json", all);
-  const { vectors: _, ...visible } = doc;
-  return visible;
+  return publicDocs().find(d => d.id === doc.id);
 }
 // A document of one meeting carries that meeting's id, so one left behind
 // (its meeting ended, the clean-up did not get through) is never used in the
@@ -185,15 +188,69 @@ export const meetingDocuments = (meetingId) => documents().filter((d) => ofMeeti
 export const documentsFor = (meetingId) => documents().filter((d) => d.scope !== "meeting" || ofMeeting(d, meetingId));
 /** Takes a meeting's documents out (without an id: every meeting's); returns their ids. */
 export function dropMeetingDocuments(meetingId) {
-  const gone = new Set(meetingDocuments(meetingId).map((d) => d.id));
+  const removed = meetingDocuments(meetingId);
+  const gone = new Set(removed.map((d) => d.id));
   if (gone.size) saveJson("documents.json", documents().filter((d) => !gone.has(d.id)));
+  for (const d of removed) dropScanFiles(d.scanData?.key);
   return [...gone];
 }
 export function deleteDocument(id) {
-  saveJson(
-    "documents.json",
-    documents().filter((d) => d.id !== id),
-  );
+  const all = documents();
+  saveJson("documents.json", all.filter(d => d.id !== id));
+  dropScanFiles(all.find(d => d.id === id)?.scanData?.key);
+}
+
+function invalidateDocumentIndex(doc) {
+  delete doc.vectors;
+  delete doc.index;
+  delete doc.indexWarning;
+  doc.indexPending = true;
+}
+
+function saveScanText(all, doc) {
+  const text = scanText(doc.scanData);
+  if (text.length > MAX_DOC_CHARS) throw new Error("精读后的全文超过资料字数上限。");
+  doc.text = text;
+  invalidateDocumentIndex(doc);
+  saveJson("documents.json", all);
+}
+
+/** Re-read synchronously for each page so three responses can finish in any order. */
+export function updateScanPage(id, key, page, transcription) {
+  const all = documents(), doc = all.find(d => d.id === id);
+  if (!doc || doc.scanData?.key !== key) throw new Error("资料已更改或删除。");
+  const row = doc.scanData.pages.find(p => p.page === page && p.scan);
+  if (!row) throw new Error("无效的扫描页。");
+  row.ai = transcription;
+  saveScanText(all, doc);
+}
+
+/** Restore a selection in one write. Intermediate page lengths can exceed
+ * the document limit even when restoring the full original is valid. */
+export function restoreScanPages(id, selected) {
+  const all = documents(), doc = all.find(d => d.id === id);
+  if (!doc?.scanData) throw new Error("这份资料没有可退回的扫描页。");
+  const pages = selected === undefined ? null : new Set(selected);
+  const changed = doc.scanData.pages.filter(p => p.ai !== undefined && (!pages || pages.has(p.page)));
+  if (!changed.length) return false;
+  for (const p of changed) delete p.ai;
+  saveScanText(all, doc);
+  return true;
+}
+
+export function attachScanSource(id, name, candidate) {
+  const all = documents(), doc = all.find(d => d.id === id);
+  if (!doc || doc.name !== name) throw new Error("请选择该资料原来使用的文件。");
+  if (doc.scanData) extendScanFiles(doc.scanData, candidate);
+  else {
+    const normalize = s => s.replace(/\s+/gu, "").normalize("NFKC");
+    if (normalize(scanText(candidate)) !== normalize(doc.text))
+      throw new Error("本机识别结果与已保存资料不同。请作为新资料上传，保留原资料。");
+    doc.scanData = candidate;
+  }
+  doc.scanChecked = true;
+  saveJson("documents.json", all);
+  return doc.scanData.key === candidate.key;
 }
 
 /** `tag`: the embedding model in use; vectors made by another are left out. */

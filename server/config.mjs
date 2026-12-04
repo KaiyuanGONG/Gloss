@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
 import { cleanNames } from "../src/lib/addressed.mjs";
-import { isScene } from "../src/lib/scenes.mjs";
+import { activeScene, isScene } from "../src/lib/scenes.mjs";
 import {
   PRESETS,
   REQUIRED_ROLES,
@@ -25,6 +25,8 @@ import {
   resolveRoles,
 } from "../src/lib/providers.mjs";
 import { isV1Secrets, isV1Settings, migrateV1 } from "./migrate.mjs";
+import { SEARCH_NAMES } from "./search-services.mjs";
+import { inviteSearchView, readInviteStatus, updateInviteRemaining } from "./invite-status.mjs";
 
 export const root = fileURLToPath(new URL("../", import.meta.url));
 if (existsSync(path.join(root, ".env")))
@@ -84,6 +86,7 @@ export const defaults = {
   annotateLevel: "fewer",
   /** Tell apart the voices on the other side (A, B, …) by voiceprint. */
   diarize: true,
+  speakerMax: 0, // 0 lets the tracker choose up to eight speakers.
   separation: "normal",
   /** Meeting type (src/lib/scenes.mjs) and the user's own note about it. */
   scene: "general",
@@ -240,6 +243,7 @@ export function settings({ raw = false } = {}) {
   const saved = {
     ...defaults,
     ...stored,
+    scene: activeScene(stored.scene),
     providers: Array.isArray(stored.providers) ? stored.providers : [],
     roles: { ...defaults.roles, ...stored.roles },
   };
@@ -248,7 +252,6 @@ export function settings({ raw = false } = {}) {
     const previous = parseRef(saved.roles.answer)?.id;
     saved.inviteService = invitations.find((p) => p.id === previous)?.id ?? null;
   }
-  if (saved.inviteService && !invitations.some((p) => p.id === saved.inviteService)) saved.inviteService = null;
   for (const [role, ref] of Object.entries(saved.roles)) {
     if (invitations.some((p) => p.id === parseRef(ref)?.id)) delete saved.roles[role];
   }
@@ -280,7 +283,9 @@ export function patchSettings(patch) {
   saveJson("settings.json", { ...settings({ raw: true }), ...patch });
 }
 export function saveProviders(providers, patch = {}) {
-  saveJson("settings.json", { ...settings({ raw: true }), ...patch, providers });
+  const raw = settings({ raw: true });
+  const removedActiveInvite = selectedInvite(raw) && !providers.some((p) => p.id === raw.inviteService);
+  saveJson("settings.json", { ...raw, ...(removedActiveInvite ? { inviteService: null } : {}), ...patch, providers });
 }
 
 /** The local service the privacy page shows: the first one, or where one would be. */
@@ -385,6 +390,8 @@ export function updateSettings(body) {
   if (body.myNames !== undefined) next.myNames = cleanNames(body.myNames);
   if (["fewer", "normal", "more"].includes(body.separation))
     next.separation = body.separation;
+  if (Number.isInteger(body.speakerMax) && body.speakerMax >= 0 && body.speakerMax <= 8)
+    next.speakerMax = body.speakerMax;
   if (isScene(body.scene)) next.scene = body.scene;
   if (typeof body.sceneNote === "string")
     next.sceneNote = body.sceneNote.trim().slice(0, 1500);
@@ -411,32 +418,59 @@ export function updateSettings(body) {
 }
 
 // The web search service (web-search.mjs); its key is kept with the services' keys.
-export const SEARCH_KINDS = ["tavily", "brave", "searxng", "bocha"];
+export const SEARCH_KINDS = Object.keys(SEARCH_NAMES);
 export const SEARCH_KEY_ID = "web-search";
-export const SEARCH_LABEL = { tavily: "Tavily", brave: "Brave Search", searxng: "SearXNG", bocha: "博查" };
-/** The search service that is set up and usable, or null. */
-export function searchSetup(raw = settings({ raw: true })) {
-  const s = raw.search;
-  if (s && SEARCH_KINDS.includes(s.kind)) {
-    const key = providerKey(SEARCH_KEY_ID);
-    if (s.kind === "searxng") return s.baseUrl ? { kind: s.kind, baseUrl: s.baseUrl, key } : null;
-    return key ? { kind: s.kind, key } : null;
-  }
-  // Without one of their own, an invitation that includes web search searches through its gateway.
-  const invite = trialSearch(raw);
-  return invite ? { kind: "trial", name: "Gloss 试用", baseUrl: invite.baseUrl, key: providerKey(invite.id, invite) } : null;
+export const SEARCH_LABEL = SEARCH_NAMES;
+// A self-hosted endpoint uses the key entered for it in Settings.
+export const searchKey = (kind) => providerKey(SEARCH_KEY_ID) || (kind === "searxng" ? "" : envKey(SEARCH_KEY_ID));
+export function selectedInvite(raw) {
+  return raw.providers.find((p) => p.id === raw.inviteService && p.inviteExpiresAt);
 }
-function trialSearch(raw) {
-  if (raw.privacy || !raw.inviteService) return null;
-  const invite = raw.providers.find((p) => p.id === raw.inviteService && p.inviteExpiresAt && p.invite?.webSearch);
-  return invite && Date.parse(invite.inviteExpiresAt) > Date.now() ? invite : null;
+export function captureSearchRoute(raw = settings({ raw: true })) {
+  const invite = selectedInvite(raw);
+  if (raw.inviteService) return {
+    kind: "trial", inviteId: raw.inviteService, invite, baseUrl: invite?.baseUrl,
+    key: invite ? providerKey(invite.id, invite) : "", privacy: raw.privacy,
+  };
+  const service = raw.search;
+  return {
+    kind: service?.kind, baseUrl: service?.baseUrl, key: service ? searchKey(service.kind) : "", privacy: raw.privacy,
+  };
+}
+export function sameSearchRoute(a, b) {
+  return a.kind === b.kind && a.inviteId === b.inviteId && a.baseUrl === b.baseUrl && a.key === b.key && a.privacy === b.privacy;
+}
+export async function refreshSearchStatus(expected) {
+  const current = captureSearchRoute();
+  const { invite, key, privacy } = current;
+  if (!invite || !key || privacy || Date.parse(invite.inviteExpiresAt) <= Date.now()) return;
+  if (expected && !sameSearchRoute(current, expected)) return;
+  await readInviteStatus(invite, key);
+}
+/** The search service that is set up and usable, or null. */
+export function searchSetup(raw = settings({ raw: true }), route = captureSearchRoute(raw)) {
+  const { invite, key, kind, baseUrl } = route;
+  if (invite) {
+    const view = inviteSearchView(invite, key, raw.privacy);
+    return view.usable ? {
+      kind: "trial", name: view.name, baseUrl: invite.baseUrl, key,
+      onRemaining: (remaining) => updateInviteRemaining(invite, key, remaining),
+    } : null;
+  }
+  if (SEARCH_KINDS.includes(kind)) {
+    if (kind === "searxng") return baseUrl ? { kind, baseUrl, key } : null;
+    return key ? { kind, key } : null;
+  }
+  return null;
 }
 /** The search service as the browser sees it. */
 export function searchView(raw = settings({ raw: true })) {
+  const invite = selectedInvite(raw);
+  if (invite) return inviteSearchView(invite, providerKey(invite.id, invite), raw.privacy);
+  if (raw.inviteService) return { kind: "trial", provider: null, name: "Gloss 试用", key: null, usable: false, status: raw.privacy ? "privacy" : "unavailable" };
   const s = raw.search;
-  if (!s || !SEARCH_KINDS.includes(s.kind))
-    return trialSearch(raw) ? { kind: "trial", name: "Gloss 试用", key: null, usable: true } : null;
-  const key = providerKey(SEARCH_KEY_ID);
+  if (!s || !SEARCH_KINDS.includes(s.kind)) return null;
+  const key = searchKey(s.kind);
   return { kind: s.kind, name: SEARCH_LABEL[s.kind], ...(s.baseUrl ? { baseUrl: s.baseUrl } : {}), key: hint(key), usable: !!searchSetup(raw) };
 }
 

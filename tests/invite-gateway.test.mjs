@@ -13,9 +13,176 @@ import { openInviteStore, INVITE_MS, MAINLAND_INVITE_BUDGET_MICROS } from "../se
 import { createInviteGateway, defaultInviteModels } from "../server/invite-gateway.mjs";
 
 const clientToken = () => "gls_" + randomBytes(32).toString("hex");
+
+test("direct legacy and translation requests use an available chat target and retain only safe failure fields", async t => {
+  const store = openInviteStore(":memory:");
+  const models = { chat: "gemini::primary,openrouter::example/backup", translate: "openai::translator",
+    vision: "gemini::primary,openrouter::example/backup", stt: "openai::gpt-transcribe" };
+  const token = clientToken();
+  store.redeem(store.issue("test", "direct", { models, limits: { requests: 100, answers: 10, deepAnswers: 2, speechMinutes: 10, webSearches: 1 } }).code, token, { directEnabled: true });
+  const calls = [], logs = [], privateText = "confidential canary from this meeting";
+  let blocked = false;
+  const gateway = createInviteGateway({
+    store, upstreamKey: "fixture", upstreams: { openai: { key: "fixture" }, gemini: { key: "fixture" } },
+    directModels: models, logUpstreamError: line => logs.push(JSON.parse(line)),
+    upstreamFetch: async (url, init) => {
+      const { model } = JSON.parse(init.body);
+      calls.push(model);
+      if (blocked) return Response.json({ error: { type: privateText, code: "content_policy_violation",
+        message: privateText, param: privateText } }, { status: 400 });
+      if (model === "translator") return Response.json({ error: { type: "invalid_request_error", code: "unsupported_parameter",
+        param: "temperature", message: privateText } }, { status: 422 });
+      if (model === "primary") return Response.json([{ error: { status: "FAILED_PRECONDITION", code: 400,
+        message: "User location is not supported for the API use." } }], { status: 400 });
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n');
+    },
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
+  const send = async (model, purpose) => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, gloss_purpose: purpose, max_tokens: 120, messages: [{ role: "user", content: privateText }] }),
+  });
+  for (const [model, purpose, expected] of [["primary", undefined, ["primary", "example/backup"]],
+    ["translator", "translate", ["translator", "primary", "example/backup"]]]) {
+    calls.length = 0;
+    const r = await send(model, purpose);
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /"content":"ok"/);
+    assert.deepEqual(calls, expected);
+  }
+  assert.equal(logs.find(e => e.status === 422).code, "unsupported_parameter");
+  assert.equal(logs.find(e => e.status === 400).reason, "provider_region_unavailable");
+  blocked = true;
+  calls.length = 0;
+  const denied = await send("translator", "translate");
+  assert.equal(denied.status, 400);
+  assert.deepEqual(calls, ["translator"]);
+  assert.ok(!(await denied.text()).includes(privateText));
+  assert.ok(!JSON.stringify(logs).includes(privateText));
+});
+
+test("Only Google's official chat endpoint refusal uses the invitation's next model", async t => {
+  const canary = "private meeting detail";
+  const googlePage = `<!DOCTYPE html><html lang=en><meta charset=utf-8>
+    <title>Error 403 (Forbidden)!!1</title>
+    <style>body{background:url(//www.google.com/images/errors/robot.png) no-repeat}</style>
+    <p><b>403.</b> <ins>That’s an error.</ins>
+    <p>Your client does not have permission to get URL <code>/v1beta/openai/chat/completions</code> from this server.
+    <ins>That’s all we know.</ins></html>`;
+  const html = body => new Response(body, { status: 403, headers: { "Content-Type": "text/html; charset=UTF-8" } });
+  const denied = code => Response.json({
+    error: { status: "PERMISSION_DENIED", code, message: canary },
+  }, { status: 403 });
+  const cases = [
+    { name: "official Google endpoint", error: () => html(googlePage), expectBackup: true },
+    { name: "API permission denied", error: () => denied(403) },
+    { name: "content rejected", error: () => denied("content_policy_violation") },
+    { name: "unrecognized HTML", error: () => html("<title>Forbidden</title>" + canary) },
+    { name: "unrelated Google endpoint", error: () => html(googlePage.replace("/v1beta/openai/chat/completions", "/admin")) },
+    { name: "custom Gemini host", baseUrl: "https://proxy.example.test/v1beta/openai", error: () => html(googlePage) },
+    { name: "different provider", provider: "openai", error: () => html(googlePage) },
+  ];
+  for (const { name, error, expectBackup = false, provider = "gemini", baseUrl } of cases) {
+    await t.test(name, async t => {
+      const store = openInviteStore(":memory:");
+      const chat = provider + "::primary,openrouter::example/backup";
+      const models = { chat, vision: chat, stt: "openai::gpt-transcribe" };
+      const token = clientToken();
+      store.redeem(store.issue("test", "direct").code, token, { directEnabled: true });
+      const calls = [], logs = [];
+      const gateway = createInviteGateway({
+        store, upstreamKey: "fixture", directModels: models,
+        upstreams: { openai: { key: "fixture" }, gemini: { key: "fixture", baseUrl } },
+        logUpstreamError: line => logs.push(JSON.parse(line)),
+        upstreamFetch: async (url, init) => {
+          const { model } = JSON.parse(init.body);
+          calls.push(model);
+          return model === "primary" ? error() : new Response("data: [DONE]\n\n");
+        },
+      }).listen(0, "127.0.0.1");
+      await once(gateway, "listening");
+      t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
+      const response = await fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "primary", max_tokens: 120, messages: [{ role: "user", content: canary }] }),
+      });
+      if (expectBackup) {
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("X-Gloss-Upstream"), "openrouter");
+        assert.equal(await response.text(), "data: [DONE]\n\n");
+        assert.deepEqual(calls, ["primary", "example/backup"]);
+      } else {
+        assert.equal(response.status, 403);
+        assert.deepEqual((await response.json()).error, {
+          message: "The meeting model is unavailable.", code: "INVITE_UPSTREAM_ACCESS",
+        });
+        assert.deepEqual(calls, ["primary"]);
+      }
+      assert.equal(logs.length, 1);
+      assert.equal(logs[0].status, 403);
+      assert.ok(!JSON.stringify(logs).includes(canary));
+      assert.ok(!JSON.stringify(logs).includes("<title>"));
+    });
+  }
+});
+
 const speechClip = () => ({
   model: defaultInviteModels.stt,
   input_audio: { format: "wav", data: Buffer.from(encodeWav(new Float32Array(400), 16_000)).toString("base64") },
+});
+
+test("Only the mainland Qwen gateway disables default Flash thinking and forwards selected reasoning efforts", async (t) => {
+  const store = openInviteStore(":memory:");
+  const flash = "qwen/qwen3.6-flash", plus = "qwen/qwen3.6-plus";
+  const mainland = clientToken(), ordinary = clientToken();
+  store.redeem(store.issue("Qwen", "mainland").code, mainland, { mainlandEnabled: true });
+  store.redeem(store.issue("Ordinary").code, ordinary);
+  const bodies = [];
+  const gateway = createInviteGateway({
+    store, mainlandEnabled: true, upstreamKey: "fixture", models: { ...defaultInviteModels, chat: flash },
+    upstreamFetch: async (target, options) => {
+      if (target.endsWith("/endpoints")) return Response.json({ data: { endpoints: [{
+        tag: "alibaba", pricing: { prompt: "0.00000025", completion: "0.000001" },
+      }] } });
+      bodies.push(JSON.parse(options.body));
+      return new Response('data: {"choices":[{"delta":{"content":"A short answer."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    },
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
+  const base = `http://127.0.0.1:${gateway.address().port}/v1/`;
+  const models = async token => (await (await fetch(base + "models", { headers: { Authorization: "Bearer " + token } })).json()).data;
+  for (const model of (await models(mainland)).filter(item => [flash, plus].includes(item.id))) {
+    assert.ok(model.supported_parameters.includes("reasoning"));
+    assert.deepEqual(model.reasoning, { mandatory: false, supported_efforts: ["none", "low", "medium", "high"] });
+  }
+  assert.equal((await models(ordinary)).find(({ id }) => id === flash).reasoning, undefined);
+  const send = async (token, model, reasoning, maxTokens = 900) => {
+    const response = await fetch(base + "chat/completions", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, reasoning, gloss_purpose: model === plus ? "deep" : "answer",
+        messages: [{ role: "user", content: "Answer from these sources." }], max_tokens: maxTokens }),
+    });
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /"finish_reason":"stop"/);
+    return bodies.at(-1);
+  };
+  for (const reasoning of [undefined, { enabled: false }, { effort: "none", exclude: true }]) {
+    const body = await send(mainland, flash, reasoning);
+    assert.deepEqual(body.reasoning, { effort: "none" });
+    assert.equal(body.max_tokens, 900);
+    assert.deepEqual(body.provider, { only: ["alibaba"], allow_fallbacks: false, max_price: { prompt: 0.25, completion: 1 } },
+      "the existing price and provider restrictions survive");
+  }
+  for (const effort of ["low", "medium", "high"]) {
+    const body = await send(mainland, plus, { effort, arbitrary: "unused" });
+    assert.deepEqual(body.reasoning, { effort, exclude: true });
+  }
+  assert.deepEqual((await send(mainland, flash, { effort: "low" }, 6700)).reasoning, { effort: "low", exclude: true });
+  assert.equal(bodies.at(-1).max_tokens, 4096, "explicit thinking still respects the gateway's maximum");
+  assert.equal((await send(mainland, plus)).reasoning, undefined, "a legacy deep request keeps its provider default");
+  assert.equal((await send(ordinary, flash)).reasoning, undefined, "the same model outside mainland retains normal routing");
 });
 
 test("mainland invitations keep Qwen routing isolated and reserve model spend before forwarding", async () => {
@@ -157,7 +324,9 @@ test("The invite gateway retries a short confirmed budget hold and reports a lon
     limitSource = "openrouter_credits";
     const credit = await send();
     assert.equal(credit.status, 402);
-    assert.deepEqual(await credit.json(), { error: { message: "The meeting model is unavailable." } });
+    assert.deepEqual(await credit.json(), {
+      error: { message: "The meeting model is unavailable.", code: "INVITE_UPSTREAM_BILLING" },
+    });
     assert.equal(calls, 4);
   } finally {
     gateway.closeAllConnections();
@@ -396,7 +565,7 @@ test("A redeemed invitation lists its models and uses meeting chat and short WAV
     const activated = await post("/invites/redeem", { code: active.code, token: activeToken }, false);
     assert.equal(activated.status, 200);
     const details = await activated.json();
-    assert.deepEqual(Object.keys(details).sort(), ["deepChoices", "defaults", "expiresAt", "profile", "remaining", "sources", "webSearch"]);
+    assert.deepEqual(Object.keys(details).sort(), ["deepChoices", "defaults", "expiresAt", "profile", "remaining", "sources", "webSearch", "webSearchProvider"]);
     assert.deepEqual(details.defaults, defaultInviteModels);
     headers.Authorization = "Bearer " + activeToken;
     const send = (route, body) => fetch(base + route, {
@@ -424,7 +593,9 @@ test("A redeemed invitation lists its models and uses meeting chat and short WAV
     assert.deepEqual(await speech.json(), { text: "The meeting starts now." });
     assert.equal((await send("/embeddings", {})).status, 404);
     store.revoke(active.id);
-    assert.equal((await send("/chat/completions", chat)).status, 403);
+    const revoked = await send("/chat/completions", chat);
+    assert.equal(revoked.status, 403);
+    assert.deepEqual((await revoked.json()).error, { message: "This invitation has expired or was revoked." });
     assert.equal(calls.length, 2);
   } finally {
     await new Promise((resolve) => server.close(resolve));

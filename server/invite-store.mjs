@@ -344,15 +344,18 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       if (!revoke.run(id).changes) throw inviteError(404, "Unknown invitation ID.");
     },
     authorize,
-    remaining(token) {
+    remaining(token, searchCostMicros = 0) {
       const { row } = authorizedRow(token);
-      const limits = row.policy ? JSON.parse(row.policy).limits : null;
+      const policy = row.policy ? JSON.parse(row.policy) : null;
+      const limits = policy?.limits;
+      const budget = (policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS) - row.reserved_micros;
+      const affordableSearches = row.profile === "mainland" && searchCostMicros > 0 ? Math.floor(budget / searchCostMicros) : Infinity;
       return {
         requests: Math.max(0, (limits?.requests ?? totalRequests) - row.requests),
         ...(limits?.speechMinutes !== undefined ? { speechMs: Math.max(0, limits.speechMinutes * 60_000 - row.speech_ms) } : {}),
         ...(limits?.answers !== undefined ? { answers: Math.max(0, limits.answers - row.answers) } : {}),
         ...(limits?.deepAnswers !== undefined ? { deepAnswers: Math.max(0, limits.deepAnswers - row.deep_answers) } : {}),
-        ...(limits?.webSearches !== undefined ? { webSearches: Math.max(0, limits.webSearches - row.web_searches) } : {}),
+        ...(limits?.webSearches !== undefined ? { webSearches: Math.max(0, Math.min(affordableSearches, limits.webSearches - row.web_searches)) } : {}),
       };
     },
     reserve(token, costMicros = 0, { purpose, speechMs = 0 } = {}) {

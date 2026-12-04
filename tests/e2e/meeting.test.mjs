@@ -15,7 +15,7 @@ const CLOUD_MIC = { sttEngine: "cloud", checkpoints: false };
 
 // Where things are on the page, in one place.
 const ui = (page) => ({
-  startStop: page.locator("header").getByRole("button", { name: /^(开始聆听|停止聆听)$/ }),
+  startStop: page.locator("header").getByRole("button", { name: /^(开始聆听|暂停聆听)$/ }),
   newMeeting: page.getByRole("heading", { name: "新会议" }),
   lines: page.locator("[data-utterance]"),
   answers: page.locator("[data-answer]"),
@@ -84,16 +84,20 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     await add({ name: "Company facts", text: "Northline has 140 support agents in London, Austin and Singapore." });
     await add({ name: "Notes for today: pricing?", text: "Budget ceiling for this deal: 190 thousand dollars a year.", scope: "meeting" });
     await page.reload({ waitUntil: "networkidle" });
-    await page.getByRole("radio", { name: "演示" }).click();
+    await page.getByRole("button", { name: "示例会议" }).click();
     await page.getByRole("switch", { name: "读共享画面" }).first().click();
-    await page.getByRole("switch", { name: "自动回答对方的问题" }).first().click();
+    await page.getByRole("radio", { name: "别人的每个问题都给回答" }).first().click();
     await at.startStop.click();
     await until(async () => (await at.screenMarkers.count()) === 5, "the five slides were not all read", 90_000);
     await until(async () => (await at.answers.filter({ hasText: "可以这样说" }).count()) >= 1, "no automatic answer", 30_000);
     // The demo stops by itself after its last line.
     await page.locator("header").getByRole("button", { name: "开始聆听" }).waitFor({ timeout: 60_000 });
 
-    // "This page" shows the latest screen; its points open below it.
+    // The full gallery stays in the middle after capture ends. Collapse it to see the last page strip.
+    const column = page.locator("[data-screens-column]");
+    await column.getByRole("heading", { name: "全部画面" }).waitFor();
+    assert.equal(await column.locator("li[id^='screen-']").count(), 5);
+    await column.getByRole("button", { name: "关闭", exact: true }).click();
     const strip = page.locator("[data-page-strip]");
     assert.match(await strip.innerText(), /画面 5 · 企业版方案/);
     await strip.getByRole("button", { name: /要点 2/ }).click();
@@ -101,9 +105,9 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     // A marker in the timeline opens the same card where the screen was shown.
     await at.screenMarkers.first().locator("button[aria-expanded]").click();
     await at.screenMarkers.first().getByRole("button", { name: "就这页提问" }).waitFor();
-    // Every screen, as a drawer over the answers.
+    // Explicit opening restores the middle gallery and leaves answers accessible.
     await strip.getByRole("button", { name: /全部画面 5/ }).click();
-    const drawer = page.locator("[data-screens-drawer]");
+    const drawer = column;
     await drawer.getByRole("heading", { name: "全部画面" }).waitFor();
     assert.equal(await drawer.locator("li[id^='screen-']").count(), 5);
     await page.keyboard.press("Escape");
@@ -114,8 +118,7 @@ test("The demo meeting: screens, an automatic answer, minutes, saved to history"
     await page.getByRole("heading", { name: "Northline 企业版洽谈" }).waitFor({ timeout: 30_000 });
     await page.keyboard.press("Escape");
 
-    await at.more.click();
-    await page.getByRole("menuitem", { name: /结束并保存/ }).click();
+    await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
     // Screenshots are offered with their number and size, and are not kept unless ticked.
     const end = page.locator("[data-end-meeting]");
     await end.getByText(/保存本场画面截图（\d+ 张，约 [\d.]+ (KB|MB)）/).waitFor();
@@ -216,18 +219,19 @@ test("Without a key the checks stop at speech recognition and say where to fix i
   );
 });
 
-test("Two columns: every screen opens as a drawer over the answers and Escape closes it", { skip, timeout: 60_000 }, async () => {
+test("Two columns: the screen drawer keeps the answers accessible and Escape closes it", { skip, timeout: 60_000 }, async () => {
   await meeting({}, async ({ page, at }) => {
-    await at.more.click();
-    // What the meeting has used so far sits at the top of the menu.
+    await page.locator("header").getByRole("button", { name: /麦克风/ }).click();
     assert.match(await page.locator("[data-usage]").innerText(), /0 句 · 0 个画面 · 0 次回答/);
+    await page.keyboard.press("Escape");
+    await at.more.click();
     await page.getByRole("menuitem", { name: /全部画面/ }).click();
     const drawer = page.locator("[data-screens-drawer]");
     await drawer.getByRole("heading", { name: "全部画面" }).waitFor();
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "detached" });
     assert.ok(await page.getByRole("heading", { name: "回答" }).isVisible());
-  });
+  }, { window: { width: 920, height: 900 } });
 });
 
 test("A narrow window shows the transcript, with the answers as a sheet that a new answer brings up", { skip, timeout: 60_000 }, async () => {
@@ -282,6 +286,7 @@ test("The new meeting page: translation, meeting type, background and documents 
     await at.newMeeting.waitFor();
     const config = () => gloss.api("/api/config");
     // Translation: three choices, with the user's language named in the first.
+    await page.getByText("语言、翻译与会议背景", { exact: true }).click();
     const translate = page.getByRole("radiogroup", { name: "翻译" });
     assert.equal(await translate.getByRole("radio", { name: /翻译成中文/ }).getAttribute("aria-checked"), "true");
     await translate.getByRole("radio", { name: /不翻译/ }).click();
@@ -289,12 +294,12 @@ test("The new meeting page: translation, meeting type, background and documents 
     await translate.getByRole("radio", { name: /只标难词/ }).click();
     await until(async () => (await config()).translateMode === "gloss", "the gloss choice was not saved");
 
-    // Meeting type: five cards; a client call answers on its own.
-    const types = page.getByRole("radiogroup", { name: "会议类型" });
-    assert.equal(await types.getByRole("radio").count(), 5);
-    const auto = page.getByRole("switch", { name: "自动回答对方的问题" }).first();
+    // A client preset enables automatic replies and leaves the assistance mode editable.
+    const types = page.getByRole("combobox", { name: "场景预设（可选）" });
+    assert.equal(await types.locator("option").count(), 4);
+    const auto = page.getByRole("radio", { name: "别人的每个问题都给回答" });
     assert.equal(await auto.getAttribute("aria-checked"), "false");
-    await types.getByRole("radio", { name: /客户电话/ }).click();
+    await types.selectOption("client");
     await until(async () => (await config()).scene === "client", "the meeting type was not saved");
     await until(async () => (await auto.getAttribute("aria-checked")) === "true", "a client call did not turn automatic answers on");
     const background = page.getByRole("textbox", { name: /^会议背景/ });
@@ -343,6 +348,50 @@ test("The new meeting page: translation, meeting type, background and documents 
   });
 });
 
+test("An upgraded setup preserves the mic choice and explicit assistance level; a new account starts with addressed replies", { skip, timeout: 60_000 }, async () => {
+  await meeting({}, async ({ page }) => {
+    await page.getByRole("radio", { name: "点到我时提醒，并给一句回应", checked: true }).waitFor();
+    await page.getByRole("radio", { name: "线上会议" }).click();
+    assert.ok(await page.getByRole("switch", { name: "也收我的麦克风" }).isChecked());
+  });
+  const session = { source: "tab", qaMode: false, utterances: [], screens: [], answers: [] };
+  await meeting({ scene: "internal", alertOn: false }, async ({ gloss, page }) => {
+    await page.getByRole("radio", { name: "只看字幕和翻译", checked: true }).waitFor();
+    const mic = page.getByRole("switch", { name: "也收我的麦克风" });
+    assert.equal(await mic.isChecked(), false);
+    assert.equal(await page.getByRole("combobox", { name: "场景预设（可选）" }).inputValue(), "general");
+    await page.getByRole("radio", { name: "线下会议" }).click();
+    await page.getByRole("radio", { name: "线上会议" }).click();
+    assert.equal(await mic.isChecked(), false);
+    const all = page.getByRole("radio", { name: "别人的每个问题都给回答" });
+    await all.click();
+    await until(async () => (await gloss.api("/api/session"))?.qaMode === true, "assistance did not persist");
+    await page.reload();
+    await all.waitFor();
+    assert.ok(await all.isChecked());
+  }, { extraFiles: { "session.json": session } });
+});
+
+test("The minutes template follows the scene, can be overridden and survives reload", { skip, timeout: 60_000 }, async () => {
+  const session = { source: "mic", qaMode: false, utterances: ["The pilot starts Monday.", "Alex owns the test."].map((en, i) =>
+    ({ id: "utt_template_" + i, at: Date.now() - 15000 + i * 1000, en, zh: "", status: "final" })), screens: [], answers: [] };
+  await meeting({ scene: "interview" }, async ({ gloss, provider, page }) => {
+    const open = () => page.locator("header").getByRole("button", { name: "会后整理" }).click();
+    await open();
+    const template = page.getByRole("combobox", { name: "纪要和邮件模板" });
+    assert.equal(await template.inputValue(), "");
+    await template.selectOption("client");
+    await until(async () => (await gloss.api("/api/session"))?.minutesTemplate === "client", "template did not persist");
+    await page.reload();
+    await open();
+    assert.equal(await template.inputValue(), "client");
+    await page.getByRole("button", { name: "生成会后整理" }).click();
+    await page.getByRole("button", { name: "重新生成" }).waitFor();
+    assert.match(provider.to("/chat/completions").at(-1).body.messages[0].content, /customer needs/);
+    assert.equal((await gloss.api("/api/config")).scene, "interview");
+  }, { extraFiles: { "session.json": session } });
+});
+
 test("Only glossing hard words asks for glosses and never for a translation", { skip, timeout: 90_000 }, async () => {
   await meeting({ ...CLOUD_MIC, meetingLang: "en", targetLang: "zh", translateMode: "gloss" }, async ({ provider, page, at }) => {
     provider.transcribe = (n) => ({ json: { text: `The indemnification clause is onerous, part ${n}.` } });
@@ -367,12 +416,13 @@ test("No translation: the lines stay as they were said", { skip, timeout: 90_000
   });
 });
 
-test("Settings: five basics, and everything else folded under Advanced", { skip, timeout: 60_000 }, async () => {
+test("Settings keeps basic preferences, advanced controls and help easy to find", { skip, timeout: 60_000 }, async () => {
   await meeting({}, async ({ gloss, page }) => {
     await page.locator("header").getByRole("button", { name: "设置" }).click();
     const dialog = page.getByRole("dialog");
     const nav = dialog.locator("aside");
-    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "保存位置", "隐私", "数据去向", "称呼与提醒", "外观", "高级"]);
+    await nav.getByRole("button", { name: "语言", exact: true }).waitFor();
+    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "保存位置", "隐私", "数据去向", "称呼与提醒", "外观", "高级", "使用帮助"]);
 
     // AI services: the connected services, then the four jobs; the deep model only on request.
     await nav.getByRole("button", { name: "AI 服务" }).click();
@@ -443,7 +493,7 @@ test("Privacy mode switched on while the browser's recognizer listens: listening
     });
     await page.reload({ waitUntil: "networkidle" });
     await at.startStop.click();
-    await page.locator("header").getByRole("button", { name: "停止聆听" }).waitFor();
+    await page.locator("header").getByRole("button", { name: "暂停聆听" }).waitFor();
     await until(() => page.evaluate(() => window.__recognizers[0]?.starts === 1), "the recognizer started");
 
     await page.locator("header").getByRole("button", { name: "设置" }).click();
@@ -464,7 +514,7 @@ test("Privacy mode switched on while the browser's recognizer listens: listening
 
 test("A dialog opened from More closes with Escape and gives the page back", { skip, timeout: 60_000 }, async () => {
   await meeting({}, async ({ page, at }) => {
-    for (const item of ["快捷键", "术语表", "会议记忆"]) {
+    for (const item of ["术语表", "会议记忆"]) {
       await at.more.click();
       await page.getByRole("menuitem", { name: item }).click();
       const dialog = page.getByRole("dialog");
@@ -472,10 +522,12 @@ test("A dialog opened from More closes with Escape and gives the page back", { s
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
     }
-    await at.more.click();
-    await page.getByRole("menuitem", { name: "快捷键" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
-    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await page.locator("header").getByRole("button", { name: "设置" }).click();
+    await page.getByRole("dialog").locator("aside").getByRole("button", { name: "使用帮助" }).click();
+    await page.getByRole("button", { name: "查看快捷键" }).click();
+    await page.getByRole("dialog", { name: "快捷键" }).getByRole("button", { name: "关闭" }).click();
+    await page.getByRole("dialog", { name: "快捷键" }).waitFor({ state: "detached" });
+    await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
     // The page takes clicks again.
     assert.equal(await page.evaluate(() => document.body.style.pointerEvents), "");
     await page.locator("header").getByRole("button", { name: "设置" }).click({ timeout: 5000 });
@@ -569,8 +621,7 @@ test("Small details: key endings in the list, whole stats, untruncated language,
     await stats.waitFor({ state: "attached" });
     assert.equal(await stats.evaluate((el) => getComputedStyle(el).whiteSpace), "nowrap");
     await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "mtg_details_01", session }) });
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    await page.getByRole("menuitem", { name: "会议库" }).click();
+    await page.locator("header").getByRole("button", { name: "会议库", exact: true }).click();
     const facts = page.locator('[data-library-row="mtg_details_01"] p').nth(1);
     await facts.waitFor();
     for (const item of await facts.locator(":scope > span").allInnerTexts()) assert.doesNotMatch(item, /^\s*·/, item);
@@ -632,15 +683,14 @@ test("In English: a French meeting is heard and translated, a question answered,
     await until(async () => /We can start the pilot next week/.test(await first.innerText()), "the translation never appeared");
     assert.match(await first.innerText(), /On peut lancer le pilote/);
     assert.equal(provider.to("/audio/transcriptions")[0].body.language, "fr");
-    await header.getByRole("button", { name: "Stop listening" }).click();
+    await header.getByRole("button", { name: "Pause listening" }).click();
     await until(async () => /Paused/.test(await header.locator("[role=status]").innerText()), "the bar does not say Paused");
 
     await page.getByRole("textbox", { name: "Ask Gloss" }).fill("What is the standard SLA?");
     await page.keyboard.press("Enter");
     await page.locator("[data-answer]").filter({ hasText: "Our standard SLA is 99.9 percent" }).first().waitFor({ timeout: 20_000 });
 
-    await header.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: /End and save/ }).click();
+    await header.getByRole("button", { name: "End meeting" }).click();
     const end = page.locator("[data-end-meeting]");
     await end.getByRole("heading", { name: "End this meeting?" }).waitFor();
     await end.locator('[data-action="save-meeting"]').click();
@@ -710,6 +760,29 @@ const withAQuestion = (meetingId) => {
   return session;
 };
 
+test("Opening Settings at 380px while the saved configuration is loading keeps the dialog open", { skip, timeout: 60_000 }, async () => {
+  await meeting({ checkpoints: false }, async ({ page }) => {
+    let releaseConfig;
+    const gate = new Promise(resolve => { releaseConfig = resolve; });
+    await page.route("**/api/config", async route => {
+      await gate;
+      await route.continue();
+    });
+    const waiting = page.waitForRequest(r => new URL(r.url()).pathname === "/api/config");
+    try {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await waiting;
+      await page.locator("header").getByRole("button", { name: "设置", exact: true }).click();
+    } finally {
+      releaseConfig();
+    }
+    const settings = page.getByRole("dialog");
+    await settings.locator('[data-section="language"]').waitFor({ timeout: 6_000 });
+    await settings.locator('[data-section="help"]').click();
+    assert.deepEqual(await page.evaluate(misfits), [], "Help at 380px");
+  }, { window: { width: 380, height: 700 } });
+});
+
 test("At 380 pixels wide, in both languages: nothing runs off the window and no text is under 12px", { skip, timeout: 240_000 }, async () => {
   for (const uiLang of ["zh", "en"]) {
     const tr = (zh, en) => (uiLang === "zh" ? zh : en);
@@ -750,7 +823,7 @@ test("At 380 pixels wide, in both languages: nothing runs off the window and no 
       await page.waitForTimeout(400);
       await fits(page, "meeting with the answers open");
       await fetch(`${gloss.url}/api/meetings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, session: WITH_A_SCREEN(id) }) });
-      await fromMore(page, new RegExp(tr("会议库", "library"), "i"));
+      await page.locator("header").getByRole("button", { name: tr("会议库", "Meeting library"), exact: true }).click();
       const row = page.locator(`[data-library-row="${id}"]`);
       await row.waitFor();
       await fits(page, "library");
@@ -790,7 +863,7 @@ test("Small fixes: a screen without points still opens, the brief shows this mee
     brief = await openBrief();
     assert.equal(await brief.getByRole("textbox", { name: "会议主题" }).inputValue(), "Pilot in Singapore");
     assert.equal(await brief.getByRole("textbox", { name: "参会人" }).inputValue(), "Marc");
-  }, { extraFiles: { "session.json": plain } });
+  }, { extraFiles: { "session.json": plain }, window: { width: 920, height: 900 } });
 
   // A meeting held in French and read in English, replayed with today's settings English → Chinese.
   const at = Date.now() - 3_600_000;

@@ -1,13 +1,14 @@
 import { create } from "zustand";
 import { detectLang } from "./detect-lang.mjs";
 import { isEcho } from "./echo.mjs";
+import { playInterpreterLine } from "./interpreter-playback";
+import { nextSpeechChunk, TranslationSpeechCursor } from "./interpreter-segments.mjs";
 import { LANGUAGES } from "./languages.mjs";
 import { useGlossStore } from "./store";
 import { pickVoices } from "./voices.mjs";
 
-// "Simultaneous interpretation" in the headphones: each finished translation
-// of what the other side said is read aloud by a system voice. Voices differ
-// per computer, so the choices live in this browser's storage.
+// Headphone interpretation shares the formal translation stream. Device
+// and voice choices live in this browser's storage.
 
 type Prefs = {
   on: boolean;
@@ -58,10 +59,12 @@ export function voicesFor(lang: string) {
 export const readAloudBlocked = (lang: string) =>
   speechSupported && !!useGlossStore.getState().config?.privacy && voicesFor(lang).length === 0;
 
+type ActivePlayback = { cancel?: () => void; mark?: { text: string; until: number } };
+
 class Interpreter {
   private queue: { id: string; text: string; lang: string }[] = [];
-  private busy = false;
-  private seen = new Set<string>();
+  private active?: ActivePlayback;
+  private cursors = new Map<string, TranslationSpeechCursor>();
   private since = Date.now();
   /** What was read lately, to recognize it coming back through computer audio. */
   private spoken: { text: string; until: number }[] = [];
@@ -69,14 +72,12 @@ class Interpreter {
   /** Reads new translations while the switch is on. Returns the unsubscribe. */
   watch() {
     const stopStore = useGlossStore.subscribe((s, prev) => {
-      if (s.utterances === prev.utterances || !useInterpreter.getState().on) return;
-      const { onlyThem } = useInterpreter.getState();
-      for (const u of s.utterances.slice(-8)) {
-        if (this.seen.has(u.id) || u.at < this.since) continue;
-        if (u.status !== "final" || !u.zh) continue;
-        if (onlyThem && u.speaker === "me") continue;
-        this.seen.add(u.id);
-        this.say(u.zh, u.tl ?? s.config?.targetLang ?? "zh", u.id);
+      if (s.meetingId !== prev.meetingId || (prev.config && (
+        s.config?.privacy !== prev.config.privacy || s.config?.targetLang !== prev.config.targetLang ||
+        s.config?.translateMode !== prev.config.translateMode))) {
+        this.stop();
+        this.cursors.clear();
+        this.since = Date.now();
       }
     });
     const stopPrefs = useInterpreter.subscribe((s, prev) => {
@@ -87,57 +88,88 @@ class Interpreter {
       stopStore();
       stopPrefs();
       this.stop();
+      this.cursors.clear();
     };
   }
 
-  /** Reads one text now (or after the current one); the oldest waiting text gives way. */
-  say(text: string, lang: string, id = String(Date.now())) {
-    if (!speechSupported || !text.trim()) return;
-    this.queue.push({ id, text, lang });
-    // Falling behind the meeting is worse than skipping a sentence.
+  translationProgress(id: string, text: string, final = false) {
+    const { on, onlyThem } = useInterpreter.getState();
+    if (!on || !text.trim()) return;
+    const state = useGlossStore.getState();
+    const row = state.utterances.find(u => u.id === id);
+    if (!row || row.at < this.since || (onlyThem && row.speaker === "me")) return;
+    // When auto-detection returns the original words, the transcript suppresses
+    // that translation. Do not speak the still-matching prefix either.
+    const normalize = (value: string) => value.replace(/[\s\p{P}]/gu, "").toLowerCase();
+    const source = normalize(row.en), translation = normalize(text);
+    if (final ? source === translation : source.startsWith(translation)) return;
+    const lang = row.tl ?? state.config?.targetLang ?? "zh";
+    const key = `${id}/${lang}`;
+    let cursor = this.cursors.get(key);
+    if (!cursor) {
+      cursor = new TranslationSpeechCursor();
+      this.cursors.set(key, cursor);
+      if (this.cursors.size > 3000) this.cursors.delete(this.cursors.keys().next().value!);
+    }
+    const phrases = cursor.take(text, final);
+    if (!phrases.length) return;
+    const separator = LANGUAGES[lang]?.cjk ? "" : " ";
+    const pending = this.queue.find(item => item.id === key);
+    if (pending) pending.text += separator + phrases.join(separator);
+    else this.queue.push({ id: key, text: phrases.join(separator), lang });
+    // Bound latency by waiting utterances, not by chunks from one utterance.
     while (this.queue.length > 2) this.queue.shift();
+    this.pump();
+  }
+
+  /** A settings preview should switch to the chosen voice immediately. */
+  say(text: string, lang: string) {
+    if (!text.trim()) return;
+    this.stop();
+    this.queue.push({ id: "preview", text, lang });
     this.pump();
   }
 
   stop() {
     this.queue = [];
-    if (speechSupported) speechSynthesis.cancel();
-    this.busy = false;
+    const active = this.active;
+    this.active = undefined;
+    if (active?.mark) active.mark.until = Date.now() + 4000;
+    active?.cancel?.();
     useInterpreter.setState({ speaking: false });
   }
 
   private pump() {
-    if (this.busy) return;
+    if (this.active) return;
     const next = this.queue.shift();
     if (!next) {
       useInterpreter.setState({ speaking: false });
       return;
     }
+    const { first, rest } = nextSpeechChunk(next.text);
+    if (rest) this.queue.unshift({ ...next, text: rest });
     const { voice, rate } = useInterpreter.getState();
-    const chosen = voicesFor(next.lang);
-    // Without a voice of its own the browser would pick one, maybe an online one.
-    if (!chosen.length && useGlossStore.getState().config?.privacy) {
-      this.pump();
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(next.text);
-    utterance.lang = LANGUAGES[next.lang]?.speech ?? next.lang;
-    utterance.voice = chosen.find((v) => v.voiceURI === voice) ?? chosen[0] ?? null;
-    // A little faster while more is waiting.
-    utterance.rate = Math.min(2, rate * (this.queue.length ? 1.15 : 1));
-    // Counts as ours while it plays and a few seconds after (recognition lags).
-    const mark = { text: next.text, until: Infinity };
-    this.spoken = [...this.spoken.slice(-11), mark];
+    const playback: ActivePlayback = {};
+    this.active = playback;
     const done = () => {
-      mark.until = Date.now() + 4000;
-      this.busy = false;
+      if (this.active !== playback) return;
+      if (playback.mark) playback.mark.until = Date.now() + 4000;
+      this.active = undefined;
       this.pump();
     };
-    utterance.onend = done;
-    utterance.onerror = done;
-    this.busy = true;
-    useInterpreter.setState({ speaking: true });
-    speechSynthesis.speak(utterance);
+    try {
+      playback.cancel = playInterpreterLine({
+        text: first, lang: next.lang, voice,
+        rate: Math.min(2, rate * (this.queue.length ? 1.15 : 1)),
+        onStart: () => {
+          if (this.active !== playback || playback.mark) return;
+          playback.mark = { text: first, until: Infinity };
+          this.spoken = [...this.spoken.slice(-11), playback.mark];
+          useInterpreter.setState({ speaking: true });
+        },
+        onEnd: done, onError: done,
+      });
+    } catch { done(); }
   }
 
   /**

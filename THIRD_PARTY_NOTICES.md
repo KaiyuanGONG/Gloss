@@ -6,12 +6,15 @@ Gloss is released under the [MIT License](LICENSE). It is built on the open-sour
 
 ## Direct dependencies
 
-The Windows app uses Vosk for provisional English captions. The packaged worker is the worker payload from `vosk-browser` 0.0.8. The acoustic model is Alpha Cephei's small US English model 0.15. Both use the Apache License 2.0. The worker, model and notices are under `asr-preview/` in the built app. [Vosk-Browser](https://github.com/ccoreilly/vosk-browser) · [Vosk model catalogue](https://alphacephei.com/vosk/models) · [License](public/asr-preview/COPYING.txt) · [Worker notices](public/asr-preview/NOTICE.txt) · [Model notices](public/asr-preview/MODEL-NOTICE.txt)
+The Windows app and the quick trial use Vosk for provisional English captions. The browser worker comes from `vosk-browser` 0.0.8. The acoustic model is Alpha Cephei's small US English model 0.15. Both use the Apache License 2.0. Gloss checks the official model ZIP against its pinned SHA-256 on download. The Windows build includes it in `resources/asr-preview/`. The standalone server caches it under `data/models/vosk/` on first use. The worker and notices remain in `public/asr-preview/` in the source tree. [Vosk-Browser](https://github.com/ccoreilly/vosk-browser) · [Vosk model catalogue](https://alphacephei.com/vosk/models) · [License](public/asr-preview/COPYING.txt) · [Worker notices](public/asr-preview/NOTICE.txt) · [Model notices](public/asr-preview/MODEL-NOTICE.txt)
 
 ### Apache License 2.0
 
+Gloss uses sherpa-onnx 2.0.3 with ONNX Runtime for optional offline Mandarin speech. When the user prepares the voices, Gloss downloads the Icefall VITS AISHELL-3 model directly from the sherpa-onnx project's release. The Windows installer contains the inference engine. The model was trained using Beijing Shell Shell Technology Co., Ltd.'s AISHELL-3 speech corpus, listed by OpenSLR under Apache-2.0. The official weight archive has no separate license file. [Model publisher and examples](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html#aishell3-chinese-multi-speaker-174-speakers) · [AISHELL-3 data](https://www.openslr.org/93/) · [sherpa-onnx source and license](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3) · [ONNX Runtime license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
+
 | Package | Used for | Shipped | Project |
 |---|---|---|---|
+| `sherpa-onnx-node` and its matching native package | Mandarin speech synthesis on the user's computer | Yes | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3) · [Apache 2.0 text](public/asr-preview/COPYING.txt) |
 | `@anthropic-ai/sdk` | Direct Anthropic API calls | Yes | https://github.com/anthropics/anthropic-sdk-typescript |
 | `pdfjs-dist` | Text extraction from uploaded PDFs | Yes | https://github.com/mozilla/pdf.js |
 | `@huggingface/transformers` | Whisper speech recognition in the browser | Yes | https://github.com/huggingface/transformers.js |

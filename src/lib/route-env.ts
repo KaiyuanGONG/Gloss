@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, type InviteUsage } from "@/lib/ai";
+import { api, type InviteUsage, type Provider } from "@/lib/ai";
 import type { RouteEnv } from "@/lib/data-routes.mjs";
 import { isElectron } from "@/lib/platform";
+import { refreshInvitationSearch } from "@/lib/search-client";
 import { speechSupported } from "@/lib/speech";
 import { useGlossStore } from "@/lib/store";
 
@@ -36,24 +37,29 @@ export function useRouteEnv(): RouteEnv {
 }
 
 /** What is left of an invitation, refreshed every two minutes; null until known. */
-export function useInviteUsage(serviceId: string | null | undefined) {
-  const [usage, setUsage] = useState<InviteUsage | null>(null);
+export function useInviteUsage(invite: Provider | null) {
+  const [snapshot, setSnapshot] = useState<{ invite: Provider; usage: InviteUsage | null } | null>(null);
   useEffect(() => {
-    setUsage(null);
-    if (!serviceId) return;
+    setSnapshot(null);
+    if (!invite) return;
     const abort = new AbortController();
-    const load = () =>
-      api<InviteUsage | null>(`/api/invites/usage?service=${encodeURIComponent(serviceId)}`, { signal: abort.signal })
-        .then(setUsage)
-        .catch(() => {});
+    const load = async () => {
+      const current = useGlossStore.getState().config;
+      try {
+        const remaining = await api<InviteUsage | null>(`/api/invites/usage?service=${encodeURIComponent(invite.id)}`, { signal: abort.signal });
+        if (abort.signal.aborted) return;
+        setSnapshot({ invite, usage: remaining });
+        if (current?.inviteService === invite.id) await refreshInvitationSearch(current);
+      } catch { /* The next poll will retry. */ }
+    };
     void load();
     const timer = setInterval(load, 120_000);
     return () => {
       abort.abort();
       clearInterval(timer);
     };
-  }, [serviceId]);
-  return usage;
+  }, [invite]);
+  return snapshot && snapshot.invite === invite ? snapshot.usage : null;
 }
 
 /** Whole days until an invitation ends: 0 in its last day, negative once it has ended; null if unknown. */

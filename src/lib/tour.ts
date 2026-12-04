@@ -1,4 +1,4 @@
-import { driver, type Driver } from "driver.js";
+import { driver, type Driver, type DriveStep } from "driver.js";
 import "driver.js/dist/driver.css";
 import { resolvedUiLang, useAppearance } from "./appearance";
 import { saveConfig } from "./config-client";
@@ -6,8 +6,40 @@ import { tr } from "./i18n";
 import { enterSample, leaveSample, showSample } from "./sample-meeting";
 import { useGlossStore } from "./store";
 
-// The first-run tour: four stops on the built-in example meeting, one part of
-// the window lit at a time. Nothing is requested from any service.
+type Translate = (zh: string, en: string) => string;
+
+export function invitationGuide(t: Translate) {
+  return t(
+    "兑换邀请码就能使用邀请提供的听写、翻译和回答。手动提问默认使用邀请的联网额度。Gloss 普通和直连邀请默认用 Tavily，大陆邀请默认用 DeepSeek。只有选择自己的服务时，才需要配置个人 Key。",
+    "Redeem an invitation for speech, translation and answers. Manual questions use its web search allowance by default. Gloss Standard and Direct invitations default to Tavily, and Mainland invitations default to DeepSeek. Choose your own service if you want to use a personal key.",
+  );
+}
+
+/** Shared by the first-run example and the read-only guide inside Settings. */
+export function meetingGuide(t: Translate) {
+  return [
+    { anchor: "start", title: t("从这里开始", "Start here"), description: t(
+      "新会议先选声音来源和会议语言。线下选麦克风，线上可收电脑和自己的声音。英法混讲可选「英语＋法语」，然后点「开始」。",
+      "Choose the audio source and meeting language. Use the microphone in person or capture computer audio and your microphone online. For a bilingual meeting choose English + French, then press Start.",
+    ) },
+    { anchor: "transcript", title: t("字幕", "Captions"), description: t(
+      "原话和译文逐句出现在转写栏。想听译文，戴上耳机，点字幕栏的耳机按钮。旁边的「选择同传音色」可以试听和调语速。",
+      "The transcript shows each line and its translation. To hear the translation, put on headphones and turn on the headphones button. Choose interpretation voice beside it to preview a voice and adjust its speed.",
+    ) },
+    { anchor: "answers", title: t("回答", "Answers"), description: t(
+      "开会前可选只看字幕、点到我时给一句回应，或对每个问题给回答。会中也能在回答栏自己提问，用「联网」切换这次提问的网页查询。",
+      "Before starting, choose captions only, replies when addressed, or answers to every question. You can also ask in the answers panel and use Web to switch search on or off for your question.",
+    ) },
+    { anchor: "share", title: t("共享画面", "Share screen"), description: t(
+      "点「共享画面」，选好窗口和范围。在浏览器里分享声音时记得勾选音频。问到图表时会使用对应画面；停止共享后仍可打开「画面」回看。",
+      "Share a window and choose the area to read. In a browser, select the audio checkbox to include sound. Visual questions use the relevant screen. Open Screens to review captures after sharing stops.",
+    ) },
+    { anchor: "end", title: t("结束并保存", "End and save"), description: t(
+      "要休息一下，点「暂停」。散会后点「结束」保存字幕、画面记录和回答。会后整理单独生成，需要时可到会议库补生成。",
+      "Press Pause for a break. End the meeting to save captions, screen records and answers. Minutes are generated separately and can be requested again in the library.",
+    ) },
+  ];
+}
 
 let active: Driver | null = null;
 export const tourRunning = () => !!active?.isActive();
@@ -54,58 +86,16 @@ export function startTour() {
       // Finished or skipped, it is not shown again by itself.
       if (!useGlossStore.getState().config?.onboarded) void saveConfig({ onboarded: true }).catch(() => {});
     },
-    steps: [
-      {
-        element: '[data-tour="start"]',
-        popover: {
-          title: tr("从这里开始", "Start here"),
-          description: tr(
-            "点「开始」，Gloss 就开始听会。听什么、会上说什么语言、要不要翻译，在开始前的新会议页选好。下面是一场示例会议。",
-            "Press Start and Gloss begins to listen. What to listen to, the language spoken and whether to translate are chosen on the New meeting page before that. Below is an example meeting.",
-          ),
-          side: "bottom",
-          align: "end",
-        },
+    steps: meetingGuide(tr).map(({ anchor, title, description }): DriveStep => ({
+      element: `[data-tour="${anchor}"]`,
+      ...(anchor === "transcript" && { waitForElement: 4000 }),
+      ...(anchor === "answers" && { onHighlightStarted: () => useGlossStore.setState({ answersOpen: true }) }),
+      popover: {
+        title, description,
+        side: anchor === "answers" ? "left" : anchor === "transcript" ? "right" : "bottom",
+        align: anchor === "answers" || anchor === "transcript" ? "start" : "end",
       },
-      {
-        element: '[data-tour="transcript"]',
-        waitForElement: 4000,
-        popover: {
-          title: tr("字幕", "Captions"),
-          description: tr(
-            "这是一场示例会议。对方说的话逐句出现在这里，下面是译文；每隔几分钟插入一条小结，走神了也能跟上。",
-            "This is an example meeting. What is said appears here line by line, with its translation below; every few minutes a short note is added, so you can catch up at a glance.",
-          ),
-          side: "right",
-          align: "start",
-        },
-      },
-      {
-        element: '[data-tour="answers"]',
-        onHighlightStarted: () => useGlossStore.setState({ answersOpen: true }),
-        popover: {
-          title: tr("回答", "Answers"),
-          description: tr(
-            "有人提问或叫到你时，这里给出要点和一句可以直接说的回复。你也可以在下面的输入框里自己问。",
-            "When someone asks a question or turns to you, the key points and a reply you can say appear here. You can also ask in the box below.",
-          ),
-          side: "left",
-          align: "start",
-        },
-      },
-      {
-        element: '[data-tour="share"]',
-        popover: {
-          title: tr("共享画面", "Share screen"),
-          description: tr(
-            "点「共享画面」，Gloss 会读对方共享的幻灯片，字幕上方的「这一页」随时告诉你现在讲到哪。",
-            "Press Share screen and Gloss reads the slides being shown; This page above the captions tells you where the meeting is.",
-          ),
-          side: "bottom",
-          align: "end",
-        },
-      },
-    ],
+    })),
   });
   active = tour;
   tour.drive();

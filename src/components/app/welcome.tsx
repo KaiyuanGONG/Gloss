@@ -12,7 +12,7 @@ import { readLibrary } from "@/lib/library";
 import { useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
 import { useGlossStore } from "@/lib/store";
-import { startTour } from "@/lib/tour";
+import { invitationGuide, startTour } from "@/lib/tour";
 import { cn } from "@/lib/utils";
 
 const optionLabel = (code: string, lang: UiLang) => {
@@ -107,7 +107,7 @@ export function Welcome() {
                   <select aria-label={t("常开会的语言", "Language of most meetings")} className={cn(selectClass, "w-auto max-w-full min-w-52 [field-sizing:content]")} value={config.meetingLang} onChange={(e) => save({ meetingLang: e.target.value })}>
                     {MEETING_LANGS.map((code) => (
                       <option key={code} value={code}>
-                        {code === "auto" ? t("自动识别", "Auto-detect") : optionLabel(code, lang)}
+                        {LANGUAGES[code] ? optionLabel(code, lang) : langLabel(code, lang)}
                       </option>
                     ))}
                   </select>
@@ -118,7 +118,7 @@ export function Welcome() {
           {step === 1 && (
             <div className="grid gap-4">
               <p className="text-[15px] leading-relaxed text-muted">
-                {t("使用七天邀请码或连接自己的 AI 服务，即可听写、翻译和回答。也可以先看示例，之后在「设置 → AI 服务」中连接。", "Use a seven-day invitation or connect your own AI service for transcription, translation and answers. You can also explore the example and connect later in Settings → AI services.")}
+                {invitationGuide(t)}
               </p>
               <AddService onDone={() => setStep(2)} />
             </div>
