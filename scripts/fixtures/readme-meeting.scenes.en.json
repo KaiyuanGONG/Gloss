@@ -1,0 +1,817 @@
+{
+  "settings": {
+    "meetingLang": "fr",
+    "targetLang": "en",
+    "understood": [
+      "fr"
+    ],
+    "translateMode": "gloss",
+    "myNames": [
+      "Alex"
+    ]
+  },
+  "scenarios": {
+    "meeting": {
+      "settings": {
+        "scene": "business",
+        "sceneNote": "Vendor briefing with Acme Logistics about their customer-ops RFP. Max 10% discount; no custom on-prem work."
+      },
+      "slides": "demo",
+      "glossary": [
+        {
+          "term": "Kubernetes",
+          "definition": "Open-source system that runs and scales containers; Acme's clusters run on it.",
+          "docName": "Northline Enterprise overview.pdf"
+        },
+        {
+          "term": "résidence des données",
+          "translation": "data residency",
+          "definition": "Where customer data is stored and processed.",
+          "docName": "Northline Enterprise overview.pdf"
+        },
+        {
+          "term": "SLA",
+          "translation": "service-level agreement",
+          "definition": "The uptime Northline commits to, with credits when it is missed.",
+          "docName": "Northline Enterprise overview.pdf"
+        }
+      ],
+      "session": {
+        "title": "Acme · Customer Ops RFP",
+        "source": "both",
+        "qaMode": false,
+        "speakers": {
+          "A": {
+            "name": "Marc"
+          },
+          "B": {
+            "name": "Sophie"
+          }
+        },
+        "utterances": [
+          {
+            "id": "utt_2",
+            "en": "Nous gérons le service client depuis trois sites, et l'outil actuel est à bout de souffle aux heures de pointe.",
+            "status": "final",
+            "at": 1795697963435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "tl": "en",
+            "zh": "We run customer service out of three sites, and the current tool is running out of steam at peak hours.",
+            "notes": [
+              {
+                "w": "à bout de souffle",
+                "t": "running out of steam"
+              },
+              {
+                "w": "heures de pointe",
+                "t": "peak hours"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_4",
+            "en": "Voici nos exigences. Quel est votre SLA standard pour l'offre Enterprise, et que se passe-t-il concrètement si vous ne le tenez pas ?",
+            "status": "final",
+            "at": 1795698101435,
+            "isQuestion": true,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "answered": true,
+            "notes": [
+              {
+                "w": "exigences",
+                "t": "requirements"
+              },
+              {
+                "w": "concrètement",
+                "t": "in practice"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_5",
+            "en": "Tout doit tourner sur cuber netties dans notre propre cloud, avec une résidence des données dans l'UE et à Singapour.",
+            "status": "final",
+            "at": 1795698159435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "tourner",
+                "t": "run"
+              }
+            ],
+            "speaker": "them",
+            "spk": "B"
+          },
+          {
+            "id": "utt_8",
+            "en": "Alex, qu'en pensez-vous : est-ce qu'on pourrait démarrer par un pilote à Singapour ?",
+            "status": "final",
+            "at": 1795698317435,
+            "isQuestion": true,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "addressed": true,
+            "answered": true,
+            "notes": [
+              {
+                "w": "démarrer",
+                "t": "start"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          }
+        ],
+        "screens": [
+          {
+            "id": "scr_demo_0001",
+            "n": 1,
+            "at": 1795697903435,
+            "readyAt": 1795697906435,
+            "status": "ready",
+            "raw": "",
+            "title": "Acme Logistics · Customer Ops RFP",
+            "summary": "Acme Logistics's customer-operations RFP: the scope and timeline of the evaluation.",
+            "points": [
+              "Scope: replacing the customer-ops platform",
+              "Decision: end of this quarter"
+            ],
+            "source": "demo",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0002",
+            "n": 2,
+            "at": 1795697957435,
+            "readyAt": 1795697960435,
+            "status": "ready",
+            "raw": "",
+            "title": "Where we are today",
+            "summary": "Today's three service centres: agents, ticket volume and the pain points of the current tool.",
+            "points": [
+              "London 60, Austin 50, Singapore 30 agents",
+              "About 85,000 tickets a month",
+              "The current tool lags at peak hours"
+            ],
+            "source": "demo",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0003",
+            "n": 3,
+            "at": 1795698095435,
+            "readyAt": 1795698098435,
+            "status": "ready",
+            "raw": "",
+            "title": "Must-haves",
+            "summary": "Requirements: 99.9% uptime, SSO, data residency in the EU and Singapore, Salesforce integration.",
+            "points": [
+              "99.9% uptime SLA",
+              "SSO and SCIM",
+              "Data residency: EU + Singapore",
+              "Two-way Salesforce sync"
+            ],
+            "source": "demo",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0004",
+            "n": 4,
+            "at": 1795698179435,
+            "readyAt": 1795698182435,
+            "status": "ready",
+            "raw": "",
+            "title": "Budget & seats",
+            "summary": "Budget up to $190k a year for about 200 seats, rolled out in two phases in year one.",
+            "points": [
+              "Budget: ≤ $190k / year",
+              "Seats: about 200",
+              "Two-phase rollout"
+            ],
+            "source": "demo",
+            "route": "image",
+            "totalMs": 2300
+          }
+        ],
+        "checkpoints": [
+          {
+            "id": "cp_1",
+            "n": 1,
+            "from": 1795697897435,
+            "to": 1795698030435,
+            "status": "ready",
+            "title": "Acme today",
+            "points": [
+              "About 140 agents across three sites; the current tool struggles at peak",
+              "→ We present multi-region routing"
+            ],
+            "totalMs": 1800
+          }
+        ],
+        "answers": [
+          {
+            "id": "ans_3",
+            "utteranceId": "utt_8",
+            "question": "Alex, qu'en pensez-vous : est-ce qu'on pourrait démarrer par un pilote à Singapour ?",
+            "raw": "- They want a small pilot in **Singapore** first, then London and Austin.\n- Singapore has 30 seats: a good size for a 4–6 week pilot.\n---REPLY---\nÇa me paraît logique. Singapour est la plus petite équipe : un pilote de quatre à six semaines nous donnerait des données fiables sur le routage et le SLA avant de déployer à Londres et à Austin.",
+            "sources": [],
+            "at": 1795698323435,
+            "completedAt": 1795698325435,
+            "status": "ready",
+            "mode": "addressed",
+            "name": "Alex",
+            "firstTokenMs": 610,
+            "totalMs": 2100,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0004
+            }
+          },
+          {
+            "id": "ans_2",
+            "utteranceId": "utt_4",
+            "question": "Quel est votre SLA standard pour l'offre Enterprise, et que se passe-t-il concrètement si vous ne le tenez pas ?",
+            "raw": "- Enterprise SLA: **99.95%** monthly uptime [1]\n- If missed: service credits of **10%–25%** of the monthly fee [1]\n- Two missed months in a row: the client can terminate without penalty [1]\n---REPLY---\nNotre offre Enterprise garantit 99,95 % de disponibilité mensuelle. Sinon, vous recevez un avoir de 10 à 25 % de l'abonnement du mois.",
+            "sources": [
+              {
+                "title": "Northline Enterprise overview · SLA",
+                "excerpt": "Enterprise: 99.95% monthly uptime. Service credits 10%–25%…"
+              }
+            ],
+            "retrievalMode": "semantic",
+            "at": 1795698107435,
+            "completedAt": 1795698109435,
+            "status": "ready",
+            "mode": "reply",
+            "screenId": "scr_demo_0003",
+            "screenN": 3,
+            "imageAttached": false,
+            "firstTokenMs": 540,
+            "totalMs": 1900,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0005
+            }
+          }
+        ]
+      }
+    },
+    "presentation": {
+      "settings": {
+        "meetingLang": "en",
+        "understood": [],
+        "translateMode": "full",
+        "scene": "presentation",
+        "sceneNote": "15-minute thesis defense for the committee, focusing on the benchmark results."
+      },
+      "deckTitle": "Speech recognition for code-switched meetings",
+      "wait": "slide-notice",
+      "slides": [
+        {
+          "title": "Speech recognition for code-switched meetings",
+          "subtitle": "Thesis defense · Alex Martin",
+          "cover": true
+        },
+        {
+          "title": "Approach",
+          "lines": [
+            "One shared encoder, a small adapter per language",
+            "Adapters add only 2% more parameters",
+            "Trained on 120 hours of mixed-language speech"
+          ]
+        },
+        {
+          "title": "Results",
+          "lines": [
+            "Word error rate: 18.4% → 11.2%",
+            "Latency unchanged: 420 ms to the first word",
+            "Largest gains on short switches",
+            "Ablation: adapters matter more than extra data"
+          ],
+          "chart": [
+            [
+              "Baseline",
+              18.4
+            ],
+            [
+              "+ more data",
+              15.9
+            ],
+            [
+              "+ adapters",
+              11.2
+            ]
+          ]
+        }
+      ],
+      "session": {
+        "title": "Thesis defense",
+        "source": "both",
+        "qaMode": false,
+        "speakers": {
+          "A": {
+            "name": "Prof. Moreau"
+          }
+        },
+        "presentation": {
+          "source": "defense.pptx",
+          "slide": 2,
+          "since": 1795698047435,
+          "cues": [
+            {
+              "n": 1,
+              "title": "Speech recognition for code-switched meetings",
+              "points": [
+                {
+                  "text": "Bilingual meetings switch language every 20 seconds on average",
+                  "key": true
+                },
+                {
+                  "text": "Off-the-shelf models lose accuracy right at the switch"
+                }
+              ]
+            },
+            {
+              "n": 2,
+              "title": "Approach",
+              "points": [
+                {
+                  "text": "One shared encoder, a small adapter per language"
+                },
+                {
+                  "text": "Adapters add only 2% more parameters",
+                  "key": true
+                },
+                {
+                  "text": "Trained on 120 hours of mixed-language speech"
+                }
+              ]
+            },
+            {
+              "n": 3,
+              "title": "Results",
+              "points": [
+                {
+                  "text": "Word error rate: 18.4% → 11.2%",
+                  "key": true
+                },
+                {
+                  "text": "Latency unchanged: 420 ms to the first word",
+                  "key": true
+                },
+                {
+                  "text": "Largest gains on short switches"
+                },
+                {
+                  "text": "Ablation: adapters matter more than extra data"
+                }
+              ]
+            },
+            {
+              "n": 4,
+              "title": "Limitations",
+              "points": [
+                {
+                  "text": "Only two language pairs so far"
+                },
+                {
+                  "text": "Needs 20 hours of speech for a new pair",
+                  "key": true
+                }
+              ]
+            },
+            {
+              "n": 5,
+              "title": "Next steps",
+              "points": [
+                {
+                  "text": "Third language pair this spring"
+                },
+                {
+                  "text": "Open-source the adapters"
+                }
+              ]
+            }
+          ],
+          "covered": [
+            "1|Bilingual meetings switch language every 20 seconds on average",
+            "1|Off-the-shelf models lose accuracy right at the switch",
+            "2|One shared encoder, a small adapter per language",
+            "2|Trained on 120 hours of mixed-language speech",
+            "3|Word error rate: 18.4% → 11.2%",
+            "3|Largest gains on short switches"
+          ]
+        },
+        "utterances": [
+          {
+            "id": "utt_1",
+            "en": "The idea is simple: one shared encoder, and a small adapter for each language.",
+            "status": "final",
+            "at": 1795698047435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_2",
+            "en": "We trained on a hundred and twenty hours of mixed-language speech.",
+            "status": "final",
+            "at": 1795698068435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_3",
+            "en": "On to the results. Word error rate drops from eighteen point four to eleven point two percent.",
+            "status": "final",
+            "at": 1795698111435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_4",
+            "en": "And the largest gains are on short switches, a word or two in the other language.",
+            "status": "final",
+            "at": 1795698133435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_5",
+            "en": "Sorry to interrupt: is that with or without language-model rescoring?",
+            "status": "final",
+            "at": 1795698159435,
+            "isQuestion": true,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "answered": true,
+            "speaker": "them",
+            "spk": "A"
+          }
+        ],
+        "screens": [
+          {
+            "id": "scr_demo_0001",
+            "n": 1,
+            "at": 1795697901435,
+            "readyAt": 1795697904435,
+            "status": "ready",
+            "raw": "",
+            "title": "Speech recognition for code-switched meetings",
+            "summary": "Title slide of the defense.",
+            "points": [
+              "Thesis defense · Alex Martin"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400,
+            "ocr": "Speech recognition for code-switched meetings\nThesis defense · Alex Martin"
+          },
+          {
+            "id": "scr_demo_0002",
+            "n": 2,
+            "at": 1795698045435,
+            "readyAt": 1795698048435,
+            "status": "ready",
+            "raw": "",
+            "title": "Approach",
+            "summary": "A shared encoder with one small adapter per language, trained on mixed-language speech.",
+            "points": [
+              "Shared encoder + per-language adapters",
+              "Only 2% more parameters",
+              "120 hours of mixed-language speech"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400,
+            "ocr": "Approach\nOne shared encoder, a small adapter per language\nAdapters add only 2% more parameters\nTrained on 120 hours of mixed-language speech"
+          },
+          {
+            "id": "scr_demo_0003",
+            "n": 3,
+            "at": 1795698107435,
+            "readyAt": 1795698110435,
+            "status": "ready",
+            "raw": "",
+            "title": "Results",
+            "summary": "Word error rate falls from 18.4% to 11.2% with adapters, at the same latency.",
+            "points": [
+              "WER: 18.4% → 11.2%",
+              "Latency unchanged: 420 ms",
+              "Adapters matter more than extra data"
+            ],
+            "source": "screen",
+            "route": "image",
+            "totalMs": 2300,
+            "ocr": "Results\nWord error rate: 18.4% → 11.2%\nLatency unchanged: 420 ms to the first word\nLargest gains on short switches\nAblation: adapters matter more than extra data"
+          }
+        ],
+        "checkpoints": [],
+        "answers": [
+          {
+            "id": "ans_1",
+            "utteranceId": "utt_5",
+            "question": "Sorry to interrupt: is that with or without language-model rescoring?",
+            "raw": "- Slide 3 numbers are **without** rescoring [1]\n- With rescoring: **10.3%** (appendix B) [1]\n---REPLY---\nWithout rescoring. With it we gain about one more point, down to 10.3 percent; the breakdown is in appendix B.",
+            "sources": [
+              {
+                "title": "defense.pptx · Appendix B",
+                "excerpt": "With LM rescoring: 10.3% WER on the test set…"
+              }
+            ],
+            "retrievalMode": "semantic",
+            "at": 1795698163435,
+            "completedAt": 1795698165435,
+            "status": "ready",
+            "mode": "reply",
+            "screenId": "scr_demo_0003",
+            "screenN": 3,
+            "imageAttached": false,
+            "firstTokenMs": 520,
+            "totalMs": 1700,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0004
+            }
+          }
+        ]
+      }
+    },
+    "lecture": {
+      "settings": {
+        "scene": "lecture",
+        "sceneNote": "Introduction à l'apprentissage automatique, cours 5 : descente de gradient et régularisation, Prof. Garnier."
+      },
+      "click": "minutes",
+      "slides": [
+        {
+          "title": "Cours 5 · Descente de gradient",
+          "subtitle": "Introduction à l'apprentissage automatique",
+          "cover": true
+        },
+        {
+          "title": "Régularisation",
+          "lines": [
+            "L2 : pénalise les grands poids",
+            "L1 : pousse des poids à zéro",
+            "Le coefficient λ règle le compromis"
+          ]
+        }
+      ],
+      "glossary": [
+        {
+          "term": "descente de gradient",
+          "translation": "gradient descent",
+          "definition": "Updates the weights a small step against the gradient of the loss.",
+          "docName": "cours-5.pdf"
+        },
+        {
+          "term": "régularisation",
+          "translation": "regularization",
+          "definition": "A penalty added to the loss to keep weights small and limit overfitting.",
+          "docName": "cours-5.pdf"
+        },
+        {
+          "term": "surapprentissage",
+          "translation": "overfitting",
+          "definition": "Fitting the training data so closely that new data is predicted worse.",
+          "docName": "cours-5.pdf"
+        }
+      ],
+      "session": {
+        "title": "ML · Cours 5",
+        "source": "mic",
+        "qaMode": false,
+        "speakers": {
+          "A": {
+            "name": "Prof. Garnier"
+          }
+        },
+        "utterances": [
+          {
+            "id": "utt_1",
+            "en": "La descente de gradient, c'est l'idée la plus simple : on fait un petit pas dans la direction opposée au gradient.",
+            "status": "final",
+            "at": 1795697897435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_2",
+            "en": "Si le pas est trop grand, la perte se met à osciller, voire à diverger.",
+            "status": "final",
+            "at": 1795697992435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "voire",
+                "t": "or even"
+              },
+              {
+                "w": "perte",
+                "t": "loss"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_3",
+            "en": "La régularisation L2 freine le surapprentissage en pénalisant les grands poids.",
+            "status": "final",
+            "at": 1795698157435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "freine",
+                "t": "curbs"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_4",
+            "en": "Retenez bien la dérivation du terme L2, elle tombera au partiel.",
+            "status": "final",
+            "at": 1795698317435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "fr",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "tombera au partiel",
+                "t": "will be on the midterm"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          }
+        ],
+        "screens": [
+          {
+            "id": "scr_demo_0001",
+            "n": 1,
+            "at": 1795697901435,
+            "readyAt": 1795697904435,
+            "status": "ready",
+            "raw": "",
+            "title": "Cours 5 · Descente de gradient",
+            "summary": "Lecture 5 of the introduction to machine learning: gradient descent.",
+            "points": [
+              "Update rule and learning rate",
+              "When it oscillates or diverges"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0002",
+            "n": 2,
+            "at": 1795698147435,
+            "readyAt": 1795698150435,
+            "status": "ready",
+            "raw": "",
+            "title": "Régularisation",
+            "summary": "L2 penalizes large weights, L1 pushes weights to zero; λ sets the trade-off.",
+            "points": [
+              "L2: penalizes large weights",
+              "L1: sparse solutions",
+              "λ balances fit and penalty"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400
+          }
+        ],
+        "checkpoints": [],
+        "answers": [
+          {
+            "id": "ans_1",
+            "question": "Why does L2 keep the weights small?",
+            "raw": "- L2 adds $\\lambda \\lVert w \\rVert^2$ to the loss, so each update also shrinks the weights: $w \\leftarrow (1 - 2\\eta\\lambda)\\,w - \\eta \\nabla L$\n- From the lecture: large weights are penalized, which curbs overfitting\n- Background: this is why L2 is also called *weight decay*",
+            "sources": [],
+            "at": 1795698197435,
+            "completedAt": 1795698200435,
+            "status": "ready",
+            "mode": "explain",
+            "typed": true,
+            "firstTokenMs": 580,
+            "totalMs": 2400,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0004
+            }
+          }
+        ],
+        "minutes": {
+          "status": "ready",
+          "at": 1795700897435,
+          "coveredTo": 4,
+          "scene": "lecture",
+          "totalMs": 6200,
+          "data": {
+            "title": "ML lecture 5: gradient descent and regularization",
+            "summary": [
+              "Gradient descent takes a small step against the gradient; the learning rate η sets the step size.",
+              "Too large a step makes the loss oscillate or diverge; too small a step makes training crawl.",
+              "L2 regularization penalizes large weights and curbs overfitting; L1 pushes some weights to exactly zero.",
+              "The coefficient λ trades fit on the training data against the size of the weights."
+            ],
+            "decisions": [
+              "The derivation of the L2 term will be on the midterm (Prof. Garnier said so twice).",
+              "Be able to explain, with a sketch, why too large a learning rate diverges."
+            ],
+            "actions": [
+              {
+                "owner": "ME",
+                "task": "Problem set 3: implement SGD with momentum, exercises 1–4",
+                "due": "2026-12-11",
+                "dueText": "next Friday",
+                "at": "13:05"
+              },
+              {
+                "owner": "ME",
+                "task": "Read chapter 7.1–7.2 on regularization before lecture 6",
+                "due": "",
+                "dueText": "before the next lecture",
+                "at": "13:06"
+              }
+            ],
+            "open": [
+              "Why does L1 give sparse solutions while L2 does not?",
+              "How to choose λ in practice: the lecture only mentioned cross-validation."
+            ],
+            "email": {
+              "subject": "",
+              "body": ""
+            },
+            "emailTranslation": {
+              "subject": "",
+              "body": ""
+            }
+          }
+        }
+      }
+    }
+  }
+}

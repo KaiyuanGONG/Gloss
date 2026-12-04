@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
 import { cleanNames } from "../src/lib/addressed.mjs";
-import { activeScene, isScene } from "../src/lib/scenes.mjs";
+import { isKnownScene, normalizeScene } from "../src/lib/scenes.mjs";
 import {
   PRESETS,
   REQUIRED_ROLES,
@@ -88,7 +88,10 @@ export const defaults = {
   diarize: true,
   speakerMax: 0, // 0 lets the tracker choose up to eight speakers.
   separation: "normal",
-  /** Meeting type (src/lib/scenes.mjs) and the user's own note about it. */
+  /**
+   * Session mode (src/lib/scenes.mjs): general, interview, business,
+   * presentation or lecture; and the user's own note about the meeting.
+   */
   scene: "general",
   sceneNote: "",
   /**
@@ -243,7 +246,8 @@ export function settings({ raw = false } = {}) {
   const saved = {
     ...defaults,
     ...stored,
-    scene: activeScene(stored.scene),
+    // Earlier versions wrote "client" and "internal": read as business and general.
+    scene: normalizeScene(stored.scene),
     providers: Array.isArray(stored.providers) ? stored.providers : [],
     roles: { ...defaults.roles, ...stored.roles },
   };
@@ -392,7 +396,7 @@ export function updateSettings(body) {
     next.separation = body.separation;
   if (Number.isInteger(body.speakerMax) && body.speakerMax >= 0 && body.speakerMax <= 8)
     next.speakerMax = body.speakerMax;
-  if (isScene(body.scene)) next.scene = body.scene;
+  if (isKnownScene(body.scene)) next.scene = normalizeScene(body.scene);
   if (typeof body.sceneNote === "string")
     next.sceneNote = body.sceneNote.trim().slice(0, 1500);
   if (typeof body.privacy === "boolean") next.privacy = body.privacy;

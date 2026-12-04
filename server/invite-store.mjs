@@ -12,6 +12,7 @@ const digest = (value) => createHash("sha256").update(value).digest("hex");
 const inactive = () => inviteError(403, "This invitation has expired or was revoked.");
 const quotaError = (code = "INVITE_QUOTA_EXHAUSTED") => Object.assign(inviteError(429, "Invitation request limit reached."), { code });
 const DAY_MS = INVITE_MS / 7;
+const RETENTION_MS = 90 * DAY_MS;
 
 function usageFor(row) {
   return {
@@ -56,7 +57,9 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     CREATE TABLE IF NOT EXISTS invite_adjustments (
       request_id TEXT PRIMARY KEY, invite_id TEXT NOT NULL REFERENCES invitations(id), changes TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS adjustments_by_invite ON invite_adjustments(invite_id);
     CREATE TABLE IF NOT EXISTS invite_payment_alerts (provider TEXT PRIMARY KEY, last_at INTEGER NOT NULL);
+    CREATE TEMP TABLE prunable_invitations (id TEXT PRIMARY KEY);
   `);
   // Both the operator CLI and the serving process may open an older file.
   // Inspect and upgrade it under the same writer lock. Legacy creation times
@@ -70,6 +73,11 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     if (!columns.includes("reserved_micros")) db.exec("ALTER TABLE invitations ADD COLUMN reserved_micros INTEGER NOT NULL DEFAULT 0");
     if (!columns.includes("policy")) db.exec("ALTER TABLE invitations ADD COLUMN policy TEXT");
     if (!columns.includes("activated_at")) db.exec("ALTER TABLE invitations ADD COLUMN activated_at INTEGER");
+    if (!columns.includes("revoked_at")) {
+      db.exec("ALTER TABLE invitations ADD COLUMN revoked_at INTEGER");
+      // Older records lack the revocation date. Start their revocation clock at migration.
+      db.prepare("UPDATE invitations SET revoked_at=? WHERE revoked=1").run(now());
+    }
     db.prepare("UPDATE invitations SET activated_at=expires_at-? WHERE activated_at IS NULL AND expires_at IS NOT NULL").run(INVITE_MS);
     for (const column of ["speech_ms", "answers", "deep_answers", "web_searches", "reported_micros", "estimated_micros", "priced_requests"])
       if (!columns.includes(column)) db.exec(`ALTER TABLE invitations ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
@@ -113,7 +121,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const byToken = db.prepare(`SELECT i.* FROM invitations i JOIN invite_clients c ON i.id=c.invite_id WHERE c.token_hash=?`);
   const byId = db.prepare("SELECT expires_at FROM invitations WHERE id=?");
   const addClient = db.prepare("INSERT INTO invite_clients(token_hash,invite_id) VALUES(?,?) ON CONFLICT(token_hash) DO NOTHING");
-  const revoke = db.prepare("UPDATE invitations SET revoked=1 WHERE id=?");
+  const revoke = db.prepare("UPDATE invitations SET revoked=1,revoked_at=coalesce(revoked_at,?) WHERE id=?");
   const clearExpired = db.prepare("DELETE FROM active_requests WHERE until_ms<=?");
   const countActive = db.prepare(`SELECT COUNT(*) AS n FROM active_requests a JOIN invite_clients c ON a.token_hash=c.token_hash WHERE c.invite_id=?`);
   const openRequest = db.prepare("INSERT INTO active_requests(id,token_hash,until_ms) VALUES(?,?,?)");
@@ -142,6 +150,51 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   `);
   const linkApplication = db.prepare("UPDATE invite_applications SET invite_id=? WHERE id=?");
   const markApplicationSent = db.prepare("UPDATE invite_applications SET sent_at=? WHERE id=? AND sent_at IS NULL");
+  const selectPrunableInvitations = db.prepare(`
+    INSERT INTO prunable_invitations(id)
+    SELECT i.id FROM invitations i LEFT JOIN invite_applications a ON a.invite_id=i.id
+    WHERE i.expires_at<=$cutoff OR (i.revoked=1 AND i.revoked_at<=$cutoff)
+      OR (i.revoked=0 AND i.expires_at IS NULL AND i.activated_at IS NULL
+        AND coalesce(i.issued_at,a.requested_at)<=$cutoff)
+  `);
+  const deleteStaleApplications = db.prepare(`
+    DELETE FROM invite_applications WHERE requested_at<=?
+      AND NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_applications.invite_id)
+  `);
+  let pruneTimer;
+
+  function pruneExpired(nowMs = now()) {
+    const cutoff = nowMs - RETENTION_MS;
+    if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(cutoff))
+      throw new TypeError("Retention cleanup requires a timestamp in milliseconds.");
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      // Keep the candidate set stable while removing the foreign-key dependents.
+      selectPrunableInvitations.run({ $cutoff: cutoff });
+      deleteStaleApplications.run(cutoff);
+      clearExpired.run(nowMs);
+      db.exec(`
+        DELETE FROM active_requests WHERE NOT EXISTS (
+          SELECT 1 FROM invite_clients c JOIN invitations i ON i.id=c.invite_id
+          WHERE c.token_hash=active_requests.token_hash
+            AND NOT EXISTS (SELECT 1 FROM prunable_invitations p WHERE p.id=i.id)
+        );
+        DELETE FROM invite_clients WHERE invite_id IN (SELECT id FROM prunable_invitations)
+          OR NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_clients.invite_id);
+        DELETE FROM invite_adjustments WHERE invite_id IN (SELECT id FROM prunable_invitations)
+          OR NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_adjustments.invite_id);
+        DELETE FROM invite_applications WHERE invite_id IN (SELECT id FROM prunable_invitations);
+        DELETE FROM invitations WHERE id IN (SELECT id FROM prunable_invitations);
+        DELETE FROM prunable_invitations;
+        COMMIT;
+      `);
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   function authorizedRow(token) {
     if (typeof token !== "string" || !/^gls_[a-f0-9]{64}$/.test(token))
       throw inviteError(401, "A Gloss invitation token is required.");
@@ -172,6 +225,15 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   }
   return {
     requestLimit: totalRequests,
+    pruneExpired,
+    startPruning() {
+      if (pruneTimer) return;
+      pruneExpired();
+      pruneTimer = setInterval(() => {
+        try { pruneExpired(); }
+        catch (error) { console.error("Invitation retention cleanup failed.", error.code ?? error.name); }
+      }, DAY_MS).unref();
+    },
     issue(label = "", profile = "default", policy = null) {
       return issueOnce(label, "glinv_" + randomBytes(16).toString("hex"), profile, policy);
     },
@@ -341,7 +403,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       }
     },
     revoke(id) {
-      if (!revoke.run(id).changes) throw inviteError(404, "Unknown invitation ID.");
+      if (!revoke.run(now(), id).changes) throw inviteError(404, "Unknown invitation ID.");
     },
     authorize,
     remaining(token, searchCostMicros = 0) {
@@ -409,6 +471,9 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         throw error;
       }
     },
-    close: () => db.close(),
+    close() {
+      clearInterval(pruneTimer);
+      db.close();
+    },
   };
 }

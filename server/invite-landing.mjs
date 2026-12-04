@@ -34,7 +34,7 @@ const iconAssets = [
   ["apple-touch-icon.png", "image/png"], ["favicon.svg", "image/svg+xml"],
 ];
 
-export function attachInviteLanding(app, { store, windowsZip, webappUrl, providerLabel, allowApplications } = {}) {
+export function attachInviteLanding(app, { store, windowsExe, windowsZip, webappUrl, showGitHub, providerLabel, allowApplications } = {}) {
   const fullWebapp = webappUrl ? new URL(webappUrl) : null;
   if (fullWebapp && (fullWebapp.protocol !== "https:" || fullWebapp.username || fullWebapp.password))
     throw new Error("GLOSS_INVITE_WEBAPP_URL must be an HTTPS address.");
@@ -51,14 +51,19 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
         .type(mime).sendFile(...fromFolder(file));
     });
   }
-  if (windowsZip) {
-    const file = path.resolve(windowsZip);
-    if (path.extname(file).toLowerCase() !== ".zip" || !statSync(file, { throwIfNoEntry: false })?.isFile())
-      throw new Error("GLOSS_INVITE_WINDOWS_ZIP must point to a Windows client ZIP file.");
+  const windowsPackage = windowsExe || windowsZip;
+  const downloadFormat = windowsExe ? "exe" : "zip";
+  if (windowsPackage) {
+    const file = path.resolve(windowsPackage);
+    if (path.extname(file).toLowerCase() !== "." + downloadFormat || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      const format = downloadFormat.toUpperCase();
+      throw new Error(`GLOSS_INVITE_WINDOWS_${format} must point to a Windows client ${format} file.`);
+    }
+    const filename = windowsExe ? path.basename(file) : "Gloss-Windows-x64.zip";
     app.post("/v1/download/windows", express.urlencoded({ extended: false, limit: "1kb", parameterLimit: 1, inflate: false }), (req, res) => {
       store.authorizeDownload(req.body?.code);
       res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
-      res.download(file, "Gloss-Windows-x64.zip", { cacheControl: false }, (error) => {
+      res.download(file, filename, { cacheControl: false }, (error) => {
         if (!error || res.destroyed) return;
         if (res.headersSent) return res.destroy();
         res.removeHeader("Content-Disposition");
@@ -90,9 +95,12 @@ export function attachInviteLanding(app, { store, windowsZip, webappUrl, provide
         .type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(...fromFolder(file));
     });
   }
-  const content = renderInvitePage(Boolean(windowsZip), providerLabel, fullWebapp?.href, allowApplications);
+  const content = renderInvitePage({
+    downloadFormat: windowsPackage ? downloadFormat : undefined,
+    providerLabel, webappUrl: fullWebapp?.href, allowApplications, showGitHub,
+  });
   const securityPolicy = [
-    "default-src 'none'", "base-uri 'none'", windowsZip ? "form-action 'self'" : "form-action 'none'", "frame-ancestors 'none'",
+    "default-src 'none'", "base-uri 'none'", windowsPackage ? "form-action 'self'" : "form-action 'none'", "frame-ancestors 'none'",
     "style-src 'self'", "script-src 'self'", "connect-src 'self'", "worker-src 'self'",
     // Its own icons, and the thumbnails of photos taken in the meeting.
     "img-src 'self' blob:", "manifest-src 'self'",

@@ -58,7 +58,10 @@ import {
 } from "@/lib/voiceprint.mjs";
 import { MeetingSpeakers, SEGMENT_SEPARATION } from "@/lib/meeting-speakers.mjs";
 import { isElectron } from "@/lib/platform";
+import { slideForQuestion } from "@/lib/presentation";
 import { pickSttEngine } from "@/lib/providers.mjs";
+import { isKnownScene, minutesHeadings, normalizeScene } from "@/lib/scenes.mjs";
+import type { Email } from "@/lib/minutes.mjs";
 import {
   translateOnDeviceIfReady,
   warmOnDeviceTranslator,
@@ -553,6 +556,8 @@ export function useMeeting() {
             : undefined,
           attachImage: !!shown && (prior ? prior.imageAttached === true : input.attach ?? !input.automatic),
           web,
+          // Presenting: the slide on screen, so answers tie into it.
+          slide: slideForQuestion(store),
         },
         (p: StreamPacket) => {
           if (controller.signal.aborted) return;
@@ -782,7 +787,9 @@ export function useMeeting() {
     }
     const controller = new AbortController();
     minutesRequest.current = controller;
-    const base = { at: Date.now(), coveredTo: last.at, data: previous?.data };
+    // The mode they are written for: the template chosen in the dialog, else the meeting's.
+    const scene = normalizeScene(isKnownScene(store.minutesTemplate) ? store.minutesTemplate : store.config?.scene);
+    const base = { at: Date.now(), coveredTo: last.at, data: previous?.data, scene: previous?.scene };
     useGlossStore.setState({ minutes: { ...base, status: "pending" } });
     try {
       const result = await api<Minutes>("/api/minutes", {
@@ -799,9 +806,12 @@ export function useMeeting() {
       });
       if (controller.signal.aborted) return;
       useGlossStore.setState({
-        minutes: { ...base, ...result, status: "ready", at: Date.now() },
+        minutes: { ...base, ...result, status: "ready", at: Date.now(), scene },
       });
-      toast.success(tr("会后整理已生成：概要、行动项和跟进邮件", "Minutes ready: summary, action items & follow-up email"), {
+      const heads = (ui: "zh" | "en") => minutesHeadings(scene, ui);
+      toast.success(scene === "general"
+        ? tr("会后整理已生成：概要、行动项和跟进邮件", "Minutes ready: summary, action items & follow-up email")
+        : tr(`${heads("zh").title}已生成`, `${heads("en").title} ready`), {
         action: {
           label: tr("查看", "View"),
           onClick: () => useGlossStore.setState({ minutesOpen: true }),
@@ -816,6 +826,45 @@ export function useMeeting() {
       return false;
     } finally {
       if (minutesRequest.current === controller) minutesRequest.current = null;
+    }
+  }, []);
+
+  // Lecture notes come without an email; one to the lecturer or TA is drafted
+  // when asked for, and kept with the minutes.
+  const draftMinutesEmail = useCallback(async () => {
+    const store = useGlossStore.getState();
+    const minutes = store.minutes;
+    if (!minutes?.data || minutes.status === "pending") return false;
+    try {
+      const result = await api<{ email: Email; emailTranslation: Email; usage?: Minutes["usage"] }>("/api/minutes/email", {
+        method: "POST",
+        body: JSON.stringify({
+          minutes: minutes.data,
+          template: minutes.scene ?? store.minutesTemplate,
+          notes: store.checkpoints
+            .filter((c) => c.status === "ready")
+            .map(({ from, to, title, points }) => ({ from, to, title, points })),
+        }),
+      });
+      useGlossStore.setState((s) =>
+        s.minutes?.data && s.minutes.at === minutes.at
+          ? {
+              minutes: {
+                ...s.minutes,
+                data: { ...s.minutes.data, email: result.email, emailTranslation: result.emailTranslation },
+                ...(result.usage && {
+                  usage: s.minutes.usage
+                    ? { ...s.minutes.usage, cost: (s.minutes.usage.cost ?? 0) + (result.usage.cost ?? 0) }
+                    : result.usage,
+                }),
+              },
+            }
+          : {},
+      );
+      return true;
+    } catch (error) {
+      toast.error(errorText(error));
+      return false;
     }
   }, []);
 
@@ -1667,6 +1716,8 @@ export function useMeeting() {
       summarizeNow: () => notes.now(),
       /** Minutes and follow-up email for the whole meeting so far. */
       makeMinutes: () => makeMinutes(false),
+      /** The email that lecture notes leave out, drafted now. */
+      draftMinutesEmail,
       /** One person heard as two voices: `from` becomes `into` everywhere. */
       mergeVoices: (from: string, into: string) => {
         voices.current?.merge(from, into);
@@ -1702,6 +1753,7 @@ export function useMeeting() {
       setCrop,
       notes,
       makeMinutes,
+      draftMinutesEmail,
     ],
   );
 }

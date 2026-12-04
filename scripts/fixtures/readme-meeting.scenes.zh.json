@@ -1,0 +1,824 @@
+{
+  "settings": {
+    "meetingLang": "en",
+    "targetLang": "zh",
+    "understood": [
+      "en"
+    ],
+    "translateMode": "gloss",
+    "myNames": [
+      "Alex"
+    ]
+  },
+  "scenarios": {
+    "meeting": {
+      "settings": {
+        "scene": "business",
+        "sceneNote": "和 Acme Logistics 沟通客服运营平台 RFP。折扣最高 10%，不做私有化定制。"
+      },
+      "slides": "demo",
+      "glossary": [
+        {
+          "term": "Kubernetes",
+          "definition": "开源的容器编排系统，Acme 的集群运行在它上面。",
+          "docName": "Northline 企业版介绍.pdf"
+        },
+        {
+          "term": "data residency",
+          "translation": "数据驻留",
+          "definition": "客户数据存放和处理所在的地区。",
+          "docName": "Northline 企业版介绍.pdf"
+        },
+        {
+          "term": "SLA",
+          "translation": "服务等级协议",
+          "definition": "Northline 承诺的可用性，未达标时按比例返还。",
+          "docName": "Northline 企业版介绍.pdf"
+        }
+      ],
+      "session": {
+        "title": "Acme · 客服运营 RFP",
+        "source": "both",
+        "qaMode": false,
+        "speakers": {
+          "A": {
+            "name": "Marc"
+          },
+          "B": {
+            "name": "Sophie"
+          }
+        },
+        "utterances": [
+          {
+            "id": "utt_2",
+            "en": "We run customer ops out of three sites, and the current tool is creaking at peak hours.",
+            "status": "final",
+            "at": 1795697963435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "tl": "zh",
+            "zh": "我们的客户运营分布在三个站点，现有的工具在高峰时段已经不堪重负。",
+            "notes": [
+              {
+                "w": "creaking",
+                "t": "不堪重负"
+              },
+              {
+                "w": "peak hours",
+                "t": "高峰时段"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_4",
+            "en": "These are our must-haves. What's your standard SLA for the enterprise tier, and what actually happens if you miss it?",
+            "status": "final",
+            "at": 1795698101435,
+            "isQuestion": true,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "answered": true,
+            "notes": [
+              {
+                "w": "must-haves",
+                "t": "硬性要求"
+              },
+              {
+                "w": "tier",
+                "t": "档位"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_5",
+            "en": "Everything has to run on cuber netties in our own cloud, with data residency in the EU and Singapore.",
+            "status": "final",
+            "at": 1795698159435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "speaker": "them",
+            "spk": "B"
+          },
+          {
+            "id": "utt_8",
+            "en": "Alex, what do you think: could we kick off with a pilot in Singapore first?",
+            "status": "final",
+            "at": 1795698317435,
+            "isQuestion": true,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "addressed": true,
+            "answered": true,
+            "notes": [
+              {
+                "w": "kick off",
+                "t": "启动"
+              },
+              {
+                "w": "pilot",
+                "t": "试点"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          }
+        ],
+        "screens": [
+          {
+            "id": "scr_demo_0001",
+            "n": 1,
+            "at": 1795697903435,
+            "readyAt": 1795697906435,
+            "status": "ready",
+            "raw": "",
+            "title": "Acme Logistics · Customer Ops RFP",
+            "summary": "客户 Acme Logistics 的客服运营 RFP 首页，说明本次评估的范围和时间线。",
+            "points": [
+              "评估范围：客服运营平台替换",
+              "决策时间：本季度末"
+            ],
+            "source": "demo",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0002",
+            "n": 2,
+            "at": 1795697957435,
+            "readyAt": 1795697960435,
+            "status": "ready",
+            "raw": "",
+            "title": "Where we are today",
+            "summary": "三地客服中心的现状：坐席数量、工单量和现有系统的痛点。",
+            "points": [
+              "伦敦 60 人、奥斯汀 50 人、新加坡 30 人",
+              "月工单约 85,000",
+              "现有系统高峰期延迟明显"
+            ],
+            "source": "demo",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0003",
+            "n": 3,
+            "at": 1795698095435,
+            "readyAt": 1795698098435,
+            "status": "ready",
+            "raw": "",
+            "title": "Must-haves",
+            "summary": "必须满足的要求：99.9% 可用性、SSO、数据驻留在欧盟和新加坡、Salesforce 集成。",
+            "points": [
+              "99.9% 可用性 SLA",
+              "SSO 与 SCIM",
+              "数据驻留：欧盟 + 新加坡",
+              "Salesforce 双向同步"
+            ],
+            "source": "demo",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0004",
+            "n": 4,
+            "at": 1795698179435,
+            "readyAt": 1795698182435,
+            "status": "ready",
+            "raw": "",
+            "title": "Budget & seats",
+            "summary": "预算上限每年 19 万美元，计划 200 个席位，第一年分两期上线。",
+            "points": [
+              "预算：≤ $190k / 年",
+              "席位：约 200",
+              "分两期上线"
+            ],
+            "source": "demo",
+            "route": "image",
+            "totalMs": 2300
+          }
+        ],
+        "checkpoints": [
+          {
+            "id": "cp_1",
+            "n": 1,
+            "from": 1795697897435,
+            "to": 1795698030435,
+            "status": "ready",
+            "title": "Acme 介绍现状",
+            "points": [
+              "三地共约 140 名坐席，现有系统高峰期吃紧",
+              "→ 我方介绍多区域路由"
+            ],
+            "totalMs": 1800
+          }
+        ],
+        "answers": [
+          {
+            "id": "ans_3",
+            "utteranceId": "utt_8",
+            "question": "Alex, what do you think: could we kick off with a pilot in Singapore first?",
+            "raw": "- 对方想先在**新加坡**小范围试点，再推广到伦敦和奥斯汀。\n- 新加坡 30 个坐席，适合 4–6 周试点。\n---REPLY---\nThat makes sense. Singapore is the smallest team, so a four-to-six-week pilot there would give us clean data on routing and SLA before we roll out to London and Austin.",
+            "sources": [],
+            "at": 1795698323435,
+            "completedAt": 1795698325435,
+            "status": "ready",
+            "mode": "addressed",
+            "name": "Alex",
+            "firstTokenMs": 610,
+            "totalMs": 2100,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0004
+            }
+          },
+          {
+            "id": "ans_2",
+            "utteranceId": "utt_4",
+            "question": "What's your standard SLA for the enterprise tier, and what actually happens if you miss it?",
+            "raw": "- 企业版标准 SLA 为 **99.95%** 月可用性 [1]\n- 未达标按月费的 **10%–25%** 返还服务抵扣额 [1]\n- 连续两个月未达标，客户可无责解约 [1]\n---REPLY---\nOur enterprise tier is backed by a 99.95% monthly uptime SLA. If we miss it, you get service credits of 10 to 25 percent of that month's fee.",
+            "sources": [
+              {
+                "title": "Northline 企业版介绍 · SLA",
+                "excerpt": "Enterprise: 99.95% monthly uptime. Service credits 10%–25%…"
+              }
+            ],
+            "retrievalMode": "semantic",
+            "at": 1795698107435,
+            "completedAt": 1795698109435,
+            "status": "ready",
+            "mode": "reply",
+            "screenId": "scr_demo_0003",
+            "screenN": 3,
+            "imageAttached": false,
+            "firstTokenMs": 540,
+            "totalMs": 1900,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0005
+            }
+          }
+        ]
+      }
+    },
+    "presentation": {
+      "settings": {
+        "understood": [],
+        "translateMode": "full",
+        "scene": "presentation",
+        "sceneNote": "向评审组做 15 分钟的论文答辩，重点讲实验结果。"
+      },
+      "deckTitle": "Speech recognition for code-switched meetings",
+      "wait": "slide-notice",
+      "slides": [
+        {
+          "title": "Speech recognition for code-switched meetings",
+          "subtitle": "Thesis defense · Alex Martin",
+          "cover": true
+        },
+        {
+          "title": "Approach",
+          "lines": [
+            "One shared encoder, a small adapter per language",
+            "Adapters add only 2% more parameters",
+            "Trained on 120 hours of mixed-language speech"
+          ]
+        },
+        {
+          "title": "Results",
+          "lines": [
+            "Word error rate: 18.4% → 11.2%",
+            "Latency unchanged: 420 ms to the first word",
+            "Largest gains on short switches",
+            "Ablation: adapters matter more than extra data"
+          ],
+          "chart": [
+            [
+              "Baseline",
+              18.4
+            ],
+            [
+              "+ more data",
+              15.9
+            ],
+            [
+              "+ adapters",
+              11.2
+            ]
+          ]
+        }
+      ],
+      "session": {
+        "title": "论文答辩",
+        "source": "both",
+        "qaMode": false,
+        "speakers": {
+          "A": {
+            "name": "Prof. Moreau"
+          }
+        },
+        "presentation": {
+          "source": "defense.pptx",
+          "slide": 2,
+          "since": 1795698047435,
+          "cues": [
+            {
+              "n": 1,
+              "title": "Speech recognition for code-switched meetings",
+              "points": [
+                {
+                  "text": "Bilingual meetings switch language every 20 seconds on average",
+                  "key": true
+                },
+                {
+                  "text": "Off-the-shelf models lose accuracy right at the switch"
+                }
+              ]
+            },
+            {
+              "n": 2,
+              "title": "Approach",
+              "points": [
+                {
+                  "text": "One shared encoder, a small adapter per language"
+                },
+                {
+                  "text": "Adapters add only 2% more parameters",
+                  "key": true
+                },
+                {
+                  "text": "Trained on 120 hours of mixed-language speech"
+                }
+              ]
+            },
+            {
+              "n": 3,
+              "title": "Results",
+              "points": [
+                {
+                  "text": "Word error rate: 18.4% → 11.2%",
+                  "key": true
+                },
+                {
+                  "text": "Latency unchanged: 420 ms to the first word",
+                  "key": true
+                },
+                {
+                  "text": "Largest gains on short switches"
+                },
+                {
+                  "text": "Ablation: adapters matter more than extra data"
+                }
+              ]
+            },
+            {
+              "n": 4,
+              "title": "Limitations",
+              "points": [
+                {
+                  "text": "Only two language pairs so far"
+                },
+                {
+                  "text": "Needs 20 hours of speech for a new pair",
+                  "key": true
+                }
+              ]
+            },
+            {
+              "n": 5,
+              "title": "Next steps",
+              "points": [
+                {
+                  "text": "Third language pair this spring"
+                },
+                {
+                  "text": "Open-source the adapters"
+                }
+              ]
+            }
+          ],
+          "covered": [
+            "1|Bilingual meetings switch language every 20 seconds on average",
+            "1|Off-the-shelf models lose accuracy right at the switch",
+            "2|One shared encoder, a small adapter per language",
+            "2|Trained on 120 hours of mixed-language speech",
+            "3|Word error rate: 18.4% → 11.2%",
+            "3|Largest gains on short switches"
+          ]
+        },
+        "utterances": [
+          {
+            "id": "utt_1",
+            "en": "The idea is simple: one shared encoder, and a small adapter for each language.",
+            "status": "final",
+            "at": 1795698047435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "tl": "zh",
+            "zh": "思路很简单：一个共享的编码器，每种语言再加一个小适配器。",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_2",
+            "en": "We trained on a hundred and twenty hours of mixed-language speech.",
+            "status": "final",
+            "at": 1795698068435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "tl": "zh",
+            "zh": "我们用了一百二十小时的混合语言语音来训练。",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_3",
+            "en": "On to the results. Word error rate drops from eighteen point four to eleven point two percent.",
+            "status": "final",
+            "at": 1795698111435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "tl": "zh",
+            "zh": "来看结果。词错误率从 18.4% 降到了 11.2%。",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_4",
+            "en": "And the largest gains are on short switches, a word or two in the other language.",
+            "status": "final",
+            "at": 1795698133435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "tl": "zh",
+            "zh": "提升最大的是短切换，也就是夹一两个另一种语言的词。",
+            "speaker": "me"
+          },
+          {
+            "id": "utt_5",
+            "en": "Sorry to interrupt: is that with or without language-model rescoring?",
+            "status": "final",
+            "at": 1795698159435,
+            "isQuestion": true,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "tl": "zh",
+            "zh": "抱歉打断一下：这个结果有没有用语言模型重打分？",
+            "answered": true,
+            "speaker": "them",
+            "spk": "A"
+          }
+        ],
+        "screens": [
+          {
+            "id": "scr_demo_0001",
+            "n": 1,
+            "at": 1795697901435,
+            "readyAt": 1795697904435,
+            "status": "ready",
+            "raw": "",
+            "title": "Speech recognition for code-switched meetings",
+            "summary": "答辩的标题页。",
+            "points": [
+              "论文答辩 · Alex Martin"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400,
+            "ocr": "Speech recognition for code-switched meetings\nThesis defense · Alex Martin"
+          },
+          {
+            "id": "scr_demo_0002",
+            "n": 2,
+            "at": 1795698045435,
+            "readyAt": 1795698048435,
+            "status": "ready",
+            "raw": "",
+            "title": "Approach",
+            "summary": "一个共享编码器，每种语言配一个小适配器，用混合语言语音训练。",
+            "points": [
+              "共享编码器 + 各语言适配器",
+              "参数只增加 2%",
+              "120 小时混合语言语音"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400,
+            "ocr": "Approach\nOne shared encoder, a small adapter per language\nAdapters add only 2% more parameters\nTrained on 120 hours of mixed-language speech"
+          },
+          {
+            "id": "scr_demo_0003",
+            "n": 3,
+            "at": 1795698107435,
+            "readyAt": 1795698110435,
+            "status": "ready",
+            "raw": "",
+            "title": "Results",
+            "summary": "加入适配器后词错误率从 18.4% 降到 11.2%，延迟不变。",
+            "points": [
+              "词错误率：18.4% → 11.2%",
+              "延迟不变：420 毫秒",
+              "适配器比加数据更有效"
+            ],
+            "source": "screen",
+            "route": "image",
+            "totalMs": 2300,
+            "ocr": "Results\nWord error rate: 18.4% → 11.2%\nLatency unchanged: 420 ms to the first word\nLargest gains on short switches\nAblation: adapters matter more than extra data"
+          }
+        ],
+        "checkpoints": [],
+        "answers": [
+          {
+            "id": "ans_1",
+            "utteranceId": "utt_5",
+            "question": "Sorry to interrupt: is that with or without language-model rescoring?",
+            "raw": "- 第 3 页的数字**没有**用重打分 [1]\n- 加上重打分是 **10.3%**（附录 B）[1]\n---REPLY---\nWithout rescoring. With it we gain about one more point, down to 10.3 percent; the breakdown is in appendix B.",
+            "sources": [
+              {
+                "title": "defense.pptx · Appendix B",
+                "excerpt": "With LM rescoring: 10.3% WER on the test set…"
+              }
+            ],
+            "retrievalMode": "semantic",
+            "at": 1795698163435,
+            "completedAt": 1795698165435,
+            "status": "ready",
+            "mode": "reply",
+            "screenId": "scr_demo_0003",
+            "screenN": 3,
+            "imageAttached": false,
+            "firstTokenMs": 520,
+            "totalMs": 1700,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0004
+            }
+          }
+        ]
+      }
+    },
+    "lecture": {
+      "settings": {
+        "scene": "lecture",
+        "sceneNote": "机器学习导论第 5 讲，梯度下降与正则化，Prof. Miller。"
+      },
+      "click": "minutes",
+      "slides": [
+        {
+          "title": "Lecture 5 · Gradient descent",
+          "subtitle": "Introduction to Machine Learning",
+          "cover": true
+        },
+        {
+          "title": "Regularization",
+          "lines": [
+            "L2: penalizes large weights",
+            "L1: pushes weights to zero",
+            "The coefficient λ sets the trade-off"
+          ]
+        }
+      ],
+      "glossary": [
+        {
+          "term": "gradient descent",
+          "translation": "梯度下降",
+          "definition": "沿损失函数梯度的反方向小步更新参数。",
+          "docName": "lecture-5.pdf"
+        },
+        {
+          "term": "regularization",
+          "translation": "正则化",
+          "definition": "在损失里加入惩罚项，让权重保持较小，减轻过拟合。",
+          "docName": "lecture-5.pdf"
+        },
+        {
+          "term": "overfitting",
+          "translation": "过拟合",
+          "definition": "模型把训练数据学得太细，在新数据上反而变差。",
+          "docName": "lecture-5.pdf"
+        }
+      ],
+      "session": {
+        "title": "机器学习导论 · 第 5 讲",
+        "source": "mic",
+        "qaMode": false,
+        "speakers": {
+          "A": {
+            "name": "Prof. Miller"
+          }
+        },
+        "utterances": [
+          {
+            "id": "utt_1",
+            "en": "Gradient descent is the simplest idea there is: take a small step against the gradient.",
+            "status": "final",
+            "at": 1795697897435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_2",
+            "en": "If the step is too large, the loss starts to oscillate, or blows up altogether.",
+            "status": "final",
+            "at": 1795697992435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "oscillate",
+                "t": "来回振荡"
+              },
+              {
+                "w": "blows up",
+                "t": "发散"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_3",
+            "en": "L2 regularization curbs overfitting by penalizing large weights.",
+            "status": "final",
+            "at": 1795698157435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "curbs",
+                "t": "抑制"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          },
+          {
+            "id": "utt_4",
+            "en": "Make sure you can derive the L2 term; it is fair game for the midterm.",
+            "status": "final",
+            "at": 1795698317435,
+            "isQuestion": false,
+            "firstTokenMs": 420,
+            "totalMs": 900,
+            "lang": "en",
+            "glossed": true,
+            "notes": [
+              {
+                "w": "fair game",
+                "t": "可能会考"
+              }
+            ],
+            "speaker": "them",
+            "spk": "A"
+          }
+        ],
+        "screens": [
+          {
+            "id": "scr_demo_0001",
+            "n": 1,
+            "at": 1795697901435,
+            "readyAt": 1795697904435,
+            "status": "ready",
+            "raw": "",
+            "title": "Lecture 5 · Gradient descent",
+            "summary": "机器学习导论第 5 讲：梯度下降。",
+            "points": [
+              "更新规则与学习率",
+              "什么时候会振荡或发散"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400
+          },
+          {
+            "id": "scr_demo_0002",
+            "n": 2,
+            "at": 1795698147435,
+            "readyAt": 1795698150435,
+            "status": "ready",
+            "raw": "",
+            "title": "Regularization",
+            "summary": "L2 惩罚大权重，L1 把权重推向零；λ 控制两者的权衡。",
+            "points": [
+              "L2：惩罚大权重",
+              "L1：得到稀疏解",
+              "λ 平衡拟合与惩罚"
+            ],
+            "source": "screen",
+            "route": "text",
+            "totalMs": 1400
+          }
+        ],
+        "checkpoints": [],
+        "answers": [
+          {
+            "id": "ans_1",
+            "question": "为什么 L2 会让权重变小？",
+            "raw": "- L2 在损失里加上 $\\lambda \\lVert w \\rVert^2$，所以每次更新都会顺带把权重缩小一点：$w \\leftarrow (1 - 2\\eta\\lambda)\\,w - \\eta \\nabla L$\n- 老师课上原话：惩罚大权重，从而抑制过拟合\n- 补充背景：所以 L2 也叫「权重衰减」（weight decay）",
+            "sources": [],
+            "at": 1795698197435,
+            "completedAt": 1795698200435,
+            "status": "ready",
+            "mode": "explain",
+            "typed": true,
+            "firstTokenMs": 580,
+            "totalMs": 2400,
+            "model": "google/gemini-3.5-flash-lite",
+            "usage": {
+              "input": 4100,
+              "output": 210,
+              "cached": 3500,
+              "cost": 0.0004
+            }
+          }
+        ],
+        "minutes": {
+          "status": "ready",
+          "at": 1795700897435,
+          "coveredTo": 4,
+          "scene": "lecture",
+          "totalMs": 6200,
+          "data": {
+            "title": "机器学习导论第 5 讲：梯度下降与正则化",
+            "summary": [
+              "梯度下降每次沿梯度反方向走一小步，学习率 η 决定步长。",
+              "步长太大，损失会振荡甚至发散；太小则收敛很慢。",
+              "L2 正则化惩罚大权重，抑制过拟合；L1 会把一部分权重压到恰好为零。",
+              "系数 λ 在拟合训练数据和控制权重大小之间做权衡。"
+            ],
+            "decisions": [
+              "L2 项的推导期中会考（Prof. Miller 强调了两次）。",
+              "要能画图解释为什么学习率过大会发散。"
+            ],
+            "actions": [
+              {
+                "owner": "ME",
+                "task": "Problem Set 3：实现带动量的 SGD，第 1–4 题",
+                "due": "2026-12-11",
+                "dueText": "下周五",
+                "at": "13:05"
+              },
+              {
+                "owner": "ME",
+                "task": "第 6 讲前读完教材 7.1–7.2 节（正则化）",
+                "due": "",
+                "dueText": "下次上课前",
+                "at": "13:06"
+              }
+            ],
+            "open": [
+              "为什么 L1 会得到稀疏解，而 L2 不会？",
+              "实际中 λ 怎么选：课上只提了一句交叉验证。"
+            ],
+            "email": {
+              "subject": "",
+              "body": ""
+            },
+            "emailTranslation": {
+              "subject": "",
+              "body": ""
+            }
+          }
+        }
+      }
+    }
+  }
+}

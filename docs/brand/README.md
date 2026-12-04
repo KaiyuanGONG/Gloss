@@ -12,7 +12,7 @@ An owl built from two lenses: the blue **G** is the ear, the orange eye is the e
 | `gloss-app-icon.svg` | App icon master, 1024 × 1024; used at 64 px and above |
 | `gloss-app-icon-small.svg` | App icon below 64 px; also `public/favicon.svg` |
 
-The README screenshots (`docs/images/*.webp`) and the GitHub social preview (`social-preview.png`, 1280 × 640, uploaded under Settings → Social preview) are made by `npm run screenshots` from a made-up meeting in `scripts/fixtures/`. Run it again after changing the interface.
+The README pictures (the screenshots `docs/images/*.webp` and the animated demo `docs/images/demo-*.svg`) and the GitHub social preview (`social-preview.png`, 1280 × 640, uploaded under Settings → Social preview) are made by `npm run screenshots` from made-up sessions in `scripts/fixtures/`. Run it again after changing the interface.
 
 Exports in the app:
 

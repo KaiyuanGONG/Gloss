@@ -4,9 +4,13 @@
 import { splitAnswer } from "./answer-format.mjs";
 import { langLabel } from "./languages.mjs";
 import { displayMinutes, speakerText, minutesMarkdown as writtenMinutes } from "./minutes.mjs";
+import { isKnownScene, minutesHeadings, normalizeScene } from "./scenes.mjs";
 
 // Minutes read back from a file may lack a part; they are completed first.
-const minutesMarkdown = (minutes, ui, speakers) => writtenMinutes(displayMinutes(minutes, speakers, ui), ui);
+const minutesMarkdown = (minutes, ui, speakers, scene) => writtenMinutes(displayMinutes(minutes, speakers, ui), ui, scene);
+/** The session mode a meeting's minutes are titled for: the template they were written with, else the meeting's mode. */
+export const minutesSceneOf = (meeting = {}) =>
+  normalizeScene([meeting.minutesTemplate, meeting.scene].find((id) => isKnownScene(id)));
 
 /** "14:03:27", in local time. */
 export const clockOf = (ts) =>
@@ -74,10 +78,12 @@ export function answersMarkdown(answers = [], ui = "zh") {
 /**
  * The whole meeting in one document: minutes, notes, screens, transcript,
  * answers. With a `title` the document is headed by it.
- * @param {{ utterances?: any[], screens?: any[], answers?: any[], checkpoints?: any[], minutes?: any, speakers?: Record<string, any>, title?: string }} meeting
+ * @param {{ utterances?: any[], screens?: any[], answers?: any[], checkpoints?: any[], minutes?: any, speakers?: Record<string, any>, title?: string, scene?: string, minutesTemplate?: string }} meeting
  */
-export function meetingMarkdown({ utterances = [], screens = [], answers = [], checkpoints = [], minutes = null, speakers = {}, title }, ui = "zh") {
+export function meetingMarkdown({ utterances = [], screens = [], answers = [], checkpoints = [], minutes = null, speakers = {}, title, scene, minutesTemplate }, ui = "zh") {
   const en = ui === "en";
+  // The meeting in progress knows the mode its minutes were written for.
+  const minutesScene = minutes?.scene && isKnownScene(minutes.scene) ? normalizeScene(minutes.scene) : minutesSceneOf({ minutesTemplate, scene });
   const date = new Date(utterances[0]?.at ?? screens[0]?.at ?? Date.now());
   // The meeting in progress wraps its minutes; a saved one holds them directly.
   const written = minutes?.data ?? (minutes?.summary ? minutes : null);
@@ -89,7 +95,7 @@ export function meetingMarkdown({ utterances = [], screens = [], answers = [], c
   return [
     `# ${title || pick(ui, "Gloss 会议记录", "Gloss Meeting Record")} · ${date.toLocaleDateString(en ? "en-US" : "zh-CN")}`,
     langs && `${pick(ui, "语言：", "Languages: ")}${langs}`,
-    written && `## ${pick(ui, "会后整理", "Minutes")}\n\n${minutesMarkdown(written, ui, speakers)}`,
+    written && `## ${minutesHeadings(minutesScene, ui).title}\n\n${minutesMarkdown(written, ui, speakers, minutesScene)}`,
     notes && `## ${pick(ui, "小结", "Notes")}\n\n${notes}`,
     shown && `## ${pick(ui, "画面", "Screens")}\n\n${shown}`,
     `## ${pick(ui, "转写", "Transcript")}\n\n${transcript || pick(ui, "（无）", "(none)")}`,
@@ -143,7 +149,10 @@ export function meetingFiles(meeting, ui = "zh") {
       .filter(Boolean)
       .join("\n\n")
       .concat("\n");
-  if (meeting.minutes) files["minutes.md"] = `${heading(meeting, pick(ui, "会后整理", "Minutes"), ui)}\n\n${minutesMarkdown(meeting.minutes, ui, meeting.speakers)}\n`;
+  if (meeting.minutes) {
+    const scene = minutesSceneOf(meeting);
+    files["minutes.md"] = `${heading(meeting, minutesHeadings(scene, ui).title, ui)}\n\n${minutesMarkdown(meeting.minutes, ui, meeting.speakers, scene)}\n`;
+  }
   if (meeting.answers?.length) files["answers.md"] = `${heading(meeting, pick(ui, "问答", "Q&A"), ui)}\n\n${answersMarkdown(meeting.answers, ui)}\n`;
   if (meeting.screens.length) files["screens.md"] = screensDocument(meeting, ui);
   return files;

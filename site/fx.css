@@ -1,0 +1,40 @@
+/* Slots written by fx.js through the CSSOM.
+
+   The site's Content-Security-Policy is style-src 'self', so nothing may set a
+   style attribute on an element. Every pointer-driven value lives here instead:
+   fx.js looks each rule up by its selector and rewrites its custom properties.
+   Keep the selectors exactly as written. styles.css reads the properties. */
+
+/* Hero stage: tilt angles and the position of the light on its top edge. */
+[data-fx-tilt] { --rx: 0deg; --ry: 0deg; --sx: 50%; --sheen: 0; }
+
+/* Sliding pills: the box of the selected tab inside each segmented control. */
+[data-pill="demo"] { --pill-x: 0px; --pill-y: 0px; --pill-w: 0px; --pill-h: 0px; }
+[data-pill="scenes"] { --pill-x: 0px; --pill-y: 0px; --pill-w: 0px; --pill-h: 0px; }
+
+/* Spotlights: pointer position inside each card and how strongly it is lit.
+   One slot per [data-spot] card, in document order. */
+[data-glow="0"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="1"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="2"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="3"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="4"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="5"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="6"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="7"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="8"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="9"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="10"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="11"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="12"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="13"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="14"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="15"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="16"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="17"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="18"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="19"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="20"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="21"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="22"] { --mx: 50%; --my: 50%; --lit: 0; }
+[data-glow="23"] { --mx: 50%; --my: 50%; --lit: 0; }

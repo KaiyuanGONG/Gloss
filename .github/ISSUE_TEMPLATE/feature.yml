@@ -1,0 +1,27 @@
+name: Feature or idea / 功能建议
+description: Suggest an improvement, workflow or model integration · 提出新功能或体验改进建议
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese is welcome. 欢迎用中文或英文描述你的想法。
+  - type: textarea
+    id: problem
+    attributes:
+      label: Occasion or problem / 使用场景与痛点
+      description: What kind of meeting, class, talk or interview are you in, and where do you get stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help / 期望的做法
+      description: Describe how you would like Gloss to behave.
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Data & privacy impact (optional) / 数据去向影响（可选）
+      description: Does this run locally, or send data to an external service?

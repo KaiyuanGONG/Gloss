@@ -29,6 +29,7 @@ import { formatCost } from "@/lib/ai";
 import { speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
+import { normalizeScene } from "@/lib/scenes.mjs";
 import {
   describedScreen,
   openSettings,
@@ -516,6 +517,8 @@ const UtteranceRow = memo(function UtteranceRow({
   const { answerNow, retryTranslation, translateAnyway } = useActions();
   const { tr: t } = useTr();
   const qaMode = useGlossStore((s) => s.qaMode);
+  // In a lecture a reply is what the user could say in class.
+  const lecture = useGlossStore((s) => normalizeScene(s.config?.scene) === "lecture");
   const focused = useGlossStore((s) => s.focusUtteranceId === u.id);
   const target = u.tl ?? "zh";
   const invalid =
@@ -550,7 +553,11 @@ const UtteranceRow = memo(function UtteranceRow({
         )}
       >
         <MessageSquareQuote className="size-3.5" />
-        {qaMode || u.isQuestion ? t("生成回复", "Draft a reply") : t("就这句提问", "Ask about this")}
+        {qaMode || u.isQuestion
+          ? lecture
+            ? t("生成课堂回答", "Draft class answer")
+            : t("生成回复", "Draft a reply")
+          : t("就这句提问", "Ask about this")}
       </button>
     </span>
   );

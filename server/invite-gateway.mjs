@@ -404,7 +404,11 @@ function meetingPurpose(body, routing, locked) {
 const SEARCH_COST_MICROS = 10_000;
 const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 
-export function createInviteGateway({ store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [], mainlandEnabled = false, upstreamFetch = fetch, windowsZip, webappUrl, admin, applications, search, mainlandSearch, logUpstreamError }) {
+export function createInviteGateway({
+  store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
+  mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub,
+  admin, applications, search, mainlandSearch, logUpstreamError,
+}) {
   const upstreamErrors = recentUpstreamErrors(logUpstreamError);
   const health = routeHealth();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
@@ -461,7 +465,7 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
   const trialApplications = applications && createInviteApplications({
     ...applications, store, adminAddress: admin.publicAddress, issueProfile, mainlandEnabled, snapshot,
   });
-  attachInviteLanding(app, { store, windowsZip, webappUrl, providerLabel, allowApplications: !!trialApplications });
+  attachInviteLanding(app, { store, windowsExe, windowsZip, webappUrl, showGitHub, providerLabel, allowApplications: !!trialApplications });
   trialApplications?.registerPublic(app);
   if (admin) attachInviteAdmin(app, {
     ...admin, store, issueProfile, mainlandEnabled, snapshot, trialApplications,
@@ -805,5 +809,6 @@ export function createInviteGateway({ store, upstreamKey, upstreams, models = de
     if (error.retryAfter) res.set("Retry-After", error.retryAfter);
     res.status(status).json({ error: { message, code, retryAfterSeconds } });
   });
+  store.startPruning();
   return app;
 }

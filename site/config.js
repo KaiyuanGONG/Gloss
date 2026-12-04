@@ -10,4 +10,8 @@ export const site = {
   // The repository is still private: its link and the open-source lines stay
   // hidden until this is true.
   github: { show: false, url: "https://github.com/KaiyuanGONG/Gloss" },
+  // Public Windows download. While false, the download buttons stay hidden and
+  // the installer is only offered on the invite page. Set true once the
+  // release is public: the hero and the Windows edition card then link here.
+  download: { show: false, windowsUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest" },
 };

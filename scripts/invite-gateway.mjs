@@ -68,6 +68,7 @@ function run() {
           gemini: { key: env.GLOSS_INVITE_GEMINI_API_KEY, baseUrl: env.GLOSS_INVITE_GEMINI_BASE_URL },
           anthropic: { key: env.GLOSS_INVITE_ANTHROPIC_API_KEY, baseUrl: env.GLOSS_INVITE_ANTHROPIC_BASE_URL },
         },
+        windowsExe: env.GLOSS_INVITE_WINDOWS_EXE,
         windowsZip: env.GLOSS_INVITE_WINDOWS_ZIP,
         admin: auth ? { auth, publicAddress: address.href, linkAddress: env.GLOSS_INVITE_PUBLIC_LINK_URL } : undefined,
         models: configuredModels(env, "GLOSS_INVITE_"),
@@ -75,6 +76,7 @@ function run() {
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
+        showGitHub: env.GLOSS_INVITE_SHOW_GITHUB === "1",
         search: configuredSearch(env, "GLOSS_INVITE_SEARCH"),
         mainlandSearch: configuredSearch(env, "GLOSS_INVITE_SEARCH_MAINLAND"),
         applications: env.GLOSS_INVITE_RESEND_API_KEY ? {

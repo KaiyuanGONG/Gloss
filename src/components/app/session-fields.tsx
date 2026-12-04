@@ -1,16 +1,31 @@
-import { Headphones, ImagePlus, Mic, Play } from "lucide-react";
+import {
+  BriefcaseBusiness,
+  Check,
+  EyeOff,
+  GraduationCap,
+  Handshake,
+  Headphones,
+  ImagePlus,
+  MessagesSquare,
+  Mic,
+  Play,
+  Presentation,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { selectClass } from "@/components/ui/form-list";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { useActions } from "@/hooks/meeting-context";
 import type { AiConfig } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
+import { clickThroughSupported, compactFloatingSupported, openStealthWindow } from "@/lib/floating";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, langLabel } from "@/lib/languages.mjs";
 import { isElectron } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
-import { SCENES, presetLabel, activeScene } from "@/lib/scenes.mjs";
+import { SCENE_IDS, normalizeScene, sceneDefaults, sceneHint, sceneLabel, sceneSubtitle } from "@/lib/scenes.mjs";
 import { speechSupported } from "@/lib/speech";
 import { openSettings, useGlossStore, type CaptureSource, type MeetingSetup } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -219,16 +234,139 @@ export function MyLanguage({ className }: { className?: string }) {
   );
 }
 
-/** Picks a meeting type; some types turn automatic answers on or off. */
+/**
+ * Picks a session mode. It sets the mode's defaults for automatic answers and
+ * the "you were addressed" alert (the question box follows on its own), and
+ * nothing else: the translation stays as the user chose it, and every default
+ * can be changed again before or during the meeting.
+ */
 export function useChangeScene() {
   const { toggleQa } = useActions();
-  return (next: string) =>
-    void saveSetting({ scene: next })
-      .then(() => {
-        const auto = SCENES[next]?.autoAnswer;
-        if (auto !== undefined && auto !== useGlossStore.getState().qaMode) toggleQa(auto);
-      })
-      .catch(() => {});
+  return (next: string) => {
+    const scene = normalizeScene(next);
+    const { autoAnswer, alertOn } = sceneDefaults(scene);
+    const before = useGlossStore.getState().config;
+    // Shown at once; the server's answer follows.
+    if (before) useGlossStore.setState({ config: { ...before, scene, alertOn } });
+    if (useGlossStore.getState().qaMode !== autoAnswer) toggleQa(autoAnswer);
+    void saveSetting({ scene, alertOn }).catch(() => {
+      if (before && useGlossStore.getState().config?.scene === scene) useGlossStore.setState({ config: before });
+    });
+  };
+}
+
+const SCENE_ICONS: Record<string, LucideIcon> = {
+  general: MessagesSquare,
+  interview: BriefcaseBusiness,
+  business: Handshake,
+  presentation: Presentation,
+  lecture: GraduationCap,
+};
+
+/**
+ * "What kind of session is this?": General across the top, then Interview
+ * and Business, Presentation and Lecture. `compact` (the session popover)
+ * shows the names only.
+ */
+export function SceneCards({ compact = false }: { compact?: boolean }) {
+  const { lang, tr: t } = useTr();
+  const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
+  const changeScene = useChangeScene();
+  return (
+    <div role="radiogroup" aria-label={t("这场是什么场景？", "What kind of session is this?")} className="grid grid-cols-2 gap-2">
+      {SCENE_IDS.map((id) => {
+        const Icon = SCENE_ICONS[id];
+        const selected = scene === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            data-scene={id}
+            title={compact ? sceneSubtitle(id, lang) : undefined}
+            onClick={() => !selected && changeScene(id)}
+            className={cn(
+              "relative grid min-w-0 content-start gap-1 rounded-xl text-left outline-none transition-[box-shadow,background-color] duration-150 focus-visible:shadow-focus",
+              id === "general" && "col-span-2",
+              compact ? "px-3 py-2" : "px-3.5 py-3",
+              selected
+                ? "bg-brand/[0.07] shadow-[0_0_0_1.5px_var(--brand)]"
+                : "bg-surface shadow-[0_0_0_1px_var(--line)] hover:shadow-[0_0_0_1px_var(--line-strong)] dark:bg-white/[0.04]",
+            )}
+          >
+            <span className={cn("flex min-w-0 items-center gap-1.5 pr-5 font-medium text-fg", compact ? "text-[14px]" : "text-[15px]")}>
+              <Icon className={cn("size-4 shrink-0", selected ? "text-brand" : "text-muted")} />
+              <span className="truncate">{sceneLabel(id, lang)}</span>
+            </span>
+            {!compact && <span className="text-[13px] leading-[1.45] text-muted">{sceneSubtitle(id, lang)}</span>}
+            {selected && <Check className={cn("absolute right-3 size-4 text-brand", compact ? "top-2.5" : "top-3")} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One line under the cards: what the chosen mode does (and a light tip for lectures). */
+export function SceneHint({ className }: { className?: string }) {
+  const { lang, tr: t } = useTr();
+  const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
+  // A suggestion only: the translation itself is never changed by a mode.
+  const glossTip = useGlossStore(
+    (s) => !!s.config && s.config.translateMode === "full" && s.config.meetingLang !== s.config.targetLang,
+  );
+  return (
+    <p data-scene-hint={scene} className={cn(hintClass, "text-muted", className)}>
+      {sceneHint(scene, lang)}
+      {scene === "lecture" && glossTip && t(
+        " 外语尚可时，可以把翻译改成「只标难词」，配合课件术语纠正发音相近的词。",
+        " If you follow the language well, switch translation to Only gloss hard words; course terms still correct sound-alike words.",
+      )}
+    </p>
+  );
+}
+
+/** Interviews on the desktop app: the floating window, compact and click-through, under the webcam. */
+export function StealthWindowTip() {
+  const { tr: t } = useTr();
+  if (!isElectron || !compactFloatingSupported || !clickThroughSupported) return null;
+  return (
+    <div data-tip="stealth-window" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-brand/[0.06] px-3.5 py-2.5 text-[13px] leading-[1.5]">
+      <EyeOff className="size-4 shrink-0 text-brand" />
+      <span className="min-w-0 flex-1 basis-56 text-fg/85">
+        {t(
+          "建议打开悬浮窗（紧凑视图 + 鼠标穿透）并移至摄像头正下方，共享整个屏幕时对方也看不见。",
+          "Open the compact floating window with click-through right below your webcam — it stays invisible in screen shares.",
+        )}
+      </span>
+      <Button
+        size="xs"
+        variant="secondary"
+        onClick={() =>
+          void openStealthWindow().catch((e) => toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open floating window")))
+        }
+      >
+        {t("打开隐身悬浮窗", "Open stealth window")}
+      </Button>
+    </div>
+  );
+}
+
+/** Business talks across languages: interpretation in the headphones, and the pricing guardrail. */
+export function InterpretationTip() {
+  const { tr: t } = useTr();
+  return (
+    <p data-tip="interpretation" className="flex items-start gap-2 rounded-xl bg-surface-2/70 px-3.5 py-2.5 text-[13px] leading-[1.5] text-muted">
+      <Headphones className="mt-0.5 size-4 shrink-0" />
+      <span>
+        {t(
+          "跨语种洽谈可点左栏顶部耳机开启同传朗读；资料中未写明的价格与承诺，Gloss 会自动改为“会后核实确认”。",
+          "Turn on headset interpretation in the transcript header for live audio; undocumented prices or terms automatically fall back to \"confirm after the call\".",
+        )}
+      </span>
+    </p>
+  );
 }
 
 /** The example tour demonstrates sharing, even when the real meeting uses only the mic. */
@@ -287,13 +425,15 @@ export function PhotoButton({ compact = false }: { compact?: boolean } = {}) {
   );
 }
 
-/** Uses the existing per-meeting Q&A and name-alert preferences, including older settings. */
+/**
+ * How much Gloss does: captions only, a reply when the user is addressed, or
+ * an answer to every question. A mode sets it; the user can always change it.
+ */
 export function AssistanceField() {
-  const { tr: t, lang } = useTr();
+  const { tr: t } = useTr();
   const config = useGlossStore((s) => s.config);
   const qa = useGlossStore((s) => s.qaMode);
   const { toggleQa } = useActions();
-  const changeScene = useChangeScene();
   if (!config) return null;
   const mode = qa ? "all" : config.alertOn ? "addressed" : "captions";
   async function choose(next: string) {
@@ -312,13 +452,5 @@ export function AssistanceField() {
         { value: "addressed", label: t("点到我时提醒，并给一句回应", "Alert me and suggest a reply when addressed") },
         { value: "all", label: t("别人的每个问题都给回答", "Answer every question from others") },
       ]} />
-    <label className="grid gap-1 text-[13px] font-medium text-muted">
-      {t("场景预设（可选）", "Scene preset (optional)")}
-      <select className={selectClass} value={activeScene(config.scene)} onChange={(e) => changeScene(e.target.value)}>
-        <option value="general">{t("不选场景", "No preset")}</option>
-        {["interview", "client", "presentation"].map(id =>
-          <option value={id} key={id}>{presetLabel(id, lang)}</option>)}
-      </select>
-    </label>
   </div>;
 }

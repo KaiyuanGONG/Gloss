@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Globe, Image, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +10,8 @@ import {
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
 import { tr, useTr } from "@/lib/i18n";
+import { QUICK_SHOWN, quickQuestions, type QuickQuestion } from "@/lib/quick-questions.mjs";
+import { normalizeScene, sceneDefaults } from "@/lib/scenes.mjs";
 import { availableSearch } from "@/lib/search-client";
 import { currentScreen, meetingStarted, showAnswers, useGlossStore, type AnswerMode } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -32,57 +34,29 @@ type Quick = {
   mode: AnswerMode;
   attach?: boolean;
 };
-// One tap during a meeting beats typing a prompt.
-export const QUICK: Quick[] = [
-  {
-    id: "reply",
-    label: () => tr("我该怎么说？", "What should I say?"),
-    question: () => tr("根据刚才的讨论，我现在该怎么回应？", "Based on what was just said, how should I reply now?"),
-    mode: "reply",
-  },
-  {
-    id: "missed",
-    label: () => tr("我错过了什么？", "What did I miss?"),
-    question: () => tr("最近几分钟讲了什么？我可能错过了哪些要点？", "What was covered in the last few minutes and what key points did I miss?"),
-    mode: "explain",
-  },
-  {
-    id: "screen",
-    label: () => tr("这页讲什么？", "What's on screen?"),
-    question: () => tr("当前画面的重点是什么？", "What are the key points of the current screen?"),
-    mode: "explain",
-    attach: true,
-  },
-  {
-    id: "terms",
-    label: () => tr("解释术语", "Explain terms"),
-    question: () => tr("解释刚才提到的专业术语、缩写和数字。", "Explain the jargon, acronyms, and numbers just mentioned."),
-    mode: "explain",
-  },
-  {
-    id: "followup",
-    label: () => tr("可以追问什么？", "What could I ask?"),
-    question: () =>
-      tr(
-        "给我 3 个可以追问对方的问题，用会议语言写出来，并附上中文意思。",
-        "Give me 3 follow-up questions I could ask, in the meeting language, each with a translation.",
-      ),
-    mode: "explain",
-  },
-  {
-    id: "recap",
-    label: () => tr("到目前为止", "Recap so far"),
-    question: () =>
-      tr(
-        "总结到目前为止的会议：讨论了什么、做了哪些决定、还有哪些待办和未决问题？",
-        "Summarize the meeting so far: topics, decisions, action items, and open questions.",
-      ),
-    mode: "explain",
-  },
-];
+const toQuick = (q: QuickQuestion): Quick => ({
+  id: q.id,
+  label: () => tr(...q.label),
+  question: () => tr(...q.question),
+  mode: q.mode,
+  attach: q.attach,
+});
+/**
+ * The quick questions of a session mode (src/lib/quick-questions.mjs). One
+ * tap during a meeting beats typing a prompt; each is asked in its own way
+ * ("How do I answer this?" in a lecture drafts a reply).
+ */
+export const quickFor = (scene?: string): Quick[] => quickQuestions(scene).map(toQuick);
+/** The general set, for the shortcut that asks "What should I say?". */
+export const QUICK: Quick[] = quickFor("general");
+/** The quick questions of the mode in use. */
+export function useQuick() {
+  const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
+  return useMemo(() => quickFor(scene), [scene]);
+}
 
 /** How many quick questions are shown at most; the others are under "More". */
-const SHOWN = 3;
+const SHOWN = QUICK_SHOWN;
 const chip =
   "h-8 shrink-0 rounded-full bg-surface dark:bg-white/[0.04] px-3 text-[13px] shadow-[0_0_0_1px_var(--line)] transition-[box-shadow,color,scale] duration-150";
 const chipOn = "text-fg/80 hover:text-fg hover:shadow-[0_0_0_1px_var(--line-strong)] active:scale-[0.97]";
@@ -91,7 +65,12 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const { ask } = useActions();
   const { lang, tr: t } = useTr();
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<AnswerMode>("reply");
+  // The mode picks the tab the box opens on (Explain in a lecture); the user
+  // can switch at any time, and choosing another mode sets its tab again.
+  const defaultMode = useGlossStore((s) => sceneDefaults(s.config?.scene).askMode);
+  const [mode, setMode] = useState<AnswerMode>(defaultMode);
+  useEffect(() => setMode(defaultMode), [defaultMode]);
+  const quick = useQuick();
   const [deep, setDeep] = useState(false);
   const config = useGlossStore((s) => s.config);
   const search = availableSearch(config);
@@ -122,10 +101,12 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
     observer.observe(row);
     return () => observer.disconnect();
   }, []);
+  // Another mode has other questions: measure them afresh.
+  useLayoutEffect(() => setShown(SHOWN), [quick]);
   useLayoutEffect(() => {
     const row = quickRow.current;
     if (row && row.scrollWidth > row.clientWidth + 1 && shown > 1) setShown(shown - 1);
-  }, [shown, rowWidth, lang]);
+  }, [shown, rowWidth, lang, quick]);
   const pinned = pinnedId ? screens.find((s) => s.id === pinnedId) : undefined;
   const target = pinned ?? currentScreen(screens.filter((s) => s.status === "ready"));
 
@@ -173,7 +154,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
     <div className={cn("shrink-0 border-t border-line", floating ? "p-2" : "px-3 pt-2.5 pb-3 md:px-4")}>
       {!floating && (
         <div ref={quickRow} className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-          {QUICK.slice(0, shown).map((q) => (
+          {quick.slice(0, shown).map((q) => (
             <button
               key={q.id}
               type="button"
@@ -200,7 +181,7 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top">
-              {QUICK.slice(shown).map((q) => (
+              {quick.slice(shown).map((q) => (
                 <DropdownMenuItem key={q.id} onSelect={() => send(q.question(), q)}>
                   {q.label()}
                 </DropdownMenuItem>
@@ -225,8 +206,8 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
           aria-label={t("向 Gloss 提问", "Ask Gloss")}
           placeholder={
             mode === "reply"
-              ? t("想怎么回答？例如：他们问的预算能不能谈？", "What do you want to say? e.g. Is their budget negotiable?")
-              : t("哪里没跟上？例如：这张表的结论是什么？", "What did you miss? e.g. What does this table conclude?")
+              ? t("输入对方问的问题，或你想表达的意思…（/ 聚焦）", "Type their question, or what you want to say… (/ to focus)")
+              : t("问没听懂的概念、公式、某页 PPT 或刚才那段话…（/ 聚焦）", "Ask about a concept, formula, slide, or what was just said… (/ to focus)")
           }
           className="block max-h-33 w-full resize-none bg-transparent px-2.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:text-faint"
         />

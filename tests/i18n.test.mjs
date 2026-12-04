@@ -34,15 +34,18 @@ test("Every language has a label in both interface languages", () => {
 });
 
 test("sceneLabel and sceneHint: both languages, Chinese by default", () => {
-  assert.equal(sceneLabel("general"), "通用");
-  assert.equal(sceneLabel("general", "zh"), "通用");
+  assert.equal(sceneLabel("general"), "通用会议");
+  assert.equal(sceneLabel("general", "zh"), "通用会议");
   assert.equal(sceneLabel("general", "en"), "General");
   assert.equal(sceneLabel("interview", "en"), "Interview");
-  assert.equal(sceneLabel("presentation"), "演讲 / 汇报");
-  assert.equal(sceneHint("general"), "不做特别假设。");
-  assert.equal(sceneHint("general", "en"), "No special assumptions.");
-  assert.match(sceneHint("client"), /价格、日期、承诺/);
-  assert.match(sceneHint("client", "en"), /prices\/dates\/commitments/);
+  assert.equal(sceneLabel("presentation"), "汇报演讲");
+  assert.equal(sceneLabel("lecture", "en"), "Lecture");
+  assert.equal(sceneHint("general"), "默认只在点到你时提醒；需要回答或解释时随时提问。");
+  assert.equal(sceneHint("general", "en"), "Alerts you when addressed; ask for a reply or explanation anytime.");
+  // A saved "client" call reads as a business talk.
+  assert.equal(sceneLabel("client"), "商务洽谈");
+  assert.match(sceneHint("client"), /价格、排期与条款只按资料作答/);
+  assert.match(sceneHint("client", "en"), /Quotes only documented prices, dates and terms/);
 });
 
 test("Every scene has a label and a hint in both languages; unknown scenes degrade safely", () => {

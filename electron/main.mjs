@@ -208,6 +208,8 @@ function createWindow(url) {
   main.webContents.setWindowOpenHandler(({ url: target, frameName, features }) => {
     if (frameName === "gloss-floating" && target === "about:blank") {
       const compact = process.platform === "win32" && /\bglosscompact=1\b/i.test(features);
+      // An interview: top centre, under a laptop's webcam.
+      const camera = compact && /\bglosscamera=1\b/i.test(features);
       floatingLayout = compact ? "compact" : "full";
       const work = screen.getDisplayMatching(main.getBounds()).workArea;
       const width = Math.min(work.width, compact ? compactWidth : fullSize.width);
@@ -216,7 +218,10 @@ function createWindow(url) {
         action: "allow",
         overrideBrowserWindowOptions: {
           width, height,
-          ...(compact && { x: Math.max(work.x, work.x + work.width - width - 16), y: work.y + Math.min(16, work.height - height) }),
+          ...(compact && {
+            x: camera ? Math.round(work.x + (work.width - width) / 2) : Math.max(work.x, work.x + work.width - width - 16),
+            y: work.y + Math.min(camera ? 4 : 16, work.height - height),
+          }),
           minWidth: Math.min(320, work.width),
           minHeight: Math.min(work.height, compact ? 100 : 360),
           frame: false,

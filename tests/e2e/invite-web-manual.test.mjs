@@ -37,9 +37,16 @@ test("A user can enter a code at the public address, start once, and reopen thei
     await input.waitFor({ state: "hidden" });
     for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
-      assert.ok(await page.getByRole("heading", { name: "快速试用" }).isVisible());
-      assert.ok(await page.getByRole("heading", { name: "使用完整版" }).isVisible());
-      assert.ok(await page.getByRole("button", { name: "打开完整 WebApp · 待开放" }).isDisabled());
+      const entries = page.locator(".entry-choices").getByRole("heading", { level: 2 });
+      assert.deepEqual(await entries.allTextContents(), [
+        "在线网页版（PWA）",
+        "Windows 桌面加强版",
+        "本机完整版（自部署）",
+        "macOS 桌面版 · 规划中",
+      ]);
+      assert.equal(await page.getByRole("button", {
+        name: "打开完整 WebApp · 待开放", exact: true, includeHidden: true,
+      }).count(), 0);
       for (const action of [start, windows]) {
         assert.ok(await action.isEnabled());
         const bounds = await action.boundingBox();

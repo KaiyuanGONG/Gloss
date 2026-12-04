@@ -281,12 +281,12 @@ test("A line the recognition missed can be typed in at any time during the meeti
   });
 });
 
-test("The new meeting page: translation, meeting type, background and documents are set there", { skip, timeout: 90_000 }, async () => {
+test("The new meeting page: translation, session mode, background and documents are set there", { skip, timeout: 90_000 }, async () => {
   await meeting({ meetingLang: "en", targetLang: "zh" }, async ({ gloss, page, at }) => {
     await at.newMeeting.waitFor();
     const config = () => gloss.api("/api/config");
     // Translation: three choices, with the user's language named in the first.
-    await page.getByText("语言、翻译与会议背景", { exact: true }).click();
+    await page.getByText("语言与翻译", { exact: true }).click();
     const translate = page.getByRole("radiogroup", { name: "翻译" });
     assert.equal(await translate.getByRole("radio", { name: /翻译成中文/ }).getAttribute("aria-checked"), "true");
     await translate.getByRole("radio", { name: /不翻译/ }).click();
@@ -294,15 +294,27 @@ test("The new meeting page: translation, meeting type, background and documents 
     await translate.getByRole("radio", { name: /只标难词/ }).click();
     await until(async () => (await config()).translateMode === "gloss", "the gloss choice was not saved");
 
-    // A client preset enables automatic replies and leaves the assistance mode editable.
-    const types = page.getByRole("combobox", { name: "场景预设（可选）" });
-    assert.equal(await types.locator("option").count(), 4);
+    // Five modes as cards. An interview turns automatic answers on, business turns them
+    // off again; neither touches the translation, and the assistance stays editable.
+    const modes = page.getByRole("radiogroup", { name: "这场是什么场景？" });
+    assert.equal(await modes.getByRole("radio").count(), 5);
+    assert.equal(await modes.getByRole("radio", { name: /通用会议/ }).getAttribute("aria-checked"), "true");
     const auto = page.getByRole("radio", { name: "别人的每个问题都给回答" });
     assert.equal(await auto.getAttribute("aria-checked"), "false");
-    await types.selectOption("client");
-    await until(async () => (await config()).scene === "client", "the meeting type was not saved");
-    await until(async () => (await auto.getAttribute("aria-checked")) === "true", "a client call did not turn automatic answers on");
-    const background = page.getByRole("textbox", { name: /^会议背景/ });
+    assert.equal(await page.getByRole("textbox", { name: /^会议背景/ }).getAttribute("placeholder"), "你的角色、参会人是谁、想讨论什么。例如：和产品、设计同步下周发版计划。");
+    await modes.getByRole("radio", { name: /求职面试/ }).click();
+    await until(async () => (await config()).scene === "interview", "the mode was not saved");
+    await until(async () => (await auto.getAttribute("aria-checked")) === "true", "an interview did not turn automatic answers on");
+    await page.getByRole("textbox", { name: /^面试岗位与轮次/ }).waitFor();
+    await modes.getByRole("radio", { name: /商务洽谈/ }).click();
+    await until(async () => (await config()).scene === "business", "the business mode was not saved");
+    await until(async () => (await auto.getAttribute("aria-checked")) === "false", "business did not leave automatic answers to the user");
+    assert.equal((await config()).translateMode, "gloss", "a mode never changes the translation");
+    await page.getByText(/资料中未写明的价格与承诺/).waitFor();
+    assert.match(await page.locator("[data-documents-hint]").innerText(), /报价单与服务条款/);
+    await auto.click();
+    await until(async () => (await gloss.api("/api/session"))?.qaMode === true, "the assistance could not be changed after choosing a mode");
+    const background = page.getByRole("textbox", { name: /^洽谈背景与底线/ });
     await background.fill("我代表 Northline 和 Acme 谈企业版报价。");
     await background.blur();
     await until(async () => (await config()).sceneNote.includes("Northline"), "the background was not saved");
@@ -359,7 +371,8 @@ test("An upgraded setup preserves the mic choice and explicit assistance level; 
     await page.getByRole("radio", { name: "只看字幕和翻译", checked: true }).waitFor();
     const mic = page.getByRole("switch", { name: "也收我的麦克风" });
     assert.equal(await mic.isChecked(), false);
-    assert.equal(await page.getByRole("combobox", { name: "场景预设（可选）" }).inputValue(), "general");
+    // An internal meeting from an earlier version reads as a general one.
+    assert.equal(await page.getByRole("radio", { name: /通用会议/ }).getAttribute("aria-checked"), "true");
     await page.getByRole("radio", { name: "线下会议" }).click();
     await page.getByRole("radio", { name: "线上会议" }).click();
     assert.equal(await mic.isChecked(), false);
@@ -380,15 +393,29 @@ test("The minutes template follows the scene, can be overridden and survives rel
     await open();
     const template = page.getByRole("combobox", { name: "纪要和邮件模板" });
     assert.equal(await template.inputValue(), "");
-    await template.selectOption("client");
-    await until(async () => (await gloss.api("/api/session"))?.minutesTemplate === "client", "template did not persist");
+    assert.equal(await template.locator("option").count(), 6);
+    await page.getByRole("heading", { name: "面试复盘记录" }).waitFor();
+    await template.selectOption("business");
+    await until(async () => (await gloss.api("/api/session"))?.minutesTemplate === "business", "template did not persist");
     await page.reload();
     await open();
-    assert.equal(await template.inputValue(), "client");
-    await page.getByRole("button", { name: "生成会后整理" }).click();
+    assert.equal(await template.inputValue(), "business");
+    await page.getByRole("heading", { name: "商务洽谈纪要" }).waitFor();
+    await page.getByRole("button", { name: "生成商务洽谈纪要" }).click();
     await page.getByRole("button", { name: "重新生成" }).waitFor();
-    assert.match(provider.to("/chat/completions").at(-1).body.messages[0].content, /customer needs/);
+    assert.match(provider.to("/chat/completions").at(-1).body.messages[0].content, /the client's needs and the points both sides agreed on/);
     assert.equal((await gloss.api("/api/config")).scene, "interview");
+  }, { extraFiles: { "session.json": session } });
+});
+
+test("A minutes template from an earlier version reads as the mode it is now", { skip, timeout: 60_000 }, async () => {
+  const session = { source: "mic", qaMode: false, minutesTemplate: "client", screens: [], answers: [], utterances: ["Can we renew at last year's price?", "I will check the price list."].map((en, i) =>
+    ({ id: "utt_legacy_" + i, at: Date.now() - 15000 + i * 1000, en, zh: "", status: "final" })) };
+  await meeting({ scene: "client" }, async ({ gloss, page }) => {
+    assert.equal((await gloss.api("/api/config")).scene, "business");
+    await page.locator("header").getByRole("button", { name: "会后整理" }).click();
+    assert.equal(await page.getByRole("combobox", { name: "纪要和邮件模板" }).inputValue(), "business");
+    await page.getByRole("heading", { name: "商务洽谈纪要" }).waitFor();
   }, { extraFiles: { "session.json": session } });
 });
 

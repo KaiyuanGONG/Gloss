@@ -4,10 +4,13 @@
   data-desc-zh="Gloss 试用申请和试用服务如何处理你的数据。" data-desc-en="How the Gloss trial application and trial service handle your data.">
 <head>
   <meta charset="utf-8">
+  <meta name="renderer" content="webkit">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>隐私说明 · Gloss</title>
   <meta name="description" content="Gloss 试用申请和试用服务如何处理你的数据。">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#050507" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://meetgloss.com/privacy.html">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -15,6 +18,7 @@
   <script type="module" src="/main.js"></script>
 </head>
 <body>
+  <a class="skip" href="#main"><span lang="zh-CN">跳到正文</span><span lang="en">Skip to content</span></a>
   <header class="top">
     <div class="wrap top-inner">
       <a class="brand" href="/" aria-label="Gloss">
@@ -31,6 +35,10 @@
         <span>Gloss</span>
       </a>
       <div class="top-actions">
+        <button type="button" class="icon-toggle" data-theme-toggle aria-label="切换深浅色主题" data-aria-zh="切换深浅色主题" data-aria-en="Toggle light or dark theme">
+          <svg class="theme-icon icon-sun" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>
+          <svg class="theme-icon icon-moon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4 8.5 8.5 0 1020 14.5z"/></svg>
+        </button>
         <button type="button" class="lang-toggle" data-lang-toggle aria-label="Switch to English" data-aria-zh="Switch to English" data-aria-en="切换到中文">
           <span lang="zh-CN">EN</span><span lang="en">中文</span>
         </button>
@@ -39,14 +47,14 @@
     </div>
   </header>
 
-  <main class="doc">
+  <main id="main" class="doc">
     <div class="wrap narrow">
       <h1><span lang="zh-CN">隐私说明</span><span lang="en">Privacy notice</span></h1>
       <p class="updated"><span lang="zh-CN">更新于 2026 年 12 月</span><span lang="en">Updated December 2026</span></p>
 
       <h2><span lang="zh-CN">这份说明讲什么</span><span lang="en">What this covers</span></h2>
-      <p lang="zh-CN">meetgloss.com 上的试用申请，以及试用期间的 Gloss 试用服务（try.meetgloss.com）。你自己安装、用自己的 API Key 的 Gloss 不经过我们的服务器，不在这份说明范围内。</p>
-      <p lang="en">The trial application on meetgloss.com, and the Gloss trial service (try.meetgloss.com) during a trial. Gloss installed by you and used with your own API keys doesn’t go through our servers and isn’t covered here.</p>
+      <p lang="zh-CN">meetgloss.com 上的试用申请，以及试用期间的 Gloss 试用服务（try.meetgloss.com）。你自己安装、用自己的 API Key 或本机模型的 Gloss 不经过我们的服务器，不在这份说明范围内。</p>
+      <p lang="en">The trial application on meetgloss.com, and the Gloss trial service (try.meetgloss.com) during a trial. Gloss installed by you and used with your own API keys or local models doesn’t go through our servers and isn’t covered here.</p>
 
       <h2><span lang="zh-CN">申请试用时收集什么</span><span lang="en">What the application collects</span></h2>
       <ul lang="zh-CN">
@@ -69,16 +77,18 @@
       <p lang="en">The operator of Gloss reviews applications. Emails are sent through Resend; messages to trial@meetgloss.com are forwarded by ImprovMX.</p>
 
       <h2><span lang="zh-CN">试用期间</span><span lang="en">During the trial</span></h2>
-      <p lang="zh-CN">试用网关把会议请求（音频片段、需要翻译或回答的文字、截图或照片）转发给邀请对应的模型服务：OpenAI、Google Gemini、Anthropic，或经 OpenRouter 的通义千问。网关只记录用量（请求次数、听写时长、估算费用）和邀请的到期时间，不保存音频、文字、截图和照片。模型服务按它们自己的条款处理收到的内容。网页试用的会议记录只留在你的浏览器里，关闭页面前请导出。</p>
-      <p lang="en">The trial gateway forwards meeting requests (audio clips, text to translate or answer, screenshots or photos) to the model services of your invitation: OpenAI, Google Gemini, Anthropic, or Qwen through OpenRouter. The gateway records only usage (number of requests, minutes of speech, estimated cost) and when the invitation ends; it keeps no audio, text, screenshots or photos. The model services handle what they receive under their own terms. The web trial keeps its meeting record only in your browser, so export it before you close the page.</p>
+      <p lang="zh-CN">试用网关把会议请求（音频片段、需要翻译或回答的文字、屏幕截图、拍照或主动发起「AI 精读」所选扫描页）转发给邀请对应的模型服务：OpenAI、Google Gemini、Anthropic，或经 OpenRouter 的通义千问。网关只记录用量（请求次数、听写时长、估算费用）和邀请的到期时间，不保存音频、文字、截图和照片。模型服务按它们自己的条款处理收到的内容。在线网页版（PWA）的会议记录仅暂存在你的浏览器本地，不会上传到网关；意外刷新页面仍可恢复导出，结束离开前请及时导出。</p>
+      <p lang="en">The trial gateway forwards meeting requests (audio clips, text to translate or answer, screenshots, photos, or scanned pages you explicitly send for AI deep-read) to the model services of your invitation: OpenAI, Google Gemini, Anthropic, or Qwen through OpenRouter. The gateway records only usage (number of requests, minutes of speech, estimated cost) and when the invitation ends; it keeps no audio, text, screenshots or photos. The model services handle what they receive under their own terms. The Web App (PWA) keeps its meeting draft locally in your browser (never uploaded to the gateway), so an accidental refresh won’t lose your notes—export them when you finish.</p>
+      <p lang="zh-CN">关于同传朗读：Gloss 内置的中文离线语音包仅在你的设备本机合成语音；如选用浏览器或系统标记为「在线」的朗读音色，朗读文字会发送给对应浏览器或系统厂商。</p>
+      <p lang="en">For earphone interpretation: Gloss’s built-in offline Chinese voice pack synthesizes speech locally on your device. If you choose a browser or system voice marked as online, the spoken text is sent to that browser or OS vendor.</p>
 
       <h2><span lang="zh-CN">保存多久</span><span lang="en">How long it is kept</span></h2>
       <p lang="zh-CN">申请记录和试用用量保存到试用结束后 90 天，然后删除。你也可以随时来信要求提前删除。</p>
       <p lang="en">Applications and trial usage are kept until 90 days after the trial ends, then deleted. You can ask for earlier deletion at any time.</p>
 
       <h2><span lang="zh-CN">本站</span><span lang="en">This site</span></h2>
-      <p lang="zh-CN">本站不用 Cookie，也不做访问统计。你选择的语言只保存在你自己的浏览器里。</p>
-      <p lang="en">This site uses no cookies and no analytics. The language you pick is kept only in your own browser.</p>
+      <p lang="zh-CN">本站不用 Cookie，也不做访问统计。你选择的语言和主题只保存在你自己的浏览器里。</p>
+      <p lang="en">This site uses no cookies and no analytics. The language and theme you pick stay only in your own browser.</p>
 
       <h2><span lang="zh-CN">你的权利</span><span lang="en">Your rights</span></h2>
       <p lang="zh-CN">你可以来信要求查看、更正或删除你的申请记录。如果你在欧盟，也可以向所在国的数据保护机构投诉。</p>

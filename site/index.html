@@ -2,24 +2,24 @@
 <html lang="zh-CN" data-lang="zh"
   data-title-zh="Gloss · 本地优先的双语会议助手"
   data-title-en="Gloss · A local-first bilingual meeting copilot"
-  data-desc-zh="Gloss 实时转写和翻译会议，只在你卡住的地方帮你：难词注释、听错的术语现场纠正、读懂共享的报告，被问到时给你一句可以直接说出口的回复。免费试用 7 天。"
-  data-desc-en="Gloss transcribes and translates meetings live and steps in only where you get stuck: glosses for hard words, misheard terms put right, shared slides read for you, and a reply you can say when you’re asked. Free 7-day trial.">
+  data-desc-zh="跨国会议、外语网课、汇报答辩、求职面试：Gloss 实时听写 11 种语言，只注生词、耳畔同传、读懂屏幕与手头资料；轮到你开口时，在不入共享画面的浮窗里备好自然得体的回答。免费试用 7 天。"
+  data-desc-en="For meetings, lectures, talks and interviews across languages: Gloss transcribes 11 languages, glosses unfamiliar words, speaks translations in your earphones, reads slides locally, and keeps a natural reply ready in an overlay hidden from screen shares. Free 7-day trial.">
 <head>
   <meta charset="utf-8">
   <meta name="renderer" content="webkit">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Gloss · 本地优先的双语会议助手</title>
-  <meta name="description" content="Gloss 实时转写和翻译会议，只在你卡住的地方帮你：难词注释、听错的术语现场纠正、读懂共享的报告，被问到时给你一句可以直接说出口的回复。免费试用 7 天。">
+  <meta name="description" content="跨国会议、外语网课、汇报答辩、求职面试：Gloss 实时听写 11 种语言，只注生词、耳畔同传、读懂屏幕与手头资料；轮到你开口时，在不入共享画面的浮窗里备好自然得体的回答。免费试用 7 天。">
   <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#050507" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://meetgloss.com/">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Gloss">
   <meta property="og:title" content="Gloss · 本地优先的双语会议助手">
-  <meta property="og:description" content="跟上外语会议：只翻译你听不懂的语言，难词注释，术语现场纠正，被问到时给你一句可以说出口的回复。">
+  <meta property="og:description" content="跨国会议、外语网课、汇报答辩、求职面试：不入会、无 Bot，11 种语言互译，生词随文轻注、耳畔同传、本机读屏，浮窗不入共享画面。">
   <meta property="og:url" content="https://meetgloss.com/">
   <meta property="og:image" content="https://meetgloss.com/og.png">
   <meta property="og:image:width" content="1200">
@@ -28,12 +28,19 @@
   <meta property="og:locale:alternate" content="en_US">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/fx.css">
+  <link rel="modulepreload" href="/config.js">
+  <link rel="modulepreload" href="/demo.js">
+  <link rel="modulepreload" href="/scenes.js">
+  <link rel="modulepreload" href="/fx.js">
   <script type="module" src="/main.js"></script>
 </head>
 <body>
+  <canvas class="aura" data-aura aria-hidden="true"></canvas>
   <a class="skip" href="#main"><span lang="zh-CN">跳到正文</span><span lang="en">Skip to content</span></a>
+
   <header class="top">
-    <div class="wrap top-inner">
+    <div class="wrap wide top-inner">
       <a class="brand" href="/" aria-label="Gloss">
         <svg class="mark" aria-hidden="true" focusable="false" viewBox="0 0 200 120">
           <g fill="none" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
@@ -48,233 +55,1185 @@
         <span>Gloss</span>
       </a>
       <nav class="nav" aria-label="页面导航" data-aria-zh="页面导航" data-aria-en="Sections">
-        <a href="#features"><span lang="zh-CN">功能</span><span lang="en">Features</span></a>
+        <a href="#scenes"><span lang="zh-CN">使用场景</span><span lang="en">Scenes</span></a>
+        <a href="#features"><span lang="zh-CN">核心能力</span><span lang="en">Capabilities</span></a>
+        <a href="#editions"><span lang="zh-CN">版本与平台</span><span lang="en">Editions</span></a>
         <a href="#privacy"><span lang="zh-CN">数据去向</span><span lang="en">Your data</span></a>
         <a href="#faq"><span lang="zh-CN">常见问题</span><span lang="en">FAQ</span></a>
       </nav>
       <div class="top-actions">
+        <button type="button" class="icon-toggle" data-theme-toggle aria-label="切换深浅色主题" data-aria-zh="切换深浅色主题" data-aria-en="Toggle light or dark theme">
+          <svg class="theme-icon icon-sun" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>
+          <svg class="theme-icon icon-moon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4 8.5 8.5 0 1020 14.5z"/></svg>
+        </button>
         <button type="button" class="lang-toggle" data-lang-toggle aria-label="Switch to English" data-aria-zh="Switch to English" data-aria-en="切换到中文">
           <span lang="zh-CN">EN</span><span lang="en">中文</span>
         </button>
         <a class="button primary small" href="#trial"><span lang="zh-CN">申请试用</span><span lang="en">Try it free</span></a>
       </div>
     </div>
+    <nav class="nav-mobile" aria-label="快速导航" data-aria-zh="快速导航" data-aria-en="Quick navigation">
+      <div class="wrap nav-mobile-inner">
+        <a href="#scenes"><span lang="zh-CN">使用场景</span><span lang="en">Scenes</span></a>
+        <a href="#features"><span lang="zh-CN">核心能力</span><span lang="en">Capabilities</span></a>
+        <a href="#editions"><span lang="zh-CN">版本与平台</span><span lang="en">Editions</span></a>
+        <a href="#privacy"><span lang="zh-CN">数据去向</span><span lang="en">Your data</span></a>
+        <a href="#faq"><span lang="zh-CN">常见问题</span><span lang="en">FAQ</span></a>
+      </div>
+    </nav>
   </header>
 
   <main id="main">
-    <section class="hero">
-      <div class="wrap hero-grid">
-        <div class="hero-copy">
-          <p class="eyebrow"><span lang="zh-CN">本地优先的双语会议助手</span><span lang="en">A local-first bilingual meeting copilot</span></p>
-          <h1>
-            <span lang="zh-CN">外语会议，<br>跟得上，也接得上话。</span>
-            <span lang="en">Keep up with meetings in a language that isn’t yours.</span>
-          </h1>
-          <p class="lead" lang="zh-CN">Gloss 实时转写和翻译会议，只在你卡住的地方帮你：难词注释、听错的术语现场纠正、读懂共享的报告，被问到时给你一句可以直接说出口的回复。</p>
-          <p class="lead" lang="en">Gloss transcribes and translates as people speak, and steps in only where you get stuck: a gloss above a hard word, a misheard term put right, the shared slide read for you, and a reply you can say out loud when someone asks you.</p>
-          <div class="cta">
-            <a class="button primary" href="#trial"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Try it free for 7 days</span></a>
-            <a class="button" data-github hidden href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub</a>
-          </div>
-          <p class="fine" lang="zh-CN">试用由 OpenAI、Google Gemini 和 Anthropic Claude 驱动；中国大陆用户使用通义千问。</p>
-          <p class="fine" lang="en">The trial runs on OpenAI, Google Gemini and Anthropic Claude; in mainland China it uses Alibaba’s Qwen.</p>
-        </div>
-        <figure class="demo-figure">
-          <div class="demo" data-demo aria-hidden="true">
-            <div class="demo-bar">
-              <span class="dots"><i></i><i></i><i></i></span>
-              <span class="demo-title">Gloss</span>
-              <span class="demo-live"><i></i><span data-demo-clock>08:12</span></span>
+    <!-- Act 1 · Hero: who it is for, the two postures, the 11 languages -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-stage-grid" aria-hidden="true"></div>
+      <div class="wrap wide">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <h1 id="hero-title">
+              <span lang="zh-CN">跨国会议、外语网课、<br>汇报答辩、求职面试：<br>听得懂，也接得上话。</span>
+              <span lang="en">Meetings, lectures,<br>talks and interviews:<br>follow every word,<br>and answer back.</span>
+            </h1>
+            <p class="lead" lang="zh-CN">它安静开在一旁，只注你陌生的词，顺手读懂屏幕上的幻灯片与手头资料；轮到你开口时，一句自然得体的话已在手边。</p>
+            <p class="lead" lang="en">It sits quietly beside your call—glossing unfamiliar words, reading the slides and your notes, and keeping a natural reply within reach.</p>
+            <div class="cta">
+              <a class="button primary" href="#trial"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Try it free for 7 days</span></a>
+              <a class="button" data-download hidden href="https://github.com/KaiyuanGONG/Gloss/releases/latest" rel="noreferrer"><span lang="zh-CN">下载 Windows 版</span><span lang="en">Download for Windows</span></a>
+              <a class="button" href="#scenes"><span lang="zh-CN">看看五种场合</span><span lang="en">Explore five scenes</span></a>
+              <a class="button" data-github hidden href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub</a>
             </div>
-            <div class="demo-body">
-              <div class="demo-main">
-                <div class="demo-page" data-demo-page>
-                  <div class="slide-thumb"><b></b><i></i><i></i><i></i><i></i></div>
-                  <div class="demo-page-text">
-                    <p class="demo-page-title" data-demo-page-title></p>
-                    <p class="demo-page-summary" data-demo-page-summary></p>
+            <p class="hero-invite">
+              <span lang="zh-CN">已收到邀请链接？<a data-trial-link href="https://try.meetgloss.com/v1">前往试用入口</a></span>
+              <span lang="en">Already invited? <a data-trial-link href="https://try.meetgloss.com/v1">Open your trial entry</a></span>
+            </p>
+            <ul class="trust-strip">
+              <li>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                <span lang="zh-CN">不进会、无 Bot</span><span lang="en">No meeting bot</span>
+              </li>
+              <li>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="14" height="11" rx="2"/><path d="M7 19h6M10 15v4"/><rect x="15" y="9" width="6" height="11" rx="1.5"/></svg>
+                <span lang="zh-CN">手机与电脑全平台</span><span lang="en">Phone &amp; desktop</span>
+              </li>
+              <li>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+                <span lang="zh-CN">隐私模式可离线</span><span lang="en">Offline privacy mode</span>
+              </li>
+            </ul>
+          </div>
+
+          <figure class="demo-figure">
+            <div class="demo-shell" data-fx-tilt>
+              <div class="demo" data-demo>
+                <div class="demo-bar">
+                  <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="demo-title">Gloss</span>
+                  <span class="demo-interp" data-demo-interp>
+                    <svg class="interp-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/></svg>
+                    <span data-demo-interp-text></span>
+                  </span>
+                  <span class="demo-live" aria-hidden="true"><i></i><span data-demo-clock>08:12</span></span>
+                </div>
+
+                <div class="demo-toolbar">
+                  <div class="seg demo-tabs" role="tablist" data-pill="demo" aria-label="界面模式" data-aria-zh="界面模式" data-aria-en="View modes">
+                    <span class="seg-pill" aria-hidden="true"></span>
+                    <button type="button" class="seg-tab demo-tab" role="tab" aria-selected="true" data-demo-view="main">
+                      <b><span lang="zh-CN">平时听会与听课</span><span lang="en">Follow &amp; Learn</span></b><span class="vh"> · </span><small><span lang="zh-CN">三栏伴读视图</span><span lang="en">Three-pane view</span></small>
+                    </button>
+                    <button type="button" class="seg-tab demo-tab" role="tab" aria-selected="false" data-demo-view="float">
+                      <b><span lang="zh-CN">主讲汇报与面试</span><span lang="en">Present &amp; Interview</span></b><span class="vh"> · </span><small><span lang="zh-CN">共享隐身浮窗</span><span lang="en">Hidden overlay</span></small>
+                    </button>
+                  </div>
+                  <div class="demo-playback">
+                    <button type="button" class="demo-ctrl" data-demo-toggle aria-pressed="false">
+                      <span data-demo-toggle-label></span>
+                    </button>
+                    <button type="button" class="demo-ctrl" data-demo-replay>
+                      <span lang="zh-CN">重播</span><span lang="en">Replay</span>
+                    </button>
                   </div>
                 </div>
-                <ol class="demo-lines" data-demo-lines></ol>
-              </div>
-              <aside class="demo-side">
-                <p class="demo-alert" data-demo-alert></p>
-                <div class="demo-answer" data-demo-answer>
-                  <p class="demo-answer-label" data-demo-points-label></p>
-                  <p class="demo-points" data-demo-points></p>
-                  <p class="demo-answer-label say" data-demo-say-label></p>
-                  <p class="demo-say" data-demo-say></p>
-                  <p class="demo-say-note" data-demo-say-note></p>
+
+                <div class="demo-body" data-demo-panel="main" aria-hidden="true">
+                  <div class="demo-pane demo-pane-lines">
+                    <p class="pane-name" data-demo-pane-lines></p>
+                    <ol class="demo-lines" data-demo-lines></ol>
+                  </div>
+                  <div class="demo-pane demo-pane-page">
+                    <p class="pane-name" data-demo-pane-page></p>
+                    <div class="demo-page" data-demo-page>
+                      <div class="slide-thumb"><b></b><i></i><i></i><i></i><i></i></div>
+                      <div class="demo-page-text">
+                        <div class="demo-page-head">
+                          <p class="demo-page-title" data-demo-page-title></p>
+                          <span class="demo-page-badge" data-demo-page-badge></span>
+                        </div>
+                        <p class="demo-page-summary" data-demo-page-summary></p>
+                        <ul class="demo-page-points" data-demo-page-points></ul>
+                      </div>
+                    </div>
+                  </div>
+                  <aside class="demo-pane demo-side">
+                    <p class="pane-name" data-demo-pane-side></p>
+                    <div class="demo-tts" data-demo-tts>
+                      <span class="demo-tts-label" data-demo-tts-label></span>
+                      <p class="demo-tts-text" data-demo-tts-text></p>
+                    </div>
+                    <p class="demo-alert" data-demo-alert></p>
+                    <div class="demo-answer" data-demo-answer>
+                      <p class="demo-answer-label" data-demo-points-label></p>
+                      <p class="demo-points" data-demo-points></p>
+                      <p class="demo-answer-label say" data-demo-say-label></p>
+                      <p class="demo-say" data-demo-say></p>
+                      <p class="demo-say-note" data-demo-say-note></p>
+                    </div>
+                    <div class="demo-ask">
+                      <span class="mini-toggle"><span class="on" data-demo-ask-reply></span><span data-demo-ask-explain></span></span>
+                      <span class="ask-field">
+                        <span class="ask-hint" data-demo-ask-hint></span>
+                        <span class="ask-opt" data-demo-ask-deep></span>
+                        <span class="ask-opt" data-demo-ask-web></span>
+                      </span>
+                    </div>
+                  </aside>
                 </div>
-              </aside>
+
+                <div class="demo-float" data-demo-panel="float" hidden aria-hidden="true">
+                  <div class="share-screen">
+                    <p class="share-flag"><i></i><span data-float-sharing></span></p>
+                    <div class="share-slide">
+                      <p class="share-slide-title" data-float-slide></p>
+                      <div class="share-bars"><i></i><i></i><i></i><i></i></div>
+                      <p class="share-seen" data-float-seen></p>
+                    </div>
+                  </div>
+                  <div class="hud">
+                    <div class="float-bar">
+                      <span class="float-shield">
+                        <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 10.7A3 3 0 0014 14"/><path d="M9.9 5.1A10.7 10.7 0 0112 5c6 0 9.5 7 9.5 7a17 17 0 01-3.3 4.3"/><path d="M6.6 6.6A17.6 17.6 0 002.5 12S6 19 12 19a10.4 10.4 0 004.7-1.1"/></svg>
+                        <span data-float-shield></span>
+                      </span>
+                      <span class="float-queue-meta" data-float-meta></span>
+                    </div>
+                    <ol class="float-queue" data-float-queue></ol>
+                    <div class="float-caption" data-float-caption>
+                      <div class="float-caption-head">
+                        <span class="speaker-pill speaker-a" data-float-cap-who></span>
+                        <span class="float-caption-live" data-float-cap-tag></span>
+                      </div>
+                      <p class="float-caption-said" data-float-cap-said></p>
+                      <p class="float-caption-tr" data-float-cap-tr></p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption>
+              <span lang="zh-CN">听会听课时展开三栏伴读；轮到你主讲或面试，就收成一扇对方看不见的轻巧浮窗。</span>
+              <span lang="en">Three panes open while you listen; one quiet window—hidden from your screen share—while you speak.</span>
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="lang-strip">
+          <p class="lang-strip-label">
+            <span lang="zh-CN">11 种会议与课堂语言互译</span>
+            <span lang="en">11 meeting &amp; classroom languages</span>
+          </p>
+          <ul class="lang-list">
+            <li lang="en-US">English</li>
+            <li lang="zh-Hans">中文</li>
+            <li lang="fr">Français</li>
+            <li lang="de">Deutsch</li>
+            <li lang="es">Español</li>
+            <li lang="it">Italiano</li>
+            <li lang="pt">Português</li>
+            <li lang="nl">Nederlands</li>
+            <li lang="ru">Русский</li>
+            <li lang="ja">日本語</li>
+            <li lang="ko">한국어</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Act 2 · Category comparison, compact -->
+    <section id="compare" class="section tight alt" aria-labelledby="compare-title">
+      <div class="wrap">
+        <h2 class="section-title small" id="compare-title" data-reveal><span lang="zh-CN">和常见的会议工具，差在哪里</span><span lang="en">Why not a regular meeting tool?</span></h2>
+        <div class="compare">
+          <article class="cat-card" data-spot data-reveal>
+            <h3>
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="10" rx="2.5"/><path d="M12 8V5.5M9.5 12.5v1M14.5 12.5v1M3 12v3M21 12v3"/><circle cx="12" cy="4.2" r="1.2"/></svg>
+              <span lang="zh-CN">拉进会议的录音机器人</span><span lang="en">Recording bots that join the call</span>
+            </h3>
+            <ul class="cat-list">
+              <li><span lang="zh-CN">参会列表里多出一位显眼的旁听</span><span lang="en">An awkward extra attendee in the room</span></li>
+              <li><span lang="zh-CN">只能会后整理，当场卡壳帮不上忙</span><span lang="en">Summarizes later; silent on the spot</span></li>
+              <li><span lang="zh-CN">整场录音存进第三方云端</span><span lang="en">Recordings sit on someone else’s cloud</span></li>
+            </ul>
+          </article>
+          <article class="cat-card" data-spot data-reveal>
+            <h3>
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 11h4M13 11h4M7 15h7"/></svg>
+              <span lang="zh-CN">普通字幕与网页翻译插件</span><span lang="en">Caption and page-translation plugins</span>
+            </h3>
+            <ul class="cat-list">
+              <li><span lang="zh-CN">满屏生硬机翻，反而打断听感</span><span lang="en">Wall-to-wall translation crowds the view</span></li>
+              <li><span lang="zh-CN">行话和专有名词一听错就错到底</span><span lang="en">Misheard jargon stays garbled</span></li>
+              <li><span lang="zh-CN">看不见台上幻灯片，也不懂你的资料</span><span lang="en">Blind to slides and your own notes</span></li>
+            </ul>
+          </article>
+          <article class="cat-card" data-spot data-reveal>
+            <h3>
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M7 18a4 4 0 01-.6-7.96A5.5 5.5 0 0117 8.6 4.7 4.7 0 0117.3 18z"/><rect x="10" y="12.4" width="4" height="3.2" rx=".7"/><path d="M10.9 12.4v-.7a1.1 1.1 0 012.2 0v.7"/></svg>
+              <span lang="zh-CN">纯云端的黑盒提词器</span><span lang="en">Cloud-only black-box prompters</span>
+            </h3>
+            <ul class="cat-list">
+              <li><span lang="zh-CN">按月高价订阅，不用也照扣</span><span lang="en">Steep monthly subscriptions</span></li>
+              <li><span lang="zh-CN">内容必须上云，无法本机离线</span><span lang="en">Cloud-locked, never runs offline</span></li>
+              <li><span lang="zh-CN">散场即空，没有按页复盘笔记</span><span lang="en">No slide-linked notes left to review</span></li>
+            </ul>
+          </article>
+          <article class="cat-card is-gloss" data-spot data-reveal>
+            <h3>
+              <svg class="mark" aria-hidden="true" focusable="false" viewBox="0 0 200 120">
+                <g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 18 L20.76 46.43 A46 46 0 0 1 100.0 62.58" stroke="var(--logo-blue)"/>
+                  <path d="M186 18 L179.24 46.43 A46 46 0 0 0 100.0 62.58" stroke="var(--logo-orange)"/>
+                  <path d="M77.41 52.22 A32 32 0 1 0 88.0 76.0 M65 76 H88" stroke="var(--logo-blue)"/>
+                  <circle cx="144" cy="76" r="32" stroke="var(--logo-orange)"/>
+                  <circle cx="144" cy="76" r="10" fill="var(--logo-orange)" stroke="none"/>
+                </g>
+              </svg>
+              <span>Gloss</span>
+            </h3>
+            <ul class="cat-list">
+              <li><span lang="zh-CN">不入会、无 Bot，安静待在一旁</span><span lang="en">No bot: a quiet window beside the call</span></li>
+              <li><span lang="zh-CN">生词随注 · 耳畔同传 · 读音纠错</span><span lang="en">Word glosses · earphone voice · phonetic fixes</span></li>
+              <li><span lang="zh-CN">本机读屏，句句贴合手头资料</span><span lang="en">Reads slides locally, grounded in your files</span></li>
+              <li><span lang="zh-CN">共享屏隐身提词，会后按页复盘</span><span lang="en">Hidden prompts, local slide-synced review</span></li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Act 3 · Five scenes: before, during, after -->
+    <section id="scenes" class="section" aria-labelledby="scenes-title">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" id="scenes-title"><span lang="zh-CN">五种场合，各有分寸</span><span lang="en">Five occasions, each with the right poise</span></h2>
+          <p class="section-lead" lang="zh-CN">选定场合，提醒时机、回答口吻与纪要结构便随之就位；每一项开关也都留给你随时微调。</p>
+          <p class="section-lead" lang="en">Choose the room you’re walking into—alerts, tone and notes adjust on their own, while every switch stays in your hands.</p>
+        </div>
+
+        <div class="scenes" data-scenes data-reveal>
+          <div class="seg scene-tabs" role="tablist" data-pill="scenes" aria-label="使用场景" data-aria-zh="使用场景" data-aria-en="Scenes">
+            <span class="seg-pill" aria-hidden="true"></span>
+            <button type="button" class="seg-tab scene-tab" role="tab" id="scene-tab-lecture" aria-controls="scene-lecture" aria-selected="true" data-scene="lecture">
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 9l9-4 9 4-9 4z"/><path d="M7 11v4c1.5 1.4 3.2 2 5 2s3.5-.6 5-2v-4"/><path d="M21 9v5"/></svg>
+              <span lang="zh-CN">上课讲座</span><span lang="en">Lecture</span>
+            </button>
+            <button type="button" class="seg-tab scene-tab" role="tab" id="scene-tab-presentation" aria-controls="scene-presentation" aria-selected="false" tabindex="-1" data-scene="presentation">
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="11" rx="1.5"/><path d="M12 15v4M8 20h8"/><path d="M8 11l2.5-2.5 2 2L16 7.5"/></svg>
+              <span lang="zh-CN">汇报演讲</span><span lang="en">Presentation</span>
+            </button>
+            <button type="button" class="seg-tab scene-tab" role="tab" id="scene-tab-interview" aria-controls="scene-interview" aria-selected="false" tabindex="-1" data-scene="interview">
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0111 0"/><path d="M16.5 6.5H21M16.5 10.5H21M18 14.5h3"/></svg>
+              <span lang="zh-CN">求职面试</span><span lang="en">Interview</span>
+            </button>
+            <button type="button" class="seg-tab scene-tab" role="tab" id="scene-tab-business" aria-controls="scene-business" aria-selected="false" tabindex="-1" data-scene="business">
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M9 7V5.5A1.5 1.5 0 0110.5 4h3A1.5 1.5 0 0115 5.5V7"/><path d="M3 12.5h18"/></svg>
+              <span lang="zh-CN">商务洽谈</span><span lang="en">Business</span>
+            </button>
+            <button type="button" class="seg-tab scene-tab" role="tab" id="scene-tab-general" aria-controls="scene-general" aria-selected="false" tabindex="-1" data-scene="general">
+              <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 6.5A2.5 2.5 0 016.5 4h8A2.5 2.5 0 0117 6.5v4a2.5 2.5 0 01-2.5 2.5H9l-3.5 3V13A2.5 2.5 0 014 10.5z"/><path d="M17 9h.5a2.5 2.5 0 012.5 2.5v3a2.5 2.5 0 01-1.5 2.3V19l-2.6-2H12"/></svg>
+              <span lang="zh-CN">通用会议</span><span lang="en">General</span>
+            </button>
+          </div>
+
+          <div class="scene-deck" data-spot>
+            <!-- Lecture (default) -->
+            <article class="scene is-active" id="scene-lecture" role="tabpanel" aria-labelledby="scene-tab-lecture" data-scene-panel="lecture">
+              <div class="scene-copy">
+                <h3><span lang="zh-CN">听课、学术讲座与培训</span><span lang="en">Classes, talks and training</span></h3>
+                <p class="scene-role" lang="zh-CN">跟上推导、弄懂概念，课后对着课件温习。</p>
+                <p class="scene-role" lang="en">Follow the argument, grasp concepts, and review slide by slide.</p>
+                <ol class="phases">
+                  <li data-phase="before">
+                    <span class="phase-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                    <p lang="zh-CN">拖入课件、讲义或教学大纲，先行提炼这门课的专业词汇。</p>
+                    <p lang="en">Drop in slides, handouts or a syllabus to extract the course glossary first.</p>
+                  </li>
+                  <li data-phase="live">
+                    <span class="phase-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                    <p lang="zh-CN">中栏拆解幻灯片上的公式与概念，字幕只注生词；遇到老师设问绝不抢答，提问默认「帮我理解」。</p>
+                    <p lang="en">Breaks down formulas on screen, glosses unfamiliar words, and stays quiet on rhetorical questions.</p>
+                  </li>
+                  <li data-phase="after">
+                    <span class="phase-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                    <p lang="zh-CN">整理成四栏课堂笔记；轻点任意一句原话，就能跳回当时讲到的那一页。</p>
+                    <p lang="en">Builds four-part lecture notes—click any quote to jump straight back to that slide.</p>
+                  </li>
+                </ol>
+                <p class="scene-guard">
+                  <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                  <span lang="zh-CN">每次讲解都严格分清「老师原话」与「补充背景」，不混为一谈。</span><span lang="en">Explanations clearly separate the lecturer’s own words from added background.</span>
+                </p>
+              </div>
+              <div class="sv" aria-hidden="true">
+                <div class="sv-chrome">
+                  <span class="dots"><i></i><i></i><i></i></span>
+                  <span class="sv-title">Gloss · <span lang="zh-CN">上课讲座</span><span lang="en">Lecture</span></span>
+                  <span class="sv-rec"><i></i>24:06</span>
+                </div>
+                <div class="sv-band sv-before">
+                  <span class="sv-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                  <div class="sv-row">
+                    <span class="sv-file">ML-Lecture-05.pdf</span>
+                    <span class="sv-file">Syllabus.pdf</span>
+                    <span class="sv-arrow"></span>
+                    <span class="chip ok"><span lang="zh-CN">术语表 · 42 个学科词</span><span lang="en">Glossary · 42 course terms</span></span>
+                  </div>
+                </div>
+                <div class="sv-band sv-live">
+                  <span class="sv-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                  <div class="sv-cols sv-cols-3">
+                    <div class="sv-pane">
+                      <p class="sv-pane-name"><span lang="zh-CN">实时字幕 · 只标难词</span><span lang="en">Transcript · hard words only</span></p>
+                      <div class="sv-line" lang="zh-CN">
+                        <span class="speaker-pill speaker-a">老师 · Prof. Miller</span>
+                        <p class="sv-said has-gloss"><span class="sv-g"><span class="sv-g-note">过拟合</span>Overfitting</span> is why we add this term: it keeps the weights small.</p>
+                      </div>
+                      <div class="sv-line" lang="zh-CN">
+                        <p class="sv-said">So why does L2 shrink them?</p>
+                        <span class="chip neutral">设问 · 不抢答</span>
+                      </div>
+                      <div class="sv-line" lang="en">
+                        <span class="speaker-pill speaker-a">Lecturer · Prof. Martin</span>
+                        <p class="sv-said has-gloss"><span lang="fr">Le <span class="sv-g"><span class="sv-g-note" lang="en-US">overfitting</span>surapprentissage</span>, c’est pour ça qu’on ajoute ce terme : il garde les poids petits.</span></p>
+                      </div>
+                      <div class="sv-line" lang="en">
+                        <p class="sv-said"><span lang="fr">Alors, pourquoi L2 les réduit-elle ?</span></p>
+                        <span class="chip neutral">Rhetorical · not answered</span>
+                      </div>
+                    </div>
+                    <div class="sv-pane">
+                      <p class="sv-pane-name"><span lang="zh-CN">这一页 · 第 12 页</span><span lang="en">This page · Slide 12</span></p>
+                      <div class="sv-slide">
+                        <span class="sv-slide-title"><span lang="zh-CN">L2 Regularization</span><span lang="en"><span lang="fr">Régularisation L2</span></span></span>
+                        <span class="sv-formula">J = L + λ‖θ‖²</span>
+                      </div>
+                      <p class="sv-note" lang="zh-CN">在损失里加上权重平方的惩罚：λ 越大，权重越小。</p>
+                      <p class="sv-note" lang="en">A squared-weight penalty is added to the loss: larger λ, smaller weights.</p>
+                    </div>
+                    <div class="sv-pane">
+                      <p class="sv-pane-name"><span lang="zh-CN">提问框</span><span lang="en">Ask box</span></p>
+                      <span class="mini-toggle"><span><span lang="zh-CN">帮我回答</span><span lang="en">Reply</span></span><span class="on"><span lang="zh-CN">帮我理解</span><span lang="en">Explain</span></span></span>
+                      <div class="sv-row">
+                        <span class="chip"><span lang="zh-CN">这页讲什么？</span><span lang="en">Explain this slide</span></span>
+                        <span class="chip"><span lang="zh-CN">解释术语与公式</span><span lang="en">Terms &amp; formulas</span></span>
+                      </div>
+                      <div class="sv-card">
+                        <p lang="zh-CN"><span class="sv-tag src">老师原话</span>“it keeps the weights small”</p>
+                        <p lang="zh-CN"><span class="sv-tag add">补充解释</span>大权重代价更高，模型更平滑、不易过拟合。</p>
+                        <p lang="en"><span class="sv-tag src">Lecturer said</span><span lang="fr">« il garde les poids petits »</span></p>
+                        <p lang="en"><span class="sv-tag add">Added context</span>Large weights cost more, so the model stays smooth and overfits less.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="sv-band sv-after">
+                  <span class="sv-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                  <div class="sv-row">
+                    <strong class="sv-out"><span lang="zh-CN">课堂复习笔记</span><span lang="en">Lecture notes</span></strong>
+                    <span class="chip"><span lang="zh-CN">核心知识点</span><span lang="en">Key concepts</span></span>
+                    <span class="chip"><span lang="zh-CN">重点与考点</span><span lang="en">Takeaways &amp; exam focus</span></span>
+                    <span class="chip"><span lang="zh-CN">作业与截止日期</span><span lang="en">Assignments &amp; deadlines</span></span>
+                    <span class="chip"><span lang="zh-CN">待复习疑点</span><span lang="en">Points to review</span></span>
+                    <span class="chip accent"><span lang="zh-CN">点原话 → 切回第 12 页</span><span lang="en">Click a line → back to slide 12</span></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Presentation -->
+            <article class="scene" id="scene-presentation" role="tabpanel" aria-labelledby="scene-tab-presentation" data-scene-panel="presentation">
+              <div class="scene-copy">
+                <h3><span lang="zh-CN">主讲汇报、路演与答辩</span><span lang="en">Talks, pitches and Q&amp;A</span></h3>
+                <p class="scene-role" lang="zh-CN">按页提词控场，答辩提问简明作答。</p>
+                <p class="scene-role" lang="en">Keep your pace slide by slide, and handle Q&amp;A with poise.</p>
+                <ol class="phases">
+                  <li data-phase="before">
+                    <span class="phase-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                    <p lang="zh-CN">导入幻灯片，自动读取每页正文与演讲者备注；手写一份提纲贴进来也行。</p>
+                    <p lang="en">Import your deck with speaker notes intact, or paste a plain outline.</p>
+                  </li>
+                  <li data-phase="live">
+                    <span class="phase-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                    <p lang="zh-CN">提词随翻页跟进，讲到的要点自动打勾；漏讲或跳页只做轻柔提示，答辩回应控制在三句以内。</p>
+                    <p lang="en">Cues track your slides and tick off as you speak; skips get a gentle flag, and Q&amp;A replies stay concise.</p>
+                  </li>
+                  <li data-phase="after">
+                    <span class="phase-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                    <p lang="zh-CN">汇总听众问了什么、你答应会后补什么，并起草致谢与答疑邮件。</p>
+                    <p lang="en">Recaps every audience question and promised follow-up, with a thank-you email ready to send.</p>
+                  </li>
+                </ol>
+                <p class="scene-guard">
+                  <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                  <span lang="zh-CN">全程只做安静的视觉标记，绝不弹窗抢焦点，也不出一声提示音。</span><span lang="en">Silent visual markers only—never a pop-up that steals focus, never a chime.</span>
+                </p>
+              </div>
+              <div class="sv" aria-hidden="true">
+                <div class="sv-chrome">
+                  <span class="dots"><i></i><i></i><i></i></span>
+                  <span class="sv-title">Gloss · <span lang="zh-CN">汇报演讲</span><span lang="en">Presentation</span></span>
+                  <span class="sv-rec"><i></i>06:40</span>
+                </div>
+                <div class="sv-band sv-before">
+                  <span class="sv-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                  <div class="sv-row">
+                    <span class="sv-file">Q3-Review.pptx</span>
+                    <span class="sv-arrow"></span>
+                    <span class="chip ok"><span lang="zh-CN">逐页提词卡 · 含演讲者备注</span><span lang="en">Cue cards per slide · with speaker notes</span></span>
+                    <span class="chip"><span lang="zh-CN">编辑每页讲稿要点</span><span lang="en">Edit slide cues</span></span>
+                  </div>
+                </div>
+                <div class="sv-band sv-live">
+                  <span class="sv-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                  <div class="sv-cols sv-cols-2 wide-right">
+                    <div class="sv-pane">
+                      <p class="sv-pane-name"><i class="share-dot"></i><span lang="zh-CN">你的屏幕 · 共享中</span><span lang="en">Your screen · shared</span></p>
+                      <div class="sv-slide chart">
+                        <span class="sv-slide-title"><span lang="zh-CN">Q3 预算 · 第 4 页</span><span lang="en">Q3 budget · Slide 4</span></span>
+                        <span class="sv-bars"><i></i><i></i><i></i><i></i></span>
+                      </div>
+                      <p class="sv-nudge" lang="zh-CN">第 3 页还有 1 个重点未提：试点范围</p>
+                      <p class="sv-nudge" lang="en">1 key point left on slide 3: pilot scope</p>
+                    </div>
+                    <div class="sv-pane sv-hud">
+                      <div class="sv-row spread">
+                        <span class="chip ok"><span lang="zh-CN">不进入共享画面</span><span lang="en">Hidden from screen share</span></span>
+                        <span class="mini-toggle"><span class="on"><span lang="zh-CN">正在主讲</span><span lang="en">Presenting</span></span><span><span lang="zh-CN">答辩问答</span><span lang="en">Taking Q&amp;A</span></span></span>
+                      </div>
+                      <p class="sv-pane-name"><span lang="zh-CN">当前第 4 页 · 要点</span><span lang="en">Slide 4 · Cues</span></p>
+                      <ul class="sv-checks">
+                        <li class="done"><span lang="zh-CN">工具投入 $15,000</span><span lang="en">Tooling spend $15,000</span><span class="chip ok"><span lang="zh-CN">✓ 已提及</span><span lang="en">✓ Covered</span></span></li>
+                        <li class="done"><span lang="zh-CN">分三个季度摊销</span><span lang="en">Spread over three quarters</span><span class="chip ok"><span lang="zh-CN">✓ 已提及</span><span lang="en">✓ Covered</span></span></li>
+                        <li class="todo"><span lang="zh-CN">回本周期 14 个月</span><span lang="en">Payback in 14 months</span><span class="chip warn"><span lang="zh-CN">重点 · 还没讲</span><span lang="en">Key · not yet said</span></span></li>
+                      </ul>
+                      <div class="sv-card">
+                        <p class="sv-q" lang="zh-CN">评委：Why three quarters, not one?</p>
+                        <p class="sv-a" lang="zh-CN">“It matches when the tooling starts paying off.”</p>
+                        <p class="sv-q" lang="en">Panel: <span lang="zh-Hans">为什么分三个季度，而不是一次计入？</span></p>
+                        <p class="sv-a" lang="en"><span lang="zh-Hans">“这样正好对应工具开始见效的节奏。”</span></p>
+                        <span class="chip neutral"><span lang="zh-CN">答辩回应 · 3 句以内</span><span lang="en">Q&amp;A reply · within 3 sentences</span></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="sv-band sv-after">
+                  <span class="sv-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                  <div class="sv-row">
+                    <strong class="sv-out"><span lang="zh-CN">汇报与答辩总结</span><span lang="en">Presentation recap</span></strong>
+                    <span class="chip"><span lang="zh-CN">汇报核心脉络</span><span lang="en">Core narrative</span></span>
+                    <span class="chip"><span lang="zh-CN">听众提问与回应</span><span lang="en">Audience Q&amp;A</span></span>
+                    <span class="chip"><span lang="zh-CN">承诺补充事项</span><span lang="en">Promised follow-ups</span></span>
+                    <span class="chip"><span lang="zh-CN">未当场展开的问题</span><span lang="en">Deferred questions</span></span>
+                    <span class="chip accent"><span lang="zh-CN">致谢与答疑邮件</span><span lang="en">Thank-you &amp; Q&amp;A email</span></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Interview -->
+            <article class="scene" id="scene-interview" role="tabpanel" aria-labelledby="scene-tab-interview" data-scene-panel="interview">
+              <div class="scene-copy">
+                <h3><span lang="zh-CN">外语面试与技术面谈</span><span lang="en">Job and technical interviews</span></h3>
+                <p class="scene-role" lang="zh-CN">句句扎根你的真实经历，目光依然自然平视。</p>
+                <p class="scene-role" lang="en">Grounded in your real experience, right beneath your webcam.</p>
+                <ol class="phases">
+                  <li data-phase="before">
+                    <span class="phase-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                    <p lang="zh-CN">拖入简历与岗位说明（JD），确保每一句提示都来自你的真实经历与数据。</p>
+                    <p lang="en">Drop in your resume and the job description so every cue draws from work you actually did.</p>
+                  </li>
+                  <li data-phase="live">
+                    <span class="phase-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                    <p lang="zh-CN">小巧浮窗紧贴摄像头下方、鼠标可穿透；每问先给「1 句结论 + 3 个 STAR 关键词」，方便你自然展开。</p>
+                    <p lang="en">A click-through strip sits under your camera—one takeaway and three STAR cues so you speak naturally.</p>
+                  </li>
+                  <li data-phase="after">
+                    <span class="phase-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                    <p lang="zh-CN">整理面试复盘，标出值得再打磨的提问，并备好一封得体的感谢信。</p>
+                    <p lang="en">Writes an honest debrief, highlights answers worth sharpening, and drafts a gracious thank-you note.</p>
+                  </li>
+                </ol>
+                <p class="scene-guard">
+                  <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                  <span lang="zh-CN">只用简历与资料里的真实经历，没有做过的事绝不编造。</span><span lang="en">Strictly your own experience from your files—nothing fabricated.</span>
+                </p>
+              </div>
+              <div class="sv" aria-hidden="true">
+                <div class="sv-chrome">
+                  <span class="dots"><i></i><i></i><i></i></span>
+                  <span class="sv-title">Gloss · <span lang="zh-CN">求职面试</span><span lang="en">Interview</span></span>
+                  <span class="sv-rec"><i></i>12:18</span>
+                </div>
+                <div class="sv-band sv-before">
+                  <span class="sv-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                  <div class="sv-row">
+                    <span class="sv-file">Resume.pdf</span>
+                    <span class="sv-file">JD-Backend.pdf</span>
+                    <span class="sv-arrow"></span>
+                    <span class="chip ok"><span lang="zh-CN">回答只引用真实经历</span><span lang="en">Answers cite real experience only</span></span>
+                  </div>
+                </div>
+                <div class="sv-band sv-live">
+                  <span class="sv-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                  <div class="sv-call">
+                    <span class="sv-cam"><i></i></span>
+                    <span class="sv-peer"><i></i><span lang="zh-CN">面试官 · Maya</span><span lang="en">Interviewer · <span lang="zh-Hans">陈经理</span></span></span>
+                    <div class="sv-overlay">
+                      <div class="sv-row">
+                        <span class="chip dark"><span lang="zh-CN">紧凑视图</span><span lang="en">Compact</span></span>
+                        <span class="chip dark"><span lang="zh-CN">鼠标穿透</span><span lang="en">Click-through</span></span>
+                        <span class="chip dark ok"><span lang="zh-CN">不进入共享画面</span><span lang="en">Hidden from screen share</span></span>
+                      </div>
+                      <p class="sv-q" lang="zh-CN">“Tell me about a production incident you handled.”</p>
+                      <p class="sv-a" lang="zh-CN"><span class="sv-tag core">核心结论</span>“I led the rollback that restored payments in 15 minutes.”</p>
+                      <p class="sv-q" lang="en"><span lang="zh-Hans">“讲一次你处理线上事故的经历。”</span></p>
+                      <p class="sv-a" lang="en"><span class="sv-tag core">Takeaway</span><span lang="zh-Hans">“我主导了回滚，15 分钟内恢复了支付。”</span></p>
+                      <div class="sv-star">
+                        <span><b>S</b><span lang="zh-CN">支付超时告警</span><span lang="en">Payment timeout alert</span></span>
+                        <span><b>A</b><span lang="zh-CN">灰度回滚 + 限流</span><span lang="en">Canary rollback + rate limit</span></span>
+                        <span><b>R</b><span lang="zh-CN">15 分钟恢复</span><span lang="en">Restored in 15 min</span></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="sv-band sv-after">
+                  <span class="sv-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                  <div class="sv-row">
+                    <strong class="sv-out"><span lang="zh-CN">面试复盘记录</span><span lang="en">Interview debrief</span></strong>
+                    <span class="chip"><span lang="zh-CN">面试整体回顾</span><span lang="en">Overview</span></span>
+                    <span class="chip"><span lang="zh-CN">面试官关注点</span><span lang="en">Interviewer signals</span></span>
+                    <span class="chip"><span lang="zh-CN">后续流程与待办</span><span lang="en">Next steps</span></span>
+                    <span class="chip"><span lang="zh-CN">待复盘薄弱题</span><span lang="en">Questions to refine</span></span>
+                    <span class="chip accent"><span lang="zh-CN">面试感谢信</span><span lang="en">Thank-you note</span></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Business -->
+            <article class="scene" id="scene-business" role="tabpanel" aria-labelledby="scene-tab-business" data-scene-panel="business">
+              <div class="scene-copy">
+                <h3><span lang="zh-CN">客户沟通与合作谈判</span><span lang="en">Client calls and deals</span></h3>
+                <p class="scene-role" lang="zh-CN">耳畔实时同传，报价与承诺严守手头资料。</p>
+                <p class="scene-role" lang="en">Earphone interpretation, with numbers and terms anchored to your docs.</p>
+                <ol class="phases">
+                  <li data-phase="before">
+                    <span class="phase-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                    <p lang="zh-CN">拖入报价单与服务条款（SLA），谈到价格和交付条件时句句有据可依。</p>
+                    <p lang="en">Drop in price sheets and SLAs so pricing and terms always cite a real source.</p>
+                  </li>
+                  <li data-phase="live">
+                    <span class="phase-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                    <p lang="zh-CN">译文在耳机里跟读，目光不必离开对方；资料里没写死的价格与条款，自动留口「会后核实确认」。</p>
+                    <p lang="en">Translations play in your earphones while you keep eye contact; anything undocumented defaults to “confirm after the call.”</p>
+                  </li>
+                  <li data-phase="after">
+                    <span class="phase-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                    <p lang="zh-CN">整理洽谈纪要与双语跟进邮件，客户诉求、共识、责任人与时间节点一目了然。</p>
+                    <p lang="en">Summarizes needs, agreed terms, owners and dates, with a bilingual follow-up email ready to send.</p>
+                  </li>
+                </ol>
+                <p class="scene-guard">
+                  <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                  <span lang="zh-CN">报价、折扣、SLA 与交付日期只出自你的资料或亲口确认。</span><span lang="en">Prices, discounts, SLAs and dates come only from your docs or your own words.</span>
+                </p>
+              </div>
+              <div class="sv" aria-hidden="true">
+                <div class="sv-chrome">
+                  <span class="dots"><i></i><i></i><i></i></span>
+                  <span class="sv-title">Gloss · <span lang="zh-CN">商务洽谈</span><span lang="en">Business</span></span>
+                  <span class="sv-rec"><i></i>31:52</span>
+                </div>
+                <div class="sv-band sv-before">
+                  <span class="sv-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                  <div class="sv-row">
+                    <span class="sv-file">Price-List-2026.xlsx</span>
+                    <span class="sv-file">SLA.pdf</span>
+                    <span class="sv-arrow"></span>
+                    <span class="chip ok"><span lang="zh-CN">价格与承诺有据可依</span><span lang="en">Prices and terms have a source</span></span>
+                  </div>
+                </div>
+                <div class="sv-band sv-live">
+                  <span class="sv-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                  <div class="sv-cols sv-cols-2">
+                    <div class="sv-pane">
+                      <p class="sv-pane-name">
+                        <svg class="interp-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/></svg>
+                        <span lang="zh-CN">耳机同传朗读中</span><span lang="en">Speaking in your earphones</span>
+                      </p>
+                      <div class="sv-line" lang="zh-CN">
+                        <span class="speaker-pill speaker-a">客户 A · Dana</span>
+                        <p class="sv-said">Could you do 15% off, with 99.99% uptime in the SLA?</p>
+                        <p class="sv-tr">能给到 15% 的折扣，并把 99.99% 可用性写进 SLA 吗？</p>
+                      </div>
+                      <div class="sv-line" lang="en">
+                        <span class="speaker-pill speaker-a">Client A · <span lang="zh-Hans">王总</span></span>
+                        <p class="sv-said"><span lang="zh-Hans">能给到 15% 的折扣，并把 99.99% 可用性写进 SLA 吗？</span></p>
+                        <p class="sv-tr">Could you do 15% off, with 99.99% uptime in the SLA?</p>
+                      </div>
+                    </div>
+                    <div class="sv-pane">
+                      <p class="sv-pane-name"><span lang="zh-CN">按资料口径回应</span><span lang="en">Reply from your docs</span></p>
+                      <ul class="sv-facts">
+                        <li class="ok"><b><span lang="zh-CN">年付最高 10% 折扣</span><span lang="en">Up to 10% off annual plans</span></b><span><span lang="zh-CN">报价单 · 第 2 节</span><span lang="en">Price list · section 2</span></span></li>
+                        <li class="warn"><b><span lang="zh-CN">99.99% 可用性</span><span lang="en">99.99% uptime</span></b><span><span lang="zh-CN">资料未写明 → 会后核实确认</span><span lang="en">Not in your docs → confirm after the call</span></span></li>
+                      </ul>
+                      <p class="sv-a" lang="zh-CN">“We can offer 10% on annual plans. Let me confirm the uptime figure and send it in writing after the call.”</p>
+                      <p class="sv-a" lang="en"><span lang="zh-Hans">“年付可以给到 10%。可用性指标我会后核实，再书面确认给您。”</span></p>
+                    </div>
+                  </div>
+                </div>
+                <div class="sv-band sv-after">
+                  <span class="sv-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                  <div class="sv-row">
+                    <strong class="sv-out"><span lang="zh-CN">商务洽谈纪要</span><span lang="en">Deal recap</span></strong>
+                    <span class="chip"><span lang="zh-CN">客户需求与达成共识</span><span lang="en">Client needs &amp; agreed points</span></span>
+                    <span class="chip"><span lang="zh-CN">承诺与下一步</span><span lang="en">Commitments &amp; next steps</span></span>
+                    <span class="chip"><span lang="zh-CN">待确认条款与风险</span><span lang="en">Open terms &amp; risks</span></span>
+                    <span class="chip accent"><span lang="zh-CN">双语跟进邮件</span><span lang="en">Bilingual follow-up email</span></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- General -->
+            <article class="scene" id="scene-general" role="tabpanel" aria-labelledby="scene-tab-general" data-scene-panel="general">
+              <div class="scene-copy">
+                <h3><span lang="zh-CN">日常讨论与例会</span><span lang="en">Everyday calls and syncs</span></h3>
+                <p class="scene-role" lang="zh-CN">不设前提，随时开聊最省心。</p>
+                <p class="scene-role" lang="en">Zero ceremony—just open it and talk.</p>
+                <ol class="phases">
+                  <li data-phase="before">
+                    <span class="phase-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                    <p lang="zh-CN">不必填背景，也不用传资料，点一下就能开始。</p>
+                    <p lang="en">No background notes or uploads required—start in one click.</p>
+                  </li>
+                  <li data-phase="live">
+                    <span class="phase-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                    <p lang="zh-CN">平时安静记录，只在有人叫到你时提醒，顺带附上刚过去 45 秒的前因后果与接话建议。</p>
+                    <p lang="en">Stays quiet until you’re addressed, then surfaces the last 45 seconds of context and a natural reply.</p>
+                  </li>
+                  <li data-phase="after">
+                    <span class="phase-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                    <p lang="zh-CN">生成清晰会议纪要，归入本地 Markdown 会议库，随时回放或检索。</p>
+                    <p lang="en">Clean meeting minutes saved to a local Markdown library you can replay and search.</p>
+                  </li>
+                </ol>
+                <p class="scene-guard">
+                  <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                  <span lang="zh-CN">绝不编造对话与资料里没出现过的数字、日期和事实。</span><span lang="en">Never invents numbers, dates or facts that weren’t in the call or your files.</span>
+                </p>
+              </div>
+              <div class="sv" aria-hidden="true">
+                <div class="sv-chrome">
+                  <span class="dots"><i></i><i></i><i></i></span>
+                  <span class="sv-title">Gloss · <span lang="zh-CN">通用会议</span><span lang="en">General</span></span>
+                  <span class="sv-rec"><i></i>18:27</span>
+                </div>
+                <div class="sv-band sv-before">
+                  <span class="sv-when"><span lang="zh-CN">开始前</span><span lang="en">Before</span></span>
+                  <div class="sv-row">
+                    <span class="chip ok"><span lang="zh-CN">零预设 · 不传资料也能开始</span><span lang="en">Zero setup · no files required</span></span>
+                    <span class="chip"><span lang="zh-CN">默认只在点名时提醒</span><span lang="en">Alerts only when you’re addressed</span></span>
+                  </div>
+                </div>
+                <div class="sv-band sv-live">
+                  <span class="sv-when"><span lang="zh-CN">进行中</span><span lang="en">During</span></span>
+                  <div class="sv-cols sv-cols-2">
+                    <div class="sv-pane">
+                      <p class="sv-pane-name"><span lang="zh-CN">实时字幕</span><span lang="en">Transcript</span></p>
+                      <div class="sv-line" lang="zh-CN">
+                        <span class="speaker-pill speaker-a">对方 A · Lisa</span>
+                        <p class="sv-said">We still need an owner for the rollout plan, ideally with a draft by next Friday.</p>
+                      </div>
+                      <div class="sv-line" lang="zh-CN">
+                        <p class="sv-said">Alex, can your team take it?</p>
+                      </div>
+                      <div class="sv-line" lang="en">
+                        <span class="speaker-pill speaker-b">Speaker B · <span lang="zh-Hans">王磊</span></span>
+                        <p class="sv-said"><span lang="zh-Hans">上线计划还缺一个负责人，最好下周五前有初稿。</span></p>
+                      </div>
+                      <div class="sv-line" lang="en">
+                        <p class="sv-said"><span lang="zh-Hans">Alex，你们团队可以接吗？</span></p>
+                      </div>
+                    </div>
+                    <div class="sv-pane">
+                      <span class="chip warn"><span lang="zh-CN">叫到你了 · 对方 A</span><span lang="en">Called on you · Speaker B</span></span>
+                      <p class="sv-pane-name"><span lang="zh-CN">最近 45 秒回顾</span><span lang="en">Last 45 seconds</span></p>
+                      <ul class="sv-recap">
+                        <li><span lang="zh-CN">上线计划还缺负责人</span><span lang="en">The rollout plan needs an owner</span></li>
+                        <li><span lang="zh-CN">希望下周五前看到初稿</span><span lang="en">A first draft is wanted by next Friday</span></li>
+                      </ul>
+                      <p class="sv-pane-name"><span lang="zh-CN">可以这样说</span><span lang="en">You could say</span></p>
+                      <p class="sv-a" lang="zh-CN">“Yes, we can take it. I’ll share a first draft by next Friday.”</p>
+                      <p class="sv-a" lang="en"><span lang="zh-Hans">“可以，我们来接，下周五前给出初稿。”</span></p>
+                    </div>
+                  </div>
+                </div>
+                <div class="sv-band sv-after">
+                  <span class="sv-when"><span lang="zh-CN">结束后</span><span lang="en">After</span></span>
+                  <div class="sv-row">
+                    <strong class="sv-out"><span lang="zh-CN">会后整理</span><span lang="en">Meeting minutes</span></strong>
+                    <span class="chip"><span lang="zh-CN">概要</span><span lang="en">Summary</span></span>
+                    <span class="chip"><span lang="zh-CN">决定</span><span lang="en">Decisions</span></span>
+                    <span class="chip"><span lang="zh-CN">行动项</span><span lang="en">Action items</span></span>
+                    <span class="chip"><span lang="zh-CN">待解决</span><span lang="en">Open questions</span></span>
+                    <span class="chip"><span lang="zh-CN">跟进邮件</span><span lang="en">Follow-up email</span></span>
+                    <span class="chip accent"><span lang="zh-CN">本地 Markdown 会议库</span><span lang="en">Local Markdown library</span></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Act 4 · Four capabilities and six controls -->
+    <section id="features" class="section alt" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" id="features-title"><span lang="zh-CN">只在你卡住的地方帮你</span><span lang="en">Help only where you get stuck</span></h2>
+          <p class="section-lead" lang="zh-CN">大部分时候你本来就听得懂。Gloss 不拿满屏译文干扰视线，只在卡壳的那一秒递上答案。</p>
+          <p class="section-lead" lang="en">Most of the time you already follow. Gloss stays out of your way and steps in only when you stall.</p>
+        </div>
+
+        <div class="bento">
+          <!-- Tile 1 (7 cols): Live Gloss + Earphone Interpretation -->
+          <article class="bento-card span-7" data-spot data-reveal>
+            <div class="bento-copy">
+              <div class="pillar-head">
+                <svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M9 17.5c1 .9 2 .9 3 0s2-.9 3 0"/></svg>
+                <h3><span lang="zh-CN">生词随文轻注，耳畔同步同传</span><span lang="en">Inline word glosses &amp; earphone voice</span></h3>
+              </div>
+              <p lang="zh-CN">听得懂的句子保留原文，只在生词和行话上方轻轻注出释义；戴上耳机，译文成句即读，内置中文离线语音，断网也照常工作。</p>
+              <p lang="en">Sentences you follow stay untranslated, with small notes above unfamiliar terms only. Put on earphones to hear clauses read aloud as they land—offline Chinese voice included.</p>
+            </div>
+            <div class="micro-vis vis-gloss" aria-hidden="true">
+              <div class="vis-gloss-sentence">
+                <span class="vis-phrase">We’ll</span>
+                <span class="vis-annotated">
+                  <span class="vis-gloss-tag"><span lang="zh-CN">摊销</span><span lang="en">spread cost</span></span>
+                  <span class="vis-word">amortize</span>
+                </span>
+                <span class="vis-phrase">the tooling cost over three quarters.</span>
+              </div>
+              <div class="vis-audio-bar">
+                <div class="vis-wave">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <span class="vis-audio-text">
+                  <span lang="zh-CN">耳机同传 · 成句即读</span><span lang="en">Earphone TTS · Clause by clause</span>
+                </span>
+                <span class="vis-pill accent"><span lang="zh-CN">中文离线 30 MiB</span><span lang="en">Offline ZH · 30 MiB</span></span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Tile 2 (5 cols): Phonetic Term Fixing + Local Speaker Separation -->
+          <article class="bento-card span-5" data-spot data-reveal data-reveal-delay="1">
+            <div class="bento-copy">
+              <div class="pillar-head">
+                <svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="8" cy="8.5" r="3"/><path d="M3.5 18a4.5 4.5 0 019 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M14 18a4 4 0 016.5-3.1"/><path d="M14.5 4.5l2 2 3.5-3.5"/></svg>
+                <h3><span lang="zh-CN">本机认清发言人，音近术语当场纠回</span><span lang="en">Local speaker labels &amp; sound-alike fixes</span></h3>
+              </div>
+              <p lang="zh-CN">在本机自动标出「我」与各位发言人；哪怕把“鸿蒙”听成“红蒙”、把 Kubernetes 听成“cuber netties”，也能顺着读音当场改对。</p>
+              <p lang="en">Labels speakers right on your machine—and catches misheard terms like “cuber netties” by sound, turning them back into Kubernetes on the fly.</p>
+            </div>
+            <div class="micro-vis vis-phonetic" aria-hidden="true">
+              <div class="vis-fix-row">
+                <span class="vis-wrong">红蒙</span>
+                <span class="vis-rule">hóng méng</span>
+                <span class="vis-right">鸿蒙</span>
+              </div>
+              <div class="vis-fix-row">
+                <span class="vis-wrong">cuber netties</span>
+                <span class="vis-rule">K·B·R·N·T</span>
+                <span class="vis-right">Kubernetes</span>
+              </div>
+              <div class="vis-speakers">
+                <span class="vis-spk spk-me"><span lang="zh-CN">我</span><span lang="en">Me</span></span>
+                <span class="vis-spk spk-a"><span lang="zh-CN">对方 A</span><span lang="en">Speaker A</span></span>
+                <span class="vis-spk spk-b"><span lang="zh-CN">对方 B</span><span lang="en">Speaker B</span></span>
+                <span class="vis-spk-note"><span lang="zh-CN">全程本机</span><span lang="en">100% local</span></span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Tile 3 (5 cols): Local OCR + Per-Page AI Deep-Read -->
+          <article class="bento-card span-5" data-spot data-reveal>
+            <div class="bento-copy">
+              <div class="pillar-head">
+                <svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M7 9h6M7 12h4"/><path d="M16.5 8.5l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></svg>
+                <h3><span lang="zh-CN">本机先行识字，复杂页面按需精读</span><span lang="en">Local OCR first, AI deep-read on demand</span></h3>
+              </div>
+              <p lang="zh-CN">共享画面与文档先在本机识字，普通文字页绝不发图；遇到复杂表格、手写批注或公式，再按页点开「AI 精读」，接收方与估价先看清。</p>
+              <p lang="en">Reads slides locally first so text pages never send an image. For dense tables, handwriting or math, trigger AI deep-read per page with recipient and cost shown upfront.</p>
+            </div>
+            <div class="micro-vis vis-ocr" aria-hidden="true">
+              <div class="vis-stage">
+                <span class="vis-stage-dot ok"></span>
+                <div class="vis-stage-body">
+                  <strong><span lang="zh-CN">1. 本机识字 · 文字页只发文字</span><span lang="en">1. Local OCR · Text pages send text only</span></strong>
+                  <span>Windows OCR · PaddleOCR</span>
+                </div>
+              </div>
+              <div class="vis-stage-link"></div>
+              <div class="vis-stage">
+                <span class="vis-stage-dot accent"></span>
+                <div class="vis-stage-body">
+                  <strong><span lang="zh-CN">2. 按页 AI 精读 · 表格 / 手写 / 公式</span><span lang="en">2. Per-page AI deep-read · Tables &amp; formulas</span></strong>
+                  <span><span lang="zh-CN">点前显示接收方与估价 · 可退回本机</span><span lang="en">Upfront recipient &amp; cost · Revert anytime</span></span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Tile 4 (7 cols): Stealth Screen Share Comparison + Dual-Question Queue -->
+          <article class="bento-card span-7" data-spot data-reveal data-reveal-delay="1">
+            <div class="bento-copy">
+              <div class="pillar-head">
+                <svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="8" rx="1.5"/><rect x="8" y="13" width="13" height="7" rx="1.5"/><path d="M6.5 8h6M11.5 16.5h6"/></svg>
+                <h3><span lang="zh-CN">共享整屏悄然隐身，两张卡片并排留存</span><span lang="en">Hidden in screen share, two cards side by side</span></h3>
+              </div>
+              <p lang="zh-CN">被问到时，结合刚才的对话、眼前幻灯片与手头资料拟好口语回复。浮窗同时留存两张卡片，追问进来也不冲掉上一题；Windows 共享整屏时对他人隐形。</p>
+              <p lang="en">When you’re put on the spot, Gloss drafts key points and a spoken reply from the call, slides and docs. Two cards stay open at once, invisible in Windows screen shares.</p>
+            </div>
+            <div class="micro-vis vis-stealth" aria-hidden="true">
+              <div class="stealth-pane">
+                <div class="stealth-label">
+                  <span class="vis-dot ok"></span>
+                  <span lang="zh-CN">对方看到的共享画面</span><span lang="en">What others see</span>
+                </div>
+                <div class="mini-deck">
+                  <div class="mini-deck-title"></div>
+                  <div class="mini-deck-bars">
+                    <i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i>
+                  </div>
+                  <span class="stealth-tag ok"><span lang="zh-CN">画面纯净 · 零遮挡</span><span lang="en">Clean slide only</span></span>
+                </div>
+              </div>
+              <div class="stealth-pane yours">
+                <div class="stealth-label">
+                  <span class="vis-dot accent"></span>
+                  <span lang="zh-CN">只有你能看到的桌面</span><span lang="en">What only you see</span>
+                </div>
+                <div class="mini-deck with-hud">
+                  <div class="mini-deck-title"></div>
+                  <div class="mini-deck-bars muted">
+                    <i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i>
+                  </div>
+                  <div class="mini-hud">
+                    <div class="mini-hud-q">
+                      <span class="hud-id">Q1</span>
+                      <span class="hud-txt"><span lang="zh-CN">鸿蒙版下月发 · 已固定</span><span lang="en">HarmonyOS next mo · Pinned</span></span>
+                    </div>
+                    <div class="mini-hud-q active">
+                      <span class="hud-id">Q2</span>
+                      <span class="hud-txt"><span lang="zh-CN">$5,000 / 季 · 28s</span><span lang="en">$5,000 / qtr · 28s</span></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="more-features" data-reveal>
+          <h3 class="sub-heading"><span lang="zh-CN">每一处分寸，都留在你手里</span><span lang="en">Every detail stays in your hands</span></h3>
+          <dl class="more-grid">
+            <div class="more-item">
+              <dt>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+                <span lang="zh-CN">完全本机隐私模式</span><span lang="en">Offline privacy mode</span>
+              </dt>
+              <dd lang="zh-CN">浏览器内跑 Whisper，回答交给本机 Ollama 或 LM Studio：零云端、零 Python。</dd>
+              <dd lang="en">Whisper runs in the browser and Ollama or LM Studio writes replies: zero cloud, no Python.</dd>
+            </div>
+            <div class="more-item">
+              <dt>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/></svg>
+                <span lang="zh-CN">多模型自由分工</span><span lang="en">Mix models by role</span>
+              </dt>
+              <dd lang="zh-CN">OpenAI、Anthropic、Gemini、DeepSeek 或任意兼容接口；听写、翻译、问答、读屏各选模型。</dd>
+              <dd lang="en">OpenAI, Anthropic, Gemini, DeepSeek or any compatible endpoint, with one model per job.</dd>
+            </div>
+            <div class="more-item">
+              <dt>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M8 13h8"/></svg>
+                <span lang="zh-CN">会后纪要与 Markdown 会议库</span><span lang="en">Minutes &amp; Markdown library</span>
+              </dt>
+              <dd lang="zh-CN">决定、行动项和双语邮件自动成稿；每场存成 Markdown，可回放、搜索。</dd>
+              <dd lang="en">Decisions, action items and a bilingual email, saved as searchable Markdown.</dd>
+            </div>
+            <div class="more-item">
+              <dt>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3L21 21"/><path d="M4 10.5h13"/></svg>
+                <span lang="zh-CN">按需联网查询</span><span lang="en">Web search on demand</span>
+              </dt>
+              <dd lang="zh-CN">需要最新信息时才开「联网」，只发一句搜索词，并标明来源。</dd>
+              <dd lang="en">Turn Web on only when needed: one short query goes out and every source is cited.</dd>
+            </div>
+            <div class="more-item">
+              <dt>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>
+                <span lang="zh-CN">每场费用透明可见</span><span lang="en">Per-meeting cost in view</span>
+              </dt>
+              <dd lang="zh-CN">优先按服务商账单实时累计；没有账单时按公开单价测算，算不准的也会坦诚标明。</dd>
+              <dd lang="en">Tallies live provider billing where available, estimates from list prices elsewhere, and flags gaps honestly.</dd>
+            </div>
+            <div class="more-item">
+              <dt>
+                <svg class="mini-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.5 2.6 3.5 5.6 3.5 9s-1 6.4-3.5 9c-2.5-2.6-3.5-5.6-3.5-9s1-6.4 3.5-9z"/></svg>
+                <span lang="zh-CN">国内网络友好适配</span><span lang="en">Ready for mainland China</span>
+              </dt>
+              <dd lang="zh-CN">大陆试用走通义千问；自配密钥内置 DeepSeek、硅基流动、百炼、火山方舟预设。</dd>
+              <dd lang="en">Mainland trials use Qwen; own-key presets include DeepSeek, SiliconFlow and more.</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- Act 5 · Four editions and platforms -->
+    <section id="editions" class="section" aria-labelledby="editions-title">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" id="editions-title"><span lang="zh-CN">四种运行方式，随手头设备而定</span><span lang="en">Four ways to run Gloss</span></h2>
+          <p class="section-lead" lang="zh-CN">手机与电脑浏览器点开即用；Windows 桌面版带上系统内录与隐身浮窗；偏爱离线与自主掌控，也有完整的本机版。</p>
+          <p class="section-lead" lang="en">Open a link on your phone, install the Windows app for system audio and the hidden overlay, or run the local build yourself.</p>
+        </div>
+
+        <div class="editions">
+          <article class="edition" data-spot data-reveal>
+            <div class="edition-top">
+              <h3><span lang="zh-CN">在线网页版（PWA）</span><span lang="en">Web App (PWA)</span></h3>
+              <span class="badge ready"><span lang="zh-CN">零门槛 · 打开即用</span><span lang="en">Zero install</span></span>
+            </div>
+            <p class="edition-platforms"><span lang="zh-CN">Windows · macOS · iPhone · Android 浏览器</span><span lang="en">Windows · macOS · iPhone · Android</span></p>
+            <p lang="zh-CN">点开链接就能参会，也可存到手机主屏幕。支持麦克风双语字幕、拍照读白板、随时提问与导出；草稿只暂存在你的浏览器本地，意外刷新也不怕丢。</p>
+            <p lang="en">Open a link and start, or add it to your home screen. Live mic captions, whiteboard photos, Q&amp;A and export, with drafts kept locally in your browser if you refresh.</p>
+            <p class="edition-foot">
+              <span lang="zh-CN">凭 7 天邀请链接直接进入 · <a href="#trial">申请试用</a> · <a data-trial-link href="https://try.meetgloss.com/v1">打开试用入口</a></span>
+              <span lang="en">Included in the 7-day trial · <a href="#trial">Apply</a> · <a data-trial-link href="https://try.meetgloss.com/v1">Open trial entry</a></span>
+            </p>
+          </article>
+
+          <article class="edition featured" data-spot data-reveal data-reveal-delay="1">
+            <div class="edition-top">
+              <h3><span lang="zh-CN">Windows 桌面加强版</span><span lang="en">Windows Desktop App</span></h3>
+              <span class="badge accent"><span lang="zh-CN">推荐 · 桌面完整版</span><span lang="en">Recommended</span></span>
+            </div>
+            <p class="edition-platforms"><span lang="zh-CN">Windows 10 / 11 (x64) · .exe 安装版与便携版</span><span lang="en">Windows 10 / 11 (x64) · Installer &amp; portable .exe</span></p>
+            <p lang="zh-CN">装好即用全套能力，无需折腾环境：直接内录任意会议软件里的对方声音，配上共享整屏自动隐形的浮窗、全局快捷键与 Windows 原生识字。</p>
+            <p lang="en">The full experience out of the box: system audio from any call app, an overlay hidden from screen shares, global hotkeys and native Windows OCR.</p>
+            <p class="edition-foot">
+              <a class="button primary small" data-download hidden href="https://github.com/KaiyuanGONG/Gloss/releases/latest" rel="noreferrer"><span lang="zh-CN">下载 Windows 桌面版</span><span lang="en">Download for Windows</span></a>
+              <span data-download-closed>
+                <span lang="zh-CN">在试用页凭邀请码下载，试用后可切自有 API Key 或本机模型。</span>
+                <span lang="en">Download from the trial page with your invite; switch to your own keys or local models anytime.</span>
+              </span>
+              <span class="muted-note"><span lang="zh-CN">暂未代码签名，首次运行若遇 SmartScreen 提示，请选「更多信息 / 仍要运行」。</span><span lang="en">Unsigned build: if SmartScreen prompts on first run, choose More info / Run anyway.</span></span>
+            </p>
+          </article>
+
+          <article class="edition" data-spot data-reveal>
+            <div class="edition-top">
+              <h3><span lang="zh-CN">开源本机完整版</span><span lang="en">Open-Source Local Build</span></h3>
+              <span class="badge neutral" data-github-closed><span lang="zh-CN">开源筹备中</span><span lang="en">Open-source soon</span></span>
+              <span class="badge ready" data-github hidden><span lang="zh-CN">MIT 开源 · 自部署</span><span lang="en">MIT Open Source</span></span>
+            </div>
+            <p class="edition-platforms"><span lang="zh-CN">Windows · macOS · Linux · Node.js 本地服务</span><span lang="en">Windows · macOS · Linux · Local Node.js</span></p>
+            <p lang="zh-CN">本机运行 Node 服务（零 Python）：完整功能、本地 Markdown 会议库与完全离线的隐私模式，可接自有 Key 或 Ollama。</p>
+            <p lang="en">Run the local Node server (no Python) for the full stack, a Markdown library and a fully offline privacy mode with your keys or Ollama.</p>
+            <p class="edition-foot" data-github-closed>
+              <span lang="zh-CN">仓库公开后开放源码与启动脚本；现在可先通过<a href="#trial"> 7 天免费试用</a>体验。</span>
+              <span lang="en">Source and launcher scripts open on public release; join the <a href="#trial">7-day trial</a> today.</span>
+            </p>
+            <p class="edition-foot" data-github hidden>
+              <a data-github hidden href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer"><span lang="zh-CN">前往 GitHub 查看源码与启动说明</span><span lang="en">View source and setup on GitHub</span></a>
+            </p>
+          </article>
+
+          <article class="edition planned" data-spot data-reveal data-reveal-delay="1">
+            <div class="edition-top">
+              <h3><span lang="zh-CN">macOS 桌面版</span><span lang="en">macOS Desktop App</span></h3>
+              <span class="badge planned"><span lang="zh-CN">规划中 · 敬请期待</span><span lang="en">Planned</span></span>
+            </div>
+            <p class="edition-platforms"><span lang="zh-CN">macOS · 系统内录与公证打包规划中</span><span lang="en">macOS · System audio &amp; notarized .dmg</span></p>
+            <p lang="zh-CN">正在规划原生系统内录与 Apple 签名公证，按大家的呼声排期推进。目前在 Mac 上，可直接使用在线网页版或本机完整版。</p>
+            <p lang="en">Planned with native system audio capture and notarization, prioritized by demand. On a Mac today, use the Web App or the local build.</p>
+            <p class="edition-foot">
+              <span lang="zh-CN">需要 macOS 桌面版？来信告诉我们：<a data-contact href="mailto:trial@meetgloss.com">trial@meetgloss.com</a></span>
+              <span lang="en">Waiting for macOS desktop? Tell us: <a data-contact href="mailto:trial@meetgloss.com">trial@meetgloss.com</a></span>
+            </p>
+          </article>
+        </div>
+
+        <div class="matrix-wrap" tabindex="0" role="region" aria-labelledby="matrix-caption" data-reveal>
+          <table class="matrix">
+            <caption id="matrix-caption">
+              <span lang="zh-CN">四种形态的关键差异</span><span lang="en">Where the editions differ</span>
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col"><span lang="zh-CN">关键差异</span><span lang="en">Difference</span></th>
+                <th scope="col"><span lang="zh-CN">在线网页版（PWA）</span><span lang="en">Web App (PWA)</span></th>
+                <th scope="col" class="col-featured"><span lang="zh-CN">Windows 桌面加强版</span><span lang="en">Windows Desktop</span></th>
+                <th scope="col"><span lang="zh-CN">开源本机完整版</span><span lang="en">Open-Source Local</span></th>
+                <th scope="col"><span lang="zh-CN">macOS 桌面版</span><span lang="en">macOS Desktop</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><span lang="zh-CN">设备与启动方式</span><span lang="en">Devices &amp; setup</span></th>
+                <td><span lang="zh-CN">任意浏览器与手机，打开网址</span><span lang="en">Any browser or phone, open a URL</span></td>
+                <td class="col-featured"><span lang="zh-CN">Windows 10 / 11，双击 .exe</span><span lang="en">Windows 10 / 11, run the .exe</span></td>
+                <td><span lang="zh-CN">Win / macOS / Linux，本机 Node 服务</span><span lang="en">Win / macOS / Linux, local Node server</span></td>
+                <td><span lang="zh-CN">规划中（.dmg）</span><span lang="en">Planned (.dmg)</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><span lang="zh-CN">线上对方声音（系统内录）</span><span lang="en">Remote call audio</span></th>
+                <td><span lang="zh-CN">仅房间麦克风</span><span lang="en">Room mic only</span></td>
+                <td class="col-featured"><span lang="zh-CN">任意软件系统内录</span><span lang="en">Any app system audio</span></td>
+                <td><span lang="zh-CN">共享标签页 / 屏幕音频</span><span lang="en">Shared tab / screen audio</span></td>
+                <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><span lang="zh-CN">隐身浮窗与全局快捷键</span><span lang="en">Hidden overlay &amp; hotkeys</span></th>
+                <td><span class="dash" aria-label="不支持" data-aria-zh="不支持" data-aria-en="Not available">—</span></td>
+                <td class="col-featured"><span lang="zh-CN">共享屏隐身 + 全局快捷键</span><span lang="en">Hidden in share + hotkeys</span></td>
+                <td><span lang="zh-CN">浏览器画中画（不隐身）</span><span lang="en">Browser PiP (visible)</span></td>
+                <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><span lang="zh-CN">完整功能与本地会议库</span><span lang="en">Full features &amp; local library</span></th>
+                <td><span lang="zh-CN">实时字幕、拍照读页、问答与导出</span><span lang="en">Live captions, photo read, Q&amp;A &amp; export</span></td>
+                <td class="col-featured"><span lang="zh-CN">完整功能 + 本地 Markdown 库</span><span lang="en">Full suite + Markdown library</span></td>
+                <td><span lang="zh-CN">完整功能 + 本地 Markdown 库</span><span lang="en">Full suite + Markdown library</span></td>
+                <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><span lang="zh-CN">完全离线隐私模式</span><span lang="en">Offline privacy mode</span></th>
+                <td><span class="dash" aria-label="不支持" data-aria-zh="不支持" data-aria-en="Not available">—</span></td>
+                <td class="col-featured"><span lang="zh-CN">Whisper + Ollama / LM Studio</span><span lang="en">Whisper + Ollama / LM Studio</span></td>
+                <td><span lang="zh-CN">Whisper + Ollama / LM Studio</span><span lang="en">Whisper + Ollama / LM Studio</span></td>
+                <td><span lang="zh-CN">规划中</span><span lang="en">Planned</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Act 6 · Where the data goes -->
+    <section id="privacy" class="section alt" aria-labelledby="privacy-title">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" id="privacy-title"><span lang="zh-CN">你的声音与画面，都去了哪里</span><span lang="en">Where your audio and slides go</span></h2>
+          <p class="section-lead" lang="zh-CN">每一项处理只有三条去路，软件底栏实时可见，设置里也逐条摊开说明。</p>
+          <p class="section-lead" lang="en">Every step takes one of three clear paths—shown live in the status bar and itemized in Settings.</p>
+        </div>
+
+        <!-- Three-route optical data flow -->
+        <div class="data-flow" aria-hidden="true" data-reveal>
+          <div class="flow-node flow-source">
+            <span class="flow-kicker"><span lang="zh-CN">你的会议</span><span lang="en">Your call</span></span>
+            <strong><span lang="zh-CN">语音 · 画面 · 资料</span><span lang="en">Audio · Slides · Docs</span></strong>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-node flow-local">
+            <span class="flow-kicker"><span lang="zh-CN">先在本机处理</span><span lang="en">Local prep first</span></span>
+            <strong><span lang="zh-CN">切分 · 说话人 · 纠错 · OCR</span><span lang="en">VAD · Speakers · Glossary · OCR</span></strong>
+          </div>
+          <div class="flow-connector split"></div>
+          <div class="flow-routes">
+            <div class="flow-route device">
+              <i class="route-dot"></i>
+              <span><span lang="zh-CN">本机模型 · 零出网</span><span lang="en">Local models · Zero cloud</span></span>
+            </div>
+            <div class="flow-route service">
+              <i class="route-dot"></i>
+              <span><span lang="zh-CN">你的服务 · 直连</span><span lang="en">Your API · Direct</span></span>
+            </div>
+            <div class="flow-route trial">
+              <i class="route-dot"></i>
+              <span><span lang="zh-CN">试用网关 · 只转发计数</span><span lang="en">Trial gateway · Forward only</span></span>
             </div>
           </div>
-          <figcaption>
-            <span lang="zh-CN">演示：一场中英混合的会议。英文只标难词，听错的“红蒙”改成“鸿蒙”，共享的幻灯片被读出来，有人问你时给出可以说的话。</span>
-            <span lang="en">Demo: a meeting in English and Chinese. The Chinese is translated, a hard word gets a gloss, a misheard term is put right, the shared slide is read, and when someone asks you there is a reply ready.</span>
-          </figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section id="features" class="section">
-      <div class="wrap">
-        <h2 class="section-title"><span lang="zh-CN">只在你卡住的地方帮你</span><span lang="en">Help only where you get stuck</span></h2>
-        <p class="section-lead" lang="zh-CN">大部分时间你听得懂。Gloss 不铺满屏幕的译文，只把你需要的那一点放在眼前。</p>
-        <p class="section-lead" lang="en">Most of the time you follow along. Gloss doesn’t bury you in translated text; it puts the bit you need in front of you.</p>
-
-        <h3 class="group-title"><span lang="zh-CN">跟上会议</span><span lang="en">Keep up</span></h3>
-        <div class="cards">
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 18h10M4 13h16M8 8h8"/><path d="M14 3.5h6v3h-6z"/></svg>
-            <h4><span lang="zh-CN">难词注释，按需翻译</span><span lang="en">Glosses, and translation where you need it</span></h4>
-            <p lang="zh-CN">你听不懂的语言边说边翻译；听得懂的语言不翻译，只在少见词、习语和行话上方标一个简短注释。</p>
-            <p lang="en">Languages you don’t follow are translated as they are spoken. Languages you do follow are left alone, with a short gloss above rare words, idioms and jargon.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7M4 12h5M4 17h9"/><path d="M15 15l2.5 2.5L22 12"/><path d="M14 5c1.5-1.5 4.5-1.5 6 0"/></svg>
-            <h4><span lang="zh-CN">听错的术语，现场改对</span><span lang="en">Misheard terms, put right</span></h4>
-            <p lang="zh-CN">从你的资料里建术语表。语音识别把“鸿蒙”听成“红蒙”、把 Kubernetes 听成 “cuber netties” 时，按发音找回原词，翻译和回答都用对的那个。</p>
-            <p lang="en">Gloss builds a glossary from your documents. When speech recognition hears “cuber netties” for Kubernetes, or 红蒙 for 鸿蒙, it finds the term by its sound, so translations and answers use the right one.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 12l3-3 2 2 4-4"/></svg>
-            <h4><span lang="zh-CN">读得懂共享的报告</span><span lang="en">Reads the slides being shared</span></h4>
-            <p lang="zh-CN">在 Windows 上，先用系统自带的文字识别读出画面：文字页只发文字，图表和照片才发截图，更快也更省。macOS 和 Linux 上，截图交给能看图的模型。</p>
-            <p lang="en">On Windows, the system’s own text recognition reads the screen first: pages of text go out as text, and only charts and photos go as screenshots, which is faster and cheaper. On macOS and Linux, screenshots go to a model that reads images.</p>
-          </article>
         </div>
 
-        <h3 class="group-title"><span lang="zh-CN">接得上话</span><span lang="en">Have something to say</span></h3>
-        <div class="cards">
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/><path d="M9 9h6M9 12h4"/></svg>
-            <h4><span lang="zh-CN">回答有据可依</span><span lang="en">Answers grounded in your material</span></h4>
-            <p lang="zh-CN">有人问你时，根据会上说过的话、屏幕内容、你的资料和以往会议，给出要点和一句用会议语言、可以直接说出口的回复。资料可以是 PDF、Word、PPT、Excel 或网页，扫描件和图片在你的电脑上识别。</p>
-            <p lang="en">When someone asks you, Gloss drafts the key points and a reply in the meeting’s language, from what was said, what is on screen, your documents and past meetings. Documents can be PDF, Word, PowerPoint, Excel or web pages; scans and pictures are read on your computer.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1112 0v5l1.5 2h-15z"/><path d="M10 20.5h4"/></svg>
-            <h4><span lang="zh-CN">叫到你，会提醒</span><span lang="en">A nudge when you’re called on</span></h4>
-            <p lang="zh-CN">有人叫你的名字或问你的看法时，提醒你，并附上最近 45 秒的回顾。</p>
-            <p lang="en">When someone says your name or asks what you think, you get a nudge with a recap of the last 45 seconds.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4" width="13" height="10" rx="1.5"/><rect x="12.5" y="10" width="9" height="7" rx="1.5"/><path d="M3 21l18-18"/></svg>
-            <h4><span lang="zh-CN">共享屏幕，不打扰画面</span><span lang="en">Share your screen, keep Gloss to yourself</span></h4>
-            <p lang="zh-CN">Windows 桌面版的悬浮窗和主窗口不会出现在共享画面里，你在讲的时候也能看着字幕和提示。网页版的悬浮窗在共享整个屏幕时会被看到。</p>
-            <p lang="en">In the Windows desktop app, the floating window and the main window stay out of the shared picture, so you can read captions and prompts while you present. In the web version, the floating window shows up when you share your whole screen.</p>
-          </article>
-        </div>
-
-        <h3 class="group-title"><span lang="zh-CN">你说了算</span><span lang="en">Your call</span></h3>
-        <div class="cards">
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
-            <h4><span lang="zh-CN">需要时，完全留在本机</span><span lang="en">Everything on your computer, when you want it</span></h4>
-            <p lang="zh-CN">隐私模式下，Whisper 在浏览器里识别语音，翻译和回答交给你电脑上的 Ollama 或 LM Studio，不调用任何云端服务。不需要装 Python。</p>
-            <p lang="en">In privacy mode, Whisper recognizes speech in the browser, and translation and answers go to Ollama or LM Studio on your computer. No cloud service is called, and no Python is needed.</p>
-            <p class="card-note" data-github hidden lang="zh-CN">代码开源，可以装在自己的电脑上运行。</p>
-            <p class="card-note" data-github hidden lang="en">The code is open source; run it on your own computer.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/></svg>
-            <h4><span lang="zh-CN">多种模型，自由搭配</span><span lang="en">The models you like, mixed freely</span></h4>
-            <p lang="zh-CN">OpenRouter、OpenAI、Anthropic、Google Gemini、DeepSeek，任何兼容 OpenAI 的接口，或本机模型。听写、翻译、回答、读屏可以各用各的。</p>
-            <p lang="en">OpenRouter, OpenAI, Anthropic, Google Gemini, DeepSeek, any OpenAI-compatible endpoint, or a model on your computer. Speech, translation, answers and screen reading can each use a different one.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.5 2.6 3.5 5.6 3.5 9s-1 6.4-3.5 9c-2.5-2.6-3.5-5.6-3.5-9s1-6.4 3.5-9z"/></svg>
-            <h4><span lang="zh-CN">为国内网络适配</span><span lang="en">Made for mainland China networks too</span></h4>
-            <p lang="zh-CN">大陆试用用通义千问；自己配置时可以直接选 DeepSeek、硅基流动、阿里云百炼、火山方舟等服务，语音模型可以走国内镜像下载。</p>
-            <p lang="en">The mainland trial uses Qwen. With your own keys you can pick DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Engine and others, and download speech models from a mirror in China.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>
-            <h4><span lang="zh-CN">每场会议花了多少，看得见</span><span lang="en">See what each meeting costs</span></h4>
-            <p lang="zh-CN">按服务商报回的费用合计；报不出的按标价估算，估不出的会标明。</p>
-            <p lang="en">Totals what the services report; where one doesn’t, Gloss estimates from list prices, and says what it couldn’t price.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M8 13h8"/></svg>
-            <h4><span lang="zh-CN">一场会议一个文件夹</span><span lang="en">A folder for every meeting</span></h4>
-            <p lang="zh-CN">会议存成你选的文件夹里的 Markdown 文件。可以回放、搜索原话、跨会议提问，还能为下一场会准备简报。</p>
-            <p lang="en">Meetings are saved as Markdown files in a folder you choose. Replay them, search what was said, ask across meetings, and prepare a brief for the next one.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3L21 21"/><path d="M4 10.5h13M10.5 4c1.7 1.8 2.5 4 2.5 6.5s-.8 4.7-2.5 6.5"/></svg>
-            <h4><span lang="zh-CN">联网查询，由你打开</span><span lang="en">Web search, when you turn it on</span></h4>
-            <p lang="zh-CN">问题需要最新信息时，打开「联网」再问：Gloss 只把一句搜索词发给你选的搜索服务，搜到的网页标上出处，和会议内容一起用来回答。隐私模式下不联网。</p>
-            <p lang="en">When a question needs fresh facts, turn on Web before you ask. Gloss sends one short query to the search service you chose, and the answer cites the pages it found alongside the meeting. Privacy mode never searches.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section alt" aria-labelledby="how-title">
-      <div class="wrap">
-        <h2 class="section-title" id="how-title"><span lang="zh-CN">三步开始</span><span lang="en">Three steps</span></h2>
-        <ol class="steps">
-          <li>
-            <h3><span lang="zh-CN">申请试用</span><span lang="en">Apply</span></h3>
-            <p lang="zh-CN">留下邮箱。审核通过后，邀请链接会发到你的邮箱，首次打开起可用 7 天。</p>
-            <p lang="en">Leave your email. Once approved, an invitation link arrives by email; it lasts 7 days from when you first open it.</p>
-          </li>
-          <li>
-            <h3><span lang="zh-CN">打开链接开会</span><span lang="en">Open it in a meeting</span></h3>
-            <p lang="zh-CN">网页快速试用用手机或电脑的麦克风听同一房间里的发言。Windows 版还能听电脑声音、读共享的屏幕、开悬浮窗。</p>
-            <p lang="en">The quick web trial listens to the room through your phone’s or computer’s microphone. The Windows app also hears your computer’s audio, reads the shared screen and has a floating window.</p>
-          </li>
-          <li>
-            <h3><span lang="zh-CN">会后留下记录</span><span lang="en">Keep the record</span></h3>
-            <p lang="zh-CN">网页试用结束时导出文字记录；完整版把每场会议连同纪要存进你自己的文件夹。</p>
-            <p lang="en">The web trial exports a text record when you finish; the full app saves each meeting, with its minutes, into a folder of your own.</p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="privacy" class="section" aria-labelledby="privacy-title">
-      <div class="wrap">
-        <h2 class="section-title" id="privacy-title"><span lang="zh-CN">你的会议内容去哪了</span><span lang="en">Where your meeting goes</span></h2>
-        <p class="section-lead" lang="zh-CN">每件事只有三种去处，Gloss 在设置的「数据去向」里逐项写明。</p>
-        <p class="section-lead" lang="en">Each job goes to one of three places, and Gloss spells it out job by job under Settings → Where data goes.</p>
         <div class="places">
-          <article class="place device">
+          <article class="place device" data-spot data-reveal>
             <p class="place-name"><i></i><span lang="zh-CN">本机</span><span lang="en">This computer</span></p>
-            <p lang="zh-CN">隐私模式下，语音识别、翻译、回答和读屏都在这台电脑上完成。切分语音、区分说话人、音近术语纠错、点名提醒和会议库在任何模式下都在本机。</p>
-            <p lang="en">In privacy mode, speech recognition, translation, answers and screen reading all happen on this computer. Splitting speech, telling speakers apart, sound-alike term correction, name alerts and the meeting library stay here in every mode.</p>
+            <ul>
+              <li><span lang="zh-CN">切分语音、区分说话人、术语纠错、OCR、离线语音包与会议库，始终留在本机。</span><span lang="en">Speaker labels, term fixes, OCR, offline voices and the library stay here.</span></li>
+              <li><span lang="zh-CN">开启隐私模式后，听写、翻译、问答与读屏也不出本机。</span><span lang="en">In privacy mode, transcription, translation, replies and screen reading stay here too.</span></li>
+            </ul>
           </article>
-          <article class="place service">
+          <article class="place service" data-spot data-reveal data-reveal-delay="1">
             <p class="place-name"><i></i><span lang="zh-CN">你的服务</span><span lang="en">Your services</span></p>
-            <p lang="zh-CN">用你自己的 API Key 时，会议内容直接发给你选的服务，不经过 Gloss 的服务器，由各服务按它们自己的条款处理。</p>
-            <p lang="en">With your own API keys, meeting content goes straight to the services you chose, not through any Gloss server, and each handles it under its own terms.</p>
+            <ul>
+              <li><span lang="zh-CN">填自己的 API Key 时，请求直连你选的模型服务，不经 Gloss 服务器。</span><span lang="en">With your own keys, requests go straight to your providers, not through Gloss.</span></li>
+              <li><span lang="zh-CN">「AI 精读」只在你点击后发送所选页，点前标明接收方与估价。</span><span lang="en">AI deep-read sends pages only on your click, recipient and cost shown first.</span></li>
+            </ul>
           </article>
-          <article class="place trial">
+          <article class="place trial" data-spot data-reveal data-reveal-delay="2">
             <p class="place-name"><i></i><span lang="zh-CN">Gloss 试用</span><span lang="en">Gloss trial</span></p>
-            <p lang="zh-CN">试用时，内容经 Gloss 试用网关转发给 OpenAI、Google Gemini、Anthropic 或通义千问。网关只转发和计数，不保存音频、文字、截图和照片。</p>
-            <p lang="en">During the trial, content goes through the Gloss trial gateway to OpenAI, Google Gemini, Anthropic or Qwen. The gateway forwards and counts requests; it keeps no audio, text, screenshots or photos.</p>
+            <ul>
+              <li><span lang="zh-CN">试用期间，请求经 Gloss 试用网关转发给对应的模型服务。</span><span lang="en">During the trial, requests pass through the Gloss gateway to the trial model providers.</span></li>
+              <li><span lang="zh-CN">网关只转发和计数，不保存音频、文字、截图或照片。</span><span lang="en">It forwards and counts usage, and keeps no audio, text, screenshots or photos.</span></li>
+            </ul>
           </article>
         </div>
-        <p class="fine center" lang="zh-CN">浏览器自带的语音识别会把声音发给浏览器厂商（Chrome 是 Google，Edge 是微软），Gloss 用到它时会标出来。录音或转写别人的发言前，请先告知参会者。</p>
-        <p class="fine center" lang="en">A browser’s own speech recognition sends audio to the browser’s maker (Google for Chrome, Microsoft for Edge); Gloss marks it when it is in use. Tell the other participants before you record or transcribe them.</p>
+        <p class="fine center" lang="zh-CN">浏览器自带的语音识别与在线朗读音色会把音频或文字发给浏览器厂商（Chrome 为 Google，Edge 为微软），使用时会标出。录音或转写他人发言前，请先告知对方。</p>
+        <p class="fine center" lang="en">Browser speech recognition and online voices send audio or text to the browser vendor (Google or Microsoft); Gloss flags them. Tell participants before you record or transcribe them.</p>
       </div>
     </section>
 
-    <section id="trial" class="section alt" aria-labelledby="trial-title">
+    <!-- Act 7 · Trial application and questions -->
+    <section id="trial" class="section" aria-labelledby="trial-title">
       <div class="wrap trial-grid">
-        <div>
-          <h2 class="section-title left" id="trial-title"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Try it free for 7 days</span></h2>
-          <p class="section-lead left" lang="zh-CN">用 OpenAI、Google Gemini 和 Anthropic Claude 的接口开会，深度回答和会后整理交给更强的模型。中国大陆用户使用通义千问。邀请从首次打开起计 7 天，额度随邀请附带。</p>
-          <p class="section-lead left" lang="en">Meet with OpenAI, Google Gemini and Anthropic Claude behind it, with a stronger model for deep answers and minutes. In mainland China the trial uses Qwen. The invitation lasts 7 days from when you first open it, and comes with its own allowance.</p>
-          <p class="fine left" lang="zh-CN">已经有邀请？<a data-trial-link href="https://try.meetgloss.com/v1">打开试用页</a>，粘贴邀请链接。</p>
-          <p class="fine left" lang="en">Already invited? <a data-trial-link href="https://try.meetgloss.com/v1">Open the trial page</a> and paste your invitation link.</p>
+        <div class="trial-copy" data-reveal>
+          <h2 class="section-title left" id="trial-title"><span lang="zh-CN">免费试用 7 天</span><span lang="en">Free for 7 days</span></h2>
+          <p class="section-lead left" lang="zh-CN">海外试用走 OpenAI、Gemini 与 Claude，中国大陆走通义千问。邀请从首次打开起计 7 天，网页版与 Windows 桌面版共用额度。</p>
+          <p class="section-lead left" lang="en">Trials run on OpenAI, Gemini and Claude, or Qwen in mainland China. An invite lasts 7 days from first use, shared by the Web App and Windows Desktop.</p>
+          <ol class="trial-steps">
+            <li><span lang="zh-CN">填邮箱和使用地区，提交申请。</span><span lang="en">Leave your email and region.</span></li>
+            <li><span lang="zh-CN">审核通过后，邀请链接发到邮箱。</span><span lang="en">Once approved, the invite link arrives by email.</span></li>
+            <li><span lang="zh-CN">打开链接即用；Windows 可在同一页下载桌面版。</span><span lang="en">Open the link to start; Windows users can download the desktop app on the same page.</span></li>
+          </ol>
+          <div class="trial-existing">
+            <span lang="zh-CN">已收到邀请链接？</span><span lang="en">Already have an invite?</span>
+            <a class="inline-cta" data-trial-link href="https://try.meetgloss.com/v1">
+              <span lang="zh-CN">前往试用入口</span><span lang="en">Open your trial entry</span>
+            </a>
+          </div>
         </div>
-        <form class="apply" data-apply novalidate>
+        <form class="apply" data-apply data-spot novalidate data-reveal data-reveal-delay="1">
           <label for="apply-email"><span lang="zh-CN">邮箱</span><span lang="en">Email</span></label>
           <input id="apply-email" name="email" type="email" autocomplete="email" maxlength="254" required
             placeholder="name@example.com" aria-describedby="apply-status">
-          <label for="apply-region"><span lang="zh-CN">你在哪里开会</span><span lang="en">Where you’ll use it</span></label>
+          <label for="apply-region"><span lang="zh-CN">主要在哪里使用</span><span lang="en">Where you’ll use it</span></label>
           <select id="apply-region" name="region" required>
             <option value="" selected disabled data-zh="请选择" data-en="Choose one">请选择</option>
             <option value="mainland" data-zh="中国大陆" data-en="Mainland China">中国大陆</option>
@@ -285,39 +1244,51 @@
             <span lang="zh-CN">我同意 Gloss 用这个邮箱发送试用邀请，并已阅读<a href="/privacy.html">隐私说明</a>。</span>
             <span lang="en">I agree that Gloss may email my trial invitation to this address, and I have read the <a href="/privacy.html">privacy notice</a>.</span>
           </label>
-          <button type="submit" class="button primary"><span lang="zh-CN">提交申请</span><span lang="en">Apply</span></button>
+          <button type="submit" class="button primary"><span lang="zh-CN">提交申请</span><span lang="en">Apply for trial</span></button>
           <p id="apply-status" class="apply-status" role="status" aria-live="polite"></p>
         </form>
       </div>
     </section>
 
-    <section id="faq" class="section" aria-labelledby="faq-title">
+    <section id="faq" class="section follow" aria-labelledby="faq-title">
       <div class="wrap narrow">
-        <h2 class="section-title" id="faq-title"><span lang="zh-CN">常见问题</span><span lang="en">Questions</span></h2>
+        <div class="section-head" data-reveal>
+          <h2 class="section-title" id="faq-title"><span lang="zh-CN">常见问题</span><span lang="en">Questions</span></h2>
+        </div>
         <details>
-          <summary><span lang="zh-CN">要钱吗？</span><span lang="en">Does it cost anything?</span></summary>
-          <p lang="zh-CN">试用免费，7 天，额度随邀请附带（比如听写多少分钟、问答多少次）。之后可以在 Gloss 里填自己的 API Key，费用只来自你选的模型服务，按它们的价格计。</p>
-          <p lang="en">The trial is free for 7 days, with the allowance that comes with your invitation (minutes of speech, number of answers). After that you can add your own API keys; the only cost is what your chosen model services charge.</p>
+          <summary><span lang="zh-CN">试用收费吗？7 天之后怎么继续用？</span><span lang="en">Does it cost anything? What happens after 7 days?</span></summary>
+          <p lang="zh-CN">7 天试用完全免费，自带听写时长与问答额度。到期后，你可以填入自己的 API Key（只按量付给模型厂商），或切到隐私模式配合本机 Ollama / LM Studio 长期免费使用。</p>
+          <p lang="en">The 7-day trial is free, with speech and Q&amp;A allowance included. After that, plug in your own API keys and pay only your providers, or switch to privacy mode with local Ollama or LM Studio at zero model cost.</p>
         </details>
         <details>
-          <summary><span lang="zh-CN">支持哪些系统？</span><span lang="en">Which systems does it run on?</span></summary>
-          <p lang="zh-CN">Windows 10/11 有桌面版，能听电脑声音、读共享屏幕、开不进入共享画面的悬浮窗。macOS 和 Linux 用网页版（Chrome 或 Edge）：读屏改为把截图发给能看图的模型，电脑声音只在共享浏览器标签页时能听到。手机上可以用网页快速试用，听同一房间里的发言。</p>
-          <p lang="en">Windows 10/11 has a desktop app that hears your computer’s audio, reads the shared screen and keeps its floating window out of screen shares. On macOS and Linux, use the web version in Chrome or Edge: screens are read by sending screenshots to a model that reads images, and computer audio can be heard only when you share a browser tab. On a phone, the quick web trial listens to the room.</p>
+          <summary><span lang="zh-CN">支持哪些语言和场合？</span><span lang="en">Which languages and scenes does it cover?</span></summary>
+          <p lang="zh-CN">听写与互译支持英语、中文、法语、德语、西班牙语、意大利语、葡萄牙语、荷兰语、俄语、日语和韩语。开始前选上课、汇报、面试、洽谈或通用会议，默认做法随场景切换。</p>
+          <p lang="en">Transcription and translation cover English, Chinese, French, German, Spanish, Italian, Portuguese, Dutch, Russian, Japanese and Korean. Pick lecture, presentation, interview, business or general before you start, and the defaults follow.</p>
+        </details>
+        <details>
+          <summary><span lang="zh-CN">四种形态怎么选？macOS 和手机能用吗？</span><span lang="en">Which edition fits my setup? Do macOS and phones work?</span></summary>
+          <p lang="zh-CN">手机或任意浏览器想零安装，用在线网页版；Windows 需要系统内录、隐身浮窗和快捷键，选桌面加强版；想本机运行与离线，用开源本机完整版。macOS 原生桌面版规划中。</p>
+          <p lang="en">Use the Web App for zero-install calls on a phone or any browser. Pick Windows Desktop for system audio, the hidden overlay and hotkeys. Run the Open-Source Local Build for the full local stack. A native macOS app is planned.</p>
+        </details>
+        <details>
+          <summary><span lang="zh-CN">Windows 安装包弹出 SmartScreen 提示安全吗？</span><span lang="en">Why does Windows SmartScreen warn about the installer?</span></summary>
+          <p lang="zh-CN">内测阶段的安装包还没有代码签名，首次运行可能提示「已保护你的电脑」。点「更多信息」再点「仍要运行」即可；请只从官方试用页或官方发布页下载。</p>
+          <p lang="en">Early Windows builds are not yet code-signed, so SmartScreen may show “Windows protected your PC” on first run. Click “More info”, then “Run anyway”; download only from the official trial page or official releases.</p>
         </details>
         <details>
           <summary><span lang="zh-CN">我的会议内容会被保存吗？</span><span lang="en">Is my meeting stored anywhere?</span></summary>
-          <p lang="zh-CN">完整版把会议存在你电脑上你选的文件夹里。网页试用的记录只留在当前页面，关闭前请导出。试用网关只转发请求、记录用量，不保存音频、文字、截图和照片；模型服务按它们自己的条款处理收到的内容。</p>
-          <p lang="en">The full app keeps meetings in a folder you choose on your computer. The web trial keeps its record only in the open page, so export it before closing. The trial gateway forwards requests and counts usage; it keeps no audio, text, screenshots or photos. Model services handle what they receive under their own terms.</p>
+          <p lang="zh-CN">桌面版与本机完整版保存在你电脑上自选的文件夹里。在线网页版的草稿只暂存在你的浏览器本地，不会上传，意外刷新也能恢复导出。试用网关只负责转发与计次，不留存任何音频、文字、截图或照片。</p>
+          <p lang="en">Desktop and local builds save meetings in a folder you choose on your computer. The Web App keeps drafts locally in your browser (never uploaded), recoverable if you refresh and ready to export. The trial gateway forwards and counts usage without storing content.</p>
         </details>
         <details>
           <summary><span lang="zh-CN">在中国大陆能用吗？</span><span lang="en">Does it work in mainland China?</span></summary>
-          <p lang="zh-CN">能。OpenAI、Anthropic 和 Google 的接口不支持中国大陆，所以大陆试用换成了通义千问。自己配置时可以选国内的模型服务，语音模型也能从国内镜像下载。</p>
-          <p lang="en">Yes. OpenAI, Anthropic and Google don’t serve mainland China, so the mainland trial uses Qwen instead. With your own keys you can pick services in China, and speech models can be downloaded from a mirror there.</p>
+          <p lang="zh-CN">能。大陆试用自动走通义千问；自配密钥可选 DeepSeek、硅基流动、阿里云百炼、火山方舟，Whisper 与 PaddleOCR 模型支持国内镜像下载。</p>
+          <p lang="en">Yes. Mainland trials run on Qwen automatically. With your own keys you can pick DeepSeek, SiliconFlow, Alibaba Cloud Model Studio or Volcano Engine, and fetch Whisper and PaddleOCR models from a China mirror.</p>
         </details>
         <details>
-          <summary><span lang="zh-CN">需要加入会议或装插件吗？</span><span lang="en">Does it join my calls?</span></summary>
-          <p lang="zh-CN">不需要。Gloss 不加入会议，也不要会议软件的权限，它是开在旁边的一个窗口，听你的麦克风或电脑声音、看你共享的画面。</p>
-          <p lang="en">No. Gloss doesn’t join the call or need any permission from your meeting software. It is a window beside it that listens to your microphone or computer audio and looks at what you share.</p>
+          <summary><span lang="zh-CN">需要加入会议或装插件吗？</span><span lang="en">Does it join my calls or need plugins?</span></summary>
+          <p lang="zh-CN">不需要。Gloss 不进会、不出现录制机器人，也不要 Zoom、Teams 或腾讯会议的插件权限。它只是开在旁边的一个窗口，听麦克风或电脑声音，读你主动共享的画面。</p>
+          <p lang="en">No. Gloss never joins your call as a bot and asks no permission from Zoom, Teams or Meet. It runs beside the call, listening to your mic or computer audio and reading only what you share.</p>
         </details>
       </div>
     </section>
@@ -327,6 +1298,7 @@
     <div class="wrap foot-inner">
       <p><span lang="zh-CN">Gloss · 本地优先的双语会议助手</span><span lang="en">Gloss · a local-first bilingual meeting copilot</span></p>
       <nav aria-label="页脚" data-aria-zh="页脚" data-aria-en="Footer">
+        <a href="#editions"><span lang="zh-CN">版本与平台</span><span lang="en">Editions</span></a>
         <a href="/privacy.html"><span lang="zh-CN">隐私说明</span><span lang="en">Privacy</span></a>
         <a data-contact href="mailto:trial@meetgloss.com">trial@meetgloss.com</a>
         <a data-github hidden href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub</a>

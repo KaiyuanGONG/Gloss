@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useThumb } from "./screen-panel";
 import { TermText } from "./term-text";
 import { FloatingQuestionQueue } from "./floating-question-queue";
+import { SlideCueCard } from "./slide-cues";
 import { useAppearance } from "@/lib/appearance";
 import { setFloatingContentHeight } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
@@ -116,6 +117,7 @@ export function CompactFloatingView({ header }: { header: ReactNode }) {
     <div data-floating-layout="compact" className="overflow-hidden bg-bg text-fg">
       <div ref={content} data-compact-content style={{ maxHeight: "calc(var(--floating-limit, 600px) / var(--ui-zoom, 1))" }} className="flex flex-col">
         {header}
+        <SlideCueCard floating />
         <FloatingQuestionQueue />
         {latest && <div className="max-h-44 shrink overflow-y-auto"><CompactScreen screens={screens} latest={latest} openId={openId} setOpenId={setOpenId} /></div>}
         <div className="shrink-0"><CurrentCaption /></div>

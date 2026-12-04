@@ -4,15 +4,81 @@
 
 For installation and starting Gloss, see the [README](../README.md#quick-start). This guide goes through the interface, the settings, where data is kept and how to develop Gloss.
 
+## Editions
+
+Gloss comes in four forms. This guide describes the full app, which is the same in the Windows desktop app and in the open-source local build.
+
+| Edition | Runs on | What it is |
+|---|---|---|
+| **Web app (PWA)** | Current browsers on Windows, macOS, iPhone and Android | The light version, with nothing to install: open the link of an invitation and add it to the home screen. It listens through the microphone, shows captions in two languages, reads a photo of a slide or a whiteboard into the record, answers questions and exports the meeting. Meeting content is not stored on the server. |
+| **Windows desktop app** | Windows 10 / 11 (x64) | The full app, plus what only a desktop app can do: sound from any program, windows that stay out of screen sharing, global shortcuts and Windows' own text recognition. See [Desktop app](#desktop-app). |
+| **Open-source local build** | Windows, macOS and Linux with Node.js 22.12 or newer | The full app in your browser, served by a local Node server started from the source ([README](../README.md#quick-start)): every feature, the Markdown meeting library and privacy mode. |
+| **macOS desktop app** | macOS | Planned. On a Mac, use the web app or the local build. |
+
 ## Using Gloss
 
 ### The first start
 On first launch, choose your languages, redeem an invitation or connect your own AI service, then confirm where meetings are saved. An invitation supplies the models and web search without a personal key. **See the example first** opens a built-in meeting and shows how to select an audio source, read or listen to translations, ask a question, share a screen, and end and save a meeting. The example runs locally and is never saved to your library. Open **Settings → Help** to revisit the guide or see keyboard shortcuts, including during a meeting.
 
 ### The window
-On **New meeting**, choose where the sound comes from and how Gloss should help, then check languages, translation, background and documents. During the meeting the transcript is on the left and answers are on the right. When screen reading is on and the window is wide enough, a screens column opens between them. Drag the dividers to resize and double-click to reset. At narrower widths the slide moves above the captions into **This page**. Below 860 pixels, answers fold into an expandable bottom bar. Select a thumbnail to enlarge a slide or expand its points and recognized text. Change the wide-window behavior under **Settings → Advanced → Screens**.
+On **New meeting**, pick the [session mode](#session-modes) first, then where the sound comes from and how Gloss should help. Languages and translation are folded under **Languages and translation**, and documents are at the bottom. During the meeting the transcript is on the left and answers are on the right. When screen reading is on and the window is wide enough, a screens column opens between them. Drag the dividers to resize and double-click to reset. At narrower widths the slide moves above the captions into **This page**. Below 860 pixels, answers fold into an expandable bottom bar. Select a thumbnail to enlarge a slide or expand its points and recognized text. Change the wide-window behavior under **Settings → Advanced → Screens**.
 
 Use **Start / Pause** to control listening and **End meeting** to open the save or discard dialog. The toolbar also opens the floating window, screen sharing, minutes and settings. **Session** has the same input and assistance choices as **New meeting**. Pause before changing the audio source or spoken language. On narrow windows, hover over the icons for their labels. **More** contains All screens, Documents, Glossary, Pre-meeting brief, Meeting memory and Export Markdown.
+
+### Session modes
+**What kind of session is this?** is the first choice on **New meeting**, and it is in **Session** during a meeting too. A mode says who you are in the session and sets the defaults that follow from it. It never takes a switch away: everything it sets can be changed before or during the session.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/scenes-dark-en.webp">
+  <img src="images/scenes-light-en.webp" alt="The New meeting page with the five session modes: General, Interview, Business, Presentation and Lecture.">
+</picture>
+
+| Mode | For | Automatic answers | Question box opens on | After the session |
+|---|---|---|---|---|
+| **General** | Everyday calls and syncs, with no special assumptions | Off. An alert with a suggested reply when you are addressed | Reply | Meeting minutes |
+| **Interview** | You are the candidate | On, for every question from the interviewer | Reply | Interview debrief |
+| **Business** | Client calls and deals, where you speak for your company | Off. An alert with a suggested reply when you are addressed | Reply | Deal recap |
+| **Presentation** | You present, then take questions | Off while **Presenting**, on while **Taking Q&A** | Reply | Presentation recap |
+| **Lecture** | Classes, talks and training, where you are in the audience | Off. An alert when you are called on | Explain | Lecture notes |
+
+Choosing a mode sets:
+
+- **Automatic answers, the alert and the question box**, as in the table. The translation you chose stays as it is, **How Gloss helps** can still be set to anything, and going back to **General** brings back its defaults.
+- **What the page asks for.** The background box asks for what the mode needs (the course and lecturer, the role and round, the client and your limits), and the documents box says what to add (lecture slides and the syllabus, your CV and the job description, price lists and SLAs, your own deck).
+- **Six quick questions** above the question box, three shown and three under **More** (see [Answers](#answers)).
+- **How replies, running notes, briefs and minutes are written.** Running notes mark what matters in that kind of session: ✓ decisions and → to-dos in a meeting, ? questions asked in an interview or by the audience, ★ what a lecturer stressed. Minutes get the sections of the mode (see [Minutes and the meeting library](#minutes-and-the-meeting-library)).
+
+Meetings and settings saved by earlier versions keep working: the earlier client-meeting preset is read as **Business**, and the internal-meeting one as **General**.
+
+**Interview.** For each question, a quick answer is one sentence you can say right away and three keywords from your real experience, so you answer in your own words instead of reading aloud. **Deep** writes the full three to five sentences in STAR order (situation, task, action, result). Answers are in the first person and use only what is in your documents or what you said in this interview; where the documents hold no fitting example, you get an honest bridging line, never an invented one. In the Windows desktop app, the page offers **Open stealth window**: the compact floating window with click-through, to place right below your webcam.
+
+**Business.** Prices, discounts, SLAs, delivery dates and feature commitments come only from your documents or from what you confirmed in this meeting. For anything that is not documented, the reply is a courteous holding line: you will check internally and confirm in writing after the call. For a meeting across languages, the headphones button above the transcript reads the translation to you (see [Headphone interpretation](#headphone-interpretation)).
+
+**Lecture.** A lecturer's questions to the room are usually not yours to answer, so nothing is answered automatically, and you are alerted only when you are called on. Beside a sentence, **Draft class answer** writes a short answer a student could give. Explanations keep what the lecturer said apart from added background, and write formulas in LaTeX. After class the notes have four sections, and an email to the lecturer is written only when you ask for it. To review with the slides, tick **Keep this meeting's screenshots** when you end the session: in replay, clicking a sentence brings back the slide that was on screen.
+
+### Presenting with slide cues
+In **Presentation** mode Gloss keeps the cues of your talk in front of you, slide by slide.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/presentation-dark-en.webp">
+  <img src="images/presentation-light-en.webp" alt="Presentation mode: the cue card of the current slide with two points marked as covered, and a note about a key point left unsaid on the slide before.">
+</picture>
+
+**Where the cues come from.** Add your deck on the New meeting page:
+
+- **PowerPoint (PPTX)**: each slide's title, text and speaker notes; hidden slides are left out, and a long paragraph of notes is cut into its sentences.
+- **PDF**: one slide per page.
+- A deck gives up to six points per slide, and points with figures start as key points.
+- **Edit slide cues** opens the outline of every slide. Start a slide with `# number title` (`Slide 3`, `P3` and `第 3 页` work too), then write one point per line; a point starting with `*` is a key point. You can also paste an outline with a blank line between slides. **Extract again from…** brings back the deck's own cues.
+
+**During the talk.** The cue card sits at the top of **Answers** and at the top of the floating window:
+
+- **It follows the screen.** With screen reading on, each screen that is read moves the card to the slide it shows, matched by its text. The arrows on the card move it by hand.
+- **It ticks off what you said.** What you say is compared with the cues of the current slide. A point is marked **Covered** once most of its words were said, including one of its figures when it has any. In an online meeting only your microphone counts, not the computer's sound. Click a point to tick it yourself, or to take the tick back.
+- **It says a quiet word when something is left behind.** Moving on with a key point unsaid shows "1 key point left on slide 3: …" on the card, and a screen that jumps ahead shows "Jumped to slide 7 (skipped 5–6)". The line stays for 15 seconds or until you dismiss it. It is never a popup and never a sound.
+- **Presenting / Taking Q&A.** While **Presenting**, nothing is answered automatically. Switch to **Taking Q&A** and questions from the audience get a reply of at most three sentences, tied to the current slide and to what you have already said; the cues fold away to make room. If a figure is not in your materials, the reply says you will follow up after the talk.
+
+In the Windows desktop app the floating window stays out of the screen you share, so the cues can sit over your slides while you present in full screen.
 
 ### Input
 
@@ -75,20 +141,38 @@ When you add a document, the notes model picks up to 40 technical terms, product
 - Choose **How Gloss helps** on **New meeting** or in **Session**. Pick **Captions and translations only**, keep the default **Alert me and suggest a reply when addressed**, or select **Answer every question from others** for talking points and a reply in the meeting language. You can also select **Draft a reply** beside a question in the transcript.
 - **The question box** (press / to focus, Enter to send):
   - **Help me reply:** points and a reply, for "they asked me this; what do I say?"
-  - **Help me follow:** an explanation in your language of what is being discussed, the key points of the screen, terms and numbers.
+  - **Help me follow:** an explanation in your language of what is being discussed, the key points of the screen, terms and numbers. In **Lecture** mode the box opens on this.
   - **Deep:** uses the deep-thinking model (Claude Sonnet 5.5 at medium effort by default): slower, more thorough.
   - **Web** controls search for the current question. With an eligible invitation, manual questions have Web on by default. Turn it off before sending to skip the search for that question. With your own services, turn it on when needed. The search provider receives a short query, and the answer model receives the results with the question. Source markers such as [W1] link to pages below the answer. Automatic replies do not trigger searches. If search fails, the answer explains which material it used. Privacy mode hides the switch.
   - The screen menu defaults to **Auto**. “What does the blue line on the left show?” uses the screen at the time of the question. “When is delivery due?” uses the conversation. You can also attach a particular screenshot, attach only its text, or choose **Use speech only**. Select **Ask about this** on an earlier screen to refer to it. Recorded screens remain available when you stop sharing.
-  - Quick questions: What should I say? / What did I miss? / What's on screen?, and under **More**: Explain terms / What could I ask? / Recap so far. They are about the meeting so far, so they wait until it has started; a typed question is answered at any time.
+  - Quick questions follow the [session mode](#session-modes): three are shown, three more are under **More**. They are about the session so far, so they wait until it has started; a typed question is answered at any time.
+
+    | Mode | Shown | Under More |
+    |---|---|---|
+    | General | What should I say? · What did I miss? · What's on screen? | Explain terms · What could I ask? · Recap so far |
+    | Interview | Answer from my CV · Give a STAR example · What are they testing? | Good questions for them · Make it shorter · Honest pivot reply |
+    | Business | Reply from our docs · Polite follow-up reply · Read this slide | Their main concern · Questions to qualify · Agreed points so far |
+    | Presentation | Short Q&A reply · What did I skip here? · Bridge to next slide | What are they really asking? · Back this up with data · Recap Q&A so far |
+    | Lecture | Explain this slide · Explain the last part · Terms & formulas | Key takeaways so far · How do I answer this? · Quiz me on this |
 - Below each answer: time to first token, total time, cost (estimated for calls to Anthropic's own API), cache hits and the model. Document excerpts that were used can be expanded. Without documents, no [1]-style citations appear.
 - Points and replies render LaTeX; dollar signs in prices are shown as plain text.
 
-### Speakers and meeting types
+### Speakers
 - **Speakers.** Gloss assigns A, B and other labels on this computer. Your separate personal microphone is labeled **Me**. A shared room microphone can distinguish multiple speakers. Very short fragments follow the previous speaker, and a new label needs repeated voice evidence. Select a label to rename, merge or correct a sentence. Final grouping respects manual edits. **Settings → Advanced → Speakers** offers a separation setting and an optional **Expected speakers** limit for new labels.
-- **Scene preset** is optional. Choose Interview, Client meeting, Presentation and Q&A, or No preset. Interview replies use the first person and draw examples from your documents. Client replies respect documented prices and commitments. Add background for this meeting if needed. Under **Minutes → Minutes and email template**, choose the writing template for this meeting or keep **Use meeting scene**.
 
 ### Minutes and the meeting library
-- **Minutes** include a summary, decisions, action items with owners and due dates, open questions and a bilingual follow-up email. The time on an action item takes you to the original remark. Ending and saving a meeting writes the available records to the library first. With automatic minutes enabled, generation continues in the background. For an older meeting, open **Minutes** in replay and choose **Generate minutes from saved records**. Choose **Retry minutes** after an error or interruption.
+- **Minutes** include a summary, decisions, action items with owners and due dates, open questions and a bilingual follow-up email. Their sections are named for the [session mode](#session-modes):
+
+  | | General | Interview | Business | Presentation | Lecture |
+  |---|---|---|---|---|---|
+  | Title | Meeting minutes | Interview debrief | Deal recap | Presentation recap | Lecture notes |
+  | 1 | Summary | Overview | Summary | Core narrative | Key concepts |
+  | 2 | Decisions | Interviewer signals & role notes | Client needs & agreed points | Audience Q&A | Takeaways & exam focus |
+  | 3 | Action items | Next steps | Commitments & next steps | Promised follow-ups | Assignments & deadlines |
+  | 4 | Open questions | Questions to refine | Open terms & risks | Deferred questions | Points to review |
+  | Email | Follow-up email | Thank-you note | Client follow-up email | Thank-you & Q&A follow-up | Email to lecturer / TA, on request |
+
+  Lecture notes come without an email. **Draft email to lecturer / TA** at the bottom of the notes writes a short bilingual one about the points to review, when you want it. Under **Minutes and email template** you can write this session's minutes in another mode's shape, or keep **Use meeting scene**; the saved meeting is the same either way. The time on an action item takes you to the original remark. Ending and saving a meeting writes the available records to the library first. With automatic minutes enabled, generation continues in the background. For an older meeting, open **Minutes** in replay and choose **Generate minutes from saved records**. Choose **Retry minutes** after an error or interruption.
 - **Ending a meeting:** Choose **End meeting** in the toolbar, then confirm **Save and start new**. Gloss saves the meeting to the **meeting library** as a folder of its own (transcript, screen text, notes, answers, minutes, speaker names) and starts a new one. A meeting with only questions and answers is saved too. Tick **Keep this meeting's screenshots** to save the pictures too; the box says how many there are and how large, and **Remember my choice** makes it the default. A page that filled in step by step is kept once, in its last state. You can also discard the meeting instead. The meeting is cleared only once it is saved. If some screenshots cannot be copied into the folder, the meeting and its screenshots stay where they are and Gloss offers **Try again** or **Save the text only**. When there is nothing to save (no transcript, no screen that was read, no finished answer), the dialog says so and only offers **Clear**.
 - **Where meetings are saved:** **Settings → Save location** shows the folder, opens it, and changes it (meetings already saved stay where they are). The default is `Gloss` in your Documents folder; the `GLOSS_LIBRARY_DIR` environment variable overrides it. On Windows the folder must start with a drive letter (`D:\Meetings`) or be a network share (`\\server\share\Gloss`). Changing it from the library shows the new folder and its meetings right away. Each meeting is a folder named by date, time and title, with `transcript.md`, `minutes.md`, `answers.md` and `screens.md` to read in any editor, `meeting.json` for Gloss, `screens/` when screenshots were kept, and `documents/` when documents were added for that meeting only. Renaming or deleting these folders by hand is fine.
 - **Meeting library** (**Library** on the left of the toolbar): every saved meeting, each row with its date, title, length, number of lines and screens, whether it has minutes, and who took part. Open a meeting, open its folder, export it as Markdown, add its screens to the documents, or delete it (the whole folder is deleted). At the top, search everything said, every screen, decision and action item across meetings (Chinese works too); a result opens that meeting at that sentence, or at that screen when it is a screen, even in a meeting without a transcript. Results from the meeting in progress are searched too, marked **This meeting**, and lead back to that sentence in it. Speakers, screens and the kind of each result are named in the interface language. **Ask** has the model read the passages found and answer with sources. The meeting in progress is not disturbed; **Current meeting** goes back to it.
@@ -101,7 +185,7 @@ Turn on the headphones button above the transcript to hear the translation. Play
 Mandarin has free female and male voices that run on this computer. Download the voice pack once (about 30 MiB) to read translated text offline. Other languages use the voices offered by the browser. Voices marked **Online** send the text to their provider. Privacy mode permits local voices only. Wear headphones so the microphone does not pick up playback.
 
 ### Floating window
-Choose **Floating window** in the toolbar or press **P**. Both Compact and Full views keep captions and translations visible beneath the question cards. Two cards can stay open in speaking order. Select **earlier questions** to expand the others. Each card closes 30 seconds after its answer finishes. Hover to pause or pin to keep it. Adjust the timer under **Settings → Appearance** to 15, 30 or 60 seconds, or keep questions visible.
+Choose **Floating window** in the toolbar or press **P**. Both Compact and Full views keep captions and translations visible beneath the question cards. Two cards can stay open in speaking order. Select **earlier questions** to expand the others. Each card closes 30 seconds after its answer finishes. Hover to pause or pin to keep it. Adjust the timer under **Settings → Appearance** to 15, 30 or 60 seconds, or keep questions visible. In **Presentation** mode the cue card of the current slide is at the top of the window (see [Presenting with slide cues](#presenting-with-slide-cues)).
 
 Select **Full** to return to the scrolling captions, latest answer, notes and question box. Windows remembers the selected layout. Both views support opacity and click-through. Press **Ctrl+Alt+Shift+T** to restore clicks. The local browser app uses Chrome or Edge Picture-in-Picture, which may be visible to others when you share your entire screen.
 
@@ -284,10 +368,14 @@ npm test
 npm run test:e2e   # the main paths in a real browser
 npm run app        # desktop app (development)
 npm run app:dist   # package the desktop app
-npm run screenshots  # redo the README screenshots and the social preview
+npm run screenshots  # redo the pictures of the README and this guide
 ```
 
 The development and production servers use the same port, so stop one before starting the other. `PORT` can be set in `.env`; the start scripts (`Start-Gloss.cmd` on Windows, `scripts/start.sh` on macOS and Linux) read the same port.
+
+`npm run screenshots` builds the app and makes the pictures from made-up sessions in `scripts/fixtures/readme-meeting.scenes.*.json`: the screenshots in `docs/images/`, the animated demo at the top of the README (an SVG animated with CSS only) and the social preview. Add `-- --only=shots`, `-- --only=demo` or `-- --only=social` to redo one kind, and `-- --lang=en` or `-- --lang=zh` for one language.
+
+Every push to `main` and every pull request runs `npm run typecheck` and `npm test` on Node.js 22 (`.github/workflows/ci.yml`). See [CONTRIBUTING.md](../CONTRIBUTING.md) before sending a change.
 
 `npm test` runs on any system. The real scanned-PDF test (the last one in `tests/ocr-pdf.test.mjs`) runs only on Windows with an English recognition language installed, and is skipped elsewhere. The real PaddleOCR tests (`tests/ocr-local.test.mjs`) run when `GLOSS_OCR_MODEL_DIR` points at a folder with `det.onnx`, `rec.onnx` and `rec.yml`, and are skipped otherwise.
 

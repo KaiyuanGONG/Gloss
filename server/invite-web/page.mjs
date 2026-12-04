@@ -34,7 +34,11 @@ const trialApplication = `<details id="apply-trial">
 const escapeHtml = (value) =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", webappUrl, allowApplications = false) {
+export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter", webappUrl, allowApplications = false, showGitHub = false }) {
+  const downloadDetails = downloadFormat ? `${windowsDownload}
+          <p class="hint">适用于 Windows x64。${downloadFormat === "exe" ? "下载 .exe 后双击运行。" : "下载后解压 ZIP，再运行 Gloss.exe。"}</p>
+          <p class="hint">试用包未签名。若出现 SmartScreen 警告，请先确认文件来自邀请方。如有「更多信息 → 仍要运行」选项，可按提示继续。</p>`
+    : '<p class="hint">请向邀请方索取 Windows 客户端。</p>';
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -63,8 +67,15 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
     <section id="welcome" aria-labelledby="welcome-title">
       <header class="intro">
         <h1 id="welcome-title">选择参会方式</h1>
-        <p>同一张码可用于快速试用和完整版。首次激活起共用 7 天有效期和试用额度。</p>
+        <p>同一邀请码可用于网页版和桌面版试用。首次激活起共用 7 天有效期和试用额度。</p>
       </header>
+      <aside id="draft-recovery" class="draft-recovery" aria-label="本机会议草稿" hidden>
+        <p id="draft-status" class="status-text" role="status"></p>
+        <div class="actions">
+          <button type="button" id="draft-export">导出上次记录</button>
+          <button type="button" id="draft-clear">清除本机草稿</button>
+        </div>
+      </aside>
       <div id="manual-invite">
         <label for="invite-input">邀请码</label>
         <input type="text" id="invite-input" autocomplete="off" autocapitalize="none" spellcheck="false"
@@ -74,8 +85,8 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
       ${allowApplications ? trialApplication : ""}
       <div class="entry-choices">
         <section class="entry-card" aria-labelledby="web-title">
-          <h2 id="web-title">快速试用</h2>
-          <p class="choice-description">用这台设备的麦克风听同一房间里的发言，查看实时字幕和翻译。</p>
+          <h2 id="web-title">在线网页版（PWA）</h2>
+          <p class="choice-description">在 Windows、macOS、iPhone 或 Android 上打开浏览器即可参会，也可添加到主屏幕。用麦克风采集现场发言，查看实时字幕和翻译。</p>
           <label for="spoken-language">会议语言</label>
           <select id="spoken-language"><option value="auto">自动识别</option><option value="en-fr">英语＋法语</option></select>
           <label for="target">字幕翻译</label>
@@ -85,19 +96,26 @@ export function renderInvitePage(offerDownload, providerLabel = "OpenRouter", we
             <option value="off">只显示原文</option>
           </select>
           <button type="button" class="primary choice-action" disabled id="start">开始会议</button>
-          <p class="hint">允许麦克风后会在此浏览器激活。音频、照片及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
+          <p class="hint">允许麦克风后会在此浏览器激活。可导出的会议记录会暂存在当前浏览器。音频、照片及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
         </section>
         <section class="entry-card" aria-labelledby="windows-title">
-          <h2 id="windows-title">使用完整版</h2>
-          <p class="choice-description">试用完整会议功能。Windows 版可收听电脑音频，并在浮窗显示字幕和回答。</p>
-          ${webappUrl ? `<a class="choice-action" href="${escapeHtml(webappUrl)}" rel="noreferrer">打开完整 WebApp</a>` : '<button type="button" class="choice-action" disabled>打开完整 WebApp · 待开放</button>'}
-          ${offerDownload ? windowsDownload : '<p class="hint">请向邀请方索取 Windows 客户端。</p>'}
-          ${offerDownload ? '<p class="hint">适用于 Windows x64。下载后解压 ZIP，运行 Gloss.exe（试用包未签名）。</p>' : ''}
-          <p class="hint">在完整版「设置 → AI 服务 → 使用邀请码」粘贴同一条邀请链接。</p>
-          <a class="setup-link" href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub 上的 WebApp 部署说明</a>
+          <h2 id="windows-title">Windows 桌面加强版</h2>
+          <p class="choice-description">支持系统音频、屏幕共享时隐藏浮窗、全局快捷键和 Windows 原生 OCR。</p>
+          ${downloadDetails}
+          <p class="hint">在「设置 → AI 服务 → 使用邀请码」粘贴同一条邀请链接。</p>
           <button type="button" class="copy-link" id="copy" hidden>复制邀请链接</button>
           <input id="copy-fallback" aria-label="完整邀请链接" readonly hidden>
           <p id="copy-status" class="hint" role="status"></p>
+        </section>
+        <section class="entry-card" aria-labelledby="local-title">
+          <h2 id="local-title">${showGitHub ? "开源本机完整版（自部署）" : "本机完整版（自部署）"}</h2>
+          <p class="choice-description">在 Windows、macOS 或 Linux 上运行本地 Node.js 服务，使用本地 Markdown 会议库。</p>
+          ${webappUrl ? `<a class="choice-action" href="${escapeHtml(webappUrl)}" rel="noreferrer">打开已部署完整版</a>` : ""}
+          ${showGitHub ? '<a class="setup-link" href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub 上的自部署说明</a>' : '<p class="hint">源码待公开。</p>'}
+        </section>
+        <section class="entry-card" aria-labelledby="macos-title">
+          <h2 id="macos-title">macOS 桌面版 · 规划中</h2>
+          <p class="choice-description">目前可在 macOS 浏览器使用在线网页版。</p>
         </section>
       </div>
     </section>

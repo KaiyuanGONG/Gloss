@@ -93,6 +93,20 @@ button:disabled, select:disabled { opacity: .45; cursor: default; }
 .brand { display: inline-flex; align-items: center; gap: .45rem; font-size: 1.42rem; font-weight: 650; letter-spacing: -.03em; }
 .notice, #welcome { max-width: 55rem; margin: clamp(1.5rem, 6vh, 3.5rem) auto; padding: 0 1rem; }
 .intro p { color: var(--muted); margin-top: .65rem; }
+.draft-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  margin-top: 1rem;
+  padding: .6rem .8rem;
+  border: 1px solid var(--edge);
+  border-radius: .75rem;
+  background: var(--surface);
+}
+.draft-recovery .status-text { font-size: .9rem; }
+.draft-recovery button { padding-inline: .75rem; }
 .entry-card, .panel {
   border: 1px solid var(--edge);
   background: var(--surface);

@@ -7,7 +7,6 @@ import { normalizeSpeechUsage } from "./speech-usage.mjs";
 
 // The built-in example meeting: a finished meeting with its transcript,
 // translations, screens, notes and answers, shown without a single request.
-// It is the made-up meeting of the README screenshots.
 
 /** The example in the interface's language, ending now. */
 export function sampleSession(lang: UiLang): Session {

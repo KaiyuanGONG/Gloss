@@ -1,13 +1,14 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { langHeader, tr } from "./i18n";
-import { SCENES } from "./scenes.mjs";
+import { sceneDefaults } from "./scenes.mjs";
 import { uid } from "./utils";
 import { isQuestion } from "./detect-question";
 import { api, type AiConfig, type AppError, type Timing, type SourceHit, type SearchService, type WebResult } from "./ai";
 import type { GlossaryEntry } from "./glossary.mjs";
 import type { Checkpoint as CheckpointBase } from "./checkpoints.mjs";
 import type { MinutesData } from "./minutes.mjs";
+import type { SlideCue, SlideNotice } from "./slide-cues.mjs";
 import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
@@ -22,6 +23,20 @@ export type Minutes = Timing & {
   coveredTo: number;
   data?: MinutesData;
   error?: string;
+  /** The session mode they were written for (their section titles follow it). */
+  scene?: string;
+};
+/**
+ * Presenting (src/lib/slide-cues.mjs): the cues the user wrote, when they did
+ * (otherwise they come from the deck in the documents), the slide on screen
+ * and since when, and the cues already said ("n|point").
+ */
+export type Presentation = {
+  cues?: SlideCue[];
+  source?: string;
+  slide?: number;
+  since?: number;
+  covered?: string[];
 };
 type GlossaryState = { entries: GlossaryEntry[]; version: number };
 
@@ -186,6 +201,7 @@ export type Session = {
   /** Recognize the screen whenever listening starts. */
   screenOn: boolean;
   crop: Crop | null;
+  presentation: Presentation;
 };
 type State = Session & {
   loaded: boolean;
@@ -246,6 +262,10 @@ type State = Session & {
   /** Sentence to scroll to (from an action item or a citation). */
   focusUtteranceId: string | null;
   alert: Alert | null;
+  /** Moving to another slide: key points left unsaid, slides skipped. Shown for a while, never as a popup. */
+  slideNotice: (SlideNotice & { at: number }) | null;
+  /** The slide cue editor is open. */
+  cuesOpen: boolean;
   setSource: (source: CaptureSource) => void;
   setMeetingSetup: (setup: MeetingSetup) => void;
   setListening: (listening: boolean) => void;
@@ -282,6 +302,9 @@ export const useGlossStore = create<State>()((set, get) => ({
   qaMode: false,
   screenOn: false,
   crop: null,
+  presentation: {},
+  slideNotice: null,
+  cuesOpen: false,
   utterances: [],
   speechUsage: normalizeSpeechUsage(),
   answers: [],
@@ -441,6 +464,8 @@ export const useGlossStore = create<State>()((set, get) => ({
       source: "mic",
       screenOn: false,
       crop: null,
+      presentation: {},
+      slideNotice: null,
       title: undefined,
       brief: null,
       thumbs: {},
@@ -495,18 +520,19 @@ export async function hydrateGlossStore() {
     docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
     glossary: glossary.entries,
     loaded: true,
-    qaMode: SCENES[config.scene]?.autoAnswer ?? false,
+    qaMode: sceneDefaults(config.scene).autoAnswer,
     ...(session
       ? {
           source: session.source || "mic",
           speechUsage: normalizeSpeechUsage(session.speechUsage),
           onlineMic: session.onlineMic ?? session.source !== "tab",
           minutesTemplate: session.minutesTemplate,
-          qaMode: session.qaMode ?? SCENES[config.scene]?.autoAnswer ?? false,
+          qaMode: session.qaMode ?? sceneDefaults(config.scene).autoAnswer,
           // Resuming a saved meeting keeps its notes and audio source. Reading
           // a new screen needs a fresh choice for this browser session.
           screenOn: false,
           crop: session.crop ?? null,
+          presentation: session.presentation ?? {},
           utterances: session.utterances.map((u) =>
             u.status === "translating"
               ? {
@@ -565,6 +591,7 @@ export const sessionOf = (s: State): Session => ({
   qaMode: s.qaMode,
   screenOn: s.screenOn,
   crop: s.crop,
+  presentation: s.presentation,
 });
 
 export function watchGlossStore() {
@@ -615,7 +642,8 @@ export function watchGlossStore() {
         s.minutesTemplate === prev.minutesTemplate &&
         s.qaMode === prev.qaMode &&
         s.screenOn === prev.screenOn &&
-        s.crop === prev.crop)
+        s.crop === prev.crop &&
+        s.presentation === prev.presentation)
     )
       return;
     dirty = true;

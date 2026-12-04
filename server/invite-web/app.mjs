@@ -35,6 +35,9 @@ globalThis.addEventListener("gloss-live-preview-progress", ({ detail }) => {
 const application = el("apply-trial");
 const list = el("rows"), latestButton = el("latest-btn"), pauseButton = el("pause-btn");
 let capture, meeting, rows = [], questions = [], expiryTimer, thumbs = [];
+const meetingDraftKey = "gloss-trial-meeting-draft-v1";
+const meetingDraftTextLimit = 128 * 1024;
+let meetingDraft, recoveredDraft;
 function showTrialQuota(usage) {
   const parts = [];
   if (Number.isFinite(usage?.speechMs)) parts.push("听写剩余 " + Math.floor(usage.speechMs / 60_000) + " 分钟");
@@ -65,10 +68,40 @@ function showTrialDeadline(flow, token, expiry, models) {
 }
 let phase = "ready", attempt = 0, dirty = false, endMessage = "";
 let following = true, micState = "listening", micVersion = 0;
+let screenWakeLock, wakeLockRequest;
 const online = () => navigator.onLine !== false;
 let resumeHint = "", photoBusy = false, answerBusy = false;
 const articles = new Map();
 const atBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight <= 3;
+
+async function releaseScreenWakeLock(lock) {
+  try { if (lock && !lock.released) await lock.release(); } catch { /* Optional browser feature. */ }
+}
+
+function clearScreenWakeLock() {
+  const lock = screenWakeLock;
+  screenWakeLock = wakeLockRequest = undefined;
+  void releaseScreenWakeLock(lock);
+}
+
+async function syncScreenWakeLock() {
+  if (phase !== "active" || micState !== "listening" || document.visibilityState !== "visible") {
+    clearScreenWakeLock();
+    return;
+  }
+  if ((screenWakeLock && !screenWakeLock.released) || wakeLockRequest) return;
+  let request;
+  try {
+    request = navigator.wakeLock?.request("screen");
+    if (!request) return;
+    wakeLockRequest = request;
+    const lock = await request;
+    // A request can complete after the meeting stops listening or the tab is hidden.
+    if (wakeLockRequest === request) screenWakeLock = lock;
+    else await releaseScreenWakeLock(lock);
+  } catch { /* Meeting controls still work if the browser denies the lock. */ }
+  finally { if (wakeLockRequest === request) wakeLockRequest = undefined; }
+}
 
 function followLatest() {
   following = true;
@@ -213,6 +246,7 @@ function renderRows(next) {
     if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
   }
   rows = next;
+  saveMeetingDraft();
   if (following) followLatest();
   else if (anchor) list.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
   updateMicControls();
@@ -238,6 +272,7 @@ async function toggleMicrophone() {
   const mic = capture;
   const resuming = micState === "paused";
   micState = resuming ? "resuming" : "pausing";
+  void syncScreenWakeLock();
   updateMicControls();
   try {
     if (resuming) {
@@ -247,7 +282,7 @@ async function toggleMicrophone() {
       micState = "listening";
       resumeHint = "";
       el("export").hidden = true;
-      el("record-hint").textContent = "会议记录保留在本页，结束后可导出。";
+      el("record-hint").textContent = "会议结束后可导出记录。";
       el("service-note").textContent = endMessage;
     } else {
       meeting.pauseAudio();
@@ -263,6 +298,7 @@ async function toggleMicrophone() {
       ? "请在地址栏允许麦克风，再点「继续使用麦克风」。"
       : "无法恢复收音，请检查麦克风后重试。";
   }
+  void syncScreenWakeLock();
   updateMicControls();
 }
 
@@ -271,6 +307,7 @@ function interruptMicrophone(reason) {
   ++micVersion;
   resumeHint = reason;
   micState = "paused";
+  clearScreenWakeLock();
   meeting.pauseAudio();
   // pause() releases the physical track synchronously. A later button click
   // may reopen the device while its final captured audio is still flushing.
@@ -300,13 +337,14 @@ function updateExport() {
   const hasRecord = rows.length > 0 || questions.length > 0;
   el("export").hidden = !hasRecord;
   el("again").classList.toggle("primary", !hasRecord);
-  el("record-hint").textContent = hasRecord ? "记录保留在本页，关闭前请导出。" : "本场还没有可导出的记录。";
+  el("record-hint").textContent = hasRecord ? "可将本场记录导出为文本文件。" : "本场还没有可导出的记录。";
 }
 
 async function end(message = "") {
   if (message) endMessage = message;
   if (phase !== "active") return;
   phase = "ending";
+  clearScreenWakeLock();
   clearTimeout(expiryTimer);
   el("stop").disabled = true;
   el("export").hidden = true;
@@ -373,6 +411,8 @@ async function begin() {
     meeting = flow;
     capture = mic;
     rows = []; questions = []; dirty = false; endMessage = "";
+    const startedAt = Date.now();
+    meetingDraft = { id: `${startedAt}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`, startedAt };
     articles.clear(); shown.clear(); list.replaceChildren(); followLatest(); el("answer").textContent = "";
     for (const thumb of thumbs.splice(0)) URL.revokeObjectURL(thumb);
     el("question").value = "";
@@ -380,7 +420,7 @@ async function begin() {
     el("welcome").hidden = true; el("meeting").hidden = false;
     el("stop").hidden = false; el("stop").disabled = false;
     el("export").hidden = el("again").hidden = true;
-    el("record-hint").textContent = "会议记录保留在本页，结束后可导出。";
+    el("record-hint").textContent = "会议结束后可导出记录。";
     el("service-note").textContent = "";
     const model = (role) => [grant.sources?.[role], grant.defaults?.[role]].filter(Boolean).join(" · ");
     showTrialDeadline(flow, grant.token, grant.expiresAt, ["听写 " + model("stt"),
@@ -392,6 +432,7 @@ async function begin() {
     el("photo-btn").hidden = false;
     el("photo-btn").disabled = false;
     networkChanged();
+    void syncScreenWakeLock();
   } catch (error) {
     await mic?.stop().catch(() => {});
     if (turn !== attempt) return;
@@ -469,6 +510,7 @@ el("ask-form").addEventListener("submit", async (event) => {
     const answer = await owner.ask(question, (text) => { if (meeting === owner) el("answer").textContent = text; });
     if (meeting !== owner) return;
     questions.push({ question, answer }); dirty = true;
+    saveMeetingDraft();
     el("answer").textContent = answer;
     if (phase === "ended") updateExport();
   } catch (error) { if (meeting === owner) el("answer").textContent = error?.message || "暂时无法回答，请重试。"; }
@@ -509,28 +551,95 @@ function photoLines(row) {
   if (row.status !== "ready") lines.push(row.status === "error" ? "（照片没能识别）" : "（照片还在识别）");
   return [...lines, ""];
 }
-el("export").addEventListener("click", () => {
-  const lines = ["Gloss 会议记录", "", ...rows.flatMap(r => r.kind === "photo" ? photoLines(r) : [r.text, r.translation, ""].filter(v => v != null))];
-  for (const q of questions) lines.push("", q.question, q.answer);
-  const href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }));
+
+function meetingRecordBody(recordRows, recordQuestions) {
+  const lines = recordRows.flatMap(row => row.kind === "photo"
+    ? photoLines(row) : [row.text, row.translation, ""].filter(value => value != null));
+  for (const { question, answer } of recordQuestions) lines.push("", question, answer);
+  return lines.join("\n");
+}
+
+function readMeetingDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(meetingDraftKey));
+    if (typeof draft?.id === "string" && Number.isSafeInteger(draft.startedAt) &&
+        Math.abs(draft.startedAt) <= 8.64e15 &&
+        Number.isSafeInteger(draft.count) && draft.count > 0 &&
+        typeof draft.text === "string" && draft.text.length <= meetingDraftTextLimit) return draft;
+  } catch { /* Browser storage can be blocked or the saved value unreadable. */ }
+}
+
+function saveMeetingDraft() {
+  if (!meetingDraft) return;
+  // Keep the text export only. Interim subtitles, thumbnails and invite credentials stay out of the draft.
+  const completedRows = rows.filter(row => row.kind !== "photo" || row.status === "ready");
+  const count = completedRows.length + questions.length;
+  if (!count) return;
+  const previous = readMeetingDraft();
+  if (previous?.startedAt > meetingDraft.startedAt) return;
+  const body = meetingRecordBody(completedRows, questions);
+  const partial = body.length > meetingDraftTextLimit;
+  const text = body.slice(-meetingDraftTextLimit);
+  if (previous?.id === meetingDraft.id && previous.count === count && previous.text === text && previous.partial === partial) return;
+  try {
+    localStorage.setItem(meetingDraftKey, JSON.stringify({ ...meetingDraft, count, text, partial }));
+  } catch { /* Keep the in-page export available if browser storage is full or blocked. */ }
+}
+
+function clearMeetingDraft(id) {
+  if (!id || readMeetingDraft()?.id !== id) return;
+  try { localStorage.removeItem(meetingDraftKey); } catch { /* Browser storage can be blocked. */ }
+}
+
+function showDraftRecovery() {
+  const draft = recoveredDraft = readMeetingDraft();
+  el("draft-recovery").hidden = !draft;
+  el("draft-status").textContent = draft
+    ? `上次会议 · ${new Date(draft.startedAt).toLocaleString("zh-CN")} · ${draft.count} 条${draft.partial ? "（仅暂存部分）" : ""}` : "";
+}
+
+function downloadMeetingRecord(body, at) {
+  const href = URL.createObjectURL(new Blob(["Gloss 会议记录\n\n", body], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
-  link.href = href; link.download = "Gloss-会议记录-" + new Date().toISOString().slice(0, 10) + ".txt";
+  link.href = href; link.download = "Gloss-会议记录-" + new Date(at).toISOString().slice(0, 10) + ".txt";
   document.body.append(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 30000); dirty = false;
+  setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+
+el("draft-export").addEventListener("click", () => {
+  if (!recoveredDraft) return;
+  const { text, startedAt, partial } = recoveredDraft;
+  const note = partial ? "（草稿达到本机容量上限，以下为暂存的部分记录。）\n\n" : "";
+  downloadMeetingRecord(note + text, startedAt);
+});
+el("draft-clear").addEventListener("click", () => {
+  clearMeetingDraft(recoveredDraft?.id);
+  showDraftRecovery();
+});
+window.addEventListener("storage", (event) => {
+  if (event.key === meetingDraftKey || event.key === null) showDraftRecovery();
+});
+el("export").addEventListener("click", () => {
+  downloadMeetingRecord(meetingRecordBody(rows, questions), Date.now());
+  if (phase === "ended") clearMeetingDraft(meetingDraft?.id);
+  dirty = false;
   el("record-hint").textContent = "已请求下载文本文件，可以再次导出。";
 });
+document.addEventListener("visibilitychange", syncScreenWakeLock);
 window.addEventListener("hashchange", () => { if (phase === "ready") readLocation(); });
 window.addEventListener("beforeunload", (event) => {
   if (phase === "active" || phase === "ending" || dirty) { event.preventDefault(); event.returnValue = ""; }
 });
 window.addEventListener("pagehide", () => {
   ++attempt; clearTimeout(expiryTimer);
+  clearScreenWakeLock();
   for (const thumb of thumbs.splice(0)) URL.revokeObjectURL(thumb);
   meeting?.abort();
   void capture?.stop().catch(() => {});
 });
 window.addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 readLocation();
+showDraftRecovery();
 window.addEventListener("online", networkChanged);
 window.addEventListener("offline", networkChanged);
 networkChanged();

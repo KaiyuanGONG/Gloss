@@ -1,5 +1,6 @@
 import { resolvedUiLang } from "./appearance";
 import { meetingMarkdown as markdown } from "./meeting-markdown.mjs";
+import type { AiConfig } from "./ai";
 import type { AnswerCard, Checkpoint, Minutes, ScreenCard, Speakers, Utterance } from "./store";
 
 /** The whole meeting as Markdown: notes, screens, transcript and answers. */
@@ -10,6 +11,8 @@ export function meetingMarkdown({
   checkpoints,
   minutes,
   speakers,
+  minutesTemplate,
+  config,
 }: {
   utterances: Utterance[];
   screens: ScreenCard[];
@@ -17,8 +20,13 @@ export function meetingMarkdown({
   checkpoints?: Checkpoint[];
   minutes?: Minutes | null;
   speakers?: Speakers;
+  minutesTemplate?: string;
+  config?: AiConfig | null;
 }) {
-  return markdown({ utterances, screens, answers, checkpoints, minutes, speakers }, resolvedUiLang());
+  return markdown(
+    { utterances, screens, answers, checkpoints, minutes, speakers, minutesTemplate, scene: config?.scene },
+    resolvedUiLang(),
+  );
 }
 
 export function downloadText(name: string, text: string, type = "text/markdown") {

@@ -36,7 +36,8 @@ import { useMediaQuery, useWindowWidth } from "@/hooks/use-shortcuts";
 import { columnWidths } from "@/lib/columns.mjs";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { useAppearance } from "@/lib/appearance";
-import { archivedMinutesJob, readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
+import { archivedMinutesJob, draftArchivedEmail, readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
+import { minutesSceneOf } from "@/lib/meeting-markdown.mjs";
 import { displayMinutes, speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
@@ -698,6 +699,12 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
           {meeting.minutes ? (
             <MinutesBody
               data={displayMinutes(meeting.minutes, meeting.speakers, lang)}
+              scene={minutesSceneOf(meeting)}
+              onDraftEmail={async () => {
+                const minutes = await draftArchivedEmail(meeting.id);
+                if (minutes) setMeeting((m) => (m && m.id === meeting.id ? { ...m, minutes } : m));
+                return !!minutes;
+              }}
               langs={{ meeting: meetingLang, target: first?.tl ?? "" }}
               onLine={(time) => {
                 const i = meeting.utterances.findIndex((u) => formatClock(u.at) === time || formatClock(u.at).slice(0, 5) === time.slice(0, 5));

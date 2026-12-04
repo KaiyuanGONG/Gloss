@@ -1,72 +1,146 @@
 import { site } from "./config.js";
 import { startDemo } from "./demo.js";
+import { initScenes } from "./scenes.js";
+import { initFx } from "./fx.js";
 
 const root = document.documentElement;
-const KEY = "gloss-site-lang";
+const LANG_KEY = "gloss-site-lang";
+const THEME_KEY = "gloss-site-theme";
 const FORM = {
   zh: {
-    email: "请填写有效的邮箱。",
-    region: "请选择你在哪里开会。",
-    consent: "请先勾选同意，我们才能给你发邀请。",
+    email: "请填写有效的邮箱地址。",
+    region: "请选择主要在哪里使用。",
+    consent: "请先勾选同意，方便我们将邀请链接发往你的邮箱。",
     sending: "正在提交…",
-    done: "收到了。审核通过后，邀请链接会发到你的邮箱。同一个邮箱重复提交只算一次。",
-    invalid: "邮箱或地区不对，请检查后再提交。",
-    busy: "今天的申请比较多，请明天再试。",
-    failed: `暂时无法提交，请稍后再试，或写信到 ${site.contact}。`,
-    offline: "连不上试用服务，请检查网络后重试。",
+    done: "已收到申请。审核通过后，7 天试用链接会直接发到你的邮箱（同一邮箱无需重复提交）。",
+    invalid: "邮箱地址或使用地区有误，请检查后再试。",
+    busy: "今日试用申请已满，请明天再来提交。",
+    failed: `暂时无法提交，请稍后再试，或直接写信至 ${site.contact}。`,
+    offline: "暂时连不上试用服务，请检查网络后重试。",
   },
   en: {
-    email: "Enter a valid email address.",
-    region: "Choose where you’ll use it.",
-    consent: "Tick the box first, so that we may email you the invitation.",
-    sending: "Sending…",
-    done: "Got it. Once approved, your invitation link will arrive by email. Applying again with the same address counts once.",
-    invalid: "The email or the region isn’t right. Check them and try again.",
-    busy: "Many people applied today. Please try again tomorrow.",
-    failed: `It can’t be sent right now. Try again later, or write to ${site.contact}.`,
-    offline: "The trial service can’t be reached. Check your connection and try again.",
+    email: "Please enter a valid email address.",
+    region: "Please choose where you’ll mainly use Gloss.",
+    consent: "Please check the box first so we can email your invitation.",
+    sending: "Submitting…",
+    done: "Application received. Once approved, your 7-day invite link will arrive by email (no need to submit twice).",
+    invalid: "Please check your email address and region, then try again.",
+    busy: "Today’s application quota is full—please try again tomorrow.",
+    failed: `Couldn’t submit right now. Please try again shortly, or write to ${site.contact}.`,
+    offline: "Couldn’t reach the trial service. Please check your connection and try again.",
   },
 };
 
 const lang = () => (root.dataset.lang === "en" ? "en" : "zh");
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 
 function firstLang() {
   const asked = new URLSearchParams(location.search).get("lang");
   if (asked === "zh" || asked === "en") return asked;
   try {
-    const saved = localStorage.getItem(KEY);
+    const saved = localStorage.getItem(LANG_KEY);
     if (saved === "zh" || saved === "en") return saved;
   } catch { /* Storage may be off; the browser language decides. */ }
   const preferred = (navigator.languages?.[0] || navigator.language || "").toLowerCase();
   return preferred.startsWith("zh") ? "zh" : "en";
 }
 
+function resolvedTheme() {
+  if (root.dataset.theme === "dark" || root.dataset.theme === "light") return root.dataset.theme;
+  return darkQuery.matches ? "dark" : "light";
+}
+
+function initTheme() {
+  const toggle = document.querySelector("[data-theme-toggle]");
+  const syncPressed = () => toggle?.setAttribute("aria-pressed", String(resolvedTheme() === "dark"));
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "dark" || saved === "light") root.dataset.theme = saved;
+  } catch { /* Storage may be off; system theme decides. */ }
+  syncPressed();
+  toggle?.addEventListener("click", () => {
+    const next = resolvedTheme() === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    syncPressed();
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* Only this visit, then. */ }
+  });
+  darkQuery.addEventListener?.("change", syncPressed);
+}
+
+function initReveal() {
+  const nodes = [...document.querySelectorAll("[data-reveal]")];
+  if (!nodes.length) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) return;
+  root.classList.add("has-reveal");
+  const pending = new Set(nodes);
+  const show = (node) => {
+    node.classList.add("is-visible");
+    pending.delete(node);
+    io.unobserve(node);
+    if (pending.size === 0) window.removeEventListener("scroll", sweep);
+  };
+  const sweep = () => {
+    const limit = window.innerHeight + 24;
+    for (const node of [...pending]) {
+      if (node.getBoundingClientRect().top <= limit) show(node);
+    }
+  };
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting || entry.boundingClientRect.top <= window.innerHeight) {
+          show(entry.target);
+        }
+      }
+    },
+    { rootMargin: "0px 0px 40px 0px", threshold: 0.01 },
+  );
+  for (const node of nodes) io.observe(node);
+  sweep();
+  if (pending.size > 0) window.addEventListener("scroll", sweep, { passive: true });
+}
+
 let restartDemo = () => {};
+let lastStatus = null;
+
+function renderStatus() {
+  const status = document.getElementById("apply-status");
+  if (!status) return;
+  if (!lastStatus) {
+    status.textContent = "";
+    status.dataset.tone = "";
+    return;
+  }
+  status.textContent = FORM[lang()][lastStatus.key];
+  status.dataset.tone = lastStatus.tone;
+}
+
 function setLang(next, remember) {
   root.dataset.lang = next;
   root.lang = next === "zh" ? "zh-CN" : "en";
-  // Each page names itself in both languages on its <html> element.
   const title = root.dataset[next === "zh" ? "titleZh" : "titleEn"];
   const description = root.dataset[next === "zh" ? "descZh" : "descEn"];
   if (title) document.title = title;
   if (description) document.querySelector('meta[name="description"]')?.setAttribute("content", description);
-  for (const node of document.querySelectorAll("[data-aria-zh]"))
+  for (const node of document.querySelectorAll("[data-aria-zh]")) {
     node.setAttribute("aria-label", next === "zh" ? node.dataset.ariaZh : node.dataset.ariaEn);
-  for (const option of document.querySelectorAll("option[data-zh]")) option.textContent = option.dataset[next];
+  }
+  for (const option of document.querySelectorAll("option[data-zh]")) {
+    option.textContent = option.dataset[next];
+  }
   if (remember) {
-    try { localStorage.setItem(KEY, next); } catch { /* Only this visit, then. */ }
+    try { localStorage.setItem(LANG_KEY, next); } catch { /* Only this visit, then. */ }
     const url = new URL(location.href);
     if (url.searchParams.has("lang")) {
       url.searchParams.set("lang", next);
       history.replaceState(null, "", url);
     }
   }
-  const status = document.getElementById("apply-status");
-  if (status) status.textContent = "";
+  renderStatus();
   restartDemo();
 }
 
-// Links and lines that depend on this deployment.
+// Deployment-specific links and repository visibility.
 for (const link of document.querySelectorAll("[data-trial-link]")) link.href = site.trialUrl;
 for (const link of document.querySelectorAll("[data-contact]")) {
   link.href = "mailto:" + site.contact;
@@ -76,9 +150,26 @@ for (const node of document.querySelectorAll("[data-github]")) {
   node.hidden = !site.github.show;
   if (node.tagName === "A") node.href = site.github.url;
 }
+for (const node of document.querySelectorAll("[data-github-closed]")) {
+  node.hidden = Boolean(site.github.show);
+}
+// Public Windows download: off while the build is invite-only.
+const download = site.download ?? {};
+const downloadOpen = Boolean(download.show && download.windowsUrl);
+for (const node of document.querySelectorAll("[data-download]")) {
+  node.hidden = !downloadOpen;
+  if (downloadOpen && node.tagName === "A") node.href = download.windowsUrl;
+}
+for (const node of document.querySelectorAll("[data-download-closed]")) {
+  node.hidden = downloadOpen;
+}
 
+initTheme();
+initReveal();
 setLang(firstLang(), false);
-document.querySelector("[data-lang-toggle]")?.addEventListener("click", () => setLang(lang() === "zh" ? "en" : "zh", true));
+document.querySelector("[data-lang-toggle]")?.addEventListener("click", () => {
+  setLang(lang() === "zh" ? "en" : "zh", true);
+});
 
 const demo = document.querySelector("[data-demo]");
 if (demo) {
@@ -86,13 +177,19 @@ if (demo) {
   restartDemo();
 }
 
+const scenes = document.querySelector("[data-scenes]");
+if (scenes) initScenes(scenes);
+
+// Aura, card spotlights, stage tilt and sliding tab pills. Decorative: the page
+// is complete without them, so a failure here must not break anything else.
+initFx().catch(() => {});
+
 const form = document.querySelector("[data-apply]");
 if (form) {
-  const status = document.getElementById("apply-status");
   const button = form.querySelector('button[type="submit"]');
   const say = (key, tone = "", field) => {
-    status.textContent = FORM[lang()][key];
-    status.dataset.tone = tone;
+    lastStatus = { key, tone };
+    renderStatus();
     for (const input of form.querySelectorAll("input, select")) input.removeAttribute("aria-invalid");
     if (field) {
       field.setAttribute("aria-invalid", "true");
@@ -122,7 +219,9 @@ if (form) {
       if (response.status === 202) {
         form.reset();
         say("done", "ok");
-      } else say(response.status === 400 ? "invalid" : response.status === 429 ? "busy" : "failed", "error");
+      } else {
+        say(response.status === 400 ? "invalid" : response.status === 429 ? "busy" : "failed", "error");
+      }
     } catch {
       say("offline", "error");
     } finally {

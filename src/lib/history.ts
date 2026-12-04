@@ -43,6 +43,8 @@ export type SavedMeeting = {
   startedAt: number;
   endedAt: number;
   scene?: string;
+  /** The template the minutes were written with, when one was chosen. */
+  minutesTemplate?: string;
   utterances: SavedLine[];
   screens: SavedScreen[];
   returns?: { at: number; n: number }[];
@@ -235,5 +237,14 @@ export const archivedMinutesJob = (id: string, start = false, signal?: AbortSign
     method: start ? "POST" : "GET", signal,
   });
 export const removeMeeting = (id: string) => api(`/api/meetings/${id}`, { method: "DELETE" });
+/** Drafts the email a saved meeting's lecture notes left out; the minutes with it, or null when it failed. */
+export async function draftArchivedEmail(id: string): Promise<MinutesData | null> {
+  try {
+    return (await api<{ minutes: MinutesData | null }>(`/api/meetings/${id}/minutes/email`, { method: "POST", body: "{}" })).minutes;
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : tr("起草失败，请重试。", "Could not draft it. Please retry."));
+    return null;
+  }
+}
 /** Adds what was on a saved meeting's screens to the documents. */
 export const screensToDocuments = (id: string) => api<{ name: string }>(`/api/meetings/${id}/documents`, { method: "POST", body: "{}" });

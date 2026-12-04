@@ -2,7 +2,7 @@
 // own files are kept, network first, so the shell still opens on a bad
 // connection. Invitations, meetings, model requests, downloads and the speech
 // preview model never pass through here.
-const CACHE = "gloss-trial-v1";
+const CACHE = "gloss-trial-v3";
 
 function own(url) {
   if (url.origin !== self.location.origin) return false;

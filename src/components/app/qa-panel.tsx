@@ -10,7 +10,9 @@ import { IconButton } from "./icon-button";
 import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { useTr } from "@/lib/i18n";
+import { normalizeScene } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
+import { SlideCueCard } from "./slide-cues";
 
 /** The pre-meeting brief, folded, above the answers that read it. */
 function BriefCard() {
@@ -49,6 +51,7 @@ function BriefCard() {
 function EmptyAnswers() {
   const { tr: t } = useTr();
   const qaMode = useGlossStore((s) => s.qaMode);
+  const lecture = useGlossStore((s) => normalizeScene(s.config?.scene) === "lecture");
   const docs = useGlossStore((s) => s.docs);
   return (
     <div className="grid gap-4 px-1 py-4">
@@ -57,7 +60,9 @@ function EmptyAnswers() {
         <p className="text-[15px] leading-relaxed text-muted">
           {qaMode
             ? t("自动回答已打开：对方提问时，这里会自动出现要点和一句可以直接说的回复。", "Auto-answer is on: when the other side asks a question, key points and a reply you can say appear here.")
-            : t("自动回答已关闭：点转写里问句旁的「生成回复」，或在下面直接问。", "Auto-answer is off: click Draft a reply next to a question in the transcript, or ask below.")}
+            : lecture
+              ? t("上课不自动抢答老师的设问：点转写里问句旁的「生成课堂回答」，或在下面问没听懂的地方。", "Lectures skip the lecturer's rhetorical questions: click Draft class answer next to a question in the transcript, or ask below about anything unclear.")
+              : t("自动回答已关闭：点转写里问句旁的「生成回复」，或在下面直接问。", "Auto-answer is off: click Draft a reply next to a question in the transcript, or ask below.")}
         </p>
       </div>
       <dl className="divide-y divide-line overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] text-[13px] shadow-[0_0_0_1px_var(--line)]">
@@ -130,6 +135,7 @@ export function QaPanel({ onCollapse }: { onCollapse?: () => void }) {
         )}
       </header>
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 md:px-4">
+        <SlideCueCard />
         <BriefCard />
         {answers.length ? (
           <div className="flex flex-col gap-3">

@@ -7,6 +7,8 @@
 const EXACT = new Map([
   ["模型没有返回这段会议的小结。", "The model returned no notes for this part of the meeting."],
   ["模型没有返回可用的会后整理。", "The model returned no usable minutes."],
+  ["模型没有返回可用的邮件。", "The model returned no usable email."],
+  ["还没有会后整理，请先生成。", "There are no minutes yet. Make them first."],
   ["这场会议已移出会议库。", "This meeting is no longer in the library."],
   ["七天邀请已到期。请在 AI 服务里使用新邀请码或选择自己的服务。", "Your seven-day invitation has expired. Redeem a new invitation or choose your own service in AI services."],
   ["本机模型重复生成相同内容。可以重试或更换本机模型。", "The local model kept repeating its output. Retry or choose another local model."],

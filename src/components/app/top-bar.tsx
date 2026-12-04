@@ -52,6 +52,8 @@ import {
   MeetingLanguageSelect,
   MyLanguage,
   AssistanceField,
+  SceneCards,
+  SceneHint,
   SourceField,
   PhotoButton,
   TranslateSwitch,
@@ -162,6 +164,11 @@ function SessionForm({ preparing }: { preparing: boolean }) {
         </div>
         <SourceField busy={busy} />
         <ShareHelp />
+      </div>
+      <div className={row}>
+        <span className={label}>{t("场景", "Session mode")}</span>
+        <SceneCards compact />
+        <SceneHint />
       </div>
       <div className={row}>
         <span className={label}>{t("Gloss 帮到什么程度", "How Gloss helps")}</span>

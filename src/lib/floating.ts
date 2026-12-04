@@ -120,8 +120,9 @@ function mirrorRoot(target: Document) {
 }
 
 /** Browser PiP requires a user gesture. Desktop assist can update the window
- * while typing continues in the meeting app. */
-export async function openFloating() {
+ * while typing continues in the meeting app. `nearCamera` (desktop app, a new
+ * compact window): top centre of the screen, right under a laptop's webcam. */
+export async function openFloating({ nearCamera = false }: { nearCamera?: boolean } = {}) {
   const current = useFloating.getState().win;
   if (current && !current.closed) {
     if (!isElectron) current.focus();
@@ -138,7 +139,7 @@ export async function openFloating() {
     win = window.open(
       "about:blank",
       "gloss-floating",
-      `popup,width=${size.width},height=${size.height}${useFloating.getState().layout === "compact" ? ",glosscompact=1" : ""}`,
+      `popup,width=${size.width},height=${size.height}${useFloating.getState().layout === "compact" ? ",glosscompact=1" : ""}${nearCamera ? ",glosscamera=1" : ""}`,
     );
   if (!win) throw new Error(tr("浏览器阻止了悬浮窗，请允许弹出窗口后重试。", "Popup blocked. Allow popups for this site and try again."));
   const doc = win.document;
@@ -158,6 +159,18 @@ export async function openFloating() {
   useFloating.setState({ win });
   fitCompact();
   return win;
+}
+
+/**
+ * Interviews: the compact floating window under the webcam with clicks
+ * passing through, so the eyes stay near the camera and the meeting app keeps
+ * the mouse. Ctrl+Alt+Shift+T gives the clicks back (to move it, say).
+ */
+export async function openStealthWindow() {
+  setFloatingLayout("compact");
+  await openFloating({ nearCamera: true });
+  // The desktop app registers the new window a moment after it opens.
+  setTimeout(() => setClickThrough(true), 400);
 }
 
 export function closeFloating() {

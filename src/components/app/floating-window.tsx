@@ -14,8 +14,9 @@ import {
 } from "lucide-react";
 import { FloatingQuestionQueue, FloatingQuestionState } from "./floating-question-queue";
 import { CompactFloatingView } from "./compact-floating-view";
+import { SlideCueCard } from "./slide-cues";
 import { AnswerCard } from "./answer-card";
-import { AskBox, QUICK } from "./ask-box";
+import { AskBox, useQuick } from "./ask-box";
 import { voiceColor, voiceLabel } from "./speaker-chip";
 import { TermText } from "./term-text";
 import { StatusPill } from "./top-bar";
@@ -204,6 +205,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   const note = useGlossStore((s) =>
     [...s.checkpoints].reverse().find((c) => c.status === "ready"),
   );
+  const quick = useQuick();
   const [tab, setTab] = useState<"captions" | "answer">("captions");
   const [screenOpen, setScreenOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -219,6 +221,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   return (
     <div data-floating-layout="full" className={cn("flex h-[calc(100dvh/var(--ui-zoom,1))] flex-col bg-bg text-fg", flash && "attention-flash")}>
       <FloatingHeader onStart={onStart} />
+      <div className="max-h-[40%] shrink-0 overflow-y-auto"><SlideCueCard floating /></div>
       {screen && (
         <button
           type="button"
@@ -274,7 +277,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           ]}
         />
         <div className="fade-x ml-auto flex gap-1 overflow-x-auto [scrollbar-width:none]">
-          {QUICK.slice(0, 3).map((q) => (
+          {quick.slice(0, 3).map((q) => (
             <button
               key={q.id}
               type="button"

@@ -11,13 +11,19 @@ import {
   MeetingLanguageSelect,
   MyLanguage,
   AssistanceField,
+  InterpretationTip,
+  SceneCards,
+  SceneHint,
   SourceField,
+  StealthWindowTip,
   saveSetting,
   translateOptions,
   useSameLanguage,
 } from "./session-fields";
+import { SlideCuesSetup } from "./slide-cues";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
+import { backgroundCopy, documentsHint, normalizeScene } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
@@ -100,16 +106,18 @@ function TranslateChoice() {
   );
 }
 
-/** Optional background for answers, translation and minutes. */
+/** Optional background for answers, translation and minutes; asked for in the words of the mode. */
 function MeetingBackground() {
-  const { tr: t } = useTr();
+  const { lang, tr: t } = useTr();
   const saved = useGlossStore((s) => s.config?.sceneNote ?? "");
+  const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   const [note, setNote] = useState(saved);
   useEffect(() => setNote(saved), [saved]);
+  const copy = backgroundCopy(scene, lang);
   return (
     <div>
-      <label className="mt-1 grid gap-1.5">
-        <span className="px-1 text-[13px] font-medium text-muted">{t("会议背景（可选，用于字幕选词、问答和纪要）", "Background for translation, answers and minutes (optional)")}</span>
+      <label className="mt-1 grid gap-1.5" title={t("用于字幕选词、问答和纪要", "Used for captions, answers and minutes")}>
+        <span className="px-1 text-[13px] font-medium text-muted">{copy.title}</span>
         <Textarea
           value={note}
           maxLength={1500}
@@ -119,19 +127,33 @@ function MeetingBackground() {
           onBlur={() => {
             if (note.trim() !== saved.trim()) void saveSetting({ sceneNote: note }).catch(() => {});
           }}
-          placeholder={t(
-            "你的角色、对方是谁、想达成什么。例如：我代表 Northline 和 Acme 谈 200 席位的企业版报价。",
-            "Your role, who the others are, what you want. e.g. I represent Northline, negotiating a 200-seat enterprise deal with Acme.",
-          )}
+          placeholder={copy.placeholder}
         />
       </label>
     </div>
   );
 }
 
+/** The chosen mode, what it does, and what it asks for before the meeting. */
+function SceneSection() {
+  const { tr: t } = useTr();
+  const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
+  return (
+    <Section title={t("这场是什么场景？", "What kind of session is this?")}>
+      <SceneCards />
+      <SceneHint className="px-1" />
+      {scene === "interview" && <StealthWindowTip />}
+      {scene === "business" && <InterpretationTip />}
+      {scene === "presentation" && <SlideCuesSetup />}
+      <MeetingBackground />
+    </Section>
+  );
+}
+
 /** Documents the answers draw on: drop, choose or paste; listed below. */
 function Documents() {
-  const { tr: t } = useTr();
+  const { lang, tr: t } = useTr();
+  const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   const docs = useGlossStore((s) => s.docs);
   const terms = useGlossStore((s) => s.glossary.length);
   const brief = useGlossStore((s) => s.brief);
@@ -207,10 +229,11 @@ function Documents() {
             <p className="text-[15px] text-fg">
               {t("把文件拖到这里，或点击选择", "Drop files here, or click to choose")}
             </p>
-            <p className="text-[13px] text-faint">
+            <p data-documents-hint={scene} className="text-[13px] text-muted">{documentsHint(scene, lang)}</p>
+            <p className="text-[12px] text-faint">
               {t(
-                "回答会以它们为依据。PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，扫描件在本机识别；也可以点一下这里再粘贴文字。",
-                "Answers are grounded in them. PDF, Word, PowerPoint, Excel, pictures, web pages and text files; scans are read on this computer. Or click here and paste text.",
+                "PDF、Word、PowerPoint、Excel、图片、网页和文本文件都可以，扫描件在本机识别；也可以点一下这里再粘贴文字。",
+                "PDF, Word, PowerPoint, Excel, pictures, web pages and text files; scans are read on this computer. Or click here and paste text.",
               )}
             </p>
           </>
@@ -344,6 +367,7 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
                   )}
             </p>
           </div>
+          <SceneSection />
           <Section title={t("声音从哪来", "Audio source")}>
             <div className={cn(card, "overflow-hidden")}>
               <div className="px-3.5 py-3"><SourceField busy={busy} /></div>
@@ -353,13 +377,12 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
             <AssistanceField />
           </Section>
           <details className="grid gap-3">
-            <summary className="cursor-pointer py-2 text-[15px] font-medium">{t("语言、翻译与会议背景", "Languages, translation and background")}</summary>
+            <summary className="cursor-pointer py-2 text-[15px] font-medium">{t("语言与翻译", "Languages and translation")}</summary>
             <div className="mt-3 grid gap-4">
               <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
                 <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
               </Section>
               <TranslateChoice />
-              <MeetingBackground />
             </div>
           </details>
           <Documents />

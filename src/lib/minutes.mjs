@@ -1,6 +1,8 @@
 // Minutes after a meeting: summary, decisions, action items and a follow-up
 // email. Shared by the server (to check the model's JSON) and the browser (to
-// show, copy and export them).
+// show, copy and export them). The fields are the same in every session mode;
+// their titles follow the mode (src/lib/scenes.mjs).
+import { minutesHeadings, normalizeScene } from "./scenes.mjs";
 
 /**
  * @typedef {{ owner: string, task: string, due: string, dueText: string, at: string }} ActionItem
@@ -70,10 +72,11 @@ export function ownerLabel(owner, ui = "zh", speakers = {}) {
   return owner || "未定";
 }
 
-/** The minutes as Markdown, for copying and for the meeting export. */
-export function minutesMarkdown(m, ui = "zh") {
+/** The minutes as Markdown, for copying and for the meeting export, titled for the session mode. */
+export function minutesMarkdown(m, ui = "zh", scene = "general") {
   const bullets = (items) => items.map((x) => `- ${x}`).join("\n");
   const en = ui === "en";
+  const head = minutesHeadings(normalizeScene(scene), ui);
   const actions = m.actions
     .map(
       (a) =>
@@ -88,11 +91,11 @@ export function minutesMarkdown(m, ui = "zh") {
     .join("\n");
   return [
     m.title && `### ${m.title}`,
-    m.summary.length && `**${en ? "Summary" : "概要"}**\n\n${bullets(m.summary)}`,
-    m.decisions.length && `**${en ? "Decisions" : "决定"}**\n\n${bullets(m.decisions)}`,
-    actions && `**${en ? "Action items" : "行动项"}**\n\n${actions}`,
-    m.open.length && `**${en ? "Open questions" : "待解决"}**\n\n${bullets(m.open)}`,
-    m.email.body && `**${en ? "Follow-up email" : "跟进邮件"}**\n\n${en ? "Subject: " : "主题："}${m.email.subject}\n\n${m.email.body}`,
+    m.summary.length && `**${head.summary}**\n\n${bullets(m.summary)}`,
+    m.decisions.length && `**${head.decisions}**\n\n${bullets(m.decisions)}`,
+    actions && `**${head.actions}**\n\n${actions}`,
+    m.open.length && `**${head.open}**\n\n${bullets(m.open)}`,
+    m.email.body && `**${head.email}**\n\n${en ? "Subject: " : "主题："}${m.email.subject}\n\n${m.email.body}`,
     m.emailTranslation.body &&
       m.emailTranslation.body !== m.email.body &&
       `**${en ? "Email translation" : "邮件对照"}**\n\n${en ? "Subject: " : "主题："}${m.emailTranslation.subject}\n\n${m.emailTranslation.body}`,

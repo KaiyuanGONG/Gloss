@@ -6,6 +6,7 @@ import {
   Copy,
   LoaderCircle,
   Mail,
+  MailPlus,
   NotebookPen,
   RotateCcw,
 } from "lucide-react";
@@ -19,7 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { SCENE_IDS, presetLabel } from "@/lib/scenes.mjs";
+import { SCENE_IDS, emailOnDemand, isKnownScene, minutesHeadings, normalizeScene, sceneLabel } from "@/lib/scenes.mjs";
 import { selectClass } from "@/components/ui/form-list";
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
@@ -142,13 +143,70 @@ function Email({ data, langs }: { data: MinutesData; langs?: MinutesLangs }) {
   );
 }
 
-/** The minutes as they are read; `onLine` finds the sentence an action item points at. */
-export function MinutesBody({ data, onLine = focusLine, langs }: { data: MinutesData; onLine?: (time: string) => void; langs?: MinutesLangs }) {
-  const { lang, tr: t } = useTr();
+/** The email that lecture notes leave out: a button that drafts it, then the email, folded. */
+function EmailOnDemand({ data, langs, title, onDraft }: { data: MinutesData; langs?: MinutesLangs; title: string; onDraft?: () => Promise<boolean | void> }) {
+  const { tr: t } = useTr();
+  const [busy, setBusy] = useState(false);
+  const [drafted, setDrafted] = useState(false);
+  if (data.email.body)
+    return (
+      <details open={drafted} className="group grid gap-2">
+        <summary className="cursor-pointer text-[13px] font-semibold text-muted">{title}</summary>
+        <div className="mt-2">
+          <Email data={data} langs={langs} />
+        </div>
+      </details>
+    );
+  if (!onDraft) return null;
   return (
-    <div className="grid gap-5">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="secondary"
+        data-action="draft-lecture-email"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            if ((await onDraft()) !== false) setDrafted(true);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? <LoaderCircle className="animate-spin" /> : <MailPlus />}
+        {t("起草给老师／助教的请教邮件", "Draft email to lecturer / TA")}
+      </Button>
+      <span className="text-[13px] text-faint">{t("按待复习疑点写一封简短的双语请教邮件。", "A short bilingual email about the points to review.")}</span>
+    </div>
+  );
+}
+
+/**
+ * The minutes as they are read, titled for the session mode they were written
+ * for; `onLine` finds the sentence an action item points at, `onDraftEmail`
+ * drafts the email that lecture notes leave out.
+ */
+export function MinutesBody({
+  data,
+  onLine = focusLine,
+  langs,
+  scene = "general",
+  onDraftEmail,
+}: {
+  data: MinutesData;
+  onLine?: (time: string) => void;
+  langs?: MinutesLangs;
+  scene?: string;
+  onDraftEmail?: () => Promise<boolean | void>;
+}) {
+  const { lang, tr: t } = useTr();
+  const mode = normalizeScene(scene);
+  const head = minutesHeadings(mode, lang);
+  return (
+    <div className="grid gap-5" data-minutes-scene={mode}>
       {data.summary.length > 0 && (
-        <Section title={t("概要", "Summary")}>
+        <Section title={head.summary}>
           <ul className="grid gap-1.5 text-[15px] leading-6">
             {data.summary.map((s, i) => (
               <li key={i} className="flex gap-2">
@@ -160,7 +218,7 @@ export function MinutesBody({ data, onLine = focusLine, langs }: { data: Minutes
         </Section>
       )}
       {data.decisions.length > 0 && (
-        <Section title={t("决定", "Decisions")}>
+        <Section title={head.decisions}>
           <ul className="grid gap-1.5 text-[15px] leading-6">
             {data.decisions.map((s, i) => (
               <li key={i} className="flex gap-2">
@@ -171,7 +229,7 @@ export function MinutesBody({ data, onLine = focusLine, langs }: { data: Minutes
           </ul>
         </Section>
       )}
-      <Section title={t(`行动项（${data.actions.length}）`, `Action items (${data.actions.length})`)}>
+      <Section title={t(`${head.actions}（${data.actions.length}）`, `${head.actions} (${data.actions.length})`)}>
         {data.actions.length ? (
           <ul className="grid gap-1.5">
             {data.actions.map((a, i) => (
@@ -200,11 +258,11 @@ export function MinutesBody({ data, onLine = focusLine, langs }: { data: Minutes
             ))}
           </ul>
         ) : (
-          <p className="text-[15px] text-muted">{t("没有明确的待办。", "No clear action items.")}</p>
+          <p className="text-[15px] text-muted">{head.noActions}</p>
         )}
       </Section>
       {data.open.length > 0 && (
-        <Section title={t("待解决的问题", "Open questions")}>
+        <Section title={head.open}>
           <ul className="grid gap-1.5 text-[15px] leading-6">
             {data.open.map((s, i) => (
               <li key={i} className="flex gap-2">
@@ -215,17 +273,39 @@ export function MinutesBody({ data, onLine = focusLine, langs }: { data: Minutes
           </ul>
         </Section>
       )}
-      {data.email.body && (
-        <Section title={t("跟进邮件", "Follow-up email")}>
-          <Email data={data} langs={langs} />
-        </Section>
+      {emailOnDemand(mode) ? (
+        <EmailOnDemand data={data} langs={langs} title={head.email} onDraft={onDraftEmail} />
+      ) : (
+        data.email.body && (
+          <Section title={head.email}>
+            <Email data={data} langs={langs} />
+          </Section>
+        )
       )}
     </div>
   );
 }
 
+/** What the minutes of a mode hold, for the dialog's description. */
+function minutesDescription(scene: string, lang: "zh" | "en") {
+  const h = minutesHeadings(scene, lang);
+  const en = lang === "en";
+  const parts = en ? `${h.summary}, ${h.decisions.toLowerCase()}, ${h.actions.toLowerCase()} and ${h.open.toLowerCase()}` : `${h.summary}、${h.decisions}、${h.actions}和${h.open}`;
+  if (emailOnDemand(scene))
+    return en
+      ? `${parts}. Draft an email to the lecturer or TA only if you need one. Made when listening stops, or whenever you ask.`
+      : `${parts}。需要时可以再起草一封给老师／助教的请教邮件。停止聆听后自动生成，也可以随时手动生成。`;
+  if (scene === "general")
+    return en
+      ? "Summary, decisions, action items (owner and due date) and a bilingual follow-up email. Made when listening stops, or whenever you ask."
+      : "概要、决定、行动项（负责人和截止日期）和一封双语跟进邮件。停止聆听后自动生成，也可以随时手动生成。";
+  return en
+    ? `${parts}, with a bilingual ${h.email.toLowerCase()}. Made when listening stops, or whenever you ask.`
+    : `${parts}，以及一封双语${h.email}。停止聆听后自动生成，也可以随时手动生成。`;
+}
+
 export function MinutesDialog() {
-  const { makeMinutes } = useActions();
+  const { makeMinutes, draftMinutesEmail } = useActions();
   const { lang, tr: t } = useTr();
   const open = useGlossStore((s) => s.minutesOpen);
   const minutes = useGlossStore((s) => s.minutes);
@@ -233,28 +313,28 @@ export function MinutesDialog() {
   const listening = useGlossStore((s) => s.listening);
   const deepModel = useGlossStore((s) => s.config?.resolved.deep?.model);
   const template = useGlossStore(s => s.minutesTemplate);
-  const scene = useGlossStore(s => s.config?.scene ?? "general");
+  const scene = useGlossStore(s => normalizeScene(s.config?.scene));
   const pending = minutes?.status === "pending";
   const speakers = useGlossStore(s => s.speakers);
   const data = minutes?.data ? displayMinutes(minutes.data, speakers, lang) : undefined;
+  // Older sessions may hold "client" or "internal": they read as the mode they are now.
+  const chosen = isKnownScene(template) ? normalizeScene(template) : "";
+  // Titles follow the mode the minutes were written for; before that, the one they will be.
+  const shown = minutes?.data && minutes.scene ? normalizeScene(minutes.scene) : chosen || scene;
+  const head = minutesHeadings(shown, lang);
   return (
     <Dialog open={open} onOpenChange={(v) => useGlossStore.setState({ minutesOpen: v })}>
       <DialogContent className="flex max-h-[calc(90dvh/var(--ui-zoom,1))] max-w-2xl flex-col overflow-hidden">
         <DialogHeader>
-          <DialogTitle>{data?.title || t("会后整理", "Minutes")}</DialogTitle>
-          <DialogDescription>
-            {t(
-              "概要、决定、行动项（负责人和截止日期）和一封双语跟进邮件。停止聆听后自动生成，也可以随时手动生成。",
-              "Summary, decisions, action items (owner and due date) and a bilingual follow-up email. Made when listening stops, or whenever you ask.",
-            )}
-          </DialogDescription>
+          <DialogTitle>{head.title}</DialogTitle>
+          <DialogDescription>{minutesDescription(shown, lang)}</DialogDescription>
         </DialogHeader>
         <label className="flex flex-wrap items-center gap-2 text-sm text-muted">
           {t("纪要和邮件模板", "Minutes and email template")}
-          <select className={selectClass} value={template ?? ""} disabled={pending}
+          <select className={selectClass} value={chosen} disabled={pending}
             onChange={(e) => useGlossStore.setState({ minutesTemplate: e.target.value || undefined })}>
-            <option value="">{t("跟随会议场景", "Use meeting scene")} · {presetLabel(scene, lang)}</option>
-            {SCENE_IDS.map(id => <option value={id} key={id}>{presetLabel(id, lang)}</option>)}
+            <option value="">{t("跟随会议场景", "Use meeting scene")} · {sceneLabel(scene, lang)}</option>
+            {SCENE_IDS.map(id => <option value={id} key={id}>{sceneLabel(id, lang)}</option>)}
           </select>
         </label>
         <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-1">
@@ -270,7 +350,10 @@ export function MinutesDialog() {
             <p className="mb-4 rounded-xl bg-danger/10 px-3 py-2 text-[15px] text-danger">{minutes.error}</p>
           )}
           {data ? (
-            <MinutesBody data={data} />
+            <>
+              {data.title && <h3 className="mb-4 text-[17px] leading-snug font-semibold tracking-[-0.01em]">{data.title}</h3>}
+              <MinutesBody data={data} scene={shown} onDraftEmail={draftMinutesEmail} />
+            </>
           ) : (
             !pending && (
               <div className="grid justify-items-start gap-3 py-6">
@@ -295,7 +378,7 @@ export function MinutesDialog() {
             </span>
           )}
           <div className="ml-auto flex gap-2">
-            {data && <CopyButton text={minutesMarkdown(data, lang)} label={t("复制全部", "Copy all")} />}
+            {data && <CopyButton text={minutesMarkdown(data, lang, shown)} label={t("复制全部", "Copy all")} />}
             <Button
               size="sm"
               variant={data ? "secondary" : "brand"}
@@ -304,7 +387,7 @@ export function MinutesDialog() {
               onClick={() => void makeMinutes()}
             >
               {data ? <RotateCcw /> : <NotebookPen />}
-              {data ? t("重新生成", "Make again") : t("生成会后整理", "Make minutes")}
+              {data ? t("重新生成", "Make again") : t(`生成${head.title}`, `Make ${head.title.toLowerCase()}`)}
             </Button>
           </div>
         </div>

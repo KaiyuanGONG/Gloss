@@ -17,6 +17,7 @@ import { QaPanel } from "./qa-panel";
 import { ReadyPanel } from "./ready-panel";
 import { ScreenPanel } from "./screen-panel";
 import { SharedAudioNotice } from "./shared-audio-notice";
+import { SlideCuesDialog } from "./slide-cues";
 import { useScreenControls } from "./session-fields";
 import { CompactSession, TopBar } from "./top-bar";
 import { SettingsDialog } from "./settings-dialog";
@@ -48,6 +49,7 @@ import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
 import { tr, useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
+import { usePresentationTracker } from "@/lib/presentation";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { addService, openSettings, showMeeting, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -63,6 +65,8 @@ export function MeetingApp() {
   useEffect(() => watchAppearance(), []);
   useServiceWatch();
   useEffect(() => interpreter.watch(), []);
+  // Presenting: the cues follow the slides and what is said.
+  usePresentationTracker();
 
   const start = useCallback(async () => {
     const { listening, starting, source, docs, sample } = useGlossStore.getState();
@@ -155,6 +159,7 @@ export function MeetingApp() {
             onDiscard={newMeeting}
           />
           <BriefDialog />
+          <SlideCuesDialog />
           <Welcome />
           <SourcePicker />
           <FloatingWindow onStart={onStart} />
