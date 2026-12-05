@@ -49,7 +49,7 @@ function writerFor(rule) {
 async function loadSlots() {
   let sheet = findSheet();
   if (!sheet) {
-    const link = document.querySelector(`link[rel="stylesheet"][href="${SHEET_PATH}"]`);
+    const link = document.querySelector(`link[rel="stylesheet"][href^="${SHEET_PATH}"]`);
     if (!link) return new Map();
     await new Promise((resolve) => {
       link.addEventListener("load", resolve, { once: true });

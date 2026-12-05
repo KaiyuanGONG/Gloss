@@ -1,7 +1,7 @@
-import { site } from "./config.js";
-import { startDemo } from "./demo.js";
-import { initScenes } from "./scenes.js";
-import { initFx } from "./fx.js";
+import { site } from "./config.js?v=2";
+import { startDemo } from "./demo.js?v=2";
+import { initScenes } from "./scenes.js?v=2";
+import { initFx } from "./fx.js?v=2";
 
 const root = document.documentElement;
 const LANG_KEY = "gloss-site-lang";

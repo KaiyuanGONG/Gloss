@@ -7,22 +7,22 @@
   Strict-Transport-Security: max-age=31536000
 
 /styles.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache
 
 /main.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache
 
 /demo.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache
 
 /scenes.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache
 
 /fx.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache
 
 /fx.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache
 
 /config.js
   Cache-Control: no-cache
