@@ -18,7 +18,6 @@ import { namedVision, pickSttEngine } from "./providers.mjs";
  *   the system (Windows), `browserTranslator` the browser's on-device translator.
  */
 
-export const JOBS = /** @type {const} */ (["stt", "translate", "answer", "deep", "notes", "screen", "search", "web"]);
 /** The jobs the status bar names, in its order. */
 export const BAR_JOBS = /** @type {const} */ (["stt", "translate", "answer", "screen"]);
 // Least to most outward: a job heard two ways shows its more outward part.

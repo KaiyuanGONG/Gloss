@@ -23,7 +23,6 @@ export const PROVIDER_ID = /^[a-z0-9-]{2,32}$/;
 export const ROLES = ["stt", "translate", "answer", "deep", "screen", "notes", "embed"];
 /** Roles that always have a value; the others follow `answer` or are optional. */
 export const REQUIRED_ROLES = ["stt", "translate", "answer", "screen"];
-export const AUTO = "auto";
 
 /** Models Gloss was benchmarked with on OpenRouter, one per job. */
 export const OPENROUTER_MODELS = {
@@ -99,8 +98,6 @@ export const isRef = (ref) => {
 
 /** Which default model of a service a job uses. */
 const ROLE_CAP = { stt: "stt", translate: "chat", answer: "chat", deep: "chat", notes: "chat", screen: "vision", embed: "embed" };
-/** Which capability a job needs, as shown on a service ("text", "vision", "stt", "embed"). */
-export const ROLE_NEEDS = { stt: "stt", translate: "text", answer: "text", deep: "text", notes: "text", screen: "vision", embed: "embed" };
 
 // OpenRouter translates with the model benchmarked for it until the user
 // picks another text model for that service; other services have one text

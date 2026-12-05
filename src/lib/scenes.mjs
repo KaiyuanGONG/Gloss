@@ -301,8 +301,6 @@ export const isScene = (id) => typeof id === "string" && Object.hasOwn(SCENES, i
 export const isKnownScene = (id) => isScene(id) || (typeof id === "string" && Object.hasOwn(LEGACY_SCENES, id));
 /** The mode an id stands for: earlier ids map to their mode, unknown ones to "general". */
 export const normalizeScene = (id) => (isScene(id) ? id : (typeof id === "string" && LEGACY_SCENES[id]) || "general");
-/** The mode a new meeting uses (kept for older callers). */
-export const activeScene = normalizeScene;
 const sceneOf = (id) => SCENES[normalizeScene(id)];
 const pick = (ui, zh, en) => (ui === "en" ? en : zh);
 
@@ -314,7 +312,6 @@ export const presetLabel = (id, ui = "zh") => sceneLabel(normalizeScene(id), ui)
 /** The second line of a mode's card. */
 export const sceneSubtitle = (id, ui = "zh") =>
   isKnownScene(id) ? pick(ui, sceneOf(id).subtitle, sceneOf(id).subtitleEn) : "";
-export const sceneBrief = sceneSubtitle;
 /** What the mode does, shown once it is chosen. */
 export const sceneHint = (id, ui = "zh") =>
   isKnownScene(id) ? pick(ui, sceneOf(id).hint, sceneOf(id).hintEn) : "";

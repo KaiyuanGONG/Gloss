@@ -39,7 +39,3 @@ export const DEMO_SCRIPT: DemoLine[] = [
     hold: 1200,
   },
 ];
-
-export function splitWords(text: string): string[] {
-  return text.split(/(\s+)/).filter((part) => part.length > 0);
-}

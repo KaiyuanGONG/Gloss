@@ -1,6 +1,6 @@
 import { resolvedUiLang, useAppearance, type UiLang } from "./appearance";
 
-export type { UiLang, UiLangPref } from "./appearance";
+export type { UiLang } from "./appearance";
 
 /** Imperative translation helper reading the current UI language preference. */
 export function tr(zh: string, en: string): string {

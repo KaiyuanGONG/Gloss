@@ -55,9 +55,6 @@ export function voicesFor(lang: string) {
   if (!speechSupported) return [];
   return pickVoices(speechSynthesis.getVoices(), lang, { localOnly: !!useGlossStore.getState().config?.privacy });
 }
-/** Privacy mode and no voice on this computer for the language: nothing can be read aloud. */
-export const readAloudBlocked = (lang: string) =>
-  speechSupported && !!useGlossStore.getState().config?.privacy && voicesFor(lang).length === 0;
 
 type ActivePlayback = { cancel?: () => void; mark?: { text: string; until: number } };
 

@@ -45,12 +45,3 @@ export function isQuestion(text: string, lang = "en"): boolean {
     return true;
   return false;
 }
-
-export function extractQuestion(text: string): string {
-  const t = text.trim();
-  if (!t) return t;
-  const parts = t.split(/(?<=[?？])/);
-  const withMark = parts.find((p) => QUESTION_MARK.test(p));
-  if (withMark) return withMark.trim();
-  return t;
-}
