@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import JSZip from "jszip";
 import { createWebRuntime } from "../src/web-runtime/router.ts";
 import { createMemoryStorage } from "../src/web-runtime/storage.ts";
@@ -56,6 +57,70 @@ async function withModel(answer) {
   assert.equal(JSON.stringify(config).includes(apiKey), false);
   return { runtime, db };
 }
+
+test("the asset worker decodes a same-origin WASM response when its gzip header was stripped", { timeout: 5000 }, async (t) => {
+  const origin = "https://app.meetgloss.com";
+  const listeners = new Map();
+  for (const [key, value] of Object.entries({
+    location: { origin },
+    addEventListener: (type, handler) => listeners.set(type, handler),
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  }
+  await import("../src/web-runtime/asset-worker.ts");
+  const path = "/assets/model.wasm?v=1";
+  let upstream;
+  t.mock.method(globalThis, "fetch", async (request) => {
+    assert.equal(request.url, origin + path);
+    return upstream;
+  });
+  function intercept(url, options) {
+    let response;
+    listeners.get("fetch")({ request: new Request(url, options), respondWith(task) { response = task; } });
+    return response;
+  }
+
+  const wasm = Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0);
+  const gzip = gzipSync(wasm);
+  let finishDownload;
+  upstream = new Response(new ReadableStream({ start(controller) {
+    // The gzip signature can cross a network chunk boundary.
+    controller.enqueue(gzip.subarray(0, 1));
+    controller.enqueue(gzip.subarray(1, 2));
+    finishDownload = () => {
+      controller.enqueue(gzip.subarray(2));
+      controller.close();
+    };
+  } }), { headers: {
+    "Content-Type": "application/octet-stream",
+    "Content-Length": String(gzip.length),
+    "Cache-Control": "public, max-age=60",
+  } });
+  const pending = intercept(origin + path);
+  assert.ok(pending, "the worker should intercept same-origin WASM GETs");
+  const decoded = await pending;
+  finishDownload();
+  assert.equal(decoded.headers.get("Content-Type"), "application/wasm");
+  assert.equal(decoded.headers.get("Content-Length"), null);
+  assert.equal(decoded.headers.get("Cache-Control"), "public, max-age=60");
+  assert.deepEqual(await decoded.bytes(), wasm);
+
+  for (const headers of [{}, { "Content-Encoding": "gzip" }]) {
+    // Fetch may already have decoded the bytes even when the response retains its header.
+    upstream = new Response(wasm, { headers });
+    assert.equal(await intercept(origin + path), upstream);
+    assert.deepEqual(await upstream.bytes(), wasm);
+  }
+  upstream = new Response(gzip.subarray(0, 4), { status: 206 });
+  assert.equal(await intercept(origin + path, { headers: { Range: "bytes=0-3" } }), upstream);
+  assert.equal(intercept(origin + path, { method: "POST" }), undefined);
+  assert.equal(intercept("https://other.invalid" + path), undefined);
+});
 
 test("active meeting state survives router recreation", async () => {
   const db = createMemoryStorage();

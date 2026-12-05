@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { encodeWav } from "../src/lib/audio-segmenter.mjs";
 import { openInviteStore, INVITE_MS, MAINLAND_INVITE_BUDGET_MICROS } from "../server/invite-store.mjs";
 import { createInviteGateway, defaultInviteModels } from "../server/invite-gateway.mjs";
@@ -496,20 +497,66 @@ test("The operator CLI can issue a shareable invitation and revoke it while the 
   const file = path.join(dir, "access.sqlite");
   const store = openInviteStore(file);
   const script = fileURLToPath(new URL("../scripts/invite-gateway.mjs", import.meta.url));
-  const cli = (...args) => execFileSync(process.execPath, ["--experimental-sqlite", script, ...args], {
-    encoding: "utf8", env: { GLOSS_INVITE_DB: file, GLOSS_INVITE_GATEWAY: "https://meet.example.org/v1" },
+  const cli = (publicLinkUrl, ...args) => execFileSync(process.execPath, ["--experimental-sqlite", script, ...args], {
+    encoding: "utf8", env: {
+      GLOSS_INVITE_DB: file,
+      GLOSS_INVITE_GATEWAY: "https://meet.example.org/v1",
+      ...(publicLinkUrl && { GLOSS_INVITE_PUBLIC_LINK_URL: publicLinkUrl }),
+    },
   });
   try {
-    const issued = JSON.parse(cli("issue"));
-    assert.equal(issued.invitation, "https://meet.example.org/v1#invite=" + issued.code);
-    const token = clientToken();
-    store.redeem(issued.code, token);
-    cli("revoke", issued.id);
-    assert.throws(() => store.authorize(token), { status: 403 });
+    for (const [publicLinkUrl, expected] of [
+      [undefined, "https://meet.example.org/v1"],
+      ["https://try.meetgloss.test", "https://try.meetgloss.test/"],
+      ["https://try.meetgloss.test/v1", "https://try.meetgloss.test/v1"],
+    ]) {
+      const issued = JSON.parse(cli(publicLinkUrl, "issue"));
+      assert.equal(issued.invitation, expected + "#invite=" + issued.code);
+      const token = clientToken();
+      store.redeem(issued.code, token);
+      cli(publicLinkUrl, "revoke", issued.id);
+      assert.throws(() => store.authorize(token), { status: 403 });
+    }
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Desktop redemption uses one service and one activation for root and legacy invitation links", async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gloss-invite-redeem-"));
+  const store = openInviteStore(":memory:");
+  const server = createInviteGateway({ store, upstreamKey: "test" }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const { code } = store.issue();
+  const redeem = async (invitePath) => {
+    const link = origin + invitePath + "#invite=" + code;
+    const run = `
+      import { redeemInvite } from "./server/redeem-invite.mjs";
+      console.log(await redeemInvite(process.argv[1]));
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", run, link], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: { ...process.env, GLOSS_DATA_DIR: dir },
+    });
+    return stdout.trim();
+  };
+  const serviceId = await redeem("/");
+  const [first] = store.listInvites().items;
+  assert.equal(first.status, "active");
+  assert.equal(Date.parse(first.expiresAt) - Date.parse(first.activatedAt), INVITE_MS);
+  for (const invitePath of ["/v1", "/v1/"]) assert.equal(await redeem(invitePath), serviceId);
+  assert.deepEqual(store.listInvites().items, [first]);
+  const settings = JSON.parse(readFileSync(path.join(dir, "settings.json"), "utf8"));
+  assert.deepEqual(settings.providers.filter(p => p.inviteExpiresAt).map(({ id, baseUrl }) => ({ id, baseUrl })), [
+    { id: serviceId, baseUrl: origin + "/v1" },
+  ]);
 });
 
 test("An invitation keeps its first deadline across restarts, accepts another client, and revokes both", () => {
@@ -878,8 +925,6 @@ test("Multi-upstream pool routes OpenAI multipart STT concurrently, Gemini chat 
   const token = clientToken();
   const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
   try {
-    const landing = await (await fetch(base)).text();
-    assert.match(landing, /Google Gemini、OpenAI、Anthropic/);
 
     const redeemed = await (await fetch(base + "/invites/redeem", {
       method: "POST",

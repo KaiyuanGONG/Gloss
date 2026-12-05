@@ -41,6 +41,7 @@ import { minutesSceneOf } from "@/lib/meeting-markdown.mjs";
 import { displayMinutes, speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
+import { isWebOnly } from "@/lib/platform";
 import { nearestIndex, pictureOf, screenAt, screenEvents, timeline } from "@/lib/replay.mjs";
 import { showLibrary, showMeeting } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
@@ -740,10 +741,12 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" size="sm" className="px-2 xl:px-2.5" data-action="open-meeting-folder" aria-label={t("打开文件夹", "Open folder")} onClick={() => showFolder(meeting.id)}>
-            <FolderOpen />
-            <span className="hidden sm:inline">{t("打开文件夹", "Open folder")}</span>
-          </Button>
+          {!isWebOnly && (
+            <Button variant="ghost" size="sm" className="px-2 xl:px-2.5" data-action="open-meeting-folder" aria-label={t("打开文件夹", "Open folder")} onClick={() => showFolder(meeting.id)}>
+              <FolderOpen />
+              <span className="hidden sm:inline">{t("打开文件夹", "Open folder")}</span>
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label={t("这场会议的更多操作", "More for this meeting")}>

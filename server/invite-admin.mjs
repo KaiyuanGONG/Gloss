@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { publicInviteAddress } from "./invite-admin-applications.mjs";
 import { ADMIN_SESSION_MS } from "./invite-admin-auth.mjs";
 import { renderAdminPage } from "./invite-admin-ui/page.mjs";
 import { DEFAULT_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
@@ -39,9 +40,7 @@ export function attachInviteAdmin(app, {
   if ((!secure && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))) ||
       base.username || base.password || base.hash || base.search || !/^\/v1\/?$/.test(base.pathname))
     throw new Error("Set a trusted public address for the invitation gateway.");
-  const share = linkAddress ? new URL(linkAddress) : base;
-  if (linkAddress && (share.protocol !== "https:" || share.username || share.password || share.hash || share.search || !/^\/v1\/?$/.test(share.pathname)))
-    throw new Error("GLOSS_INVITE_PUBLIC_LINK_URL must be an HTTPS URL ending in /v1.");
+  const share = linkAddress ? publicInviteAddress(linkAddress) : base;
   const cookie = secure ? "__Host-GlossInviteAdmin" : "GlossDevInviteAdmin";
   const cookieOptions = { httpOnly: true, secure, sameSite: "strict", path: "/" };
   const api = "/v1/admin/api";

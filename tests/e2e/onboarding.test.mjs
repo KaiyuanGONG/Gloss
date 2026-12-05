@@ -24,6 +24,36 @@ async function stop(page, title) {
   await page.locator(".driver-popover.gloss-tour .driver-popover-title", { hasText: title }).waitFor({ timeout: 10_000 });
 }
 
+async function enableStarPrompt(page) {
+  const enable = () => { window.__GLOSS_SHOW_GITHUB__ = true; };
+  await page.addInitScript(enable);
+  await page.evaluate(enable);
+}
+
+async function startExampleTour(page, title = "从这里开始") {
+  await page.locator('[data-action="welcome-next"]').click();
+  await page.locator('[data-action="see-example"]').click();
+  await stop(page, title);
+}
+
+async function goToLastTourStep(page, next = "下一步", done = "完成") {
+  const at = tour(page);
+  const progress = at.popover.locator(".driver-popover-progress-text");
+  const total = Number((await progress.innerText()).split("/")[1]);
+  assert.ok(total > 1);
+  for (let step = 2; step <= total; step++) {
+    await at.popover.getByRole("button", { name: next, exact: true }).click();
+    await at.popover.getByText(`${step} / ${total}`, { exact: true }).waitFor();
+  }
+  assert.equal(await at.next.innerText(), done);
+  assert.ok(await at.next.isEnabled());
+}
+
+function waitForOnboardingSave(page) {
+  return page.waitForResponse(response => response.url().endsWith("/api/config")
+    && response.request().method() === "PUT" && response.request().postDataJSON().onboarded === true);
+}
+
 test("A fresh data folder opens on the guide; the tour of the example asks no model for anything", { skip, timeout: 120_000 }, async () => {
   const provider = await fakeProvider();
   const gloss = await startGloss(provider, FRESH, { key: false });
@@ -101,6 +131,106 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     await gloss.stop();
   }
 });
+
+test("Done shows the GitHub Star prompt at bottom right, and Later keeps it dismissed after reload", { skip, timeout: 60_000 }, async t => {
+  const gloss = await startGloss(await fakeProvider(), FRESH, { key: false });
+  t.after(() => gloss.stop());
+  const app = await openApp(browser, gloss.url);
+  t.after(() => app.close());
+  const { page } = app;
+  await enableStarPrompt(page);
+
+  const at = tour(page);
+  const prompt = page.locator("[data-star-prompt]");
+  await startExampleTour(page);
+  await goToLastTourStep(page);
+  assert.equal(await prompt.count(), 0);
+  const saved = waitForOnboardingSave(page);
+  await at.next.click();
+  assert.ok((await saved).ok());
+  await page.locator('[data-sonner-toast][data-x-position="right"][data-y-position="bottom"] [data-star-prompt]')
+    .getByText("入门引导已完成！", { exact: true }).waitFor();
+
+  await prompt.getByRole("button", { name: "稍后", exact: true }).click();
+  await prompt.waitFor({ state: "detached" });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "新会议" }).waitFor();
+  assert.equal(await prompt.count(), 0);
+  assert.ok(await page.evaluate(() => localStorage.getItem("gloss-star-prompted")));
+
+  // Replay the sample with the same browser storage to verify the prompt is deduplicated.
+  const reset = await page.request.put(`${gloss.url}/api/config`, { data: { onboarded: false } });
+  assert.ok(reset.ok());
+  await page.reload({ waitUntil: "networkidle" });
+  await startExampleTour(page);
+  await goToLastTourStep(page);
+  const replaySaved = waitForOnboardingSave(page);
+  await at.next.click();
+  assert.ok((await replaySaved).ok());
+  await at.popover.waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "新会议" }).waitFor();
+  assert.equal(await prompt.count(), 0);
+});
+
+test("Star on GitHub opens the repository and confirms before dismissing on a narrow window", { skip, timeout: 60_000 }, async t => {
+  const gloss = await startGloss(await fakeProvider(), FRESH, { key: false });
+  t.after(() => gloss.stop());
+  const app = await openApp(browser, gloss.url, { uiLang: "en", width: 390, height: 844, theme: "dark" });
+  t.after(() => app.close());
+  const { page } = app;
+  await enableStarPrompt(page);
+  await page.evaluate(() => {
+    window.open = (...args) => { window.openedGitHub = args; return null; };
+  });
+
+  await startExampleTour(page, "Start here");
+  await goToLastTourStep(page, "Next", "Done");
+  await tour(page).next.press("Enter");
+  const prompt = page.locator("[data-star-prompt]");
+  await prompt.getByText("Getting started complete!", { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const card = document.querySelector("[data-star-prompt]");
+    if (!card) return false;
+    const { left, right, bottom } = card.getBoundingClientRect();
+    return left >= 0 && right <= window.innerWidth && bottom <= window.innerHeight;
+  });
+  await prompt.getByRole("button", { name: "Star on GitHub", exact: true }).click();
+  await prompt.getByRole("button", { name: "Opened GitHub", exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.openedGitHub), [
+    "https://github.com/KaiyuanGONG/Gloss", "_blank", "noopener,noreferrer",
+  ]);
+  await prompt.waitFor({ state: "detached", timeout: 4000 });
+});
+
+for (const exit of ["Skip", "Close", "Escape", "ArrowRight"]) {
+  test(`Exiting the example tour with ${exit} leaves the GitHub Star prompt unused`, { skip, timeout: 60_000 }, async t => {
+    const gloss = await startGloss(await fakeProvider(), FRESH, { key: false });
+    t.after(() => gloss.stop());
+    const app = await openApp(browser, gloss.url);
+    t.after(() => app.close());
+    const { page } = app;
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await enableStarPrompt(page);
+    await startExampleTour(page);
+
+    const at = tour(page);
+    const saved = waitForOnboardingSave(page);
+    if (exit === "Skip") {
+      await at.next.click();
+      await stop(page, "字幕");
+      await at.skip.click();
+    } else {
+      await goToLastTourStep(page);
+      if (exit === "Close") await at.popover.locator(".driver-popover-close-btn").click();
+      else await page.keyboard.press(exit);
+    }
+    assert.ok((await saved).ok());
+    await at.popover.waitFor({ state: "detached" });
+    await page.getByRole("heading", { name: "新会议" }).waitFor();
+    assert.equal(await page.locator("[data-star-prompt]").count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("gloss-star-prompted")), null);
+  });
+}
 
 test("The guide connects a service, then goes on to the tour", { skip, timeout: 90_000 }, async () => {
   const fake = await fakeOpenAI({ models: ["deepseek-chat"] });
@@ -207,6 +337,7 @@ test("narrow-window Help can be replayed while live without interrupting caption
   const app = await openApp(browser, gloss.url, { uiLang: "en", width: 390, height: 844 });
   t.after(() => app.close());
   const { page } = app;
+  await enableStarPrompt(page);
   await page.addInitScript(() => {
     window.SpeechRecognition = window.webkitSpeechRecognition = class {
       start() {
@@ -240,6 +371,8 @@ test("narrow-window Help can be replayed while live without interrupting caption
     await guide.getByRole("heading", { name: new RegExp(title) }).waitFor();
   }
   await guide.getByRole("button", { name: "Done" }).click();
+  assert.equal(await page.locator("[data-star-prompt]").count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem("gloss-star-prompted")), null);
   await languageTab.click();
   assert.equal(await dialog.getByLabel("My language", { exact: true }).inputValue(), "fr", "unsaved draft survives");
   assert.equal((await gloss.api("/api/config")).targetLang, "en", "the guide has not saved the draft");

@@ -44,6 +44,7 @@ import {
 import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { openLibraryFolder, readLibrary, type LibraryInfo } from "@/lib/library";
 import { meetingMarkdown } from "@/lib/meeting-markdown.mjs";
+import { isWebOnly } from "@/lib/platform";
 import { openReplay, openSettings, showMeeting, useGlossStore } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
 
@@ -300,10 +301,12 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
   ];
   const menuActions = (
     <>
-      <DropdownMenuItem onSelect={() => showFolder(m.id)}>
-        <FolderOpen />
-        {t("打开文件夹", "Open folder")}
-      </DropdownMenuItem>
+      {!isWebOnly && (
+        <DropdownMenuItem onSelect={() => showFolder(m.id)}>
+          <FolderOpen />
+          {t("打开文件夹", "Open folder")}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onSelect={() => void exportMeeting(m.id, lang)}>
         <Download />
         {t("导出 Markdown", "Export Markdown")}
@@ -352,9 +355,11 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
           {t("打开", "Open")}
         </Button>
         <span className="hidden items-center gap-0.5 sm:flex">
-          <IconButton label={t("打开文件夹", "Open folder")} data-action="open-meeting-folder" onClick={() => showFolder(m.id)}>
-            <FolderOpen />
-          </IconButton>
+          {!isWebOnly && (
+            <IconButton label={t("打开文件夹", "Open folder")} data-action="open-meeting-folder" onClick={() => showFolder(m.id)}>
+              <FolderOpen />
+            </IconButton>
+          )}
           <IconButton label={t("导出 Markdown", "Export Markdown")} data-action="export-meeting" onClick={() => void exportMeeting(m.id, lang)}>
             <Download />
           </IconButton>
@@ -410,17 +415,19 @@ function List() {
               <span className="min-w-0 font-mono break-all text-fg/80" data-library-dir>
                 {info.dir}
               </span>
-              <span className="flex shrink-0 items-center gap-1">
-                <Button variant="ghost" size="xs" data-action="open-library" onClick={() => showFolder()}>
-                  <FolderOpen />
-                  {t("打开文件夹", "Open folder")}
-                </Button>
-                {!info.fixed && (
-                  <Button variant="ghost" size="xs" onClick={() => openSettings("library")}>
-                    {t("更改", "Change")}
+              {!isWebOnly && (
+                <span className="flex shrink-0 items-center gap-1">
+                  <Button variant="ghost" size="xs" data-action="open-library" onClick={() => showFolder()}>
+                    <FolderOpen />
+                    {t("打开文件夹", "Open folder")}
                   </Button>
-                )}
-              </span>
+                  {!info.fixed && (
+                    <Button variant="ghost" size="xs" onClick={() => openSettings("library")}>
+                      {t("更改", "Change")}
+                    </Button>
+                  )}
+                </span>
+              )}
             </p>
           )}
         </header>

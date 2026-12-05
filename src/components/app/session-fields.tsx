@@ -2,7 +2,6 @@ import {
   BriefcaseBusiness,
   Camera,
   Check,
-  EyeOff,
   GraduationCap,
   Handshake,
   Headphones,
@@ -10,6 +9,7 @@ import {
   Images,
   MessagesSquare,
   Mic,
+  PictureInPicture2,
   Play,
   Presentation,
   type LucideIcon,
@@ -22,7 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { useActions } from "@/hooks/meeting-context";
 import type { AiConfig } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
-import { clickThroughSupported, compactFloatingSupported, openStealthWindow } from "@/lib/floating";
+import { clickThroughSupported, compactFloatingSupported, openTopmostOverlay } from "@/lib/floating";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, langLabel } from "@/lib/languages.mjs";
 import { isElectron } from "@/lib/platform";
@@ -76,7 +76,7 @@ type Translate = (zh: string, en: string) => string;
 /** Hint under the audio source: what will be captured and how. */
 function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
   if (source === "tab" && isElectron)
-    return t("在 Gloss 的共享选择器中选择会议窗口。桌面版会同时收录电脑播放的声音。", "Choose the meeting window in the Gloss picker. The desktop app also captures the audio playing on your computer.");
+    return t("在 Gloss 的共享选择器中选择会议窗口。Windows 桌面版可同时收录电脑声音（任意软件系统音频）。", "Choose the meeting window in the Gloss picker. The Windows Desktop App can also capture system audio from any app.");
   if (source === "tab")
     return t(
       "浏览器会通过共享窗口取得电脑声音。请选择会议标签页，或选「整个屏幕」并勾选系统音频。",
@@ -182,12 +182,12 @@ function PhoneSourceField({ busy }: { busy: boolean }) {
     useGlossStore.getState().setMeetingSetup(setup);
   }
   return (
-    <div className="grid gap-2.5" data-source-field="phone">
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">
+    <div className="grid gap-1.5 sm:gap-2.5" data-source-field="phone">
+      <div className="flex items-start gap-2 sm:gap-3">
+        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand sm:size-9">
           {demo ? <Play className="size-4" /> : <Mic className="size-4" />}
         </span>
-        <span className="grid min-w-0 flex-1 gap-1">
+        <span className="grid min-w-0 flex-1 gap-0.5 sm:gap-1">
           <span className="text-[15px] font-medium text-fg">{demo ? t("示例会议", "Example meeting") : t("麦克风收音", "Microphone")}</span>
           {!demo && (
             <span className={hintClass}>
@@ -205,7 +205,7 @@ function PhoneSourceField({ busy }: { busy: boolean }) {
         disabled={busy}
         aria-pressed={demo}
         onClick={() => select(demo ? "in-person" : "demo")}
-        className="inline-flex min-h-10 items-center gap-1.5 justify-self-start text-[13px] text-brand hover:underline disabled:opacity-50"
+        className="inline-flex min-h-11 items-center gap-1.5 justify-self-start text-[13px] text-brand hover:underline disabled:opacity-50 sm:min-h-10"
       >
         {demo ? <Mic className="size-3.5" /> : <Play className="size-3.5" />}
         {demo ? t("改回麦克风收音", "Back to the microphone") : t("示例会议", "Example meeting")}
@@ -220,8 +220,8 @@ function PhoneSourceField({ busy }: { busy: boolean }) {
 function PhotoTip() {
   const { tr: t } = useTr();
   return (
-    <div data-tip="photo" className="grid gap-2.5 rounded-xl bg-screen/[0.07] px-3.5 py-3">
-      <p className="flex items-start gap-2.5 text-[13px] leading-[1.55] text-fg/85">
+    <div data-tip="photo" className="grid gap-1.5 rounded-xl bg-screen/[0.07] px-2.5 py-2 sm:gap-2.5 sm:px-3.5 sm:py-3">
+      <p className="flex items-start gap-2 text-[13px] leading-[1.4] text-fg/85 sm:gap-2.5 sm:leading-[1.55]">
         <Camera className="mt-0.5 size-4 shrink-0 text-screen" />
         <span>
           {t(
@@ -230,7 +230,7 @@ function PhotoTip() {
           )}
         </span>
       </p>
-      <div className="flex flex-wrap gap-2 pl-[26px]">
+      <div className="flex flex-wrap gap-1.5 sm:gap-2 sm:pl-[26px]">
         <PhotoButton variant="chip" />
         <AlbumButton variant="chip" />
       </div>
@@ -374,7 +374,7 @@ export function SceneCards({ compact = false }: { compact?: boolean }) {
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   const changeScene = useChangeScene();
   const cards = (
-    <div role="radiogroup" aria-label={t("这场是什么场景？", "What kind of session is this?")} className="grid grid-cols-2 gap-2">
+    <div role="radiogroup" aria-label={t("这场是什么场景？", "What kind of session is this?")} className={cn("grid grid-cols-2 gap-2", !compact && "max-sm:gap-1.5")}>
       {SCENE_IDS.map((id) => {
         const Icon = SCENE_ICONS[id];
         const selected = scene === id;
@@ -388,11 +388,11 @@ export function SceneCards({ compact = false }: { compact?: boolean }) {
             title={compact ? sceneSubtitle(id, lang) : undefined}
             onClick={() => !selected && changeScene(id)}
             className={cn(
-              "relative grid min-w-0 rounded-xl text-left outline-none transition-[box-shadow,background-color,scale] duration-150 focus-visible:shadow-focus active:scale-[0.98]",
+              "relative grid min-w-0 rounded-xl text-left outline-none transition-[box-shadow,background-color,scale] duration-150 focus-visible:shadow-focus",
               id === "general" && "col-span-2",
               compact
-                ? "min-h-11 content-center gap-1 px-3 py-2"
-                : "min-h-12 content-center px-3 py-2.5 w480:content-start w480:gap-1 w480:px-3.5 w480:py-3",
+                ? "min-h-11 content-center gap-1 px-3 py-2 active:scale-[0.98]"
+                : "min-h-11 content-center px-3 py-2 sm:min-h-12 sm:content-start sm:gap-1 sm:px-3.5 sm:py-3 sm:active:scale-[0.98]",
               selected
                 ? "bg-brand/[0.07] shadow-[0_0_0_1.5px_var(--brand)]"
                 : "bg-surface shadow-[0_0_0_1px_var(--line)] hover:shadow-[0_0_0_1px_var(--line-strong)] dark:bg-white/[0.04]",
@@ -401,15 +401,15 @@ export function SceneCards({ compact = false }: { compact?: boolean }) {
             <span
               className={cn(
                 "flex min-w-0 items-center font-medium",
-                compact ? "gap-1.5 pr-5 text-[14px] text-fg" : "gap-2 text-[15px] w480:gap-1.5 w480:pr-5",
-                !compact && (selected ? "text-brand w480:text-fg" : "text-fg"),
+                compact ? "gap-1.5 pr-5 text-[14px] text-fg" : "gap-2 text-[15px] sm:gap-1.5 sm:pr-5",
+                !compact && (selected ? "text-brand sm:text-fg" : "text-fg"),
               )}
             >
-              <Icon className={cn("shrink-0", compact ? "size-4" : "size-[18px] w480:size-4", selected ? "text-brand" : "text-muted")} />
-              <span className="truncate">{sceneLabel(id, lang)}</span>
+              <Icon className={cn("size-4 shrink-0", selected ? "text-brand" : "text-muted")} />
+              <span className={compact ? "truncate" : "min-w-0 sm:truncate"}>{sceneLabel(id, lang)}</span>
             </span>
-            {!compact && <span className="hidden text-[13px] leading-[1.45] text-muted w480:block">{sceneSubtitle(id, lang)}</span>}
-            {selected && <Check className={cn("absolute right-3 size-4 text-brand", compact ? "top-2.5" : "top-3 hidden w480:block")} />}
+            {!compact && <span className="hidden text-[13px] leading-[1.45] text-muted sm:block">{sceneSubtitle(id, lang)}</span>}
+            {selected && <Check className={cn("absolute right-3 size-4 text-brand", compact ? "top-2.5" : "top-3 hidden sm:block")} />}
           </button>
         );
       })}
@@ -417,9 +417,9 @@ export function SceneCards({ compact = false }: { compact?: boolean }) {
   );
   if (compact) return cards;
   return (
-    <div className="grid gap-2.5">
+    <div className="grid gap-1.5 sm:gap-2.5">
       {cards}
-      <p data-scene-subtitle={scene} className="px-1 text-[14px] leading-[1.5] text-fg/80 w480:hidden">
+      <p data-scene-subtitle={scene} className="px-1 text-[13px] leading-[1.4] text-fg/80 sm:hidden">
         {sceneSubtitle(scene, lang)}
       </p>
     </div>
@@ -445,27 +445,27 @@ export function SceneHint({ className }: { className?: string }) {
   );
 }
 
-/** Interviews on the desktop app: the floating window, compact and click-through, under the webcam. */
-export function StealthWindowTip() {
+/** Use the compact, click-through overlay under the webcam during interviews. */
+export function InterviewOverlayTip() {
   const { tr: t } = useTr();
-  if (!isElectron || !compactFloatingSupported || !clickThroughSupported) return null;
+  if (!isElectron || !/\bWindows\b/.test(navigator.userAgent) || !compactFloatingSupported || !clickThroughSupported) return null;
   return (
-    <div data-tip="stealth-window" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-brand/[0.06] px-3.5 py-2.5 text-[13px] leading-[1.5]">
-      <EyeOff className="size-4 shrink-0 text-brand" />
+    <div data-tip="interview-overlay" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-brand/[0.06] px-3.5 py-2.5 text-[13px] leading-[1.5]">
+      <PictureInPicture2 className="size-4 shrink-0 text-brand" />
       <span className="min-w-0 flex-1 basis-56 text-fg/85">
         {t(
-          "建议打开悬浮窗（紧凑视图 + 鼠标穿透）并移至摄像头正下方，共享整个屏幕时对方也看不见。",
-          "Open the compact floating window with click-through right below your webcam — it stays invisible in screen shares.",
+          "Windows 桌面版的主窗口与悬浮窗不进入共享画面。可在摄像头下方打开紧凑悬浮窗，开启鼠标穿透，边看要点边操作会议软件。",
+          "The main window and floating window of the Windows Desktop App stay out of your screen share. Open a compact, click-through overlay below your webcam to glance at notes while using your meeting app.",
         )}
       </span>
       <Button
         size="xs"
         variant="secondary"
         onClick={() =>
-          void openStealthWindow().catch((e) => toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open floating window")))
+          void openTopmostOverlay().catch((e) => toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open floating window")))
         }
       >
-        {t("打开隐身悬浮窗", "Open stealth window")}
+        {t("打开置顶悬浮窗", "Open top-most overlay")}
       </Button>
     </div>
   );
@@ -475,7 +475,7 @@ export function StealthWindowTip() {
 export function InterpretationTip() {
   const { tr: t } = useTr();
   return (
-    <p data-tip="interpretation" className="flex items-start gap-2 rounded-xl bg-surface-2/70 px-3.5 py-2.5 text-[13px] leading-[1.5] text-muted">
+    <p data-tip="interpretation" className="flex items-start gap-2 rounded-xl bg-surface-2/70 px-3.5 py-2.5 text-[13px] leading-[1.5] text-muted max-sm:px-2.5 max-sm:py-2">
       <Headphones className="mt-0.5 size-4 shrink-0" />
       <span>
         {t(
@@ -547,6 +547,7 @@ function PictureInput({ camera, label }: { camera: boolean; label: string }) {
 
 const chipClass =
   "relative inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[14px] font-medium whitespace-nowrap transition-[background-color,scale] duration-150 focus-within:shadow-focus active:scale-[0.97]";
+const tipChipClass = "max-sm:h-11 max-sm:px-2.5";
 
 /**
  * A picture of what is shown (slides, a handout, the whiteboard); what is read
@@ -584,7 +585,7 @@ export function PhotoButton({ variant = "row" }: { variant?: "row" | "icon" | "p
       className={cn(
         chipClass,
         "bg-screen/12 text-screen hover:bg-screen/18",
-        variant === "pill" && "px-4 text-[15px]",
+        variant === "pill" ? "px-4 text-[15px]" : tipChipClass,
       )}
     >
       <Icon className="size-[18px]" />
@@ -606,7 +607,7 @@ export function AlbumButton({ variant = "icon" }: { variant?: "icon" | "large" |
   const input = <PictureInput camera={false} label={t("添加单张图片", "Add one picture")} />;
   if (variant === "chip")
     return (
-      <label title={tip} data-photo="album" className={cn(chipClass, "bg-surface text-fg shadow-[0_0_0_1px_var(--line)] hover:bg-surface-2 dark:bg-white/[0.04]")}>
+      <label title={tip} data-photo="album" className={cn(chipClass, tipChipClass, "bg-surface text-fg shadow-[0_0_0_1px_var(--line)] hover:bg-surface-2 dark:bg-white/[0.04]")}>
         <Images className="size-[18px] text-muted" />
         {t("从相册选", "From photos")}
         {input}
@@ -631,7 +632,7 @@ export function AlbumButton({ variant = "icon" }: { variant?: "icon" | "large" |
  * How much Gloss does: captions only, a reply when the user is addressed, or
  * an answer to every question. A mode sets it; the user can always change it.
  */
-export function AssistanceField() {
+export function AssistanceField({ compactOnMobile = false }: { compactOnMobile?: boolean }) {
   const { tr: t } = useTr();
   const config = useGlossStore((s) => s.config);
   const qa = useGlossStore((s) => s.qaMode);
@@ -646,13 +647,35 @@ export function AssistanceField() {
     const auto = next === "all";
     if (useGlossStore.getState().qaMode !== auto) toggleQa(auto);
   }
-  return <div className="grid gap-3">
-    <Segmented stretch className="grid grid-cols-1 items-stretch" label={t("Gloss 帮到什么程度", "How Gloss helps")}
-      value={mode} onChange={(v) => void choose(v)}
-      options={[
-        { value: "captions", label: t("只看字幕和翻译", "Captions and translations only") },
-        { value: "addressed", label: t("点到我时提醒，并给一句回应", "Alert me and suggest a reply when addressed") },
-        { value: "all", label: t("别人的每个问题都给回答", "Answer every question from others") },
-      ]} />
-  </div>;
+  const options = [
+    { value: "captions", short: t("字幕与翻译", "Captions"), label: t("只看字幕和翻译", "Captions and translations only") },
+    { value: "addressed", short: t("被点名时", "If addressed"), label: t("点到我时提醒，并给一句回应", "Alert me and suggest a reply when addressed") },
+    { value: "all", short: t("每个问题", "Every question"), label: t("别人的每个问题都给回答", "Answer every question from others") },
+  ];
+  return (
+    <div className={cn("grid gap-3", compactOnMobile && "max-sm:gap-1.5")}>
+      <Segmented
+        stretch
+        className={cn(
+          "grid grid-cols-1 items-stretch",
+          compactOnMobile && "max-sm:grid-cols-3 max-sm:[&>button]:min-h-11 max-sm:[&>button]:px-1 max-sm:[&>button]:whitespace-normal",
+        )}
+        label={t("Gloss 帮到什么程度", "How Gloss helps")}
+        value={mode}
+        onChange={(v) => void choose(v)}
+        options={options.map(({ value, short, label }) => ({
+          value,
+          label: compactOnMobile ? (
+            <>
+              <span aria-hidden className="sm:hidden">{short}</span>
+              <span className="max-sm:sr-only">{label}</span>
+            </>
+          ) : label,
+        }))}
+      />
+      {compactOnMobile && (
+        <p className={cn(hintClass, "px-1 sm:hidden")}>{options.find((option) => option.value === mode)?.label}</p>
+      )}
+    </div>
+  );
 }

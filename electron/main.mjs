@@ -1,6 +1,6 @@
 // Gloss desktop app: the local server and the web UI in one window, plus what
 // a browser tab cannot do: computer audio from any shared window (loopback),
-// windows hidden from screen sharing, an always-on-top floating window and
+// Windows screen-share exclusion, an always-on-top floating window and
 // global shortcuts.
 import {
   app,
@@ -203,7 +203,7 @@ function createWindow(url) {
       spellcheck: false,
     },
   });
-  // Not visible to screen sharing or to Gloss's own screen recognition.
+  // Exclude the app from screen sharing and its own screen recognition on Windows.
   main.setContentProtection(true);
   main.webContents.setWindowOpenHandler(({ url: target, frameName, features }) => {
     if (frameName === "gloss-floating" && target === "about:blank") {
@@ -228,7 +228,7 @@ function createWindow(url) {
           alwaysOnTop: true,
           // Shown without taking focus from the meeting app (see below).
           show: false,
-          title: app.getLocale().toLowerCase().startsWith("zh") ? "Gloss 悬浮窗" : "Gloss Floating",
+          title: app.getLocale().toLowerCase().startsWith("zh") ? "Gloss 悬浮窗" : "Gloss Floating Window",
           icon: appIcon,
           backgroundColor: nativeTheme.shouldUseDarkColors ? "#141416" : "#f5f5f7",
           webPreferences: { backgroundThrottling: false },

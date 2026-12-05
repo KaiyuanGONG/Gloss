@@ -1,56 +1,51 @@
 import { statSync } from "node:fs";
 import path from "node:path";
-import express from "express";
-
 import { fileURLToPath } from "node:url";
+import express from "express";
+import { readEmail } from "./invite-admin-applications.mjs";
 import { renderInvitePage } from "./invite-web/page.mjs";
-import { attachVoskRoutes, createVoskCache, voskDirectory } from "./vosk-model.mjs";
 
 // sendFile with the folder as its root, so an install under a folder whose
 // name starts with a dot (such as ~/.local) still serves its files.
 /** @returns {[string, { root: string }]} */
 const fromFolder = (file) => [path.basename(file), { root: path.dirname(file) }];
 
-// Only these browser assets are public. The meeting server, store, and operator
-// files live outside this list.
 const webAssets = {
-  "app.mjs": "./invite-web/app.mjs",
-  "identity.mjs": "./invite-web/identity.mjs",
-  "capture.mjs": "./invite-web/capture.mjs",
-  "live-preview.mjs": "./invite-web/live-preview.mjs",
-  "meeting.mjs": "./invite-web/meeting.mjs",
-  "invite-model-errors.mjs": "../src/lib/invite-model-errors.mjs",
-  "photo.mjs": "./invite-web/photo.mjs",
-  "styles.css": "./invite-web/styles.css",
-  "audio-segmenter.mjs": "../src/lib/audio-segmenter.mjs",
-  "openrouter-budget.mjs": "../src/lib/openrouter-budget.mjs",
-  "stream-events.mjs": "../src/lib/stream-events.mjs",
-  "pcm-worklet.js": "../public/pcm-worklet.js",
+  "app.mjs": ["./invite-web/app.mjs", "text/javascript"],
+  "styles.css": ["./invite-web/styles.css", "text/css"],
+  "favicon.svg": ["./invite-web/icons/favicon.svg", "image/svg+xml"],
 };
 
-// Icons for the tab and for installing the page on a phone's home screen.
-const iconAssets = [
-  ["icon-192.png", "image/png"], ["icon-512.png", "image/png"], ["icon-maskable-512.png", "image/png"],
-  ["apple-touch-icon.png", "image/png"], ["favicon.svg", "image/svg+xml"],
-];
+// Existing installations update through this URL. Remove their offline shell
+// so the retired meeting page cannot be opened from its service-worker cache.
+const retireWorker = `
+self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter((name) => name.startsWith("gloss-trial-")).map((name) => caches.delete(name)));
+    await self.registration.unregister();
+  })());
+});
+`;
 
-export function attachInviteLanding(app, { store, windowsExe, windowsZip, webappUrl, showGitHub, providerLabel, allowApplications } = {}) {
-  const fullWebapp = webappUrl ? new URL(webappUrl) : null;
-  if (fullWebapp && (fullWebapp.protocol !== "https:" || fullWebapp.username || fullWebapp.password))
-    throw new Error("GLOSS_INVITE_WEBAPP_URL must be an HTTPS address.");
-  const previewAssets = [
-    ["vosk-0.0.8-worker.js", "text/javascript"],
-    ["draft-worker.js", "text/javascript"],
-    ["COPYING.txt", "text/plain"], ["NOTICE.txt", "text/plain"], ["MODEL-NOTICE.txt", "text/plain"],
-  ];
-  attachVoskRoutes(app, "/v1/web/asr-preview", createVoskCache({ dir: voskDirectory({ gateway: true }) }));
-  for (const [asset, mime] of previewAssets) {
-    const file = fileURLToPath(new URL("../public/asr-preview/" + asset, import.meta.url));
-    app.get("/v1/web/asr-preview/" + asset, (_req, res) => {
-      res.set({ "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" })
-        .type(mime).sendFile(...fromFolder(file));
-    });
-  }
+function optionalHttps(value, name) {
+  if (!value) return null;
+  const url = URL.parse(value);
+  if (url?.protocol !== "https:" || url.username || url.password)
+    throw new Error(name + " must be an HTTPS address.");
+  return url;
+}
+
+export function attachInviteLanding(app, {
+  store, windowsExe, windowsZip, webappUrl, showGitHub, allowApplications,
+  douyinUrl, contactEmail = "trial@meetgloss.com",
+} = {}) {
+  const fullWebapp = optionalHttps(webappUrl, "GLOSS_INVITE_WEBAPP_URL");
+  if (fullWebapp) fullWebapp.hash = "";
+  const douyin = optionalHttps(douyinUrl, "GLOSS_INVITE_DOUYIN_URL");
+  const contact = readEmail(contactEmail);
+  if (!contact) throw new Error("GLOSS_INVITE_CONTACT_EMAIL must be an email address.");
   const windowsPackage = windowsExe || windowsZip;
   const downloadFormat = windowsExe ? "exe" : "zip";
   if (windowsPackage) {
@@ -71,51 +66,32 @@ export function attachInviteLanding(app, { store, windowsExe, windowsZip, webapp
       });
     });
   }
-  for (const [name, mime] of iconAssets) {
-    const file = fileURLToPath(new URL("./invite-web/icons/" + name, import.meta.url));
-    app.get("/v1/web/" + name, (_req, res) => {
-      res.set({ "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" }).type(mime).sendFile(...fromFolder(file));
-    });
-  }
-  // The app manifest and the service worker cover /v1, where invitation links
-  // open, as well as /v1/, where the installed app starts.
-  const manifest = fileURLToPath(new URL("./invite-web/manifest.webmanifest", import.meta.url));
-  app.get("/v1/manifest.webmanifest", (_req, res) => {
-    res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" }).type("application/manifest+json").sendFile(...fromFolder(manifest));
-  });
-  const worker = fileURLToPath(new URL("./invite-web/sw.js", import.meta.url));
   app.get("/v1/sw.js", (_req, res) => {
     res.set({ "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Service-Worker-Allowed": "/v1" })
-      .type("text/javascript").sendFile(...fromFolder(worker));
+      .type("text/javascript").send(retireWorker);
   });
-  for (const [name, source] of Object.entries(webAssets)) {
+  for (const [name, [source, mime]] of Object.entries(webAssets)) {
     const file = fileURLToPath(new URL(source, import.meta.url));
-    app.get("/v1/web/" + name, (_req, res) => {
-      res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" })
-        .type(name.endsWith(".css") ? "text/css" : "text/javascript").sendFile(...fromFolder(file));
+    app.get(["/invite-assets/" + name, "/v1/web/" + name], (_req, res) => {
+      res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type(mime).sendFile(...fromFolder(file));
     });
   }
   const content = renderInvitePage({
     downloadFormat: windowsPackage ? downloadFormat : undefined,
-    providerLabel, webappUrl: fullWebapp?.href, allowApplications, showGitHub,
+    webappUrl: fullWebapp?.href, allowApplications, showGitHub, douyinUrl: douyin?.href, contactEmail: contact,
   });
   const securityPolicy = [
-    "default-src 'none'", "base-uri 'none'", windowsPackage ? "form-action 'self'" : "form-action 'none'", "frame-ancestors 'none'",
-    "style-src 'self'", "script-src 'self'", "connect-src 'self'", "worker-src 'self'",
-    // Its own icons, and the thumbnails of photos taken in the meeting.
-    "img-src 'self' blob:", "manifest-src 'self'",
+    "default-src 'none'", "img-src 'self' data:", "style-src 'self'", "script-src 'self'",
+    "connect-src 'self'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
   ].join("; ");
-  app.get("/", (_req, res) => {
-    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }).redirect(302, "/v1");
-  });
-  app.get(["/v1", "/v1/"], (_req, res) => {
+  app.get(["/", "/v1", "/v1/"], (_req, res) => {
     res.set({
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "Content-Security-Policy": securityPolicy,
       "X-Content-Type-Options": "nosniff",
       "X-Robots-Tag": "noindex, nofollow",
-      "Permissions-Policy": "microphone=(self), camera=(), display-capture=()",
+      "Permissions-Policy": "microphone=(), camera=(), display-capture=()",
     }).type("html").send(content);
   });
 }

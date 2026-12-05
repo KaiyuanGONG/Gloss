@@ -1,5 +1,7 @@
 import { driver, type Driver, type DriveStep } from "driver.js";
 import "driver.js/dist/driver.css";
+import { flushSync } from "react-dom";
+import { showStarPrompt } from "@/components/app/star-prompt";
 import { resolvedUiLang, useAppearance } from "./appearance";
 import { saveConfig } from "./config-client";
 import { tr } from "./i18n";
@@ -10,8 +12,8 @@ type Translate = (zh: string, en: string) => string;
 
 export function invitationGuide(t: Translate) {
   return t(
-    "兑换邀请码就能使用邀请提供的听写、翻译和回答。手动提问默认使用邀请的联网额度。Gloss 普通和直连邀请默认用 Tavily，大陆邀请默认用 DeepSeek。只有选择自己的服务时，才需要配置个人 Key。",
-    "Redeem an invitation for speech, translation and answers. Manual questions use its web search allowance by default. Gloss Standard and Direct invitations default to Tavily, and Mainland invitations default to DeepSeek. Choose your own service if you want to use a personal key.",
+    "填入邀请码或邀请链接，就能免配置体验 7 天，从首次激活起计。手动提问默认使用邀请的联网额度。Gloss 普通和直连邀请默认用 Tavily，大陆邀请默认用 DeepSeek。随时可以换用自己的 API Key。",
+    "Use your invite code or invitation link for 7 days from first activation, with no API Key setup. Manual questions use the invitation’s web search allowance by default. Gloss Standard and Direct invitations default to Tavily, and Mainland invitations default to DeepSeek. You can switch to your own API Key at any time.",
   );
 }
 
@@ -44,6 +46,14 @@ export function meetingGuide(t: Translate) {
 let active: Driver | null = null;
 export const tourRunning = () => !!active?.isActive();
 
+function visibleTarget(selector: string) {
+  return Array.from(document.querySelectorAll<HTMLElement>(selector)).find((element) => {
+    if (getComputedStyle(element).visibility !== "visible") return false;
+    const { width, height } = element.getBoundingClientRect();
+    return element.offsetParent !== null || (width > 0 && height > 0);
+  });
+}
+
 /**
  * Starts the tour on the example meeting. Returns false when it cannot start
  * (a meeting is being listened to).
@@ -52,10 +62,40 @@ export function startTour() {
   if (tourRunning()) return true;
   const lang = resolvedUiLang(useAppearance.getState().uiLang);
   if (!enterSample(lang)) return false;
-  showSample(lang);
-  // The tour's stops are on the meeting, not in the library.
-  useGlossStore.setState({ view: "meeting" });
+  // Commit the example layout before checking its responsive controls.
+  flushSync(() => {
+    showSample(lang);
+    useGlossStore.setState({ view: "meeting" });
+  });
+  const steps = meetingGuide(tr).flatMap(({ anchor, title, description }): DriveStep[] => {
+    const target = visibleTarget(`[data-tour="${anchor}"]`);
+    const photo = !target && anchor === "share" ? visibleTarget("header [data-photo]") : undefined;
+    const element = target ?? photo;
+    if (!element) return [];
+    return [{
+      element,
+      ...(anchor === "answers" && { onHighlightStarted: () => useGlossStore.setState({ answersOpen: true }) }),
+      popover: {
+        title: photo ? tr("拍照", "Take a photo") : title,
+        description: photo
+          ? tr("点顶栏的拍照按钮，拍下课件、讲义或白板。识别出的内容会插入转写记录，也能在「画面」里回看。", "Use the photo button in the toolbar to capture a slide, handout or whiteboard. Gloss adds the recognized text to the transcript, and you can revisit the photo in Screens.")
+          : description,
+        side: anchor === "answers" ? "left" : anchor === "transcript" ? "right" : "bottom",
+        align: anchor === "answers" || anchor === "transcript" ? "start" : "end",
+      },
+    }];
+  });
+  if (!steps.length) {
+    leaveSample();
+    return false;
+  }
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let doneButton: HTMLButtonElement | undefined;
+  let clickedDone = false;
+  // Driver also reports "done" for ArrowRight and handles its buttons at document capture.
+  const recordDoneClick = (event: MouseEvent) => {
+    clickedDone = !!doneButton && !doneButton.disabled && event.composedPath().includes(doneButton);
+  };
   const tour = driver({
     animate: !still,
     smoothScroll: !still,
@@ -66,13 +106,15 @@ export function startTour() {
     stagePadding: 6,
     stageRadius: 12,
     popoverClass: "gloss-tour",
-    showButtons: ["next"],
+    showButtons: ["next", "close"],
     showProgress: true,
     progressText: "{{current}} / {{total}}",
     nextBtnText: tr("下一步", "Next"),
     doneBtnText: tr("完成", "Done"),
+    closeBtnLabel: tr("关闭", "Close"),
     onPopoverRender: (popover, { driver: current }) => {
-      if (current.isLastStep()) return;
+      doneButton = current.isLastStep() ? popover.nextButton : undefined;
+      if (doneButton) return;
       const skip = document.createElement("button");
       skip.type = "button";
       skip.className = "gloss-tour-skip";
@@ -80,24 +122,18 @@ export function startTour() {
       skip.addEventListener("click", () => current.destroy());
       popover.footerButtons.prepend(skip);
     },
-    onDestroyed: () => {
+    onDestroyed: (_element, _step, { reason }) => {
+      window.removeEventListener("click", recordDoneClick, true);
       active = null;
       leaveSample();
       // Finished or skipped, it is not shown again by itself.
       if (!useGlossStore.getState().config?.onboarded) void saveConfig({ onboarded: true }).catch(() => {});
+      if (clickedDone && reason === "done") showStarPrompt();
     },
-    steps: meetingGuide(tr).map(({ anchor, title, description }): DriveStep => ({
-      element: `[data-tour="${anchor}"]`,
-      ...(anchor === "transcript" && { waitForElement: 4000 }),
-      ...(anchor === "answers" && { onHighlightStarted: () => useGlossStore.setState({ answersOpen: true }) }),
-      popover: {
-        title, description,
-        side: anchor === "answers" ? "left" : anchor === "transcript" ? "right" : "bottom",
-        align: anchor === "answers" || anchor === "transcript" ? "start" : "end",
-      },
-    })),
+    steps,
   });
   active = tour;
+  window.addEventListener("click", recordDoneClick, true);
   tour.drive();
   return true;
 }

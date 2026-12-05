@@ -2,11 +2,17 @@
 // modes, a meeting with its photo button, and the answers sheet, at 390×844 and
 // 360×780, in Chinese and English, light and dark. Nothing may run past the
 // edge of the screen, and every control a thumb needs must be reachable.
+// Also check first-run setup and the space left above the phone keyboard.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
 import path from "node:path";
 import test from "node:test";
-import { cleanup, fakeProvider, launchBrowser, speechWav, startGloss } from "./helpers.mjs";
+import express from "express";
+import { createInviteGateway, defaultInviteModels } from "../../server/invite-gateway.mjs";
+import { openInviteStore } from "../../server/invite-store.mjs";
+import { cleanup, fakeProvider, launchBrowser, root, speechWav, startGloss, tempDir } from "./helpers.mjs";
 
 const browser = await launchBrowser(speechWav());
 const options = { skip: !browser && "No browser available", timeout: 120_000 };
@@ -331,3 +337,161 @@ for (const run of runs) {
     assert.deepEqual(errors, []);
   });
 }
+
+test("First-run Web App guide fits all three steps at 360×780", options, async (t) => {
+  // The default build uses a local server. Run the web-only entry so step 3
+  // comes from a fresh browser database and shows the online storage text.
+  const { build } = await import("vite");
+  const listener = createServer().listen(0, "127.0.0.1");
+  t.after(() => new Promise((resolve) => listener.close(resolve)));
+  await once(listener, "listening");
+  const url = `http://127.0.0.1:${listener.address().port}`;
+  const outDir = tempDir("mobile-web");
+  await build({
+    root,
+    logLevel: "error",
+    define: {
+      "import.meta.env.VITE_WEB_ONLY": JSON.stringify("1"),
+      "import.meta.env.VITE_INVITE_GATEWAY": JSON.stringify(`${url}/v1`),
+    },
+    build: { outDir, reportCompressedSize: false },
+  });
+  const store = openInviteStore(":memory:");
+  t.after(() => store.close());
+  const invitation = store.issue("Mobile guide", "direct", { models: defaultInviteModels });
+  const gateway = createInviteGateway({
+    store, upstreamKey: "fixture-key", directModels: defaultInviteModels,
+    upstreamFetch: async () => { throw new Error("The guide should not request model output"); },
+  });
+  const web = express();
+  web.use(express.static(outDir));
+  web.use(gateway);
+  listener.on("request", web);
+
+  const { page, errors } = await phone(t, { width: 360, height: 780, lang: "en", theme: "light" });
+  await page.goto(url, { waitUntil: "networkidle" });
+  const guide = page.getByRole("dialog", { name: "Welcome to Gloss" });
+  const checkStep = async (step) => {
+    await guide.and(page.locator(`[data-welcome="${step}"]`)).waitFor();
+    await guide.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+    const box = await guide.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y >= 0 && box.y + box.height <= 780,
+      `Welcome step ${step} is outside 360×780: ${JSON.stringify(box)}`);
+    await fits(page, `Welcome step ${step}`);
+    for (const button of await guide.locator("footer button").all()) await reachable(button, `Welcome step ${step}`, 44);
+  };
+
+  const target = guide.getByRole("combobox", { name: "Your language" });
+  const meeting = guide.getByRole("combobox", { name: "Language of most meetings" });
+  await meeting.selectOption("fr");
+  await target.selectOption("zh");
+  await checkStep(1);
+  for (const select of [target, meeting]) await reachable(select, "Welcome languages", 44);
+  await shot(page, "360x780-en-welcome-1-languages");
+  await guide.locator('[data-action="welcome-next"]').tap();
+
+  await guide.locator("[data-web-services]").waitFor();
+  await checkStep(2);
+  await shot(page, "360x780-en-welcome-2-services");
+  await guide.getByRole("button", { name: /Use an invitation/ }).tap();
+  const code = guide.getByLabel("Invitation code or link");
+  await code.fill(invitation.code);
+  await fits(page, "Welcome step 2 invitation form");
+  await guide.getByRole("button", { name: "Redeem and use" }).tap();
+
+  await guide.getByText(/this browser’s local database/i).waitFor();
+  await checkStep(3);
+  await shot(page, "360x780-en-welcome-3-location");
+  await guide.locator('[data-action="welcome-done"]').tap();
+  await guide.waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+});
+
+test("A focused question and live captions stay visible at 390×430 above the keyboard", options, async (t) => {
+  const gloss = await startGloss(await fakeProvider(), {
+    sttEngine: "cloud", translateMode: "off", checkpoints: false, autoMinutes: false, meetingLang: "en", targetLang: "en",
+  });
+  t.after(() => gloss.stop());
+  const { page, errors } = await phone(t, { width: 390, height: 844, lang: "en", theme: "dark" });
+  await page.goto(gloss.url, { waitUntil: "networkidle" });
+  const L = LABELS.en;
+  await page.locator("header").first().getByRole("button", { name: L.start, exact: true }).tap();
+  await page.locator("[data-utterance] .caption-solo").first().waitFor({ timeout: 30_000 });
+
+  await page.locator('[data-answer-sheet="folded"]').getByRole("button", { name: L.answers }).tap();
+  const sheet = page.locator('[data-answer-sheet="open"]');
+  const ask = sheet.getByRole("textbox", { name: L.ask });
+  const send = sheet.getByRole("button", { name: L.send, exact: true });
+  const list = sheet.getByRole("region", { name: "Answers", exact: true }).locator(":scope > .overflow-y-auto");
+  await ask.focus();
+  await ask.fill("What should we do next?");
+
+  const checkKeyboardLayout = async (mode, expectedHeight) => {
+    await page.waitForFunction((expected) => {
+      const { offsetTop, height } = visualViewport;
+      const sheet = document.querySelector('[data-answer-sheet="open"]').getBoundingClientRect();
+      return Math.abs(height - expected) <= 1 && sheet.bottom <= offsetTop + height + 1;
+    }, expectedHeight);
+    const layout = await ask.evaluate((el) => {
+      const bar = document.querySelector('header[data-bar="stacked"]').getBoundingClientRect();
+      const sheet = el.closest("[data-answer-sheet]").getBoundingClientRect();
+      const input = el.getBoundingClientRect();
+      const { offsetTop, offsetLeft, height, width } = visualViewport;
+      const x = input.x + input.width / 2;
+      const y = input.y + input.height / 2;
+      const caption = [...document.querySelectorAll("[data-utterance] .caption-solo")].some((line) => {
+        const scroller = line.closest(".overflow-y-auto").getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(line);
+        return [...text.getClientRects()].some((box) => {
+          const top = Math.max(box.top, scroller.top, bar.bottom, offsetTop);
+          const bottom = Math.min(box.bottom, scroller.bottom, sheet.top, offsetTop + height);
+          return bottom - top >= 16 && line.contains(document.elementFromPoint(box.left + box.width / 2, (top + bottom) / 2));
+        });
+      });
+      return {
+        focused: document.activeElement === el,
+        inView: input.left >= offsetLeft && input.right <= offsetLeft + width + 1 &&
+          input.top >= offsetTop && input.bottom <= offsetTop + height + 1,
+        uncovered: el === document.elementFromPoint(x, y),
+        belowBar: input.top >= bar.bottom && sheet.top >= bar.bottom,
+        caption,
+      };
+    });
+    assert.deepEqual(layout, { focused: true, inView: true, uncovered: true, belowBar: true, caption: true }, mode);
+    assert.equal(await ask.inputValue(), "What should we do next?");
+    assert.ok(await send.isEnabled(), `${mode}: the question can be sent`);
+    assert.ok(await send.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const { offsetTop, height } = visualViewport;
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return box.top >= offsetTop && box.bottom <= offsetTop + height + 1 && el.contains(hit);
+    }), `${mode}: Send is visible and uncovered`);
+    assert.ok(await list.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const { offsetTop, height } = visualViewport;
+      const visible = Math.min(box.bottom, offsetTop + height) - Math.max(box.top, offsetTop);
+      el.scrollTop = 40;
+      return visible >= 16 && el.scrollHeight > el.clientHeight && el.scrollTop > 0;
+    }), `${mode}: the answers still have visible space to scroll`);
+    await fits(page, mode);
+    await apart(page, mode);
+  };
+
+  // Some phone browsers shrink only the visual viewport with the keyboard up.
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport, "height", { configurable: true, value: 430 });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  assert.equal(await page.evaluate(() => innerHeight), 844);
+  await checkKeyboardLayout("390×430 visual viewport", 430);
+
+  // Shrink the layout viewport itself, leaving even less room above the keyboard.
+  await page.evaluate(() => { delete visualViewport.height; });
+  await page.setViewportSize({ width: 390, height: 420 });
+  await checkKeyboardLayout("390×420 layout viewport", 420);
+  await shot(page, "390x420-en-keyboard");
+  await ask.blur();
+  await page.getByRole("textbox", { name: "Type a line said in the meeting" }).waitFor();
+  assert.deepEqual(errors, []);
+});

@@ -5,13 +5,13 @@ export const site = {
   // in the gateway's GLOSS_INVITE_APPLY_ORIGINS.
   applyEndpoint: "https://try.meetgloss.com/v1/invites/apply",
   // For people who already have an invitation.
-  trialUrl: "https://try.meetgloss.com/v1",
-  // Enable direct entry on the homepage once the full web app is deployed.
-  webAppUrl: { show: false, url: "https://app.meetgloss.com" },
+  trialUrl: "https://try.meetgloss.com",
+  // Direct entry for returning users and people with their own API Key.
+  webAppUrl: { show: true, url: "https://app.meetgloss.com" },
   contact: "trial@meetgloss.com",
-  // The repository is still private: its link and the open-source lines stay
-  // hidden until this is true.
-  github: { show: false, url: "https://github.com/KaiyuanGONG/Gloss" },
+  // Public open-source repository: shows GitHub links and Open-Source Local Build copy.
+  github: { show: true, url: "https://github.com/KaiyuanGONG/Gloss" },
+  douyin: { show: false, url: "https://www.douyin.com" },
   // Public Windows download. While false, the download buttons stay hidden and
   // the installer is only offered on the invite page. Set true once the
   // release is public: the hero and the Windows edition card then link here.

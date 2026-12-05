@@ -3,8 +3,8 @@ import { tr } from "./i18n";
 import { isElectron, native } from "./platform";
 
 // The floating window stays on top of the meeting app. In Chrome / Edge it is
-// a Document Picture-in-Picture window; in the desktop app, a frameless window
-// that screen sharing cannot see. React renders into it through a portal, so
+// a Document Picture-in-Picture window; in the Windows app, a frameless window
+// excluded from screen share. React renders into it through a portal, so
 // it shares the main window's state.
 
 type PipApi = {
@@ -143,7 +143,7 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
     );
   if (!win) throw new Error(tr("浏览器阻止了悬浮窗，请允许弹出窗口后重试。", "Popup blocked. Allow popups for this site and try again."));
   const doc = win.document;
-  doc.title = tr("Gloss 悬浮窗", "Gloss Floating");
+  doc.title = tr("Gloss 悬浮窗", "Gloss Floating Window");
   copyStyles(doc);
   doc.body.style.margin = "0";
   const root = doc.createElement("div");
@@ -166,7 +166,7 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
  * passing through, so the eyes stay near the camera and the meeting app keeps
  * the mouse. Ctrl+Alt+Shift+T gives the clicks back (to move it, say).
  */
-export async function openStealthWindow() {
+export async function openTopmostOverlay() {
   setFloatingLayout("compact");
   await openFloating({ nearCamera: true });
   // The desktop app registers the new window a moment after it opens.

@@ -6,6 +6,16 @@
 	}
 }
 
+(invite_routes) {
+	@invite path / /invite-assets/* /v1 /v1/*
+	handle @invite {
+		reverse_proxy 127.0.0.1:4387
+	}
+	handle {
+		respond 404
+	}
+}
+
 https://{$GLOSS_INVITE_PUBLIC_IP} {
 	tls {
 		issuer acme {
@@ -13,11 +23,9 @@ https://{$GLOSS_INVITE_PUBLIC_IP} {
 			profile shortlived
 		}
 	}
-	@invite path / /v1 /v1/*
-	handle @invite {
-		reverse_proxy 127.0.0.1:4387
-	}
-	handle {
-		respond 404
-	}
+	import invite_routes
+}
+
+https://try.meetgloss.com {
+	import invite_routes
 }

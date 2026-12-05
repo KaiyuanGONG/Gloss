@@ -5,11 +5,18 @@ import { inviteError } from "./invite-store.mjs";
 const regions = { mainland: "中国大陆", other: "其他地区" };
 const mailbox = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
-function readEmail(value) {
+export function readEmail(value) {
   if (typeof value !== "string") return null;
   const email = value.trim();
   if (email.length > 254 || !mailbox.test(email) || email.includes("..") || email.startsWith(".") || email.includes(".@")) return null;
   return email;
+}
+
+export function publicInviteAddress(value) {
+  const url = URL.parse(value);
+  if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/^\/(?:v1\/?)?$/.test(url.pathname))
+    throw new Error("GLOSS_INVITE_PUBLIC_LINK_URL must be an HTTPS URL at the root or /v1.");
+  return url;
 }
 
 // Another page that may post applications, such as the product site: an HTTPS
@@ -27,10 +34,7 @@ export function createInviteApplications({
   store, adminAddress, issueProfile, mainlandEnabled, snapshot, publicAddress, sender, signingKey, resendKey, fetch: sendFetch = fetch,
   applyOrigins = [],
 }) {
-  let base;
-  try { base = new URL(publicAddress); } catch { /* Report the configuration name without its contents. */ }
-  if (!base || base.protocol !== "https:" || base.username || base.password || base.search || base.hash || !/^\/v1\/?$/.test(base.pathname))
-    throw new Error("GLOSS_INVITE_PUBLIC_LINK_URL must be an HTTPS URL ending in /v1.");
+  const base = publicInviteAddress(publicAddress);
   if (!readEmail(sender) || sender !== sender.trim()) throw new Error("GLOSS_INVITE_MAIL_FROM must be a sender address.");
   if (typeof signingKey !== "string" || !/^[a-f0-9]{64}$/i.test(signingKey))
     throw new Error("GLOSS_INVITE_MAIL_SIGNING_KEY must be 32 bytes encoded as hex.");

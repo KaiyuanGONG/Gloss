@@ -28,18 +28,7 @@ function downloadWindows(address, code) {
   });
 }
 
-test("The gateway root redirects to the invite page", async (t) => {
-  const app = express();
-  attachInviteLanding(app);
-  const address = await listen(t, app);
-  const response = await fetch(address + "/", { redirect: "manual" });
-  assert.equal(response.status, 302);
-  assert.equal(response.headers.get("location"), "/v1");
-  assert.equal((await fetch(address + "/")).url, address + "/v1");
-  assert.equal((await fetch(address + "/", { method: "POST" })).status, 404);
-});
-
-test("Opening or previewing an invitation serves instructions without sending its code or redeeming it", async (t) => {
+test("Opening or previewing root and legacy invitations serves the same page directly", async (t) => {
   const app = express();
   app.enable("strict routing");
   const requests = [];
@@ -47,49 +36,61 @@ test("Opening or previewing an invitation serves instructions without sending it
   attachInviteLanding(app);
   const address = await listen(t, app);
   const invite = "glinv_" + "a".repeat(32);
-  for (const path of ["/v1", "/v1/"]) {
+  let firstPage;
+  for (const path of ["/", "/v1", "/v1/"]) {
     const url = address + path + "#invite=" + invite;
     const preview = await fetch(url, { method: "HEAD" });
     assert.equal(preview.status, 200);
     assert.equal(await preview.text(), "");
-    const response = await fetch(url);
+    const response = await fetch(url, { redirect: "manual" });
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /^text\/html; charset=utf-8/);
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
     assert.equal(response.headers.get("cache-control"), "no-store");
     const page = await response.text();
-    assert.match(page, /首次启动引导第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」粘贴同一条邀请链接/);
-    assert.match(page, /共用 7 天有效期和试用额度/);
-    assert.match(page, /<h2[^>]*>邀请页快速参会<\/h2>/);
-    assert.match(page, /<h2[^>]*>Windows 桌面加强版<\/h2>/);
-    assert.match(page, /<h2[^>]*>本机完整版（自部署）<\/h2>/);
-    assert.match(page, /<h2[^>]*>macOS 桌面版 · 规划中<\/h2>/);
-    assert.match(page, /源码待公开/);
-    assert.doesNotMatch(page, /github\.com|打开全功能在线网页版/);
-    assert.match(page, /请向邀请方索取 Windows 客户端/);
-    assert.doesNotMatch(page, /下载 Windows 桌面加强版/);
-    assert.ok(!page.includes('action="/v1/download/windows"'));
+    firstPage ??= page;
+    assert.equal(page, firstPage);
+    assert.equal(response.headers.get("location"), null);
+    assert.doesNotMatch(page, /github\.com|id="(?:open-webapp|download|apply-trial|meeting|start)"/);
+    assert.doesNotMatch(page, /\sstyle\s*=|<script(?![^>]*\bsrc=)|rel="manifest"/i);
     assert.ok(!page.includes(invite));
-    const policy = response.headers.get("content-security-policy");
-    assert.match(policy, /default-src 'none'/);
-    assert.match(policy, /form-action 'none'/);
-    assert.match(page, /id="start">开始会议/);
-    assert.match(page, /id="meeting-title">实时会议/);
-    assert.match(page, /value="auto">自动识别（多语种）/);
-    assert.match(page, /id="record-hint"[^>]*>会议记录暂存在当前浏览器，结束后可导出/);
-    assert.match(page, /type="module" src="\/v1\/web\/app\.mjs"/);
-    assert.match(policy, /connect-src 'self'/);
-    assert.match(policy, /script-src 'self'/);
+    const directives = response.headers.get("content-security-policy").split(";").map(directive => directive.trim());
+    for (const expected of [
+      "default-src 'none'", "img-src 'self' data:", "style-src 'self'", "script-src 'self'",
+      "connect-src 'self'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
+    ]) assert.ok(directives.includes(expected), expected);
+    assert.doesNotMatch(directives.join(";"), /unsafe-|worker-src|manifest-src/);
+    assert.match(page, /src="\/invite-assets\/app\.mjs"/);
+    assert.match(response.headers.get("permissions-policy"), /microphone=\(\)/);
+    assert.match(response.headers.get("permissions-policy"), /camera=\(\)/);
     assert.match(response.headers.get("permissions-policy"), /display-capture=\(\)/);
   }
-  assert.deepEqual(requests, [["HEAD", "/v1"], ["GET", "/v1"], ["HEAD", "/v1/"], ["GET", "/v1/"]]);
+  assert.deepEqual(requests, [["HEAD", "/"], ["GET", "/"], ["HEAD", "/v1"], ["GET", "/v1"], ["HEAD", "/v1/"], ["GET", "/v1/"]]);
+  assert.equal((await fetch(address + "/", { method: "POST" })).status, 404);
   assert.equal((await fetch(address + "/v1/download/windows", { method: "POST" })).status, 404);
-  for (const name of ["app.mjs", "identity.mjs", "capture.mjs", "meeting.mjs", "invite-model-errors.mjs", "audio-segmenter.mjs", "pcm-worklet.js", "stream-events.mjs", "styles.css"]) {
-    const asset = await fetch(address + "/v1/web/" + name);
-    assert.equal(asset.status, 200, name);
-    assert.match(asset.headers.get("content-type"), name.endsWith(".css") ? /css/ : /javascript/);
+});
+
+test("The distribution page serves only its public assets and retires the old meeting shell", async (t) => {
+  const app = express();
+  attachInviteLanding(app);
+  const address = await listen(t, app);
+  for (const [file, type] of [["app.mjs", /javascript/], ["styles.css", /css/], ["favicon.svg", /svg/]]) {
+    const canonical = await fetch(address + "/invite-assets/" + file);
+    const legacy = await fetch(address + "/v1/web/" + file);
+    assert.equal(canonical.status, 200, file);
+    assert.equal(legacy.status, 200, file);
+    assert.match(canonical.headers.get("content-type"), type);
+    assert.equal(canonical.headers.get("x-content-type-options"), "nosniff");
+    const body = await canonical.text();
+    assert.ok(body.length > 0);
+    assert.equal(await legacy.text(), body);
   }
-  assert.equal((await fetch(address + "/v1/web/invite-store.mjs")).status, 404);
+  for (const retired of [
+    "/v1/manifest.webmanifest", "/v1/web/asr-preview/draft-worker.js", "/v1/web/pcm-worklet.js",
+    "/v1/web/capture.mjs", "/v1/web/meeting.mjs", "/v1/web/photo.mjs", "/invite-assets/invite-store.mjs",
+  ]) {
+    assert.equal((await fetch(address + retired)).status, 404, retired);
+  }
 });
 
 test("Only a valid invitation downloads the configured Windows archive, without starting or extending its trial", async (t) => {
@@ -104,13 +105,9 @@ test("Only a valid invitation downloads the configured Windows archive, without 
   const address = await listen(t, app);
   const download = (code) => downloadWindows(address, code);
   const { code } = store.issue();
-  const landing = await fetch(address + "/v1#invite=" + code);
+  const landing = await fetch(address + "/#invite=" + code);
   const page = await landing.text();
-  assert.match(page, /下载 Windows 桌面加强版/);
-  assert.match(page, /<h2[^>]*>在线网页版（PWA）<\/h2>/);
-  assert.match(page, /id="open-webapp"[^>]*href="https:\/\/meet\.example\.org\/app\/" rel="noreferrer"><strong>打开全功能在线网页版（推荐）/);
-  assert.match(page, /解压 ZIP.*Gloss\.exe/);
-  assert.match(page, /试用包未签名.*SmartScreen/);
+  assert.match(page, /id="open-webapp"[^>]*href="https:\/\/meet\.example\.org\/app\/"/);
   assert.match(page, /method="post" action="\/v1\/download\/windows"/);
   assert.match(landing.headers.get("content-security-policy"), /form-action 'self'/);
   assert.equal((await fetch(address + "/v1/download/windows")).status, 404);
@@ -150,14 +147,10 @@ for (const { filename, includeZip } of [
     const app = createInviteGateway({ store, upstreamKey: "test", windowsExe, windowsZip });
     const address = await listen(t, app);
 
-    const landing = await fetch(address + "/v1");
+    const landing = await fetch(address + "/");
     const page = await landing.text();
     assert.match(landing.headers.get("content-security-policy"), /form-action 'self'/);
     assert.match(page, /method="post" action="\/v1\/download\/windows"/);
-    assert.match(page, /下载 \.exe 后双击运行/);
-    assert.match(page, /试用包未签名.*SmartScreen/);
-    assert.match(page, /更多信息 → 仍要运行/);
-    assert.doesNotMatch(page, /解压 ZIP/);
 
     assert.equal((await downloadWindows(address, "bad")).status, 400);
     const { code } = store.issue();
@@ -170,15 +163,18 @@ for (const { filename, includeZip } of [
   });
 }
 
-test("Enabling GitHub on the gateway exposes the self-hosting link", async (t) => {
+test("Configured author links appear on the distribution page", async (t) => {
   const store = openInviteStore(":memory:");
   t.after(() => store.close());
-  const app = createInviteGateway({ store, upstreamKey: "test", showGitHub: true });
+  const app = createInviteGateway({
+    store, upstreamKey: "test", showGitHub: true,
+    douyinUrl: "https://www.douyin.com/user/author", contactEmail: "help@example.test",
+  });
   const address = await listen(t, app);
-  const page = await (await fetch(address + "/v1")).text();
-  assert.match(page, /<h2[^>]*>开源本机完整版（自部署）<\/h2>/);
+  const page = await (await fetch(address + "/")).text();
   assert.match(page, /href="https:\/\/github\.com\/KaiyuanGONG\/Gloss"/);
-  assert.doesNotMatch(page, /源码待公开/);
+  assert.match(page, /href="https:\/\/www\.douyin\.com\/user\/author"/);
+  assert.match(page, /href="mailto:help@example\.test"/);
 });
 
 test("The selected download configuration must point to a file of the matching type", (t) => {

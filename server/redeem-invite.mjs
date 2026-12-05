@@ -12,6 +12,7 @@ function invitation(input) {
     const link = new URL(value);
     code = new URLSearchParams(link.hash.slice(1)).get("invite") ?? "";
     link.hash = "";
+    if (link.pathname === "/") link.pathname = "/v1";
     address = link.href;
   }
   if (!/^glinv_[a-f0-9]{32}$/.test(code)) throw fail("config", "请输入完整邀请码或邀请链接。");

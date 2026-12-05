@@ -6,12 +6,12 @@ import { openAdminAuth } from "../server/invite-admin-auth.mjs";
 import { createInviteGateway } from "../server/invite-gateway.mjs";
 import { openInviteStore } from "../server/invite-store.mjs";
 
-const publicAddress = "https://try.meetgloss.test/v1";
+const publicAddress = "https://try.meetgloss.test";
 const publicOrigin = new URL(publicAddress).origin;
 const sender = "trial@meetgloss.test";
 const applicant = "friend@example.test";
 
-async function fixture(t, { failOnce = false, applyOrigins } = {}) {
+async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publicAddress } = {}) {
   const store = openInviteStore(":memory:");
   const auth = openAdminAuth(":memory:");
   const server = createServer().listen(0, "127.0.0.1");
@@ -38,7 +38,7 @@ async function fixture(t, { failOnce = false, applyOrigins } = {}) {
   server.on("request", createInviteGateway({
     store, upstreamKey: "fixture-model", mainlandEnabled: true,
     admin: { auth, publicAddress: origin + "/v1" },
-    applications: { publicAddress, sender, signingKey: "a".repeat(64), resendKey: "resend-fixture", fetch: resendFetch, applyOrigins },
+    applications: { publicAddress: shareAddress, sender, signingKey: "a".repeat(64), resendKey: "resend-fixture", fetch: resendFetch, applyOrigins },
   }));
   let cookie = "";
   const request = (path, body, { from = origin, signedIn = true } = {}) =>
@@ -66,7 +66,7 @@ async function fixture(t, { failOnce = false, applyOrigins } = {}) {
 
 test("An email application waits for review and sends one notification to the forwarding address", async t => {
   const app = await fixture(t);
-  assert.match(await (await app.request("/v1")).text(), /申请试用/);
+  assert.match(await (await app.request("/")).text(), /id="apply-trial"/);
   assert.match(await (await app.request("/v1/admin")).text(), /试用申请/);
   assert.equal((await app.request("/v1/admin/api/applications")).status, 401);
   assert.equal((await app.request("/v1/invites/apply", { email: applicant, region: "other" }, { from: "https://elsewhere.test" })).status, 403);
@@ -109,13 +109,25 @@ test("Retrying approval sends the original branded seven-day invite and keeps th
   assert.ok(deliveries[0].key);
   assert.equal(deliveries[0].from, "Gloss <" + sender + ">");
   assert.equal(deliveries[0].reply_to, sender);
-  const code = deliveries[0].text.match(/https:\/\/try\.meetgloss\.test\/v1#invite=(glinv_[a-f0-9]{32})/)?.[1];
+  const code = deliveries[0].text.match(/https:\/\/try\.meetgloss\.test\/#invite=(glinv_[a-f0-9]{32})/)?.[1];
   assert.ok(code);
   const response = await app.request("/v1/invites/redeem", { code, token: "gls_" + "d".repeat(64) });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).profile, "mainland");
   const invitation = app.store.listInvites().items[0];
   assert.equal(Date.parse(invitation.expiresAt) - Date.parse(invitation.activatedAt), 7 * 86400_000);
+});
+
+test("Approval still sends a redeemable link when the legacy /v1 share address is configured", async t => {
+  const app = await fixture(t, { shareAddress: publicAddress + "/v1" });
+  assert.equal((await app.apply()).status, 202);
+  await app.login();
+  const [pending] = await app.applications();
+  assert.equal((await app.approve(pending.id)).status, 200);
+  const delivery = app.outbox.find(email => email.to.includes(applicant));
+  const code = delivery?.text.match(/https:\/\/try\.meetgloss\.test\/v1#invite=(glinv_[a-f0-9]{32})/)?.[1];
+  assert.ok(code);
+  assert.equal((await app.request("/v1/invites/redeem", { code, token: "gls_" + "e".repeat(64) })).status, 200);
 });
 
 test("The product site posts applications across origins; other sites still cannot", async t => {

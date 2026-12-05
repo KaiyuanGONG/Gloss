@@ -1,7 +1,7 @@
-// Optional local streaming drafts. The cloud recognizer owns the saved text.
+// Optional streaming drafts used by the full app's audio capture.
 export async function openLivePreview({ onText, signal }) {
   signal?.throwIfAborted();
-  const base = location.pathname.startsWith("/v1") ? "/v1/web/asr-preview/" : "/asr-preview/";
+  const base = "/asr-preview/";
   const worker = new Worker(base + "draft-worker.js");
   const progress = (phase, percent) => globalThis.dispatchEvent(new CustomEvent("gloss-live-preview-progress", { detail: { phase, percent } }));
   let recognizer, committed = "", closed = false;

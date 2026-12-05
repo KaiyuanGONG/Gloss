@@ -2,9 +2,8 @@
 //   main  · following a call or a class: transcript, the shared page, and the
 //           alert / answer column (three panes when there is room);
 //   float · presenting or interviewing: your shared screen underneath and the
-//           overlay only you see on top (slide cues, a question card, captions).
-// Both views are laid out at one locked height (styles.css), so nothing below
-// the stage moves while the script types, loops or switches view.
+//           overlay excluded from the share (slide cues, a question card, captions).
+// Each replay opens mid-conversation, with readable context before new text arrives.
 const SCRIPTS = {
   zh: {
     interpIdle: "耳机同传 · 中文离线语音",
@@ -19,23 +18,22 @@ const SCRIPTS = {
       points: ["每季度 $5,000", "回本周期约 14 个月"],
     },
     lines: [
-      { who: "对方 A · Lisa", speaker: "a", parts: [{ text: "Let’s walk through the Q3 numbers." }] },
+      { who: "说话人 A · Lisa", speaker: "a", parts: [{ text: "Let’s walk through the Q3 numbers." }] },
       {
-        who: "对方 A · Lisa",
+        who: "说话人 A · Lisa",
         speaker: "a",
         parts: [{ text: "We’ll " }, { text: "amortize", gloss: "摊销" }, { text: " the tooling cost over three quarters." }],
-        tts: true,
       },
       {
-        who: "对方 B · 王磊",
+        who: "说话人 B · 王磊",
         speaker: "b",
         parts: [{ text: "下个月我们先发" }, { text: "红蒙", fix: "鸿蒙", tag: "按读音纠错" }, { text: "版本。" }],
       },
-      { who: "对方 A · Lisa", speaker: "a", parts: [{ text: "Alex, does that timeline work for you?" }], calls: true },
+      { who: "说话人 A · Lisa", speaker: "a", parts: [{ text: "Alex, does that timeline work for you?" }], calls: true },
     ],
     ttsLabel: "耳机同传 · 分句朗读",
     ttsText: "“工具投入将分三个季度摊销。”",
-    alert: "叫到你了 · 对方 A",
+    alert: "叫到你了 · 说话人 A",
     pointsLabel: "要点",
     points: "预算分三个季度摊销；鸿蒙版本下个月先发。",
     sayLabel: "可以这样说",
@@ -45,7 +43,7 @@ const SCRIPTS = {
     floating: {
       sharing: "你正在共享整个屏幕",
       slide: "Q3 预算 · 第 4 页",
-      seen: "对方只看到这页幻灯片",
+      seen: "共享画面只显示幻灯片",
       shield: "不进入共享画面",
       meta: "提词卡 + 问题卡",
       cue: {
@@ -97,7 +95,6 @@ const SCRIPTS = {
         speaker: "b",
         parts: [{ text: "下个月我们先发" }, { text: "红蒙", fix: "鸿蒙", tag: "fixed by sound" }, { text: "版本。" }],
         tr: "Next month we ship the HarmonyOS build first.",
-        tts: true,
       },
       {
         who: "Speaker B · Wang Lei",
@@ -119,8 +116,8 @@ const SCRIPTS = {
     floating: {
       sharing: "You are sharing your whole screen",
       slide: "Q3 budget · Slide 4",
-      seen: "Others see only this slide",
-      shield: "Hidden from screen share",
+      seen: "Others see only your slides",
+      shield: "Excluded from screen share",
       meta: "Cue card + question card",
       cue: {
         who: "Cues · Slide 4",
@@ -172,15 +169,18 @@ export function startDemo(root, getLang) {
   const floatCaption = qFloat("caption");
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const stale = Symbol("superseded demo run");
   let run = 0;
-  let visible = true;
+  let onscreen = true;
   let paused = false;
+  let animating = false;
   let view = "main";
   let clock = 8 * 60 + 12;
   let clockTimer;
   let resumeWaiters = [];
 
   const getScript = () => SCRIPTS[getLang()] ?? SCRIPTS.zh;
+  const isVisible = () => onscreen && document.visibilityState === "visible";
 
   function flushResume() {
     const list = resumeWaiters;
@@ -204,7 +204,7 @@ export function startDemo(root, getLang) {
 
   function updateClockTimer() {
     clearInterval(clockTimer);
-    if (!visible || paused || still.matches) return;
+    if (!isVisible() || paused || still.matches) return;
     clockTimer = setInterval(() => {
       clock++;
       const el = q("clock");
@@ -221,14 +221,12 @@ export function startDemo(root, getLang) {
   }
 
   async function wait(ms, id) {
-    if (id !== run) throw new Error("stale");
-    await new Promise((resolve, reject) => {
-      setTimeout(() => (id === run ? resolve() : reject(new Error("stale"))), ms);
-    });
-    while (paused) {
+    if (id !== run) throw stale;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    while (id === run && paused) {
       await new Promise((resolve) => resumeWaiters.push(resolve));
-      if (id !== run) throw new Error("stale");
     }
+    if (id !== run) throw stale;
   }
 
   async function typeText(node, text, id, perChar) {
@@ -245,11 +243,12 @@ export function startDemo(root, getLang) {
 
   function resetMain(script) {
     lines.replaceChildren();
-    page.classList.remove("show");
-    tts.classList.remove("show");
+    lines.scrollTop = 0;
+    page.classList.add("show");
+    tts.classList.add("show");
     alert.classList.remove("show");
     answer.classList.remove("show");
-    setInterp(false);
+    setInterp(true);
     q("pane-lines").textContent = script.panes.lines;
     q("pane-page").textContent = script.panes.page;
     q("pane-side").textContent = script.panes.side;
@@ -258,7 +257,7 @@ export function startDemo(root, getLang) {
     q("page-summary").textContent = script.page.summary;
     q("page-points").replaceChildren(...script.page.points.map((point) => h("li", "", point)));
     q("tts-label").textContent = script.ttsLabel;
-    q("tts-text").textContent = "";
+    q("tts-text").textContent = script.ttsText;
     alert.textContent = script.alert;
     q("points-label").textContent = script.pointsLabel;
     q("say-label").textContent = script.sayLabel;
@@ -289,20 +288,14 @@ export function startDemo(root, getLang) {
     qFloat("cap-tr").textContent = "";
   }
 
-  function trim() {
-    while (lines.children.length > 2 && lines.scrollHeight > lines.clientHeight + 2) {
-      lines.firstElementChild.remove();
-    }
-  }
-
-  async function showLine(line, id, animate) {
-    const item = h("li", "line" + (line.calls ? " calls" : "") + (line.parts.some((p) => p.gloss) ? " has-gloss" : ""));
+  async function showLine(line, id, { animate = false, type = animate } = {}) {
+    const following = lines.scrollTop + lines.clientHeight >= lines.scrollHeight - 2;
+    const item = h("li", line.calls ? "line calls" : "line");
     item.append(h("span", `speaker-pill speaker-${line.speaker}`, line.who));
     const text = h("p", "said");
     item.append(text);
     lines.append(item);
-    trim();
-    if (animate) await wait(30, id);
+    if (type) await wait(30, id);
     item.classList.add("show");
     for (const part of line.parts) {
       if (part.gloss) {
@@ -311,8 +304,8 @@ export function startDemo(root, getLang) {
         const inner = h("span", "", "");
         word.append(inner, note);
         text.append(word);
-        await typeText(inner, part.text, id, animate ? 42 : 0);
-        if (animate) await wait(220, id);
+        await typeText(inner, part.text, id, type ? 42 : 0);
+        if (type) await wait(220, id);
         word.classList.add("show");
       } else if (part.fix) {
         const fix = h("span", "fix");
@@ -320,61 +313,45 @@ export function startDemo(root, getLang) {
         const right = h("span", "right", part.fix);
         fix.append(wrong, right);
         text.append(fix);
-        await typeText(wrong, part.text, id, animate ? 65 : 0);
+        await typeText(wrong, part.text, id, type ? 65 : 0);
         const rest = line.parts.slice(line.parts.indexOf(part) + 1).map((p) => p.text).join("");
         const tail = h("span", "", "");
         text.append(tail);
-        await typeText(tail, rest, id, animate ? 65 : 0);
-        if (animate) await wait(800, id);
+        await typeText(tail, rest, id, type ? 65 : 0);
+        if (animate) await wait(600, id);
         fix.classList.add("fixed");
         text.append(h("span", "fix-tag", part.tag));
         break;
       } else {
         const span = h("span", "", "");
         text.append(span);
-        await typeText(span, part.text, id, animate ? (/[一-鿿]/.test(part.text) ? 62 : 40) : 0);
+        await typeText(span, part.text, id, type ? (/[一-鿿]/.test(part.text) ? 62 : 40) : 0);
       }
     }
     if (line.tr) {
-      if (animate) await wait(260, id);
+      if (type) await wait(260, id);
       const tr = h("p", "tr", "");
       item.append(tr);
-      await typeText(tr, line.tr, id, animate ? 25 : 0);
+      await typeText(tr, line.tr, id, type ? 25 : 0);
     }
-    trim();
+    if (type && following) lines.scrollTop = lines.scrollHeight;
   }
 
   async function playMainOnce(id, animate) {
     const script = getScript();
     resetMain(script);
-    root.classList.remove("fade");
     const [first, second, third, fourth] = script.lines;
-    if (animate) await wait(420, id);
-    await showLine(first, id, animate);
-    if (animate) await wait(700, id);
-    page.classList.add("show");
-    if (animate) await wait(950, id);
-    await showLine(second, id, animate);
-    if (second.tts) {
-      setInterp(true);
-      tts.classList.add("show");
-      await typeText(q("tts-text"), script.ttsText, id, animate ? 22 : 0);
-    }
-    if (animate) await wait(1000, id);
-    await showLine(third, id, animate);
-    if (third.tts) {
-      setInterp(true);
-      tts.classList.add("show");
-      await typeText(q("tts-text"), script.ttsText, id, animate ? 22 : 0);
-    }
-    if (animate) await wait(1100, id);
-    await showLine(fourth, id, animate);
-    if (animate) await wait(420, id);
+    await showLine(first, id);
+    await showLine(second, id);
+    await showLine(third, id, { animate, type: false });
+    if (animate) await wait(600, id);
+    await showLine(fourth, id, { animate });
+    if (animate) await wait(220, id);
     alert.classList.add("show");
-    if (animate) await wait(550, id);
+    if (animate) await wait(240, id);
     answer.classList.add("show");
     await typeText(q("points"), script.points, id, animate ? 20 : 0);
-    if (animate) await wait(320, id);
+    if (animate) await wait(180, id);
     await typeText(q("say"), script.say, id, animate ? 22 : 0);
   }
 
@@ -390,10 +367,8 @@ export function startDemo(root, getLang) {
     const script = getScript();
     const fl = script.floating;
     resetFloat(script);
-    root.classList.remove("fade");
 
     // Cue card: the points for the slide on screen, ticked off as they are said.
-    if (animate) await wait(350, id);
     const cue = card(fl.cue.who, fl.cue.badge, "pinned");
     const checks = h("ul", "float-checks");
     const items = fl.cue.checks.map((text) => {
@@ -404,11 +379,10 @@ export function startDemo(root, getLang) {
     checks.append(...items);
     cue.append(checks);
     floatQueue.append(cue);
-    if (animate) await wait(30, id);
     cue.classList.add("show");
     for (const [index, item] of items.entries()) {
       const last = index === items.length - 1;
-      if (animate) await wait(last ? 650 : 800, id);
+      if (animate && index > 0) await wait(650, id);
       item.classList.add(last ? "pending" : "done");
       item.lastElementChild.textContent = last ? fl.cue.pending : fl.cue.covered;
     }
@@ -431,15 +405,12 @@ export function startDemo(root, getLang) {
     await typeText(qFloat("cap-tr"), fl.captionTr, id, animate ? 22 : 0);
   }
 
-  async function play(id) {
-    const animate = !still.matches && !paused;
+  async function play(id, animate) {
     for (;;) {
       if (view === "main") await playMainOnce(id, animate);
       else await playFloatOnce(id, animate);
       if (!animate) return;
       await wait(5200, id);
-      root.classList.add("fade");
-      await wait(600, id);
     }
   }
 
@@ -448,8 +419,10 @@ export function startDemo(root, getLang) {
     flushResume();
     syncControls();
     updateClockTimer();
-    if (!visible) return;
-    play(id).catch(() => { /* Superseded by a newer run. */ });
+    animating = isVisible() && !still.matches && !paused;
+    play(id, animating).catch((error) => {
+      if (error !== stale) throw error;
+    });
   }
 
   function setView(next) {
@@ -472,6 +445,10 @@ export function startDemo(root, getLang) {
 
   toggleBtn?.addEventListener("click", () => {
     paused = !paused;
+    if (!paused && !animating && isVisible() && !still.matches) {
+      restart();
+      return;
+    }
     syncControls();
     updateClockTimer();
     if (!paused) flushResume();
@@ -482,33 +459,14 @@ export function startDemo(root, getLang) {
     restart();
   });
 
-  let size = "";
-  new ResizeObserver(([entry]) => {
-    const next = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
-    if (next === size) return;
-    size = next;
-    requestAnimationFrame(() => {
-      if (view !== "main") return;
-      if (still.matches || paused) restart();
-      else trim();
-    });
-  }).observe(lines);
-
   new IntersectionObserver(([entry]) => {
-    const now = entry.isIntersecting && document.visibilityState === "visible";
-    if (now !== visible) {
-      visible = now;
+    if (entry.isIntersecting !== onscreen) {
+      onscreen = entry.isIntersecting;
       restart();
     }
   }).observe(root);
 
-  document.addEventListener("visibilitychange", () => {
-    const now = document.visibilityState === "visible";
-    if (now !== visible) {
-      visible = now;
-      restart();
-    }
-  });
+  document.addEventListener("visibilitychange", restart);
 
   still.addEventListener?.("change", restart);
   return restart;

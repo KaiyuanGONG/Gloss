@@ -63,6 +63,7 @@ const safeArea =
 
 export function MeetingApp() {
   const meeting = useMeeting();
+  const app = useRef<HTMLDivElement>(null);
   const { tr: t } = useTr();
   const [preparing, setPreparing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -71,6 +72,19 @@ export function MeetingApp() {
   const listening = useGlossStore((s) => s.listening);
 
   useEffect(() => watchAppearance(), []);
+  useEffect(() => {
+    const frame = app.current;
+    const viewport = window.visualViewport;
+    if (!frame || !viewport) return;
+    // Some mobile browsers shrink only the visual viewport for the keyboard.
+    const resize = () => {
+      if (viewport.scale === 1) frame.style.setProperty("--visual-height", `${viewport.height}px`);
+      else frame.style.removeProperty("--visual-height");
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => viewport.removeEventListener("resize", resize);
+  }, []);
   useServiceWatch();
   // A phone on the table stays awake while it listens; paused, ended or in the background, it may sleep.
   useWakeLock(listening);
@@ -140,7 +154,14 @@ export function MeetingApp() {
   return (
     <MeetingContext.Provider value={meeting}>
       <TooltipProvider>
-        <div className={cn("flex h-[calc(100dvh/var(--ui-zoom,1))] min-h-0 flex-col bg-bg text-fg", safeArea)}>
+        <div
+          ref={app}
+          className={cn(
+            "flex h-[calc(100dvh/var(--ui-zoom,1))] min-h-0 flex-col bg-bg text-fg",
+            "max-sm:h-[calc(min(100dvh,var(--visual-height,100dvh))/var(--ui-zoom,1))]",
+            safeArea,
+          )}
+        >
           <TopBar
             onStart={onStart}
             preparing={preparing}
@@ -425,12 +446,25 @@ function AnswerSheet() {
       data-tour="answers"
       data-answer-sheet={open ? "open" : "folded"}
       className={cn(
-        "shrink-0 overflow-hidden border-t border-line bg-bg transition-[height] duration-300 ease-[var(--ease-sheet)]",
-        open ? "h-[55%]" : "h-11",
+        "shrink-0 overflow-hidden border-t border-line bg-bg transition-[height] duration-300 ease-[var(--ease-sheet)] motion-reduce:transition-none",
+        // Keep room for the transcript until the workspace needs to prioritize the question box.
+        open ? "h-[55%] max-sm:h-[min(100%,clamp(10.25rem,calc(100%-8.5rem),55%))]" : "h-11",
       )}
     >
       {/* Stays mounted while folded, so a question being typed is kept. */}
-      <div className={cn("h-full", !open && "hidden")}>
+      <div className={cn(
+        "h-full",
+        // In a short workspace, compact the composer and hide quick questions while typing.
+        "[@container_(max-height:24rem)]:[&>section>header]:h-10",
+        "[@container_(max-height:24rem)]:[&>section>.overflow-y-auto]:overscroll-contain",
+        "[@container_(max-height:24rem)]:[&>section>div:last-child]:max-h-[calc(100%-2.5rem)]",
+        "[@container_(max-height:24rem)]:[&>section>div:last-child]:overflow-y-auto",
+        "[@container_(max-height:24rem)]:[&>section>div:last-child]:py-1.5",
+        "[@container_(max-height:24rem)]:[&_.overflow-x-auto]:mb-1",
+        "[@container_(max-height:24rem)]:[&>section>div:has(textarea:focus)>.overflow-x-auto]:hidden",
+        "[@container_(max-height:24rem)]:[&_textarea]:max-h-14",
+        !open && "hidden",
+      )}>
         <QaPanel onCollapse={() => useGlossStore.setState({ answersOpen: false })} />
       </div>
       {!open && (
@@ -534,8 +568,12 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
       </div>
     );
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface">
-      <div className="relative min-h-0 flex-1">
+    <div className={cn(
+      "flex min-h-0 flex-1 flex-col bg-surface max-sm:[container-type:size]",
+      // Keep the caption text in view while the question composer has focus.
+      "[@container_(max-height:24rem)]:[&:has([data-answer-sheet=open]_textarea:focus)_[data-tour=transcript]>form]:hidden",
+    )}>
+      <div className="relative min-h-0 flex-1 max-sm:overflow-hidden">
         <Stage onStart={onStart} preparing={preparing} />
         {screensOpen && <ScreensDrawer />}
       </div>

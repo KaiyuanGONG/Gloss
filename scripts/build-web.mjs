@@ -83,7 +83,7 @@ await write("_headers", `/*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(self), display-capture=(self), geolocation=()
+  Permissions-Policy: camera=(self), microphone=(self), display-capture=(self), geolocation=()
 
 /web-assets-worker.js
   Cache-Control: no-cache

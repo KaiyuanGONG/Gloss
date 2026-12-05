@@ -15,7 +15,7 @@ import {
   SceneCards,
   SceneHint,
   SourceField,
-  StealthWindowTip,
+  InterviewOverlayTip,
   cameraFirst,
   saveSetting,
   translateOptions,
@@ -35,8 +35,8 @@ const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="grid gap-2">
-      <div className="flex items-baseline justify-between gap-3 px-1">
+    <section className="grid gap-1.5 sm:gap-2">
+      <div className="flex items-center justify-between gap-3 px-1 sm:items-baseline">
         <h2 className="text-[15px] font-semibold">{title}</h2>
         {aside}
       </div>
@@ -67,15 +67,15 @@ function Choice({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        "relative grid min-w-0 content-start gap-1 rounded-xl px-3.5 py-3 text-left outline-none transition-[box-shadow,background-color] duration-150 focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50",
+        "relative grid min-w-0 content-start gap-1 rounded-xl px-3.5 py-3 text-left outline-none transition-[box-shadow,background-color] duration-150 focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11 max-sm:px-2 max-sm:py-2",
         selected
           ? "bg-brand/[0.07] shadow-[0_0_0_1.5px_var(--brand)]"
           : "bg-surface shadow-[0_0_0_1px_var(--line)] hover:not-disabled:shadow-[0_0_0_1px_var(--line-strong)] dark:bg-white/[0.04]",
       )}
     >
-      <span className="flex items-center gap-1.5 pr-5 text-[15px] font-medium text-fg">{title}</span>
-      <span className="text-[13px] leading-[1.45] text-muted">{hint}</span>
-      {selected && <Check className="absolute top-3 right-3 size-4 text-brand" />}
+      <span className="pr-4 text-[13px] leading-tight font-medium text-fg sm:flex sm:items-center sm:gap-1.5 sm:pr-5 sm:text-[15px] sm:leading-normal">{title}</span>
+      <span className="text-[13px] leading-[1.35] text-muted sm:leading-[1.45]">{hint}</span>
+      {selected && <Check className="absolute top-2 right-1.5 size-3.5 text-brand sm:top-3 sm:right-3 sm:size-4" />}
     </button>
   );
 }
@@ -87,8 +87,11 @@ function TranslateChoice() {
   const same = useSameLanguage();
   if (!config) return null;
   return (
-    <Section title={t("翻译", "Translation")} aside={<MyLanguage />}>
-      <div role="radiogroup" aria-label={t("翻译", "Translation")} className="grid gap-2 sm:grid-cols-3">
+    <Section
+      title={t("翻译", "Translation")}
+      aside={<MyLanguage className="max-sm:[&_button]:my-0 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 max-sm:[&_button]:justify-center" />}
+    >
+      <div role="radiogroup" aria-label={t("翻译", "Translation")} className="grid grid-cols-3 gap-1.5 sm:gap-2">
         {translateOptions(t, langLabel(config.targetLang, lang)).map((o) => (
           <Choice
             key={o.value}
@@ -110,7 +113,7 @@ function TranslateChoice() {
 }
 
 /** Optional background for answers, translation and minutes; asked for in the words of the mode. */
-function MeetingBackground() {
+function MeetingBackground({ compact }: { compact: boolean }) {
   const { lang, tr: t } = useTr();
   const saved = useGlossStore((s) => s.config?.sceneNote ?? "");
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
@@ -119,18 +122,18 @@ function MeetingBackground() {
   const copy = backgroundCopy(scene, lang);
   return (
     <div>
-      <label className="mt-1 grid gap-1.5" title={t("用于字幕选词、问答和纪要", "Used for captions, answers and minutes")}>
+      <label className="grid gap-1 sm:mt-1 sm:gap-1.5" title={t("用于字幕选词、问答和纪要", "Used for captions, answers and minutes")}>
         <span className="px-1 text-[13px] font-medium text-muted">{copy.title}</span>
         <Textarea
           value={note}
           maxLength={1500}
           rows={2}
-          className="min-h-16"
+          className="min-h-16 max-sm:min-h-[52px] max-sm:py-1.5 max-sm:leading-5"
           onChange={(e) => setNote(e.target.value)}
           onBlur={() => {
             if (note.trim() !== saved.trim()) void saveSetting({ sceneNote: note }).catch(() => {});
           }}
-          placeholder={copy.placeholder}
+          placeholder={compact ? copy.placeholder.split(/例如：| e\.g\. /, 1)[0] : copy.placeholder}
         />
       </label>
     </div>
@@ -138,17 +141,17 @@ function MeetingBackground() {
 }
 
 /** The chosen mode, what it does, and what it asks for before the meeting. */
-function SceneSection() {
+function SceneSection({ compact }: { compact: boolean }) {
   const { tr: t } = useTr();
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   return (
-    <Section title={t("这场是什么场景？", "What kind of session is this?")}>
+    <Section title={t("场景模式", "Session mode")}>
       <SceneCards />
       <SceneHint className="px-1" />
-      {scene === "interview" && <StealthWindowTip />}
+      {scene === "interview" && <InterviewOverlayTip />}
       {scene === "business" && <InterpretationTip />}
       {scene === "presentation" && <SlideCuesSetup />}
-      <MeetingBackground />
+      <MeetingBackground compact={compact} />
     </Section>
   );
 }
@@ -180,7 +183,7 @@ function Documents() {
     await addTextDocument(t(`粘贴的资料 ${stamp}`, `Pasted text ${stamp}`), text, false, "meeting");
     setBusy("");
   }
-  const link = "inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg w480:h-8";
+  const link = "inline-flex h-11 items-center gap-1 rounded-lg px-1.5 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg sm:h-8 sm:gap-1.5 sm:px-2";
   return (
     <Section title={t("资料", "Documents")}>
       <div
@@ -217,18 +220,18 @@ function Documents() {
           }
         }}
         className={cn(
-          "grid cursor-pointer justify-items-center gap-1 rounded-xl border border-dashed px-4 py-4 text-center outline-none transition-colors focus-visible:shadow-focus",
+          "grid cursor-pointer justify-items-center gap-0.5 rounded-xl border border-dashed px-3 py-2.5 text-center outline-none transition-colors focus-visible:shadow-focus sm:gap-1 sm:px-4 sm:py-4",
           over ? "border-brand bg-brand/8" : "border-line-strong hover:bg-surface-2/50",
         )}
       >
         {busy ? (
-          <p role="status" className="flex items-center gap-2 py-2.5 text-[15px] text-muted">
-            <LoaderCircle className="size-4 animate-spin" />
+          <p role="status" className="flex min-w-0 items-center gap-2 py-2.5 text-[15px] text-muted wrap-anywhere">
+            <LoaderCircle className="size-4 shrink-0 animate-spin" />
             {busy}
           </p>
         ) : (
           <>
-            <Upload className="size-5 text-muted" />
+            <Upload className="hidden size-5 text-muted sm:block" />
             <p className="text-[15px] text-fg">
               {/* Touch screens have nothing to drag from. */}
               {cameraFirst
@@ -270,7 +273,7 @@ function Documents() {
       {docs.length > 0 && (
         <ul className={cn(card, "divide-y divide-line overflow-hidden")}>
           {docs.map((doc) => (
-            <li key={doc.id} data-document={doc.scope ?? "library"} className="flex items-center gap-2.5 py-1 pr-1.5 pl-3.5">
+            <li key={doc.id} data-document={doc.scope ?? "library"} className="flex items-center gap-1.5 py-1 pr-1.5 pl-2.5 sm:gap-2.5 sm:pl-3.5">
               <FileText className="size-4 shrink-0 text-muted" />
               <span className="min-w-0 flex-1 truncate text-[15px]" title={doc.name}>
                 {doc.builtin ? t("示例 · ", "Sample · ") : ""}
@@ -290,6 +293,7 @@ function Documents() {
                   <Button
                     variant="ghost"
                     size="xs"
+                    className="max-sm:min-h-11 max-sm:min-w-11"
                     disabled={!!busy}
                     data-action="keep-document"
                     title={t("以后每场会议都用这份资料", "Use this document in every meeting from now on")}
@@ -306,6 +310,7 @@ function Documents() {
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="max-sm:size-11"
                 disabled={!!busy}
                 aria-label={t(`删除 ${doc.name}`, `Delete ${doc.name}`)}
                 onClick={() => void removeDocument(doc.id)}
@@ -356,6 +361,7 @@ function Documents() {
  * then one clear way to begin.
  */
 export function ReadyPanel({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
+  const narrow = !useMediaQuery("(min-width: 640px)");
   const two = useMediaQuery("(min-width: 860px)");
   const { tr: t } = useTr();
   const loaded = useGlossStore((s) => s.loaded);
@@ -364,13 +370,13 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-        <div className="enter-rise mx-auto grid w-full max-w-[640px] gap-6 px-4 pt-6 pb-6 w480:px-5 w480:pt-8 md:pt-10">
-          <div className="grid gap-1.5">
-            <GlossMark variant="full" label="Gloss" className="mb-2 h-9 w-auto justify-self-start" />
-            <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em]">
+        <div className="enter-rise mx-auto grid w-full max-w-[640px] gap-3.5 px-4 py-3.5 w480:px-5 sm:gap-6 sm:pt-8 sm:pb-6 md:pt-10">
+          <div className="grid gap-1 sm:gap-1.5">
+            <GlossMark variant="full" label="Gloss" className="mb-0.5 h-7 w-auto justify-self-start sm:mb-2 sm:h-9" />
+            <h1 className="font-display text-[22px] leading-tight font-semibold tracking-[-0.02em] sm:text-[26px]">
               {t("新会议", "New meeting")}
             </h1>
-            <p className="text-[15px] leading-relaxed text-muted">
+            <p className="text-[13px] leading-5 text-muted sm:text-[15px] sm:leading-relaxed">
               {/* Where answers show up depends on the window: a column on the right, or a sheet below. */}
               {two
                 ? t(
@@ -383,21 +389,29 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
                   )}
             </p>
           </div>
-          <SceneSection />
+          <SceneSection compact={narrow} />
           <Section title={t("声音从哪来", "Audio source")}>
             <div className={cn(card, "overflow-hidden")}>
-              <div className="px-3.5 py-3"><SourceField busy={busy} /></div>
+              <div className="px-3 py-2 sm:px-3.5 sm:py-3"><SourceField busy={busy} /></div>
             </div>
           </Section>
+          {narrow && (
+            <section className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
+              <h2 className="px-1 text-[15px] font-semibold">{t("会议语言", "Meeting language")}</h2>
+              <MeetingLanguageSelect busy={busy} className="h-11 w-full min-w-0" />
+            </section>
+          )}
           <Section title={t("Gloss 帮到什么程度", "How Gloss helps")}>
-            <AssistanceField />
+            <AssistanceField compactOnMobile />
           </Section>
           <details className="grid gap-3">
-            <summary className="cursor-pointer py-2 text-[15px] font-medium">{t("语言与翻译", "Languages and translation")}</summary>
-            <div className="mt-3 grid gap-4">
-              <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
-                <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
-              </Section>
+            <summary className="cursor-pointer py-2 text-[15px] font-medium max-sm:min-h-11 max-sm:py-3">{t("语言与翻译", "Languages and translation")}</summary>
+            <div className="mt-1.5 grid gap-2.5 sm:mt-3 sm:gap-4">
+              {!narrow && (
+                <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
+                  <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
+                </Section>
+              )}
               <TranslateChoice />
             </div>
           </details>

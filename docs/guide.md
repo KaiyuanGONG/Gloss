@@ -2,27 +2,29 @@
 
 [简体中文](guide.zh-CN.md) · [Back to README](../README.md)
 
-Gloss is a local-first bilingual meeting copilot. This guide covers the interface, settings, storage and development. [Quick start](../README.md#quick-start)
+Gloss is a local-first bilingual copilot for meetings, lectures, talks and interviews. It listens through the microphone or computer audio and sends no bot into the call. [Quick start](../README.md#quick-start)
+
+Tell participants before using Gloss to transcribe a meeting and get their consent where required. [Recording consent](../README.md#recording-consent)
 
 ## Editions
 
-The Web app (PWA), Windows desktop app and open-source local build share the same five session modes.
+The Web App (PWA), Windows Desktop App and Open-Source Local Build share the same five session modes.
 
 | Edition | Runs on | What it is |
 |---|---|---|
-| **Web app (PWA)** | Current phone and computer browsers | All five modes with a 7-day invitation or your own API key. Live Gloss marks only hard words. Upload slides or a CV to extract terms, or add your script for speaking cues. Photograph a whiteboard on your phone, or capture audio and read a shared tab in a supported desktop browser. Your meeting library stays in the current browser. [Open the web app](https://app.meetgloss.com) |
-| **Windows desktop app** | Windows 10 / 11 (x64) | All five modes with system audio from any desktop app, a floating window hidden automatically during full-screen sharing, global shortcuts, native Windows OCR and offline operation with local Ollama. [Windows desktop app](#windows-desktop-app) |
-| **Open-source local build** | Windows, macOS and Linux with Node.js 22.12 or newer | Run the full app from source on a local Node server, with a Markdown meeting library and privacy mode. [Run from source](../README.md#quick-start) |
-| **macOS desktop app** | macOS | Planned. The Web app (PWA) and the local build run on a Mac. |
+| **Web App (PWA)** | Current phone and computer browsers | All five modes with an invitation or your own API Key. Live Gloss only glosses hard words. Upload slides or a CV to extract terms, or add your script for speaking cues. Photograph a whiteboard on your phone, or capture audio and read a shared tab on a supported desktop browser. Your meeting library stays in the current browser. [Open the Web App (PWA)](https://app.meetgloss.com) |
+| **Windows Desktop App** | Windows 10 / 11 (x64) | All five modes, computer audio from any desktop app, global shortcuts, native Windows OCR and offline operation with Ollama or LM Studio. Screen-share exclusion for the main window and floating window is exclusive to this edition. [Windows Desktop App](#windows-desktop-app) |
+| **Open-Source Local Build** | Windows, macOS and Linux with Node.js 22.12 or newer | Run the full app from source on a local Node server, with a Markdown meeting library and privacy mode. [Run from source](../README.md#quick-start) |
+| **macOS Desktop App (Planned)** | macOS | You can use the Web App (PWA) or Open-Source Local Build on a Mac today. |
 
-An invitation opens the gateway's quick trial. Choose **Open the full web app (recommended)** to bring the code with you. You can also use the quick trial itself for microphone captions, photos, questions and text export. [Gateway invitation page](https://try.meetgloss.com/v1)
+Open your invitation link and choose the **Web App (PWA)** to bring the invitation with you, or get the **Windows Desktop App** installer and paste your invitation link in setup. The included allowance is ready to use without an API Key for 7 days from first activation. Previewing the app and downloading the installer leave your 7 days intact. You can switch to your own API Key at any time, or use local models offline for free in the Windows Desktop App or Open-Source Local Build. [Invitation page](https://try.meetgloss.com) · [Request 7 days of access](https://meetgloss.com/#trial)
 
 ## Using Gloss
 
 ### The first start
-On first launch, choose your languages. In step 2, redeem an invitation or connect your own AI service. You can also paste the original invitation link under **Settings → AI services → Add service → Use invitation code**. An invitation supplies models and, when included, web search. The Web app (PWA) saves meetings in the browser. In the Windows desktop app and local build, confirm the folder during setup.
+On first launch, choose your languages. In step 2, redeem an invitation or connect your own AI service. You can also paste the original link into **Invitation code or link** under **Settings → AI services → Add service → Use invitation code**. An invitation supplies models and, when included, web search. The Web App (PWA) saves meetings in the current browser. In the Windows Desktop App and Open-Source Local Build, confirm the folder during setup.
 
-**See the example first** opens a built-in meeting and shows how to select an audio source, read or listen to translations, ask a question, share a screen, and end and save a meeting. The example runs locally and is never saved to your library. Open **Settings → Help** to revisit the guide or see keyboard shortcuts, including during a meeting.
+**See the example first** opens a built-in meeting. It shows how to select an audio source, follow a translation, ask a question, share a screen or take a photo on your phone, and end and save a meeting. The example runs locally and stays out of your library. Open **Settings → Help** to revisit the guide or see keyboard shortcuts, including during a meeting.
 
 ### The window
 On **New meeting**, pick the [session mode](#session-modes) first, then where the sound comes from and how Gloss should help. Languages and translation are folded under **Languages and translation**, and documents are at the bottom. During the meeting the transcript is on the left and answers are on the right. When screen reading is on and the window is wide enough, a screens column opens between them. Drag the dividers to resize and double-click to reset. At narrower widths the slide moves above the captions into **This page**. Below 860 pixels, answers fold into an expandable bottom bar. Select a thumbnail to enlarge a slide or expand its points and recognized text. Change the wide-window behavior under **Settings → Advanced → Screens**.
@@ -54,7 +56,7 @@ Choosing a mode sets:
 
 Meetings and settings saved by earlier versions keep working: the earlier client-meeting preset is read as **Business**, and the internal-meeting one as **General**.
 
-**Interview.** For each question, a quick answer is one sentence you can say right away and three keywords from your real experience, so you answer in your own words instead of reading aloud. **Deep** writes the full three to five sentences in STAR order (situation, task, action, result). Answers are in the first person and use only what is in your documents or what you said in this interview; where the documents hold no fitting example, you get an honest bridging line, never an invented one. In the Windows desktop app, the page offers **Open stealth window**: the compact floating window with click-through, to place right below your webcam.
+**Interview.** For each question, a quick answer is one sentence you can say right away and three keywords from your real experience, so you can answer in your own words. **Deep** writes three to five sentences in STAR order (situation, task, action, result). Answers use the first person and draw only on your documents or what you've said in this interview. If you have no fitting example, Gloss suggests a brief, honest reply. In the Windows Desktop App, choose **Open top-most overlay** for a compact, click-through floating window. It stays out of your screen share.
 
 **Business.** Prices, discounts, SLAs, delivery dates and feature commitments come only from your documents or from what you confirmed in this meeting. For anything that is not documented, the reply is a courteous holding line: you will check internally and confirm in writing after the call. For a meeting across languages, the headphones button above the transcript reads the translation to you (see [Headphone interpretation](#headphone-interpretation)).
 
@@ -82,21 +84,21 @@ In **Presentation** mode Gloss keeps the cues of your talk in front of you, slid
 - **It says a quiet word when something is left behind.** Moving on with a key point unsaid shows "1 key point left on slide 3: …" on the card, and a screen that jumps ahead shows "Jumped to slide 7 (skipped 5–6)". The line stays for 15 seconds or until you dismiss it. It is never a popup and never a sound.
 - **Presenting / Taking Q&A.** While **Presenting**, nothing is answered automatically. Switch to **Taking Q&A** and questions from the audience get a reply of at most three sentences, tied to the current slide and to what you have already said; the cues fold away to make room. If a figure is not in your materials, the reply says you will follow up after the talk.
 
-In the Windows desktop app the floating window stays out of the screen you share, so the cues can sit over your slides while you present in full screen.
+In the Windows Desktop App, the main window and floating window stay out of your screen share. Share your slides full screen while keeping the cues on your own display.
 
 ### Input
 
 Choose **In person** to use the room microphone. Choose **Online meeting** for computer audio. Your microphone is included by default and can be turned off separately. Enable **Read the shared screen** when slides matter, before or during a meeting. You can also add a picture or paste a screenshot.
 
 - **Microphone:** recognized by the service set for listening when one of your AI services can transcribe. Without one, the web app uses the browser's live speech recognition for a microphone-only meeting (interim captions; Chrome and Edge send this audio to Google's or Microsoft's speech service), and Whisper on your computer otherwise. To fix one way, choose it under **Settings → Advanced → Recognition & translation → How speech is recognized**: Automatic, Cloud model, Built into the browser, or On-device Whisper (its model is downloaded the first time, with progress shown in the checks before listening). Allow microphone access the first time.
-- **Computer audio** comes from a meeting tab or screen. In Chrome or Edge, check **Also share audio** in the browser picker. For Zoom or Teams on the desktop, choose the entire screen if required for system audio. If the share has no audio track, choose **Add computer audio** to select a source while keeping the meeting open. The Windows desktop app has its own picker and captures system audio through loopback.
+- **Computer audio** comes from a meeting tab or screen. In Chrome or Edge, check **Also share audio** in the browser picker. For Zoom or Teams on the desktop, choose the entire screen if required for system audio. If the share has no audio track, choose **Add computer audio** to select a source while keeping the meeting open. The Windows Desktop App has its own picker and captures system audio through loopback.
 - **Microphone + computer audio:** both are transcribed. Computer audio is labeled **Other** and the microphone **Me**, and only the other side's questions are answered automatically. Without headphones, the same sentence picked up twice is merged; headphones work best.
 - **Example meeting** is a link beside the input choices. It loads a scripted English sales meeting with five slides. Enable screen reading, choose the assistance level, then press **Start** to try transcription, translation, screens and answers with your configured models. The cost depends on the services and usage.
 
 ### Languages
 Choose the **language spoken in the meeting** on the New meeting page or in **Session** (stop listening first to change it mid-meeting) (English, French, Chinese, German, Spanish, Italian, Portuguese, Dutch, Russian, Japanese or Korean), then what to do with it under **Translation**: **Translate into** your language, **Only gloss hard words**, or **No translation**. **My language** is changed under **Settings → Languages**; it is also the language of points, explanations and minutes, while replies written by **Help me reply** are in the meeting language. When the meeting is in your own language there is nothing to translate and the choice is disabled.
 
-- **Auto-detect** suits meetings that mix languages. It switches to cloud recognition, detects the language of each segment, and does not translate sentences that are already in your language.
+- **Auto-detect** recognizes the language sentence by sentence when you mix any of the 11 supported languages in one meeting, including Chinese with English or switches between English and French. It uses cloud recognition. Gloss only glosses hard words in the languages you've marked as familiar and translates unfamiliar languages live.
 - **English + French** supplies both language hints when the speech service supports them. If everyone is speaking English, you can select English regardless of the speakers’ accents.
 - Chinese, Japanese and Korean meetings automatically use a cloud model that recognizes them (Qwen3 ASR), because the default Parakeet model covers European languages only.
 - Questions in French and Chinese are recognized too, including ones without a question mark ("est-ce que…", "……吗"). Chinese captions are split by character and do not rely on spaces.
@@ -166,7 +168,8 @@ When you add a document, the notes model picks up to 40 technical terms, product
 
 ### Minutes and the meeting library
 
-The Web app (PWA) stores saved meetings in the current browser. Export a copy before clearing site data or moving to a different browser. The folder and file instructions below apply to the Windows desktop app and local build.
+The Web App (PWA) stores the saved transcript, screen summaries and minutes in the current browser's local database. Screenshots are saved when you choose to keep them. Replay meetings or export them as Markdown from the meeting library. Export a copy before clearing site data or moving to a different browser. Folder controls are available in the Windows Desktop App and Open-Source Local Build.
+
 - **Minutes** include a summary, decisions, action items with owners and due dates, open questions and a bilingual follow-up email. Their sections are named for the [session mode](#session-modes):
 
   | | General | Interview | Business | Presentation | Lecture |
@@ -179,9 +182,9 @@ The Web app (PWA) stores saved meetings in the current browser. Export a copy be
   | Email | Follow-up email | Thank-you note | Client follow-up email | Thank-you & Q&A follow-up | Email to lecturer / TA, on request |
 
   Lecture notes come without an email. **Draft email to lecturer / TA** at the bottom of the notes writes a short bilingual one about the points to review, when you want it. Under **Minutes and email template** you can write this session's minutes in another mode's shape, or keep **Use meeting scene**; the saved meeting is the same either way. The time on an action item takes you to the original remark. Ending and saving a meeting writes the available records to the library first. With automatic minutes enabled, generation continues in the background. For an older meeting, open **Minutes** in replay and choose **Generate minutes from saved records**. Choose **Retry minutes** after an error or interruption.
-- **Ending a meeting:** Choose **End meeting** in the toolbar, then confirm **Save and start new**. Gloss saves the meeting to the **meeting library** as a folder of its own (transcript, screen text, notes, answers, minutes, speaker names) and starts a new one. A meeting with only questions and answers is saved too. Tick **Keep this meeting's screenshots** to save the pictures too; the box says how many there are and how large, and **Remember my choice** makes it the default. A page that filled in step by step is kept once, in its last state. You can also discard the meeting instead. The meeting is cleared only once it is saved. If some screenshots cannot be copied into the folder, the meeting and its screenshots stay where they are and Gloss offers **Try again** or **Save the text only**. When there is nothing to save (no transcript, no screen that was read, no finished answer), the dialog says so and only offers **Clear**.
+- **Ending a meeting.** Choose **End meeting** in the toolbar, then confirm **Save and start new**. Gloss saves the transcript, screen text, notes, answers, minutes and speaker names to the **meeting library** and starts a new meeting. A meeting with only questions and answers can be saved too. Tick **Keep this meeting's screenshots** to save the pictures. The box shows their number and size. **Remember my choice** makes your selection the default. A page that filled in step by step is kept once, in its last state. You can also discard the meeting. Gloss clears the meeting after saving it. On a folder-based build, if some screenshots cannot be copied, Gloss keeps the meeting and screenshots and offers **Try again** or **Save the text only**. If the meeting has no transcript, recognized screens or finished answers, the dialog offers **Clear**.
 - **Where meetings are saved:** **Settings → Save location** shows the folder, opens it, and changes it (meetings already saved stay where they are). The default is `Gloss` in your Documents folder; the `GLOSS_LIBRARY_DIR` environment variable overrides it. On Windows the folder must start with a drive letter (`D:\Meetings`) or be a network share (`\\server\share\Gloss`). Changing it from the library shows the new folder and its meetings right away. Each meeting is a folder named by date, time and title, with `transcript.md`, `minutes.md`, `answers.md` and `screens.md` to read in any editor, `meeting.json` for Gloss, `screens/` when screenshots were kept, and `documents/` when documents were added for that meeting only. Renaming or deleting these folders by hand is fine.
-- **Meeting library** (**Library** on the left of the toolbar): every saved meeting, each row with its date, title, length, number of lines and screens, whether it has minutes, and who took part. Open a meeting, open its folder, export it as Markdown, add its screens to the documents, or delete it (the whole folder is deleted). At the top, search everything said, every screen, decision and action item across meetings (Chinese works too); a result opens that meeting at that sentence, or at that screen when it is a screen, even in a meeting without a transcript. Results from the meeting in progress are searched too, marked **This meeting**, and lead back to that sentence in it. Speakers, screens and the kind of each result are named in the interface language. **Ask** has the model read the passages found and answer with sources. The meeting in progress is not disturbed; **Current meeting** goes back to it.
+- Open the **meeting library** with **Library** on the left of the toolbar. Each row shows the date, title, duration, number of transcript lines and screens, whether it has minutes, and who took part. You can open a meeting, export it as Markdown, add its screens to your documents, or delete it. In the Windows Desktop App and Open-Source Local Build, you can also open its folder, and deleting the meeting removes that folder. At the top, search everything said, every screen, decision and action item across meetings (Chinese works too). A result opens the matching sentence or screen, even in a meeting without a transcript. Results from the meeting in progress are marked **This meeting** and lead back to the match. Speakers, screens and result types are named in the interface language. **Ask** has the model read the matches and answer with sources. **Current meeting** takes you back to your ongoing meeting.
 - **Replay:** a meeting opened from the library has the same layout as a live one, read-only: **This page** and the transcript with its screen markers and notes on the left, **Answers** and **Minutes** on the right. Click a line or a screen marker and **This page** shows what was on screen then (the picture when screenshots were kept, otherwise what Gloss read from it), and the right-hand column scrolls to the answer closest in time. The box at the bottom right asks about this meeting only; those questions are not written back to it.
 - **Brief** (**Brief** on the New meeting page, also under **More**): describe the next meeting's topic and participants, and Gloss writes a one-page brief from the meeting library, open action items and your documents (where things stand, to-dos, key numbers, likely questions with suggested answers, useful phrases). The brief is saved with the new meeting, shown at the top of **Answers** and on the New meeting page, and used by every answer that follows.
 
@@ -193,10 +196,10 @@ Mandarin has free female and male voices that run on this computer. Download the
 ### Floating window
 Choose **Floating window** in the toolbar or press **P**. Both Compact and Full views keep captions and translations visible beneath the question cards. Two cards can stay open in speaking order. Select **earlier questions** to expand the others. Each card closes 30 seconds after its answer finishes. Hover to pause or pin to keep it. Adjust the timer under **Settings → Appearance** to 15, 30 or 60 seconds, or keep questions visible. In **Presentation** mode the cue card of the current slide is at the top of the window (see [Presenting with slide cues](#presenting-with-slide-cues)).
 
-Select **Full** to return to the scrolling captions, latest answer, notes and question box. Windows remembers the selected layout. Both views support opacity and click-through. Press **Ctrl+Alt+Shift+T** to restore clicks. The local browser app uses Chrome or Edge Picture-in-Picture, which may be visible to others when you share your entire screen.
+Select **Full** to return to the scrolling captions, latest answer, notes and question box. Windows remembers the selected layout. Both views support opacity and click-through. Press **Ctrl+Alt+Shift+T** to restore clicks. Chrome and Edge use Picture-in-Picture, which may appear in a full-screen share. Screen-share exclusion for the main window and floating window is exclusive to the Windows Desktop App.
 
 ### Privacy mode
-In the Windows desktop app and local build, turn on **Settings → Privacy** to keep model requests on your device or local network. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`). Only `localhost`, `[::1]` and full IPv4 addresses in 127.x, 10.x, 172.16–31.x and 192.168.x are accepted, so a name that merely starts with them (`127.0.0.1.nip.io`) is refused; an address saved earlier that does not qualify is not used, and **Settings → Privacy** says so. A local server that answers with a redirect is not followed. Screens use only local text recognition or a local vision model, and documents use keyword search unless the local service has an embedding model (under its **Edit** in **Settings → AI services**); scanned documents and pictures are read on your computer too. The server refuses every cloud model call, and cloud services are not even checked: their **Check** is off, and their model lists are not read. Turning privacy mode on during a meeting stops listening at once; start again to listen the private way. The toolbar shows **On-device**, and so does **Settings → AI services**. **Settings → Privacy** has three status lines (speech, translation and answers, screens), each saying **Ready** or what is missing, with a **Check** button.
+In the Windows Desktop App and Open-Source Local Build, turn on **Settings → Privacy** to keep model requests on your device or local network. Speech is recognized in the browser with Whisper (Tiny, Base or Small; downloaded from Hugging Face on first use and cached, then usable offline; WebGPU when a GPU is available). Translation, answers, notes and minutes go to a local model server (Ollama at `http://127.0.0.1:11434/v1` by default, LM Studio at `http://127.0.0.1:1234/v1`). Only `localhost`, `[::1]` and full IPv4 addresses in 127.x, 10.x, 172.16–31.x and 192.168.x are accepted, so a name that merely starts with them (`127.0.0.1.nip.io`) is refused; an address saved earlier that does not qualify is not used, and **Settings → Privacy** says so. A local server that answers with a redirect is not followed. Screens use only local text recognition or a local vision model, and documents use keyword search unless the local service has an embedding model (under its **Edit** in **Settings → AI services**); scanned documents and pictures are read on your computer too. The server refuses every cloud model call, and cloud services are not even checked: their **Check** is off, and their model lists are not read. Turning privacy mode on during a meeting stops listening at once; start again to listen the private way. The toolbar shows **On-device**, and so does **Settings → AI services**. **Settings → Privacy** has three status lines (speech, translation and answers, screens), each saying **Ready** or what is missing, with a **Check** button.
 
 To set it up, install [Ollama](https://ollama.com) and run, for example, `ollama pull qwen3:8b` (`gemma3:12b` can also read charts). Then under **Settings → Privacy**, click **Check**, pick the model, and **Download and load** a speech model. Quality and speed depend on your computer and the model; without a local model, Gloss only transcribes and reads screen text.
 
@@ -226,11 +229,11 @@ On a wide window the bar also names who does speech, translation, answers and sc
 
 Cloud translation, answers, semantic search and speech recognition need an internet connection.
 
-## Windows desktop app
+## Windows Desktop App
 
-The Windows desktop app shares the five-mode interface and adds system integration.
+The Windows Desktop App shares the five-mode interface and adds system integration.
 
-- **Every Gloss window is hidden from screen sharing** (Windows 10 version 2004 and later): others do not see it, and Gloss does not read its own interface when it watches the screen.
+- **Excluded from screen share** (Windows 10 version 2004 and later). The main window and floating window stay out of your screen share. When Gloss reads the screen, it skips its own interface.
 - Gloss's own picker for choosing a screen or window. When computer audio is needed, it **captures all sound the computer plays**, even when you pick a single window.
 - A frameless, always-on-top floating window. Transcription and screen reading are not throttled when the window is in the background.
 - **Global shortcuts** (they work inside the meeting app and avoid the keys Teams and Zoom use):
@@ -242,7 +245,7 @@ The Windows desktop app shares the five-mode interface and adds system integrati
 - When you are addressed, the taskbar button flashes, and the floating window opens without taking focus if it was closed. The floating window has adjustable opacity and click-through.
 - The desktop app uses your listening service or local Whisper for the microphone. Privacy mode uses local Whisper.
 - Windows' native OCR runs on your computer. Use [privacy mode](#privacy-mode) with Ollama or LM Studio for offline model calls.
-- If the local build's Node server is already running, the Windows desktop app connects to it and shares its `data/`. Otherwise it starts its own server in the background and keeps data in `%APPDATA%\Gloss\data`. Enter API keys under **Settings → AI services**.
+- If the Open-Source Local Build's Node server is already running, the Windows Desktop App connects to it and shares its `data/`. Otherwise it starts its own server in the background and keeps data in `%APPDATA%\Gloss\data`. Enter API Keys under **Settings → AI services**.
 
 To package it yourself, run `npm run app:dist`; the installer and the portable version are written to `release/`. They are not code-signed, so on first run Windows may show "Windows protected your PC": click "More info → Run anyway". During development, `npm run app` opens it directly.
 
@@ -268,7 +271,7 @@ Under **More → Documents**, each scan shows how many pages were read locally. 
 
 Short documents go into the answer context as they are. Long documents get a multilingual semantic index when they are added, and questions use semantic and keyword search together. When the index service is unavailable, Gloss says so, keeps the full text and falls back to keyword search; searching across languages then works less well. An index belongs to the embedding model that built it: after the embedding model changes, older documents are searched by keywords and **More → Documents** offers **Index again** for each. Once you upload documents of your own, the built-in sample is no longer used for answers.
 
-The Windows desktop app and local build keep their files on your computer. The Web app (PWA) uses browser storage.
+The Windows Desktop App and Open-Source Local Build keep their files on your computer. The Web App (PWA) uses browser storage.
 
 - `data/documents.json`: document text and semantic vectors (the kept documents, and those of the meeting in progress).
 - `data/document-scans/` holds local page images for optional transcription. Removing the document removes its images.
@@ -278,7 +281,7 @@ The Windows desktop app and local build keep their files on your computer. The W
 - `data/meetings.unreadable/`: old meeting files that could not be converted (empty, damaged, or with nothing in them), set aside so the others still move. They are not deleted.
 - `data/screens/`: screenshots of screens that were read (the latest 400, deleted when the meeting ends).
 - `data/settings.json`: AI services, which model does each job, languages, alerts, scenes and privacy settings.
-- `data/secrets.json`: the keys of the services, by service id (the interface only ever shows the last 4 characters).
+- `data/secrets.json` holds the API Keys by service ID. The interface shows only the last four characters of each one.
 - `data/settings.v1.json`, `data/secrets.v1.json`: the files of an earlier version, kept untouched when they were converted.
 - `data/server.log`, `data/server-error.log`: logs.
 
@@ -303,15 +306,15 @@ The defaults below are those of an OpenRouter service. Any other service uses th
 
 **Settings → AI services** has two parts.
 
-**Connected services.** Each row is a service: its name, what it can do (Text, Vision, Speech, Embeddings), the last four characters of its key, whether it is connected, **Check**, and a ⋯ menu to edit or delete it. **Add a service** takes three steps:
+**Connected services.** Each row shows the service name, what it can do (Text, Vision, Speech, Embeddings), the last four characters of its API Key, whether it is connected, **Check**, and a ⋯ menu to edit or delete it. Follow the three steps under **Add a service**.
 
 1. Choose it: OpenRouter, Anthropic, DeepSeek, SiliconFlow, Alibaba Cloud Model Studio, Volcano Ark, OpenAI, Google Gemini, Zhipu, Moonshot, Groq, Ollama, LM Studio, or **Other (OpenAI-compatible)**.
-2. Paste the key and press **Check**. Only the service's model list is read, so nothing is charged. It answers with the number of models and what the service can do, or with what is wrong: the key is not valid, the service cannot be reached, or the service has no model list (then model IDs are typed in). The address is filled in for you and can be changed under **Advanced**; it is used as written, with or without `/v1`.
+2. Paste your API Key and press **Check**. Gloss reads only the model list, so this check costs nothing. It shows the number of models and what the service can do. If there's a problem, it reports an invalid API Key, an unreachable service or a missing model list. For a service with no model list, enter the model IDs manually. You can change the prefilled address under **Advanced**. Gloss uses the address as written, with or without `/v1`.
 3. Choose its default models: a text model (required), and a vision, speech and embedding model where the service has them (suggested from its list). The text model is filled in when the service lists only one, or one Gloss recognizes by name (deepseek-chat, gpt-4.1-mini, glm-4-flash…); otherwise it is left for you.
 
-In the English interface a service from the list is saved under its English name. Adding OpenRouter as the service that answers also sets a separate model for deep answers (Claude Sonnet 5.5). A service being added only uses the key typed for it; a key saved for another service is never sent to it.
+In the English interface a service from the list is saved under its English name. Adding OpenRouter as the service that answers also sets a separate model for deep answers (Claude Sonnet 5.5). When adding a service, Gloss sends only the API Key you entered for that service.
 
-Keys stay on your computer. Several services of the same kind can be connected at once.
+API Keys are stored on your computer. You can connect several services of the same kind at once.
 
 **Jobs.** Four rows (listening, translation, answers, screen reading), each showing the service and model it really uses. **Change** opens the model list, grouped by service, with only the models that can do that job; the first choice is **Automatic**, which takes the first connected service, in order, that has a model for the job. A job no service can do says **Not ready** and what to add. Where a service reports them, each model in the list shows its price ("Input $0.10 · Output $0.40 / M tokens"), image input, forced reasoning and context length; a model ID can also be typed in. **Test** sends one real request (screen reading uses a sample slide). Deep answers use the answer model unless you tick **Use another model for deep answers**. The listening row also says how speech is recognized now: a cloud model, the browser's own recognition, or on-device Whisper. The notes model, the embedding model and the effort of answers (fastest, low, medium, high) are under **Advanced**.
 
@@ -320,16 +323,16 @@ Requests to OpenRouter follow the capabilities it reports for each model; reques
 Translation keeps short and unfinished sentences as they were recognized. When a translation runs far longer than the original or is cut off, it is discarded and retried once with another model.
 
 ### The search service for web search
-Under **Settings → AI services → Web search**, an invitation shows its search provider. Standard and Direct invitations default to Tavily. Mainland invitations default to DeepSeek. The trial gateway supplies the key and uses the invitation’s search allowance. The settings show when an invitation expires, runs out of searches, or has no search provider. Gloss keeps personal search credits separate.
+Under **Settings → AI services → Web search**, an invitation shows its search provider. Standard and Direct invitations default to Tavily. Mainland invitations default to DeepSeek. The trial gateway supplies the API Key and uses the invitation’s search allowance. The settings show when an invitation expires, runs out of searches, or has no search provider. Gloss keeps personal search credits separate.
 
-With your own AI service selected, pick a search service, enter its key and select **Save**. You can also put the selected cloud provider's key in `.env` as `GLOSS_SEARCH_API_KEY`, restart Gloss and select the provider with the key field blank. **Check** uses one search of your allowance.
+With your own AI service selected, pick a search service, enter its API Key and select **Save**. You can also put the selected cloud provider's API Key in `.env` as `GLOSS_SEARCH_API_KEY`, restart Gloss and select the provider with the API Key field blank. **Check** uses one search of your allowance.
 
-- **Tavily**, **Brave Search**: get a key on their sites; they charge their own prices and usually include a small free allowance.
-- **DeepSeek**: use a DeepSeek API key to call its standalone web search endpoint.
+- Get a **Tavily** or **Brave Search** API Key on the provider's site. Each provider sets its own pricing and usually includes a small free allowance.
+- Use a **DeepSeek** API Key to call its standalone web search endpoint.
 - **Bocha**: a search service for mainland China.
-- **SearXNG**: open-source search you host yourself; enter its address (such as `http://127.0.0.1:8080`) and allow the JSON format in its `settings.yml`; no key needed.
+- **SearXNG** is open-source search you can host yourself without an API Key. Enter its address (such as `http://127.0.0.1:8080`) and allow the JSON format in its `settings.yml`.
 
-The local search key stays on this computer. The search service receives a short search query.
+Gloss stores your search API Key on this computer. The search service receives a short query.
 
 A web-assisted question usually calls the answer model to write the search query and again to answer from the results. The gateway counts these requests separately. On invitations with an answer allowance, both model calls can count toward it. Switching back to your own services restores your saved personal search configuration.
 
@@ -390,9 +393,9 @@ To compare the two recognizers on Windows, `GLOSS_DOC_OCR=local` reads scans and
 
 `npm run test:e2e` builds the app and drives it in a browser (Playwright's Chromium, or the installed Edge or Chrome): a fake microphone plays generated audio and every model request goes to a fake provider on this computer, so it needs no key and costs nothing. Without a browser its tests are skipped.
 
-React, Vite and Tailwind provide the shared front end. The local build serves `/api` with Express and the Windows desktop app wraps the same code in Electron. On these builds, Windows screen text recognition runs on the local server through system OCR (`server/ocr.ps1`, one long-running Windows PowerShell process). It also renders and reads scanned PDF pages (`Windows.Data.Pdf`), three pages at a time, so a screen waiting to be read waits for one batch at most. PaddleOCR runs in a worker thread of the server (`server/ocr-local-worker.mjs`, ONNX Runtime's WebAssembly build; PDF pages are drawn with pdf.js and @napi-rs/canvas), off the main thread, and its models are downloaded to `models/ocr/` in the data folder. Local speech recognition runs Transformers.js in a Web Worker; the ONNX runtime is bundled with the app, not loaded from a CDN.
+React, Vite and Tailwind provide the shared front end. The Open-Source Local Build serves `/api` with Express and the Windows Desktop App wraps the same code in Electron. On these builds, Windows screen text recognition runs on the local server through system OCR (`server/ocr.ps1`, one long-running Windows PowerShell process). It also renders and reads scanned PDF pages (`Windows.Data.Pdf`), three pages at a time, so a screen waiting to be read waits for one batch at most. PaddleOCR runs in a worker thread of the server (`server/ocr-local-worker.mjs`, ONNX Runtime's WebAssembly build; PDF pages are drawn with pdf.js and @napi-rs/canvas), off the main thread, and its models are downloaded to `models/ocr/` in the data folder. Local speech recognition runs Transformers.js in a Web Worker; the ONNX runtime is bundled with the app, not loaded from a CDN.
 
-**Live captions** can show a provisional transcript while someone is speaking. Preview translations keep stable clauses where possible and remain visible until the confirmed translation arrives. Quick trial prepares the Vosk model on first use for English drafts. Windows installers include the verified model for English computer-audio drafts. Confirmed speech recognition continues while the draft model is loading or if it is unavailable.
+**Live captions** can show a provisional transcript while someone is speaking. Preview translations keep stable clauses where possible and remain visible until the confirmed translation arrives. The Windows Desktop App installer includes a verified Vosk model for English computer-audio drafts. Confirmed speech recognition continues while the draft model is loading or if it is unavailable.
 
 **Speech segmentation** tracks volume and room noise in 20 ms windows. Cloud recognition normally confirms short utterances after about 0.52 seconds of silence. Longer utterances allow about 0.88 seconds for hesitation. After about 9.4 seconds of continuous speech, the recorder looks for a quiet place to split. Privacy mode and local Whisper keep their previous segmentation.
 

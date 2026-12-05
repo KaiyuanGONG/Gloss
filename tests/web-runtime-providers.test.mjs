@@ -19,6 +19,32 @@ function sse(...packets) {
   return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 }
 
+test("browser redemption accepts a clean gateway root link while retaining the v1 endpoint", async () => {
+  const code = "glinv_" + "c".repeat(32);
+  const hash = "#invite=" + code;
+  const origin = new URL(gateway).origin;
+  let calls = 0;
+  const runtime = createProviders(createMemoryStorage(), { gateway, fetch: async (url, init) => {
+    calls++;
+    assert.equal(url, gateway + "/invites/redeem");
+    assert.equal(JSON.parse(init.body).code, code);
+    return Response.json({
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      defaults: { chat: "text", vision: "vision", stt: "speech" },
+    });
+  } });
+  const redeem = (invitation) => route(runtime, "/api/invites/redeem", "POST", { invitation });
+  for (const invalid of ["https://other.invalid/", `${origin}/elsewhere`, `${origin}/?source=other`]) {
+    await assert.rejects(() => redeem(invalid + hash), { kind: "config" });
+  }
+  assert.equal(calls, 0);
+  for (const link of [origin + "/", gateway]) {
+    const config = await (await redeem(link + hash)).json();
+    assert.ok(config.onboarded);
+  }
+  assert.equal(calls, 2);
+});
+
 test("browser invitation retries a lost redemption with the same lease and uses the gateway for status, search, dictation and minutes", async () => {
   const db = createMemoryStorage();
   const code = "glinv_" + "b".repeat(32);

@@ -421,13 +421,13 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
             )}
             {(!preset || local) && addressRow}
             {!local && (
-              <Row stack label={t("密钥", "API key")} hint={keyKept(t)}>
+              <Row stack label={t("密钥", "API Key")} hint={keyKept(t)}>
                 <Input
                   data-field="key"
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
-                  aria-label={t("密钥", "API key")}
+                  aria-label={t("密钥", "API Key")}
                   placeholder={preset?.keyHint ?? "sk-…"}
                   value={key}
                   onChange={(e) => {
@@ -540,7 +540,7 @@ function EditService({ provider, onDone }: { provider: Provider; onDone: () => v
         {provider.kind !== "local" && (
           <Row
             stack
-            label={t("密钥", "API key")}
+            label={t("密钥", "API Key")}
             hint={
               provider.key
                 ? t(`已保存 ${provider.key}${provider.keySource === "env" ? "（来自 .env）" : ""}。要更换就填新的。`, `Saved: ${provider.key}${provider.keySource === "env" ? " (from .env)" : ""}. Enter a new one to replace it.`)

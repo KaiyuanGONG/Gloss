@@ -1,6 +1,7 @@
 // Run on the operator's host, under the same account and database path for
 // issuing, serving and revoking. Only "serve" needs the upstream key.
 import path from "node:path";
+import { publicInviteAddress } from "../server/invite-admin-applications.mjs";
 import { DEFAULT_TRIAL_LIMITS, openInviteStore } from "../server/invite-store.mjs";
 import { openAdminAuth } from "../server/invite-admin-auth.mjs";
 import { createInviteGateway, defaultInviteModels } from "../server/invite-gateway.mjs";
@@ -76,6 +77,8 @@ function run() {
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
+        douyinUrl: env.GLOSS_INVITE_DOUYIN_URL,
+        contactEmail: env.GLOSS_INVITE_CONTACT_EMAIL || undefined,
         webOrigins: env.GLOSS_INVITE_WEB_ORIGINS,
         showGitHub: env.GLOSS_INVITE_SHOW_GITHUB === "1",
         search: configuredSearch(env, "GLOSS_INVITE_SEARCH"),
@@ -114,10 +117,11 @@ function run() {
           console.log(JSON.stringify({ ...login, login: address.href }, null, 2));
         } finally { auth.close(); }
       } else {
+        const share = env.GLOSS_INVITE_PUBLIC_LINK_URL ? publicInviteAddress(env.GLOSS_INVITE_PUBLIC_LINK_URL) : address;
         const policy = { limits: { webSearches: DEFAULT_TRIAL_LIMITS.webSearches } };
         const invitation = command === "issue-direct" ? store.issue("官方 API 混搭", "direct", policy) : store.issue("", "default", policy);
-        if (address) address.hash = "invite=" + invitation.code;
-        console.log(JSON.stringify({ ...invitation, ...(address ? { invitation: address.href } : {}) }, null, 2));
+        if (share) share.hash = "invite=" + invitation.code;
+        console.log(JSON.stringify({ ...invitation, ...(share ? { invitation: share.href } : {}) }, null, 2));
       }
     } finally {
       store.close();

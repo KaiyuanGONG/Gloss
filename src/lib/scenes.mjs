@@ -82,7 +82,7 @@ export const SCENES = {
   interview: {
     label: "求职面试",
     labelEn: "Interview",
-    subtitle: "你是候选人：紧扣简历与真实经历作答，兼顾桌面隐蔽提词。",
+    subtitle: "你是候选人：紧扣简历与真实经历准备回答要点。",
     subtitleEn: "You are the candidate: first-person answers strictly from your real experience.",
     hint: "面试官提问后自动准备「一句核心结论 + 经历要点」，绝不编造履历。",
     hintEn: "Drafts a direct takeaway plus key points from your docs for every question.",

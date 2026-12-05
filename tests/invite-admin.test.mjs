@@ -36,7 +36,7 @@ test("the operator signs in, issues one invitation on retry, sees its activation
   t.after(async () => { await new Promise(r => server.close(r)); auth.close(); store.close(); });
   const origin = "http://127.0.0.1:" + server.address().port;
   const options = { store, upstreamKey: "test", upstreams: { openai: "test-openai" },
-    admin: { auth, publicAddress: origin + "/v1" } };
+    admin: { auth, publicAddress: origin + "/v1", linkAddress: "https://try.meetgloss.test" } };
   server.on("request", createInviteGateway(options));
   const api = origin + "/v1/admin/api";
   const post = (url, body, cookie = "", from = origin) => fetch(url, { method: "POST",
@@ -56,7 +56,7 @@ test("the operator signs in, issues one invitation on retry, sees its activation
   assert.equal((await post(api + "/invitations", mainlandBody, cookie)).status, 503);
   assert.equal((await post(api + "/invitations", body, cookie, "")).status, 403);
   const issued = await (await post(api + "/invitations", body, cookie)).json();
-  assert.equal(issued.invitation, origin + "/v1#invite=" + issued.code);
+  assert.equal(issued.invitation, "https://try.meetgloss.test/#invite=" + issued.code);
   assert.deepEqual(await (await post(api + "/invitations", body, cookie)).json(), issued);
   const list = async () => (await (await fetch(api + "/invitations", { headers: { Cookie: cookie } })).json()).items;
   const item = async () => (await list()).find(row => row.id === issued.id);

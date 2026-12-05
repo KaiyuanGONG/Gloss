@@ -12,18 +12,18 @@ const FORM = {
     region: "请选择主要在哪里使用。",
     consent: "请先勾选同意，方便我们将邀请链接发往你的邮箱。",
     sending: "正在提交…",
-    done: "已收到申请。审核通过后，7 天试用链接会直接发到你的邮箱（同一邮箱无需重复提交）。",
+    done: "已收到申请。审核通过后，我们会把邀请链接发到你的邮箱（同一邮箱无需重复提交）。",
     invalid: "邮箱地址或使用地区有误，请检查后再试。",
-    busy: "今日试用申请已满，请明天再来提交。",
+    busy: "今天的体验申请名额已满，明天再来提交吧。",
     failed: `暂时无法提交，请稍后再试，或直接写信至 ${site.contact}。`,
-    offline: "暂时连不上试用服务，请检查网络后重试。",
+    offline: "暂时连不上体验服务，请检查网络后重试。",
   },
   en: {
     email: "Please enter a valid email address.",
     region: "Please choose where you’ll mainly use Gloss.",
     consent: "Please check the box first so we can email your invitation.",
     sending: "Submitting…",
-    done: "Application received. Once approved, your 7-day invite link will arrive by email (no need to submit twice).",
+    done: "Application received. Once approved, we’ll email your invite link (no need to submit twice).",
     invalid: "Please check your email address and region, then try again.",
     busy: "Today’s application quota is full—please try again tomorrow.",
     failed: `Couldn’t submit right now. Please try again shortly, or write to ${site.contact}.`,
@@ -52,19 +52,24 @@ function resolvedTheme() {
 
 function initTheme() {
   const toggle = document.querySelector("[data-theme-toggle]");
-  const syncPressed = () => toggle?.setAttribute("aria-pressed", String(resolvedTheme() === "dark"));
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  const syncTheme = () => {
+    const dark = resolvedTheme() === "dark";
+    toggle?.setAttribute("aria-pressed", String(dark));
+    if (themeColor) themeColor.content = dark ? "#050507" : "#f5f5f7";
+  };
   try {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === "dark" || saved === "light") root.dataset.theme = saved;
   } catch { /* Storage may be off; system theme decides. */ }
-  syncPressed();
+  syncTheme();
   toggle?.addEventListener("click", () => {
     const next = resolvedTheme() === "dark" ? "light" : "dark";
     root.dataset.theme = next;
-    syncPressed();
+    syncTheme();
     try { localStorage.setItem(THEME_KEY, next); } catch { /* Only this visit, then. */ }
   });
-  darkQuery.addEventListener?.("change", syncPressed);
+  darkQuery.addEventListener?.("change", syncTheme);
 }
 
 function initReveal() {
@@ -98,6 +103,27 @@ function initReveal() {
   for (const node of nodes) io.observe(node);
   sweep();
   if (pending.size > 0) window.addEventListener("scroll", sweep, { passive: true });
+}
+
+function keepSceneTabVisible(list) {
+  if (!list) return;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const revealSelected = () => {
+    if (list.scrollWidth <= list.clientWidth) return;
+    const tab = list.querySelector('[aria-selected="true"]');
+    if (!tab) return;
+    const left = tab.offsetLeft;
+    const right = left + tab.offsetWidth;
+    if (left >= list.scrollLeft && right <= list.scrollLeft + list.clientWidth) return;
+    list.scrollTo({
+      left: left - (list.clientWidth - tab.offsetWidth) / 2,
+      behavior: motion.matches ? "instant" : "smooth",
+    });
+  };
+  new MutationObserver(revealSelected).observe(list, {
+    subtree: true, attributes: true, attributeFilter: ["aria-selected"],
+  });
+  revealSelected();
 }
 
 let restartDemo = () => {};
@@ -148,7 +174,6 @@ for (const link of document.querySelectorAll("[data-web-app]")) {
   link.hidden = !webAppOpen;
   if (webAppOpen) link.href = webApp.url;
 }
-for (const node of document.querySelectorAll("[data-web-app-closed]")) node.hidden = webAppOpen;
 for (const link of document.querySelectorAll("[data-contact]")) {
   link.href = "mailto:" + site.contact;
   link.textContent = site.contact;
@@ -159,6 +184,11 @@ for (const node of document.querySelectorAll("[data-github]")) {
 }
 for (const node of document.querySelectorAll("[data-github-closed]")) {
   node.hidden = Boolean(site.github.show);
+}
+const douyinOpen = Boolean(site.douyin?.show && site.douyin.url);
+for (const link of document.querySelectorAll("[data-douyin]")) {
+  link.hidden = !douyinOpen;
+  if (douyinOpen) link.href = site.douyin.url;
 }
 // Public Windows download: off while the build is invite-only.
 const download = site.download ?? {};
@@ -185,7 +215,10 @@ if (demo) {
 }
 
 const scenes = document.querySelector("[data-scenes]");
-if (scenes) initScenes(scenes);
+if (scenes) {
+  initScenes(scenes);
+  keepSceneTabVisible(scenes.querySelector(".scene-tabs"));
+}
 
 // Aura, card spotlights, stage tilt and sliding tab pills. Decorative: the page
 // is complete without them, so a failure here must not break anything else.

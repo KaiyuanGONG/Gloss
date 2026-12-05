@@ -50,7 +50,9 @@ function inviteCode(value: unknown, gateway: string, lang?: string) {
     const url = new URL(code);
     code = new URLSearchParams(url.hash.slice(1)).get("invite") ?? "";
     url.hash = "";
-    if (gatewayEndpoint(url.href) !== gateway && url.origin !== globalThis.location?.origin)
+    const gatewayRoot = gateway !== "" && url.pathname === "/" && !url.search && !url.username && !url.password &&
+      url.origin === new URL(gateway).origin;
+    if (!gatewayRoot && gatewayEndpoint(url.href) !== gateway && url.origin !== globalThis.location?.origin)
       throw configError(lang, "此链接与配置的 Gloss 邀请网关不匹配。", "This link does not match the configured Gloss invitation gateway.");
   }
   if (!INVITE_CODE.test(code))
@@ -355,7 +357,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       const baseUrl = kind === "searxng" ? providerAddress(body.baseUrl, isLocalUrl(str(body.baseUrl)) ? "local" : "openai", lang) : undefined;
       const keepKey = old?.kind === kind && old?.baseUrl === baseUrl;
       const key = str(body.key) || (keepKey ? await tx.get<string>("secrets", SEARCH_KEY) : "") || "";
-      if (!key && kind !== "searxng") throw inputError(lang, "请输入联网查询服务的 Key。", "Enter the web search service's API key.");
+      if (!key && kind !== "searxng") throw inputError(lang, "请输入联网查询服务的 API Key。", "Enter the web search service's API Key.");
       await tx.put("secrets", SEARCH_KEY, key);
       next.search = { kind, baseUrl };
       await save(tx, next);
@@ -420,7 +422,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     if (next.inviteExpiresAt && !publicProvider(next, key, gateway).usable)
       return { ok: false, code: "auth", message: localize(lang, "邀请已到期或不可用。", "The invitation expired or is unavailable.") };
     if (!key && !["local", "openrouter"].includes(next.kind))
-      return { ok: false, code: "auth", message: localize(lang, "请先填写密钥。", "Enter your API key first.") };
+      return { ok: false, code: "auth", message: localize(lang, "请先填写 API Key。", "Enter your API Key first.") };
     let models: ModelRecord[];
     let noList = false;
     try {

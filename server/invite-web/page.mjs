@@ -1,169 +1,176 @@
-// The small owl is the same mark used by the desktop meeting header.
-const brand = `<span class="brand">
-  <svg aria-hidden="true" focusable="false" width="36" height="36" viewBox="0 0 32 32">
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M3 3.5 L4.2 11.2 Q9.25 4.8 16 11.2" stroke="var(--logo-blue)" stroke-width="2.2"/>
-      <path d="M29 3.5 L27.8 11.2 Q22.75 4.8 16 11.2" stroke="var(--logo-orange)" stroke-width="2.2"/>
-      <path d="M12.21 14.98 A4.6 4.6 0 1 0 13.85 18.5 M10.45 18.5 H13.85" stroke="var(--logo-blue)" stroke-width="2.5"/>
-      <circle cx="22.75" cy="18.5" r="5.85" fill="var(--logo-orange)"/>
-      <path d="M14.2 21.7 L17.8 21.7 L16 25.1 Z" fill="currentColor" stroke="currentColor" stroke-width="1.2"/>
-    </g>
-  </svg>Gloss</span>`;
+const assets = "/invite-assets";
+const repository = "https://github.com/KaiyuanGONG/Gloss";
 
-const windowsDownload = `<form id="download" method="post" action="/v1/download/windows">
-  <input type="hidden" name="code" autocomplete="off">
-  <button type="submit" class="choice-action" disabled>下载 Windows 桌面加强版</button>
-</form>`;
+const icons = {
+  theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>',
+  moon: '<path d="M20.9 13.35A9 9 0 0 1 10.65 3.1a9 9 0 1 0 10.25 10.25Z"/>',
+  web: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18m-14-2.2h.01m3 0h.01m3 0h.01"/>',
+  windows: '<path d="M3.5 5.5 20.5 3v18l-17-2.5Zm0 6.5h17M11 4.4v15.2"/>',
+  local: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+  mac: '<rect x="4" y="4.5" width="16" height="12" rx="1.8"/><path d="M2.5 20h19"/>',
+  check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.4 2.4 4.5-4.8"/>',
+};
 
-const trialApplication = `<details id="apply-trial">
-  <summary>申请试用</summary>
+function icon(name, attributes = "") {
+  return `<svg ${attributes} aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+}
+
+const escape = (text) => String(text).replace(/[&<>"]/g, (char) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
+})[char]);
+
+// The Chinese copy renders before JavaScript, and each translated element keeps its attributes.
+function label(tag, zh, en, attributes = "") {
+  return `<${tag}${attributes ? " " + attributes : ""} data-en="${escape(en)}">${escape(zh)}</${tag}>`;
+}
+
+function card(id, iconName, heading, content, featured = false) {
+  return `<section class="entry-card${featured ? " featured" : ""}" aria-labelledby="${id}-title">
+    <div class="card-icon">${icon(iconName)}</div>
+    ${label("h2", ...heading, `id="${id}-title"`)}
+    ${content}
+  </section>`;
+}
+
+const applicationForm = `<details id="apply-trial" class="application">
+  ${label("summary", "还没有邀请？免费申请 7 天体验", "No invitation yet? Apply for 7 days of free access")}
   <form id="apply-form" method="post" action="/v1/invites/apply">
-    <div><label for="apply-email">邮箱</label>
-      <input id="apply-email" type="email" autocomplete="email" maxlength="254" required></div>
-    <div><label for="apply-region">使用地区</label>
-      <select id="apply-region" required>
-        <option value="" selected disabled>请选择</option>
-        <option value="mainland">中国大陆</option>
-        <option value="other">其他地区</option>
-      </select></div>
-    <button type="submit">提交申请</button>
+    <div>
+      ${label("label", "邮箱", "Email", 'for="apply-email"')}
+      <input id="apply-email" type="email" name="email" autocomplete="email" maxlength="254" required>
+    </div>
+    <div>
+      ${label("label", "使用地区", "Region of use", 'for="apply-region"')}
+      <select id="apply-region" name="region" required>
+        ${label("option", "请选择", "Select a region", 'value="" selected disabled')}
+        ${label("option", "中国大陆", "Mainland China", 'value="mainland"')}
+        ${label("option", "其他地区", "Other regions", 'value="other"')}
+      </select>
+    </div>
+    ${label("button", "提交申请", "Submit application", 'type="submit" class="button secondary"')}
   </form>
-  <p id="apply-status" class="status-text" role="status"></p>
+  <p id="apply-status" class="feedback" role="status"></p>
 </details>`;
 
-const escapeHtml = (value) =>
-  String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const recordHint = "会议记录暂存在当前浏览器，结束后可导出";
+export function renderInvitePage({
+  downloadFormat,
+  webappUrl,
+  allowApplications = false,
+  showGitHub = false,
+  douyinUrl,
+  contactEmail = "trial@meetgloss.com",
+} = {}) {
+  const webAction = webappUrl
+    ? label("a", "打开在线网页版", "Open Web App", `id="open-webapp" class="button primary" href="${escape(webappUrl)}" rel="noreferrer"`)
+    : label("p", "在线网页版入口暂未开放。", "The Web App link is currently unavailable.", 'class="hint"');
+  const downloadButton = downloadFormat === "exe"
+    ? ["下载 Windows 桌面版（.exe）", "Download Windows Desktop App (.exe)"]
+    : ["下载 Windows 桌面版（.zip）", "Download Windows Desktop App (.zip)"];
+  const download = downloadFormat ? `<form id="download" method="post" action="/v1/download/windows">
+    <input type="hidden" name="code" autocomplete="off">
+    ${label("button", ...downloadButton, 'type="submit" class="button primary" disabled')}
+  </form>` : label("p", "Windows 安装包暂不可下载。", "The Windows installer is currently unavailable.", 'class="hint"');
+  const smartScreen = downloadFormat
+    ? label("p",
+      "Windows x64 体验包尚未签名。若 SmartScreen 拦截，确认来源后可选「更多信息 → 仍要运行」。",
+      "This Windows x64 build is unsigned. If SmartScreen appears, verify the source, then choose More info → Run anyway.",
+      'class="hint"')
+    : "";
 
-export function renderInvitePage({ downloadFormat, providerLabel = "OpenRouter", webappUrl, allowApplications = false, showGitHub = false }) {
-  const downloadDetails = downloadFormat ? `${windowsDownload}
-          <p class="hint">适用于 Windows x64。${downloadFormat === "exe" ? "下载 .exe 后双击运行。" : "下载后解压 ZIP，再运行 Gloss.exe。"}</p>
-          <p class="hint">试用包未签名。若出现 SmartScreen 警告，请先确认文件来自邀请方。如有「更多信息 → 仍要运行」选项，可按提示继续。</p>`
-    : '<p class="hint">请向邀请方索取 Windows 客户端。</p>';
+  const contact = contactEmail
+    ? `<a href="mailto:${encodeURIComponent(contactEmail).replace("%40", "@")}">${escape(contactEmail)}</a>` : "";
+  const douyin = douyinUrl
+    ? label("a", "抖音 · 使用演示与 AI 视频", "Douyin · Demos and AI videos", `href="${escape(douyinUrl)}" rel="noreferrer"`) : "";
+
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="renderer" content="webkit">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Gloss">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <title>Gloss · 会议邀请</title>
-  <link rel="manifest" href="/v1/manifest.webmanifest">
-  <link rel="icon" href="/v1/web/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/v1/web/apple-touch-icon.png">
-  <link rel="stylesheet" href="/v1/web/styles.css">
-  <script type="module" src="/v1/web/app.mjs"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>开始使用 Gloss</title>
+  <link rel="icon" href="${assets}/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="${assets}/styles.css">
+  <script type="module" src="${assets}/app.mjs"></script>
 </head>
 <body>
-  <header class="topbar"><div class="topbar-inner">${brand}</div></header>
-  <main>
-    <noscript><p class="notice">请启用浏览器的 JavaScript，再打开此邀请链接。</p></noscript>
-    <p id="network-status" class="notice" role="status" hidden></p>
-    <section id="welcome" aria-labelledby="welcome-title">
-      <header class="intro">
-        <h1 id="welcome-title">选择参会方式</h1>
-        <p>同一邀请码可在邀请页、在线网页版和 Windows 桌面加强版使用。首次激活起共用 7 天有效期和试用额度。</p>
-      </header>
-      <aside id="draft-recovery" class="draft-recovery" aria-label="本机会议草稿" hidden>
-        <p id="draft-status" class="status-text" role="status"></p>
-        <div class="actions">
-          <button type="button" id="draft-export">导出上次记录</button>
-          <button type="button" id="draft-clear">清除本机草稿</button>
-        </div>
-      </aside>
+  <header class="topbar"><div class="shell topbar-inner">
+    <div class="brand"><img src="${assets}/favicon.svg" width="32" height="32" alt="">Gloss</div>
+    <div class="preferences">
+      <button type="button" class="preference theme-toggle" id="theme-toggle" aria-label="切换到深色模式">
+        ${icon("theme", 'class="sun-icon"')}${icon("moon", 'class="moon-icon"')}
+      </button>
+      <button type="button" class="preference language-toggle" id="language-toggle" aria-label="Switch to English">
+        <span lang="en" aria-hidden="true">EN</span><span class="divider" aria-hidden="true">/</span><span lang="zh-CN" aria-hidden="true">中文</span>
+      </button>
+    </div>
+  </div></header>
+  <main class="shell">
+    <header class="intro">
+      ${label("h1", "开始使用 Gloss", "Get started with Gloss")}
+      ${label("p",
+        "不用先注册 API Key，打开就能试 7 天。同一份邀请可在在线网页版和 Windows 桌面版通用，从首次激活起计时。用顺手后，也可以随时换用自己的 API Key。",
+        "Try Gloss for 7 days without setting up an API Key. The same invitation works in the Web App and on Windows, and your 7 days start with the first activation. You can switch to your own API Key whenever you like.")}
+    </header>
+    <noscript><p class="feedback">请启用 JavaScript 以使用邀请码。 Enable JavaScript to use your invitation.</p></noscript>
+    <div class="invitation">
+      <div id="invite-ready" class="invite-ready" hidden>
+        <div>${icon("check")}${label("strong", "邀请码已就绪", "Invitation code ready")}</div>
+        ${label("button", "更换邀请码", "Change invitation code", 'id="change-invite" type="button" class="text-button"')}
+      </div>
       <div id="manual-invite">
-        <label for="invite-input">邀请码</label>
+        ${label("label", "邀请码或邀请链接", "Invitation code or link", 'for="invite-input"')}
         <input type="text" id="invite-input" autocomplete="off" autocapitalize="none" spellcheck="false"
           maxlength="2048" placeholder="粘贴邀请码或完整邀请链接" aria-describedby="entry-status">
+        <p id="entry-status" class="feedback" role="status"></p>
       </div>
-      <p id="entry-status" class="status-text" role="status"></p>
-      ${allowApplications ? trialApplication : ""}
-      <div class="entry-choices">
-        <section class="entry-card" aria-labelledby="web-title">
-          <h2 id="web-title">${webappUrl ? "在线网页版（PWA）" : "邀请页快速参会"}</h2>
-          ${webappUrl ? `<p class="choice-description">在手机和电脑浏览器使用完整五种场景，包括 Live Gloss 难词标注、上传材料提取术语和准备提词、拍照读白板、电脑标签页收音与读屏，以及浏览器本地会议库。支持 7 天邀请码和自有 API Key。</p>
-          <a id="open-webapp" class="choice-action" href="${escapeHtml(webappUrl)}" rel="noreferrer"><strong>打开全功能在线网页版（推荐）</strong></a>
-          <h3>在邀请页快速参会</h3>` : ""}
-          <p class="choice-description">用麦克风收录现场发言，查看双语字幕，也可以拍照和提问。</p>
-          <label for="spoken-language">会议语言</label>
-          <select id="spoken-language"><option value="auto">自动识别（多语种）</option><option value="en-fr">英语＋法语</option></select>
-          <label for="target">字幕翻译</label>
-          <select id="target">
-            <option value="zh" selected>翻译成中文</option>
-            <option value="en">翻译成英文</option>
-            <option value="off">只显示原文</option>
-          </select>
-          <button type="button" class="${webappUrl ? "" : "primary "}choice-action" disabled id="start">开始会议</button>
-          <p class="hint">允许麦克风后会在此浏览器激活。${recordHint}。音频、照片及翻译、问答所需文字经邀请方网关发送至 ${escapeHtml(providerLabel)}。</p>
-        </section>
-        <section class="entry-card" aria-labelledby="windows-title">
-          <h2 id="windows-title">Windows 桌面加强版</h2>
-          <p class="choice-description">可内录任意桌面软件的声音，共享整屏时自动隐藏浮窗，支持全局快捷键、Windows 原生 OCR 和本机 Ollama 离线模式。</p>
-          ${downloadDetails}
-          <p class="hint">在首次启动引导第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」粘贴同一条邀请链接。</p>
-          <button type="button" class="copy-link" id="copy" hidden>复制邀请链接</button>
-          <input id="copy-fallback" aria-label="完整邀请链接" readonly hidden>
-          <p id="copy-status" class="hint" role="status"></p>
-        </section>
-        <section class="entry-card" aria-labelledby="local-title">
-          <h2 id="local-title">${showGitHub ? "开源本机完整版（自部署）" : "本机完整版（自部署）"}</h2>
-          <p class="choice-description">在 Windows、macOS 或 Linux 上运行本地 Node.js 服务，使用本地 Markdown 会议库。</p>
-          ${showGitHub ? '<a class="setup-link" href="https://github.com/KaiyuanGONG/Gloss" rel="noreferrer">GitHub 上的自部署说明</a>' : '<p class="hint">源码待公开。</p>'}
-        </section>
-        <section class="entry-card" aria-labelledby="macos-title">
-          <h2 id="macos-title">macOS 桌面版 · 规划中</h2>
-          <p class="choice-description">目前可在 macOS 浏览器使用在线网页版。</p>
-        </section>
-      </div>
-    </section>
-    <section id="meeting" aria-labelledby="meeting-title" hidden>
-      <div class="session-header">
-        <div><h1 id="meeting-title">实时会议</h1><p id="state" class="status-text" role="status"></p></div>
+      ${allowApplications ? applicationForm : ""}
+    </div>
+    <div class="entry-choices">
+      ${card("web", "web", ["在线网页版（PWA）", "Web App (PWA)"], `
+        ${label("p",
+          "手机与电脑浏览器打开即用，也可添加到主屏幕。支持五种场景模式、只标难词、上传课件或简历提取术语、上传讲稿提词、手机拍照读白板，以及浏览器本地会议库。",
+          "Use Gloss on your phone or computer without installing anything, or add it to your home screen. Get all five modes, difficult-word glosses, terminology from uploaded materials, speaker cues from your script, whiteboard photos, and a meeting library stored in your browser.")}
+        <div class="actions">${webAction}</div>`, true)}
+      ${card("windows", "windows", ["Windows 桌面版", "Windows Desktop App"], `
+        ${label("p",
+          "包含全部功能，还能收录任意软件的电脑声音（系统音频），并使用全局快捷键和 Windows 原生文字识别。",
+          "Includes all features, plus system audio from any app, global shortcuts, and native Windows OCR.")}
+        <p>${label("strong", "共享屏幕自动防入画。", "Excluded from screen share.")}
+          ${label("span", "主窗口与悬浮窗均不进入共享画面。全屏放映时，共享画面只显示幻灯片。",
+            "Both the main window and floating window stay out of your screen share. During a full-screen presentation, others see only your slides.")}</p>
         <div class="actions">
-          <button type="button" id="photo-btn" class="photo-btn" hidden aria-describedby="photo-hint">
-            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>拍照
-          </button>
-          <button type="button" id="pause-btn" hidden>暂停麦克风</button>
-          <button type="button" id="stop">结束会议</button>
-          <button type="button" id="export" class="primary" hidden>导出记录</button>
-          <button type="button" id="again" hidden>再开一场</button>
+          ${download}
+          ${label("button", "复制邀请链接", "Copy invitation link", 'id="copy" type="button" class="button secondary" disabled')}
         </div>
-        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
-        <p id="photo-hint" class="sr-only">拍下幻灯片、白板或文件，识别出的标题和要点按拍摄时间插进字幕。</p>
-      </div>
-      <div class="meeting-grid">
-        <section class="panel" aria-labelledby="transcript-title">
-          <div class="transcript-heading">
-            <h2 id="transcript-title">会议字幕</h2>
-            <button type="button" id="latest-btn" aria-controls="rows" hidden>回到最新</button>
-          </div>
-          <p id="record-hint" class="hint">${recordHint}</p>
-          <p id="service-note" class="status-text" role="status"></p>
-          <div id="rows" class="transcript" tabindex="0" role="region" aria-labelledby="transcript-title"></div>
-        </section>
-        <section class="panel" aria-labelledby="qa-title">
-          <h2 id="qa-title">会议问答</h2>
-          <form id="ask-form">
-            <label class="sr-only" for="question">关于本场会议的问题</label>
-            <input id="question" type="text" placeholder="针对本场会议提问…" required autocomplete="off">
-            <button type="submit">提问</button>
-          </form>
-          <div id="answer"></div>
-        </section>
-      </div>
-      <details class="trial-info">
-        <summary>试用模型与额度</summary>
-        <p id="trial-models" class="hint"></p>
-        <p id="trial-quota" class="hint"></p>
-      </details>
-    </section>
+        <input id="copy-fallback" aria-label="完整邀请链接" readonly hidden>
+        <p id="copy-status" class="feedback" role="status"></p>
+        ${label("p",
+          "在首次启动的第 2 步，或在「设置 → AI 服务 → 添加服务 → 使用邀请码」中粘贴邀请链接。",
+          "Paste your invitation link at step 2 of setup or under Settings → AI Services → Add Service → Use an invitation code.",
+          'class="hint"')}
+        ${smartScreen}`, true)}
+      ${card("local", "local", showGitHub ? ["开源本机版", "Open-Source Local Build"] : ["本机自部署版", "Local Self-Hosted Build"], `
+        ${label("p",
+          "在 Windows、macOS 或 Linux 本机运行 Node.js 服务，会议记录可存为本机磁盘上的 Markdown，支持完全离线的隐私模式。",
+          "Run a Node.js service on Windows, macOS, or Linux, save your meetings as Markdown on disk, and use the fully offline privacy mode.")}
+        <div class="actions">${showGitHub
+          ? label("a", "查看 GitHub 仓库", "View GitHub repository", `class="text-link" href="${repository}" rel="noreferrer"`)
+          : label("p", "源码公开筹备中。", "Public source release is in preparation.", 'class="hint"')}</div>`)}
+      ${card("macos", "mac", ["macOS 桌面版 · 规划中", "macOS Desktop App · Planned"], `
+        ${label("p",
+          "原生系统音频与公证安装包在规划中。目前在 Mac 上可以使用在线网页版或本机版。",
+          "Native system audio and a notarized installer are planned. On your Mac, you can already use the Web App or the local build.")}`)}
+    </div>
   </main>
+  <footer class="shell footer">
+    <span>Gloss</span>
+    <div class="footer-links">
+      ${douyin}
+      ${showGitHub ? `<a href="${repository}" rel="noreferrer">GitHub</a>` : ""}
+      ${contact}
+    </div>
+  </footer>
 </body>
 </html>`;
 }

@@ -392,9 +392,8 @@ function buildRouting(models, pool, alternatives = []) {
     chatChains.set(model, chain);
     deepChoices.set(model, chain);
   }
-  const usedProviders = [...new Set(roles.flatMap((role) => chains[role].map((t) => PROVIDER_LABELS[t.provider])))];
   const sources = Object.fromEntries(roles.map((role) => [role, PROVIDER_LABELS[chains[role][0].provider]]));
-  return { publicModels, chatChains, deepChoices, sources, sttChain: chains.stt, usedProviders };
+  return { publicModels, chatChains, deepChoices, sources, sttChain: chains.stt };
 }
 
 function meetingPurpose(body, routing, locked) {
@@ -425,7 +424,7 @@ const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 
 export function createInviteGateway({
   store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
-  mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub,
+  mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, contactEmail,
   admin, applications, search, mainlandSearch, logUpstreamError, webOrigins = process.env.GLOSS_INVITE_WEB_ORIGINS ?? "",
 }) {
   const allowedWebOrigins = parseWebOrigins(webOrigins);
@@ -471,8 +470,6 @@ export function createInviteGateway({
     }
     return { models: templates[profile], limits, deepChoices: profile === "direct" ? deepOptions : [] };
   }
-  const providerLabel = [...new Set([...defaultRouting.usedProviders, ...(directRouting?.usedProviders ?? [])])].join("、");
-
   const app = express();
   const speechQueue = Symbol("invite speech");
   app.disable("x-powered-by");
@@ -503,7 +500,9 @@ export function createInviteGateway({
   const trialApplications = applications && createInviteApplications({
     ...applications, store, adminAddress: admin.publicAddress, issueProfile, mainlandEnabled, snapshot,
   });
-  attachInviteLanding(app, { store, windowsExe, windowsZip, webappUrl, showGitHub, providerLabel, allowApplications: !!trialApplications });
+  attachInviteLanding(app, {
+    store, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, contactEmail, allowApplications: !!trialApplications,
+  });
   trialApplications?.registerPublic(app);
   if (admin) attachInviteAdmin(app, {
     ...admin, store, issueProfile, mainlandEnabled, snapshot, trialApplications,
