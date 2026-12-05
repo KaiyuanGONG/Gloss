@@ -1,17 +1,25 @@
 // The owl of the main app (src/components/app/gloss-mark.tsx), coloured by the stylesheet.
-const owl = `<svg class="owl" viewBox="0 0 32 32" aria-hidden="true">
-  <path class="owl-blue" d="M3 3.5 L4.2 11.2 Q9.25 4.8 16 11.2"/>
-  <path class="owl-orange" d="M29 3.5 L27.8 11.2 Q22.75 4.8 16 11.2"/>
-  <path class="owl-blue owl-thick" d="M12.21 14.98 A4.6 4.6 0 1 0 13.85 18.5"/>
-  <line class="owl-blue owl-thick" x1="10.45" y1="18.5" x2="13.85" y2="18.5"/>
-  <circle class="owl-eye" cx="22.75" cy="18.5" r="5.85"/>
-  <path class="owl-beak" d="M14.2 21.7 L17.8 21.7 L16 25.1 Z"/>
+const owl = `<svg class="owl" viewBox="0 0 200 120" aria-hidden="true">
+  <g fill="none" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 18 L20.76 46.43 A46 46 0 0 1 100.0 62.58" stroke="var(--logo-blue)"/>
+    <path d="M186 18 L179.24 46.43 A46 46 0 0 0 100.0 62.58" stroke="var(--logo-orange)"/>
+    <path d="M77.41 52.22 A32 32 0 1 0 88.0 76.0" stroke="var(--logo-blue)"/>
+    <line x1="65" y1="76" x2="88.0" y2="76" stroke="var(--logo-blue)"/>
+    <circle cx="144" cy="76" r="32" fill="none" stroke="var(--logo-orange)"/>
+  </g>
+  <circle cx="144" cy="76" r="10" fill="var(--logo-orange)"/>
+  <path d="M92 72 L108 72 L100 85 Z" fill="var(--fg)" stroke="var(--fg)" stroke-width="3" stroke-linejoin="round"/>
 </svg>`;
 
 const profileName = (issueProfile) => (issueProfile === "direct" ? "7 天试用 · 直连优先" : "7 天试用 · 默认");
 
 function applicationsPanel() {
   return `<section id="panel-applications" class="panel" role="tabpanel" aria-labelledby="tab-applications" hidden>
+        <div class="applications-tools">
+          <button type="button" class="secondary" id="sync-mail-status">同步投递状态</button>
+          <a class="external-link" href="https://resend.com/emails" target="_blank" rel="noreferrer">打开 Resend 发信记录 ↗</a>
+        </div>
+        <p id="mail-status-note" class="hint mail-status-note" role="status" hidden></p>
         <div class="table-card">
           <table id="applications-table" aria-label="试用申请" hidden>
             <thead><tr><th scope="col">邮箱</th><th scope="col">地区</th><th scope="col">提交时间</th><th scope="col">状态</th><th scope="col" class="actions-head">操作</th></tr></thead>
@@ -31,6 +39,35 @@ function limitFields(limits) {
               <label>深度问答（次）<input name="deepAnswers" type="number" inputmode="numeric" min="0" max="10000" value="${limits.deepAnswers ?? 10}" required></label>
               <label>联网查询（次）<input name="webSearches" type="number" inputmode="numeric" min="0" max="10000" value="${limits.webSearches ?? 20}" required></label>
               <label>总请求（次）<input name="requests" type="number" inputmode="numeric" min="1" max="${limits.requests ?? 6000}" value="${limits.requests ?? 6000}" required></label>`;
+}
+
+function applicationDialogs(limits) {
+  return `<dialog id="approval-dialog" aria-labelledby="approval-title">
+    <form id="approval-form" method="dialog" novalidate>
+      <h2 id="approval-title">定制试用邀请</h2>
+      <p class="hint" id="approval-email"></p>
+      <label>受邀者备注<input id="approval-label" type="text" autocomplete="off"></label>
+      <label>试用路线<select id="approval-profile"></select></label>
+      <div class="limit-fields">
+        ${limitFields(limits)}
+        <label id="approval-budget-field" hidden>大陆预算（美分）<input name="budgetCents" type="number" inputmode="numeric" min="1" max="100" value="8" required disabled></label>
+      </div>
+      <p id="approval-error" class="inline-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close>取消</button>
+        <button type="submit" class="primary" id="approval-submit">通过并发送</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="application-link-dialog" aria-labelledby="application-link-title">
+    <h2 id="application-link-title">试用邀请链接</h2>
+    <div class="copy-row">
+      <input id="application-link" aria-labelledby="application-link-title" type="text" readonly spellcheck="false">
+      <button type="button" id="copy-application-link" class="secondary">复制链接</button>
+    </div>
+    <div class="dialog-actions"><button type="button" class="primary" data-close>完成</button></div>
+  </dialog>`;
 }
 
 export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits = {}, allowApplications = false } = {}) {
@@ -54,6 +91,10 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       <span class="bar-end">
         <span id="updated" class="updated" aria-live="off" hidden></span>
         <button id="refresh" type="button" class="ghost" hidden><svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span class="refresh-text">刷新</span></button>
+        <button id="theme-toggle" type="button" class="ghost theme-toggle" aria-label="切换到深色模式">
+          <svg id="theme-sun" viewBox="0 0 24 24" aria-hidden="true" hidden><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          <svg id="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.35A8.99 8.99 0 0 1 10.65 3.1a9 9 0 1 0 10.25 10.25Z"/></svg>
+        </button>
         <button id="logout" type="button" class="ghost" hidden>退出登录</button>
       </span>
     </div>
@@ -199,8 +240,10 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
 
   <dialog id="adjust-dialog" aria-labelledby="adjust-title">
     <form id="adjust-form" method="dialog" novalidate>
-      <h2 id="adjust-title">调整邀请额度</h2>
+      <h2 id="adjust-title">调整备注与额度</h2>
       <p id="adjust-label" class="hint"></p>
+      <label>受邀者备注<input id="adjust-remark" name="label" type="text" autocomplete="off"></label>
+      <p id="adjust-pending-note" class="hint" hidden>首次激活起计 7 天，激活后可延期</p>
       <div id="adjust-fields" class="limit-fields"></div>
       <p id="adjust-error" class="inline-error" role="alert"></p>
       <div class="dialog-actions">
@@ -209,6 +252,8 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       </div>
     </form>
   </dialog>
+
+  ${allowApplications ? applicationDialogs(limits) : ""}
 
   <dialog id="models-dialog" aria-labelledby="models-title">
     <h2 id="models-title">模型配置</h2>

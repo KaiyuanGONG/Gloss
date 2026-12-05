@@ -512,9 +512,49 @@ h1 [lang="zh-CN"] {
   color: var(--muted);
   max-width: 34rem;
 }
-.cta { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1.75rem; }
-.hero-invite { margin-top: .95rem; font-size: .89rem; color: var(--faint); }
-.hero-invite a { font-weight: 600; }
+.hero .cta, .hero-promo { max-width: 30rem; }
+.hero .cta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+  margin-top: 1.5rem;
+}
+.hero .cta .button { padding-inline: .5rem; text-align: center; white-space: nowrap; }
+.hero .cta [data-download] { grid-column: 1 / -1; }
+.hero .button.github {
+  border-color: color-mix(in srgb, var(--green) 80%, var(--page));
+  background: color-mix(in srgb, var(--surface), var(--green) 12%);
+  color: var(--green);
+}
+.hero .button.github:hover { background: color-mix(in srgb, var(--surface), var(--green) 19%); }
+.github-icon { width: .95rem; height: .95rem; flex-shrink: 0; }
+.hero-promo {
+  margin-top: .85rem;
+  padding: .7rem .85rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background:
+    linear-gradient(110deg, color-mix(in srgb, var(--surface), var(--orange) 6%), var(--surface) 68%) padding-box,
+    linear-gradient(125deg, color-mix(in srgb, var(--surface), var(--orange) 55%), color-mix(in srgb, var(--surface), var(--green) 48%)) border-box;
+  box-shadow: 0 7px 22px -15px var(--orange);
+  color: var(--text);
+  font-size: .86rem;
+  line-height: 1.5;
+}
+.hero-promo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin-bottom: .28rem;
+  padding: .18rem .48rem;
+  border-radius: 6px;
+  background: var(--orange-soft);
+  color: var(--orange);
+  font: 700 .8rem/1.3 var(--sans);
+}
+.hero-promo-badge .mini-icon { width: .9rem; height: .9rem; }
+.hero-promo-invite { margin-top: .24rem; color: var(--muted); }
+.hero-promo-invite a { font-weight: 600; }
 .trust-strip {
   list-style: none;
   padding: 1.15rem 0 0;
@@ -2284,14 +2324,14 @@ html[data-lang="zh"] .demo-ctrl[data-demo-toggle] { min-width: 3.4rem; }
 .doc .updated { color: var(--faint); font-size: .9rem; }
 
 @media (min-width: 64rem) and (max-height: 52rem) {
-  .hero { padding-block: 1rem .65rem; }
+  .hero { padding-block: .8rem .55rem; }
   .hero-grid { column-gap: clamp(1.6rem, 3vw, 2.4rem); grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr); }
-  .hero h1, .hero h1 [lang="zh-CN"] { font-size: clamp(1.95rem, 2.65vw, 2.3rem); }
-  .hero .lead { margin-top: .7rem; font-size: .96rem; line-height: 1.48; }
-  .hero .cta { margin-top: .85rem; gap: .35rem; }
-  .hero .cta .button { min-height: 2.45rem; padding-inline: .5rem; font-size: .84rem; }
-  .hero .cta a[href="#scenes"], .hero .cta a[data-github] { padding-inline: .2rem; background: transparent; border-color: transparent; color: var(--accent-text); }
-  .hero-invite { margin-top: .5rem; line-height: 1.42; }
+  .hero h1 { font-size: clamp(1.95rem, 2.45vw, 2.2rem); line-height: 1.06; }
+  .hero h1 [lang="zh-CN"] { font-size: clamp(1.95rem, 2.65vw, 2.3rem); }
+  .hero .lead { margin-top: .55rem; font-size: .94rem; line-height: 1.42; }
+  .hero .cta { margin-top: .65rem; gap: .35rem; }
+  .hero .cta .button { min-height: 2.45rem; font-size: .84rem; }
+  .hero-promo { margin-top: .5rem; padding: .35rem .65rem; font-size: .81rem; line-height: 1.4; }
   .trust-strip { margin-top: .65rem; padding-top: .55rem; gap: .38rem .75rem; font-size: .8rem; line-height: 1.4; }
   .lang-strip { margin-top: .7rem; padding-block: .55rem; }
   .lang-strip-note { line-height: 1.42; }
@@ -2314,7 +2354,7 @@ html[data-lang="zh"] .demo-ctrl[data-demo-toggle] { min-width: 3.4rem; }
   .float-checks { gap: .15rem; }
   .float-caption { padding-top: .38rem; }
   .demo-figure figcaption { margin-top: .45rem; font-size: .78rem; }
-  #compare { padding-top: 1rem; }
+  #compare { padding-top: .8rem; }
 }
 
 @media (max-width: 47.99rem) {
@@ -2367,21 +2407,9 @@ html[data-lang="zh"] .demo-ctrl[data-demo-toggle] { min-width: 3.4rem; }
   .hero { padding-block: 1.5rem; }
   .hero-grid { gap: 1.65rem; }
   .hero .lead { margin-top: .8rem; font-size: .95rem; line-height: 1.5; }
-  .hero .cta {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: .48rem;
-    margin-top: 1.1rem;
-  }
-  .hero .cta .button {
-    min-height: 2.65rem;
-    padding: .45rem .45rem;
-    font-size: .85rem;
-    line-height: 1.25;
-    text-align: center;
-  }
-  .hero .cta a[href="#scenes"], .hero .cta a[data-github] { min-height: 1.9rem; background: transparent; border-color: transparent; color: var(--accent-text); }
-  .hero-invite { margin-top: .65rem; font-size: .84rem; line-height: 1.52; }
+  .hero .cta { gap: .48rem; margin-top: 1.1rem; }
+  .hero .cta .button { min-height: 2.75rem; padding-inline: .4rem; font-size: .85rem; }
+  .hero-promo { margin-top: .65rem; padding: .6rem .65rem; }
   .trust-strip { margin-top: 1rem; padding-top: .8rem; gap: .4rem .8rem; font-size: .79rem; line-height: 1.45; }
   .lang-strip { padding-inline: .85rem; }
   .lang-list { gap: .15rem .65rem; }

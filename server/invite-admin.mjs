@@ -97,11 +97,17 @@ export function attachInviteAdmin(app, {
   });
   app.get(api + "/overview", async (_req, res) => res.json({ ...store.overview(), openrouter: await openRouterStatus(),
     upstreamErrors: upstreamErrors?.() ?? [], routeHealth: routeHealth?.() }));
+  const describeInvite = ({ policy, ...item }) => ({ ...item, ...modelSummary(item.profile ?? "default", policy) });
   app.get(api + "/invitations", (req, res) => {
     const { before, q, profile, status } = req.query;
     const result = store.listInvites({ before, q, profile, status, includeUsage: true });
-    const items = result.items.map(({ policy, ...item }) => ({ ...item, ...modelSummary(item.profile ?? "default", policy) }));
-    res.json({ ...result, items });
+    res.json({ ...result, items: result.items.map(describeInvite) });
+  });
+  app.get(api + "/invitations/:id", (req, res) => {
+    if (!invitationIdPattern.test(req.params.id)) throw inviteError(400, "邀请编号无效。");
+    const item = store.getInvite(req.params.id);
+    if (!item) throw inviteError(404, "找不到这份邀请。");
+    res.json(describeInvite(item));
   });
   app.post(api + "/invitations", (req, res) => {
     const { label = "", requestId, profile, limits, count = 1 } = req.body || {};
@@ -126,22 +132,28 @@ export function attachInviteAdmin(app, {
   });
   app.post(api + "/invitations/:id/adjust", (req, res) => {
     const { id } = req.params;
-    const requestId = req.body?.requestId;
+    const { requestId, label } = req.body ?? {};
     if (!invitationIdPattern.test(id) || typeof requestId !== "string" || !requestIdPattern.test(requestId))
       throw inviteError(400, "无效的邀请或操作编号。");
+    if (label !== undefined && (typeof label !== "string" || Array.from(label.trim()).length > 80))
+      throw inviteError(400, "受邀者备注最多 80 个字符。");
     const additions = {};
     for (const [key, maximum] of Object.entries(maxAddition)) {
       const amount = req.body[key] ?? 0;
       if (!Number.isSafeInteger(amount) || amount < 0 || amount > maximum) throw inviteError(400, "额度超出允许范围。");
       if (amount) additions[key] = amount;
     }
-    if (!Object.keys(additions).length) throw inviteError(400, "至少填写一项追加额度或延期天数。");
-    store.adjust(id, requestId.toLowerCase(), additions);
+    store.adjust(id, requestId.toLowerCase(), additions, label);
     res.json({ ok: true });
   });
   app.post(api + "/invitations/:id/revoke", (req, res) => {
     if (!invitationIdPattern.test(req.params.id)) return res.status(400).json({ error: { message: "邀请编号无效。" } });
     store.revoke(req.params.id);
+    res.json({ ok: true });
+  });
+  app.post(api + "/invitations/:id/delete", (req, res) => {
+    if (!invitationIdPattern.test(req.params.id)) throw inviteError(400, "邀请编号无效。");
+    store.deleteInvite(req.params.id);
     res.json({ ok: true });
   });
 }

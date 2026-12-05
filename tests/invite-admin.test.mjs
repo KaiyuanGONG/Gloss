@@ -71,6 +71,23 @@ test("the operator signs in, issues one invitation on retry, sees its activation
   const continued = await post(api + "/invitations", body, cookie);
   assert.equal(continued.status, 201);
   assert.deepEqual(await continued.json(), issued);
+  const adjust = (id, fields) => post(`${api}/invitations/${id}/adjust`, { requestId: randomUUID(), ...fields }, cookie);
+  const unchanged = await adjust(issued.id, { label: "  测试者  ", days: 0 });
+  assert.equal(unchanged.status, 400);
+  assert.equal((await unchanged.json()).error.message, "至少修改备注，或填写一项追加额度或延期天数");
+  assert.equal((await adjust(issued.id, { label: "太".repeat(81) })).status, 400);
+  const rename = { requestId: randomUUID(), label: "  更新备注  " };
+  assert.equal((await adjust(issued.id, rename)).status, 200);
+  assert.equal((await adjust(issued.id, rename)).status, 200);
+  assert.equal((await adjust(issued.id, { ...rename, label: "不同修改" })).status, 409);
+  assert.equal((await item()).label, "更新备注");
+  assert.equal((await item()).status, "pending");
+  assert.deepEqual(await (await post(api + "/invitations", body, cookie)).json(), issued);
+  const remove = (id, session = cookie) => post(`${api}/invitations/${id}/delete`, {}, session);
+  assert.equal((await remove(issued.id, "")).status, 401);
+  const stillPending = await remove(issued.id);
+  assert.equal(stillPending.status, 409);
+  assert.match((await stillPending.json()).error.message, /只能永久删除已到期或已撤销/);
 
   const limits = { speechMinutes: 45, answers: 30, deepAnswers: 3 };
   const newInvitation = await post(api + "/invitations", { ...body, requestId: randomUUID(), limits }, cookie);
@@ -89,6 +106,15 @@ test("the operator signs in, issues one invitation on retry, sees its activation
   const mainland = await mainlandIssued.json();
   assert.notEqual(mainland.id, issued.id);
   assert.deepEqual(await (await post(api + "/invitations", mainlandBody, cookie)).json(), mainland);
+  const addQuota = { requestId: randomUUID(), label: "大陆试用", answers: 6, budgetCents: 2 };
+  assert.equal((await adjust(mainland.id, addQuota)).status, 200);
+  assert.equal((await adjust(mainland.id, addQuota)).status, 200);
+  assert.equal((await adjust(mainland.id, { days: 1 })).status, 409);
+  const pendingMainland = await (await fetch(`${api}/invitations/${mainland.id}`, { headers: { Cookie: cookie } })).json();
+  assert.equal(pendingMainland.status, "pending");
+  assert.equal(pendingMainland.label, "大陆试用");
+  assert.equal(pendingMainland.limits.answers, 66);
+  assert.equal(pendingMainland.budgetMicros, 100_000);
   const mainlandModels = await (await redeem(mainland.code, "c")).json();
   assert.deepEqual(mainlandModels.defaults, {
     stt: "qwen/qwen3-asr-0.6b", chat: "qwen/qwen3.6-flash", vision: "qwen/qwen3.6-flash", deep: "qwen/qwen3.6-plus",
@@ -96,8 +122,15 @@ test("the operator signs in, issues one invitation on retry, sees its activation
   const activated = await item();
   assert.equal(activated.status, "active");
   assert.equal(Date.parse(activated.expiresAt) - Date.parse(activated.activatedAt), 168 * 3600000);
+  assert.equal((await remove(issued.id)).status, 409);
+  assert.equal((await item()).status, "active");
   assert.equal((await post(api + "/invitations/" + issued.id + "/revoke", {}, cookie)).status, 200);
   assert.equal((await item()).status, "revoked");
+  assert.equal((await remove(issued.id)).status, 200);
+  assert.equal((await remove(issued.id)).status, 200);
+  assert.equal(await item(), undefined);
+  assert.equal((await post(api + "/invitations", body, cookie)).status, 409);
+  assert.equal((await redeem(issued.code, "a")).status, 404);
   assert.equal((await post(api + "/logout", {}, cookie)).status, 200);
   assert.equal((await fetch(api + "/invitations", { headers: { Cookie: cookie } })).status, 401);
 });

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="167" height="36" viewBox="0 0 167 36" xml:lang="en" role="img" aria-labelledby="title">
+<title id="title">Open Web App</title>
+
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif; }
+
+</style>
+<g transform="scale(1)"><defs><linearGradient id="cta" x2="0.8" y2="1"><stop stop-color="#006bd9"/><stop offset="1" stop-color="#0055b7"/></linearGradient></defs>
+<rect x="1" y="1" width="165" height="34" rx="17" fill="url(#cta)" stroke="#006bd9" stroke-opacity=".55"/>
+<path d="M2 3h14v10H2zm0 3h14m-9 9h4" transform="translate(15 9)" fill="none" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="23.5" font-size="15" font-weight="700" fill="#ffffff" text-anchor="start">Open Web App</text></g>
+</svg>

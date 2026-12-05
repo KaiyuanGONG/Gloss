@@ -132,7 +132,7 @@ test("Pending applications and invites age from request or issue, and late appro
   const newCode = approve(store, newlyApproved);
   store.pruneExpired();
   assert.deepEqual(store.listApplications().map(a => a.id), [recentApplication, newlyApproved]);
-  assert.deepEqual(store.listInvites().items.map(i => i.label), ["试用申请 · " + newlyApproved.slice(-8), "Recent unused invitation"]);
+  assert.deepEqual(store.listInvites().items.map(i => i.label), ["newly-approved@example.test", "Recent unused invitation"]);
   store.authorizeDownload(newCode);
   assert.equal(db.prepare("SELECT count(*) AS n FROM invite_clients").get().n, 0);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);

@@ -14,7 +14,7 @@ const messages = {
   copyManually: ["请复制选中的邀请链接。", "Copy the selected invitation link."],
   copyLabel: ["完整邀请链接", "Full invitation link"],
   applySending: ["正在提交申请…", "Submitting your application…"],
-  applyReceived: ["申请已收到。审核通过后，邀请链接会发到你填写的邮箱。", "Application received. If approved, an invitation link will be sent to your email."],
+  applyReceived: ["申请已收到。审核通过后，邀请链接会发到你填写的邮箱。如果几分钟内没在收件箱看到审核邮件，也请留意垃圾邮件箱（Spam / Junk）。", "Application received. If approved, an invitation link will be sent to your email. If the email doesn’t appear in your inbox within a few minutes, please check your Spam or Junk folder."],
   applyInvalid: ["请检查邮箱和使用地区。", "Check your email address and region."],
   applyLimit: ["今天的体验申请已满，请明天再试。", "Today's application limit has been reached. Try again tomorrow."],
   applyUnavailable: ["暂时无法提交申请，请稍后重试。", "Applications are temporarily unavailable. Try again in a moment."],

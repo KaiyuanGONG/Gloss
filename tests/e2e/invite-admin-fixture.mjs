@@ -17,15 +17,18 @@ const MAIL_FROM = "trial@meetgloss.test";
 const TRIAL_PAGE = "https://try.meetgloss.test/v1";
 
 /**
- * @param {{ applications?: boolean, mainland?: boolean, router?: object | null, failMail?: number }} [options]
+ * @param {{ applications?: boolean, mainland?: boolean, router?: object | null, failMail?: number, mailStatusError?: number }} [options]
  *   `router`: what OpenRouter's key check answers (null: it fails); `failMail`: how many mails to applicants fail first.
+ *   `mailStatusError`: rejection status for Resend delivery lookups.
  */
-export async function adminFixture({ applications = true, mainland = true, router = { limit: 10, limit_remaining: 6.4 }, failMail = 0 } = {}) {
+export async function adminFixture({ applications = true, mainland = true, router = { limit: 10, limit_remaining: 6.4 }, failMail = 0, mailStatusError = 0 } = {}) {
   let now = Date.now();
   const file = path.join(tempDir("invite-admin"), "access.sqlite");
   const store = openInviteStore(file, { now: () => now });
   const auth = openAdminAuth(":memory:");
   const outbox = [];
+  const mailStatusRequests = [];
+  const mailEvents = new Map();
   let mailFailures = failMail;
   const server = createServer();
   server.listen(0, "127.0.0.1");
@@ -45,14 +48,24 @@ export async function adminFixture({ applications = true, mainland = true, route
     ...(applications ? {
       applications: {
         publicAddress: TRIAL_PAGE, sender: MAIL_FROM, signingKey: "a".repeat(64), resendKey: "fixture-resend",
-        async fetch(_url, init) {
+        async fetch(url, init) {
+          if (init?.method !== "POST") {
+            const id = decodeURIComponent(new URL(url).pathname.split("/").at(-1));
+            mailStatusRequests.push(id);
+            if (mailStatusError) return Response.json({ message: "Lookup is unavailable." }, { status: mailStatusError });
+            if (!mailEvents.has(id)) return Response.json({ message: "Mail not found." }, { status: 404 });
+            return Response.json({ id, last_event: mailEvents.get(id) });
+          }
           const mail = JSON.parse(init.body);
+          mail.idempotencyKey = new Headers(init.headers).get("Idempotency-Key");
           outbox.push(mail);
           if (mailFailures > 0 && !mail.to.includes(MAIL_FROM)) {
             mailFailures--;
             return Response.json({ message: "The fixture mail service is down." }, { status: 503 });
           }
-          return Response.json({ id: "message-" + outbox.length });
+          mail.id = "message-" + outbox.length;
+          mailEvents.set(mail.id, "sent");
+          return Response.json({ id: mail.id });
         },
       },
     } : {}),
@@ -149,6 +162,11 @@ export async function adminFixture({ applications = true, mainland = true, route
     store,
     auth,
     outbox,
+    mailStatusRequests,
+    setMailEvent(id, event) {
+      if (!mailEvents.has(id)) throw new Error("Unknown fixture mail: " + id);
+      mailEvents.set(id, event);
+    },
     clock: { now: () => now, advance(ms) { now += ms; } },
     issue, activate, use, revoke, apply, populate,
     /** The address the launcher opens: the admin page with a fresh one-time login code. */

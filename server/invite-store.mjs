@@ -14,6 +14,18 @@ const quotaError = (code = "INVITE_QUOTA_EXHAUSTED") => Object.assign(inviteErro
 const DAY_MS = INVITE_MS / 7;
 const RETENTION_MS = 90 * DAY_MS;
 
+function invitationStatus(row, at) {
+  if (row.revoked) return "revoked";
+  if (row.expires_at === null) return "pending";
+  return row.expires_at <= at ? "expired" : "active";
+}
+
+function inviteLabel(value) {
+  if (typeof value !== "string" || Array.from(value.trim()).length > 80)
+    throw inviteError(400, "Invitation label must be at most 80 characters.");
+  return value.trim();
+}
+
 function usageFor(row) {
   return {
     speechMs: row.speech_ms, answers: row.answers, deepAnswers: row.deep_answers, webSearches: row.web_searches ?? 0, requests: row.requests,
@@ -68,6 +80,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   try {
     const columns = db.prepare("PRAGMA table_info(invitations)").all().map(row => row.name);
     if (!columns.includes("label")) db.exec("ALTER TABLE invitations ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+    if (!columns.includes("original_label")) db.exec("ALTER TABLE invitations ADD COLUMN original_label TEXT");
     if (!columns.includes("issued_at")) db.exec("ALTER TABLE invitations ADD COLUMN issued_at INTEGER");
     if (!columns.includes("profile")) db.exec("ALTER TABLE invitations ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'");
     if (!columns.includes("reserved_micros")) db.exec("ALTER TABLE invitations ADD COLUMN reserved_micros INTEGER NOT NULL DEFAULT 0");
@@ -81,6 +94,19 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     db.prepare("UPDATE invitations SET activated_at=expires_at-? WHERE activated_at IS NULL AND expires_at IS NOT NULL").run(INVITE_MS);
     for (const column of ["speech_ms", "answers", "deep_answers", "web_searches", "reported_micros", "estimated_micros", "priced_requests"])
       if (!columns.includes(column)) db.exec(`ALTER TABLE invitations ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+    const applicationColumns = db.prepare("PRAGMA table_info(invite_applications)").all().map(row => row.name);
+    if (!applicationColumns.includes("mail_id")) db.exec("ALTER TABLE invite_applications ADD COLUMN mail_id TEXT");
+    if (!applicationColumns.includes("mail_status")) db.exec("ALTER TABLE invite_applications ADD COLUMN mail_status TEXT");
+    if (!applicationColumns.includes("mail_status_checked_at"))
+      db.exec("ALTER TABLE invite_applications ADD COLUMN mail_status_checked_at INTEGER");
+    db.exec(`CREATE TABLE IF NOT EXISTS invite_application_resends (
+      application_id TEXT NOT NULL REFERENCES invite_applications(id) ON DELETE CASCADE,
+      request_id TEXT NOT NULL,
+      PRIMARY KEY (application_id,request_id)
+    );
+    CREATE TABLE IF NOT EXISTS invite_deleted_codes (
+      code_hash TEXT PRIMARY KEY NOT NULL, deleted_at INTEGER NOT NULL
+    )`);
     db.exec("INSERT OR IGNORE INTO invite_clients(token_hash,invite_id) SELECT token_hash,id FROM invitations WHERE token_hash IS NOT NULL");
     db.exec("COMMIT");
   } catch (error) {
@@ -88,10 +114,13 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     db.close();
     throw error;
   }
-  const insert = db.prepare(`INSERT INTO invitations(id,code_hash,label,issued_at,profile,policy) VALUES(?,?,?,?,?,?)
+  const insert = db.prepare(`INSERT INTO invitations(id,code_hash,label,issued_at,profile,policy)
+    SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM invite_deleted_codes WHERE code_hash=?)
     ON CONFLICT(code_hash) DO NOTHING`);
-  const page = db.prepare(`SELECT rowid AS cursor, id, label, issued_at, activated_at, expires_at, revoked, profile, policy,
-      speech_ms, answers, deep_answers, web_searches, requests, reported_micros, estimated_micros, priced_requests, reserved_micros FROM invitations
+  const inviteFields = `id, label, issued_at, activated_at, expires_at, revoked, profile, policy,
+    speech_ms, answers, deep_answers, web_searches, requests, reported_micros, estimated_micros, priced_requests, reserved_micros`;
+  const detail = db.prepare(`SELECT ${inviteFields} FROM invitations WHERE id=?`);
+  const page = db.prepare(`SELECT rowid AS cursor, ${inviteFields} FROM invitations
     WHERE rowid <= coalesce($before, 9223372036854775807)
       AND ($search='' OR instr(lower(label), lower($search))>0 OR instr(id, lower($search))>0)
       AND ($profile='' OR profile=$profile)
@@ -111,19 +140,21 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const recentPaymentAlerts = db.prepare("SELECT provider,last_at FROM invite_payment_alerts WHERE last_at>? ORDER BY last_at DESC");
   const adjustmentById = db.prepare("SELECT invite_id,changes FROM invite_adjustments WHERE request_id=?");
   const saveAdjustment = db.prepare("INSERT INTO invite_adjustments(request_id,invite_id,changes) VALUES(?,?,?)");
-  const adjustmentTarget = db.prepare("SELECT expires_at,revoked,profile,policy FROM invitations WHERE id=?");
-  const updateGrant = db.prepare("UPDATE invitations SET expires_at=?,policy=? WHERE id=?");
+  const adjustmentTarget = db.prepare("SELECT label,expires_at,revoked,profile,policy FROM invitations WHERE id=?");
+  const updateGrant = db.prepare("UPDATE invitations SET label=?,original_label=coalesce(original_label,?),expires_at=?,policy=? WHERE id=?");
   const claim = db.prepare(`
     UPDATE invitations SET token_hash=?, activated_at=?, expires_at=?
     WHERE id=? AND expires_at IS NULL AND revoked=0
   `);
-  const byCode = db.prepare("SELECT id, label, expires_at, revoked, profile FROM invitations WHERE code_hash=?");
+  const byCode = db.prepare("SELECT id, coalesce(original_label,label) AS issued_label, expires_at, revoked, profile FROM invitations WHERE code_hash=?");
   const byToken = db.prepare(`SELECT i.* FROM invitations i JOIN invite_clients c ON i.id=c.invite_id WHERE c.token_hash=?`);
   const byId = db.prepare("SELECT expires_at FROM invitations WHERE id=?");
   const addClient = db.prepare("INSERT INTO invite_clients(token_hash,invite_id) VALUES(?,?) ON CONFLICT(token_hash) DO NOTHING");
   const revoke = db.prepare("UPDATE invitations SET revoked=1,revoked_at=coalesce(revoked_at,?) WHERE id=?");
   const clearExpired = db.prepare("DELETE FROM active_requests WHERE until_ms<=?");
   const countActive = db.prepare(`SELECT COUNT(*) AS n FROM active_requests a JOIN invite_clients c ON a.token_hash=c.token_hash WHERE c.invite_id=?`);
+  const hasLiveRequest = db.prepare(`SELECT 1 FROM active_requests a JOIN invite_clients c ON a.token_hash=c.token_hash
+    WHERE c.invite_id=? AND a.until_ms>? LIMIT 1`);
   const openRequest = db.prepare("INSERT INTO active_requests(id,token_hash,until_ms) VALUES(?,?,?)");
   const finishRequest = db.prepare("DELETE FROM active_requests WHERE id=?");
   const charge = db.prepare(`
@@ -140,7 +171,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const countRecentApplications = db.prepare("SELECT COUNT(*) AS n FROM invite_applications WHERE requested_at>?");
   const insertApplication = db.prepare("INSERT INTO invite_applications(id,email,region,requested_at) VALUES(?,?,?,?)");
   const applicationRows = db.prepare(`
-    SELECT a.*, i.profile, i.revoked, i.expires_at FROM invite_applications a LEFT JOIN invitations i ON i.id=a.invite_id
+    SELECT a.*, i.id AS linked_invite, i.label, i.profile, i.revoked, i.expires_at
+    FROM invite_applications a LEFT JOIN invitations i ON i.id=a.invite_id
     ORDER BY (a.sent_at IS NULL AND (i.revoked IS NULL OR i.revoked=0) AND (i.expires_at IS NULL OR i.expires_at>?)) DESC,
       a.rowid DESC LIMIT 50
   `);
@@ -149,7 +181,22 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     LEFT JOIN invitations i ON i.id=a.invite_id WHERE a.id=?
   `);
   const linkApplication = db.prepare("UPDATE invite_applications SET invite_id=? WHERE id=?");
-  const markApplicationSent = db.prepare("UPDATE invite_applications SET sent_at=? WHERE id=? AND sent_at IS NULL");
+  const markApprovalSent = db.prepare(`UPDATE invite_applications SET sent_at=?,mail_id=?,mail_status=?
+    WHERE id=? AND sent_at IS NULL`);
+  const completedResend = db.prepare("SELECT 1 FROM invite_application_resends WHERE application_id=? AND request_id=?");
+  const saveResend = db.prepare(`INSERT INTO invite_application_resends(application_id,request_id)
+    SELECT id,? FROM invite_applications WHERE id=?
+    ON CONFLICT(application_id,request_id) DO NOTHING`);
+  const markResendSent = db.prepare(`UPDATE invite_applications
+    SET sent_at=?,mail_id=?,mail_status='sent',mail_status_checked_at=NULL WHERE id=?`);
+  const pendingMail = db.prepare(`
+    SELECT id, mail_id AS mailId FROM invite_applications
+    WHERE mail_id IS NOT NULL AND sent_at>=?
+      AND coalesce(mail_status,'') NOT IN ('delivered','bounced','complained','failed','suppressed','opened','clicked')
+    ORDER BY mail_status_checked_at, sent_at DESC, rowid DESC LIMIT 12
+  `);
+  const saveMailStatus = db.prepare(`UPDATE invite_applications
+    SET mail_status=coalesce(?,mail_status),mail_status_checked_at=? WHERE id=? AND mail_id=?`);
   const selectPrunableInvitations = db.prepare(`
     INSERT INTO prunable_invitations(id)
     SELECT i.id FROM invitations i LEFT JOIN invite_applications a ON a.invite_id=i.id
@@ -161,7 +208,24 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     DELETE FROM invite_applications WHERE requested_at<=?
       AND NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_applications.invite_id)
   `);
+  const selectInvitationForDeletion = db.prepare("INSERT INTO prunable_invitations(id) VALUES(?)");
+  const rememberDeletedCode = db.prepare(`INSERT INTO invite_deleted_codes(code_hash,deleted_at)
+    SELECT code_hash,? FROM invitations WHERE id=?`);
+  const pruneDeletedCodes = db.prepare("DELETE FROM invite_deleted_codes WHERE deleted_at<=?");
   let pruneTimer;
+
+  function deleteSelectedInvitations() {
+    db.exec(`
+      DELETE FROM active_requests WHERE token_hash IN (
+        SELECT token_hash FROM invite_clients WHERE invite_id IN (SELECT id FROM prunable_invitations)
+      );
+      DELETE FROM invite_clients WHERE invite_id IN (SELECT id FROM prunable_invitations);
+      DELETE FROM invite_adjustments WHERE invite_id IN (SELECT id FROM prunable_invitations);
+      DELETE FROM invite_applications WHERE invite_id IN (SELECT id FROM prunable_invitations);
+      DELETE FROM invitations WHERE id IN (SELECT id FROM prunable_invitations);
+      DELETE FROM prunable_invitations;
+    `);
+  }
 
   function pruneExpired(nowMs = now()) {
     const cutoff = nowMs - RETENTION_MS;
@@ -174,19 +238,15 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       selectPrunableInvitations.run({ $cutoff: cutoff });
       deleteStaleApplications.run(cutoff);
       clearExpired.run(nowMs);
+      deleteSelectedInvitations();
+      pruneDeletedCodes.run(cutoff);
       db.exec(`
         DELETE FROM active_requests WHERE NOT EXISTS (
           SELECT 1 FROM invite_clients c JOIN invitations i ON i.id=c.invite_id
           WHERE c.token_hash=active_requests.token_hash
-            AND NOT EXISTS (SELECT 1 FROM prunable_invitations p WHERE p.id=i.id)
         );
-        DELETE FROM invite_clients WHERE invite_id IN (SELECT id FROM prunable_invitations)
-          OR NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_clients.invite_id);
-        DELETE FROM invite_adjustments WHERE invite_id IN (SELECT id FROM prunable_invitations)
-          OR NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_adjustments.invite_id);
-        DELETE FROM invite_applications WHERE invite_id IN (SELECT id FROM prunable_invitations);
-        DELETE FROM invitations WHERE id IN (SELECT id FROM prunable_invitations);
-        DELETE FROM prunable_invitations;
+        DELETE FROM invite_clients WHERE NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_clients.invite_id);
+        DELETE FROM invite_adjustments WHERE NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_adjustments.invite_id);
         COMMIT;
       `);
     } catch (error) {
@@ -209,19 +269,42 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     return { tokenHash, id: row.id, expiresAt: Number(row.expires_at), profile: row.profile, policy: row.policy ? JSON.parse(row.policy) : null };
   }
   function issueOnce(label, code, profile = "default", policy = null) {
-    if (typeof label !== "string" || Array.from(label.trim()).length > 80)
-      throw inviteError(400, "Invitation label must be at most 80 characters.");
+    label = inviteLabel(label);
     if (typeof code !== "string" || !/^glinv_[a-f0-9]{32}$/.test(code))
       throw inviteError(400, "Invalid invitation format.");
     if (!["default", "direct", "mainland"].includes(profile)) throw inviteError(400, "Unknown invitation profile.");
-    label = label.trim();
     const codeHash = digest(code);
     const id = randomBytes(12).toString("hex");
-    if (insert.run(id, codeHash, label, now(), profile, policy ? JSON.stringify(policy) : null).changes) return { id, code };
+    if (insert.run(id, codeHash, label, now(), profile, policy ? JSON.stringify(policy) : null, codeHash).changes) return { id, code };
     const existing = byCode.get(codeHash);
-    if (existing.label !== label) throw inviteError(409, "This invitation was issued with a different label.");
+    if (!existing) throw inviteError(409, "原邀请已永久删除，请重新创建。");
+    if (existing.issued_label !== label) throw inviteError(409, "This invitation was issued with a different label.");
     // A retry preserves the invitation's original routing after the default changes.
     return { id: existing.id, code };
+  }
+  function invitationItem(row, at, includeUsage) {
+    const policy = includeUsage && row.policy ? JSON.parse(row.policy) : null;
+    return {
+      id: row.id, label: row.label, status: invitationStatus(row, at),
+      ...(row.profile !== "default" ? { profile: row.profile } : {}),
+      issuedAt: row.issued_at === null ? null : new Date(row.issued_at).toISOString(),
+      activatedAt: row.activated_at === null ? null : new Date(row.activated_at).toISOString(),
+      expiresAt: row.expires_at === null ? null : new Date(row.expires_at).toISOString(),
+      ...(includeUsage ? { policy, usage: usageFor(row), limits: { requests: totalRequests, ...policy?.limits },
+        ...(row.profile === "mainland" ? { budgetMicros: policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS } : {}),
+      } : {}),
+    };
+  }
+  function application(id) {
+    const row = applicationById.get(id);
+    if (!row) throw inviteError(404, "找不到这份试用申请。");
+    const status = invitationStatus(row, now());
+    if (status === "revoked" || status === "expired") throw inviteError(409, "这份申请的邀请已撤销或已到期。");
+    return row;
+  }
+  function checkApplicationCode(row, code) {
+    if (!row.code_hash) throw inviteError(409, "这份申请尚未生成邀请。");
+    if (row.code_hash !== digest(code)) throw inviteError(503, "发码配置已变更，请联系管理员。");
   }
   return {
     requestLimit: totalRequests,
@@ -272,25 +355,36 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     },
     listApplications() {
       const at = now();
-      return applicationRows.all(at).map(row => ({
-        id: row.id, email: row.email, region: row.region, profile: row.profile,
-        status: row.revoked || (row.expires_at !== null && row.expires_at <= at) ? "closed"
-          : row.sent_at !== null ? "sent" : row.invite_id ? "send_failed" : "pending",
-        requestedAt: new Date(row.requested_at).toISOString(),
-      }));
+      return applicationRows.all(at).map(row => {
+        const inviteStatus = row.linked_invite ? invitationStatus(row, at) : null;
+        const closed = row.invite_id && inviteStatus !== "active" && inviteStatus !== "pending";
+        return {
+          id: row.id, email: row.email, region: row.region, profile: row.profile,
+          status: closed ? "closed" : row.sent_at !== null ? "sent" : row.invite_id ? "send_failed" : "pending",
+          requestedAt: new Date(row.requested_at).toISOString(),
+          sentAt: row.sent_at === null ? null : new Date(row.sent_at).toISOString(),
+          inviteId: row.invite_id, inviteLabel: row.label, inviteStatus,
+          mailId: row.mail_id, mailStatus: row.mail_status,
+        };
+      });
     },
-    approveApplication(id, { code, profile, policy }) {
+    approveApplication(id, { code, profile, policy, label, limits }) {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const row = applicationById.get(id);
-        if (!row) throw inviteError(404, "找不到这份试用申请。");
-        if (row.revoked || (row.expires_at !== null && row.expires_at <= now()))
-          throw inviteError(409, "这份申请的邀请已撤销或已到期。");
+        const row = application(id);
         if (row.invite_id) {
           if (row.profile !== profile) throw inviteError(409, "已为这份申请生成邀请，请沿用原路线。");
-          if (row.code_hash !== digest(code)) throw inviteError(503, "发码配置已变更，请联系管理员。");
+          checkApplicationCode(row, code);
         } else {
-          const invite = issueOnce("试用申请 · " + id.slice(-8), code, profile, policy);
+          const { budgetCents, ...quotas } = limits ?? {};
+          if (budgetCents !== undefined) {
+            if (profile !== "mainland" || !Number.isSafeInteger(budgetCents) ||
+                budgetCents <= 0 || !Number.isSafeInteger(budgetCents * 10_000))
+              throw inviteError(400, "大陆邀请的美元预算不在允许范围内。");
+            policy = { ...policy, mainlandBudgetMicros: budgetCents * 10_000 };
+          }
+          if (Object.keys(quotas).length) policy = { ...policy, limits: { ...policy?.limits, ...quotas } };
+          const invite = issueOnce(label === undefined ? Array.from(row.email).slice(0, 80).join("") : label, code, profile, policy);
           linkApplication.run(invite.id, id);
         }
         db.exec("COMMIT");
@@ -300,7 +394,32 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         throw error;
       }
     },
-    markApplicationSent(id) { markApplicationSent.run(now(), id); },
+    applicationForMail(id, code) {
+      const row = application(id);
+      checkApplicationCode(row, code);
+      return { email: row.email, mailId: row.mail_id, sent: row.sent_at !== null };
+    },
+    hasCompletedApplicationResend(id, requestId) { return !!completedResend.get(id, requestId); },
+    markApplicationSent(id, mailId = null, { resendRequestId } = {}) {
+      if (resendRequestId === undefined) {
+        markApprovalSent.run(now(), mailId, mailId === null ? null : "sent", id);
+        return;
+      }
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (saveResend.run(resendRequestId, id).changes) markResendSent.run(now(), mailId, id);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    listPendingMail() { return pendingMail.all(now() - 30 * DAY_MS).map(({ id, mailId }) => ({ id, mailId })); },
+    updateMailStatus(id, mailId, status) { saveMailStatus.run(status, now(), id, mailId); },
+    getInvite(id) {
+      const row = detail.get(id);
+      return row ? invitationItem(row, now(), true) : null;
+    },
     listInvites({ before = null, limit = 50, q = "", profile = "", status = "", includeUsage = false } = {}) {
       const upperBound = before === null ? null : positiveInteger(before, "invitation cursor") - 1;
       const size = positiveInteger(limit, "invitation page size");
@@ -310,22 +429,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       const at = now();
       const rows = page.all({ $before: upperBound, $size: size + 1, $search: q.trim(), $profile: profile, $status: status, $at: at });
       const nextCursor = rows.length > size ? String(rows[size - 1].cursor) : null;
-      const items = rows.slice(0, size).map(row => {
-        let status = "pending";
-        if (row.revoked) status = "revoked";
-        else if (row.expires_at !== null) status = row.expires_at <= at ? "expired" : "active";
-        const policy = includeUsage && row.policy ? JSON.parse(row.policy) : null;
-        return {
-          id: row.id, label: row.label, status,
-          ...(row.profile !== "default" ? { profile: row.profile } : {}),
-          issuedAt: row.issued_at === null ? null : new Date(row.issued_at).toISOString(),
-          activatedAt: row.activated_at === null ? null : new Date(row.activated_at).toISOString(),
-          expiresAt: row.expires_at === null ? null : new Date(row.expires_at).toISOString(),
-          ...(includeUsage ? { policy, usage: usageFor(row), limits: { requests: totalRequests, ...policy?.limits },
-            ...(row.profile === "mainland" ? { budgetMicros: policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS } : {}),
-          } : {}),
-        };
-      });
+      const items = rows.slice(0, size).map(row => invitationItem(row, at, includeUsage));
       return { items, nextCursor };
     },
     overview() {
@@ -335,8 +439,9 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         .map(alert => ({ provider: alert.provider, at: new Date(alert.last_at).toISOString() })) };
     },
     noteUpstreamPayment(provider) { recordPaymentAlert.run(provider, now()); },
-    adjust(id, requestId, addition) {
-      const encoded = JSON.stringify(addition);
+    adjust(id, requestId, addition, label) {
+      const newLabel = label === undefined ? undefined : inviteLabel(label);
+      const encoded = JSON.stringify(newLabel === undefined ? addition : { ...addition, label: newLabel });
       db.exec("BEGIN IMMEDIATE");
       try {
         const prior = adjustmentById.get(requestId);
@@ -346,6 +451,10 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
           const row = adjustmentTarget.get(id);
           if (!row) throw inviteError(404, "Unknown invitation ID.");
           if (row.revoked || (addition.days && row.expires_at === null)) throw inviteError(409, "This invitation cannot be extended.");
+          const hasAddition = Object.values(addition).some(Boolean);
+          const renamed = newLabel !== undefined && newLabel !== row.label;
+          if (!hasAddition && !renamed)
+            throw inviteError(400, "至少修改备注，或填写一项追加额度或延期天数");
           const expiry = addition.days ? Math.max(now(), row.expires_at) + addition.days * DAY_MS : row.expires_at;
           const policy = row.policy ? JSON.parse(row.policy) : {};
           const limits = { requests: totalRequests, ...policy.limits };
@@ -360,7 +469,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
             if (row.profile !== "mainland") throw inviteError(400, "Only mainland invitations have a dollar budget.");
             policy.mainlandBudgetMicros = (policy.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS) + addition.budgetCents * 10_000;
           }
-          updateGrant.run(expiry, JSON.stringify({ ...policy, limits }), id);
+          updateGrant.run(newLabel ?? row.label, renamed ? row.label : null, expiry,
+            hasAddition ? JSON.stringify({ ...policy, limits }) : row.policy, id);
           saveAdjustment.run(requestId, id, encoded);
         }
         db.exec("COMMIT");
@@ -404,6 +514,27 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     },
     revoke(id) {
       if (!revoke.run(now(), id).changes) throw inviteError(404, "Unknown invitation ID.");
+    },
+    deleteInvite(id) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = detail.get(id);
+        if (row) {
+          const at = now();
+          const status = invitationStatus(row, at);
+          if (status !== "expired" && status !== "revoked")
+            throw inviteError(409, "只能永久删除已到期或已撤销的邀请。");
+          if (hasLiveRequest.get(id, at)) throw inviteError(409, "这份邀请仍有请求在处理，请稍后删除。");
+          // A retried issuance must not restore the deleted code during the admin session.
+          rememberDeletedCode.run(at, id);
+          selectInvitationForDeletion.run(id);
+          deleteSelectedInvitations();
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
     authorize,
     remaining(token, searchCostMicros = 0) {

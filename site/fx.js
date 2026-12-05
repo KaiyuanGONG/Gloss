@@ -115,8 +115,8 @@ function createAura(canvas) {
   function resize() {
     width = canvas.clientWidth;
     height = canvas.clientHeight;
-    const w = Math.max(1, Math.round(width * SCALE));
-    const h = Math.max(1, Math.round(height * SCALE));
+    const w = Math.max(1, Math.floor(width * SCALE));
+    const h = Math.max(1, Math.floor(height * SCALE));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
   }
@@ -153,9 +153,11 @@ function createAura(canvas) {
       blobs.map((b) => `${b.x.toFixed(1)},${b.y.toFixed(1)},${b.radius.toFixed(1)},${(b.stretch ?? 0).toFixed(2)}`).join(";");
     if (signature === painted) return;
     painted = signature;
-    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    // Clear the entire backing store before drawing in CSS pixels.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = "source-over";
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
     ctx.globalCompositeOperation = palette.blend;
     for (const blob of blobs) {
       glow(blob.x, blob.y, blob.radius, palette[blob.colour], palette[blob.alpha] * (blob.gain ?? 1), blob.stretch, blob.angle);

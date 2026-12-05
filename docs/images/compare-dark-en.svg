@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="880" viewBox="0 0 1200 880" role="img" aria-labelledby="visual-title visual-description" xml:lang="en">
+  <title id="visual-title">How Gloss compares</title>
+  <desc id="visual-description">A quick comparison of recording bots, captions extensions, cloud cue tools and Gloss. The six features below cover headphone interpretation, sound-alike correction, on-device OCR, replies from your material, Windows screen share exclusion and data routes.</desc>
+  <defs>
+    <linearGradient id="canvas" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#1c2030"/><stop offset=".54" stop-color="#0a0b0f"/><stop offset="1" stop-color="#1c2030"/></linearGradient>
+    <linearGradient id="emphasis" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#192d47"/><stop offset="1" stop-color="#141519"/></linearGradient>
+    <filter id="soft-shadow" x="-.1" y="-.2" width="1.2" height="1.5" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000000" flood-opacity=".15"/></filter>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif; }
+    .heading { fill: #f4f5f8; font-size: 46px; font-weight: 720; letter-spacing: -.5px; }
+    .section-heading { fill: #f4f5f8; font-size: 34px; font-weight: 690; }
+    .title { fill: #f4f5f8; font-size: 31px; font-weight: 690; }
+    .body { fill: #a9afbf; font-size: 25px; font-weight: 430; }
+    .wide-title { fill: #f4f5f8; font-size: 25px; font-weight: 700; }
+    .comparison-compact { display: none; }
+    @media (max-width: 600px) {
+      .comparison-wide { display: none; }
+      .comparison-compact { display: inline; }
+    }
+    .card-pulse { animation: card-pulse 8s ease-in-out infinite; }
+    @keyframes card-pulse { 0%, 62%, 100% { opacity: .46; } 32% { opacity: .93; } }
+    @media (prefers-reduced-motion: reduce) { .card-pulse { animation: none; opacity: .72; } }
+  </style>
+  <rect x="1" y="1" width="1198" height="878" rx="33" fill="url(#canvas)" stroke="#333745" stroke-width="2"/>
+  <text class="heading" x="42" y="72">How Gloss compares</text>
+<g class="comparison-wide"><g>
+      <rect x="42" y="104" width="264" height="305" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      
+      <g transform="translate(66 136) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5m-8 7H2m20 0h-2m-11 0v2m6-2v2"/><circle cx="12" cy="3.5" r="1.5"/></g>
+      <text class="wide-title" x="66" y="220">Recording bots</text>
+      <path d="M66 246h216" stroke="#333745" stroke-width="2"/>
+      <text class="body" x="66" y="290">A bot joins the call.</text><text class="body" x="66" y="326">Recordings and</text><text class="body" x="66" y="362">post-call recaps.</text>
+    </g>
+<g>
+      <rect x="326" y="104" width="264" height="305" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      
+      <g transform="translate(350 136) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h4m2 0h4M7 14h10"/></g>
+      <text class="wide-title" x="350" y="220">Caption extensions</text>
+      <path d="M350 246h216" stroke="#333745" stroke-width="2"/>
+      <text class="body" x="350" y="290">Captions and</text><text class="body" x="350" y="326">page translation.</text><text class="body" x="350" y="362">Usually one tab.</text>
+    </g>
+<g>
+      <rect x="610" y="104" width="264" height="305" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      
+      <g transform="translate(634 136) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.7-8.94A5.5 5.5 0 0 1 17 8.5a4.8 4.8 0 1 1 .3 9.5H7Z"/><rect x="10" y="12" width="4" height="3.5" rx=".8"/><path d="M11 12v-1a1 1 0 0 1 2 0v1"/></g>
+      <text class="wide-title" x="634" y="220">Cloud-only cues</text>
+      <path d="M634 246h216" stroke="#333745" stroke-width="2"/>
+      <text class="body" x="634" y="290">Live prompts from</text><text class="body" x="634" y="326">the cloud.</text><text class="body" x="634" y="362">Processing varies.</text>
+    </g>
+<g>
+      <rect x="894" y="104" width="264" height="305" rx="22" fill="url(#emphasis)" stroke="#3374ad" stroke-width="2" filter="url(#soft-shadow)"/>
+      <path class="card-pulse" d="M919 105h214" stroke="#0a84ff" stroke-width="2" stroke-linecap="round"/>
+      <g transform="translate(918 136) scale(1.34)" fill="none" style="color:#80c1ff" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l.8 3.4A5.5 5.5 0 0 1 12 10a5.5 5.5 0 0 1 8.2-1.6L21 5M8.8 10.1a4 4 0 1 0 2.2 3.6H8.5"/><circle cx="17" cy="13.7" r="4"/><circle cx="17" cy="13.7" r=".65" fill="currentColor" stroke="none"/></g>
+      <text class="wide-title" x="918" y="220">Gloss</text>
+      <path d="M918 246h216" stroke="#333745" stroke-width="2"/>
+      <text class="body" x="918" y="290">No bot joins.</text><text class="body" x="918" y="326">Live help grounded</text><text class="body" x="918" y="362">in your files.</text>
+    </g></g>
+<g class="comparison-compact"><g>
+      <rect x="42" y="104" width="548" height="144" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      
+      <g transform="translate(66 126) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5m-8 7H2m20 0h-2m-11 0v2m6-2v2"/><circle cx="12" cy="3.5" r="1.5"/></g>
+      <text class="title" x="116" y="153">Recording bots</text>
+      <text class="body" x="116" y="192">A bot joins the call</text>
+      <text class="body" x="116" y="224">Recordings and post-call recaps</text>
+    </g>
+<g>
+      <rect x="610" y="104" width="548" height="144" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      
+      <g transform="translate(634 126) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h4m2 0h4M7 14h10"/></g>
+      <text class="title" x="684" y="153">Caption extensions</text>
+      <text class="body" x="684" y="192">Captions and page translation</text>
+      <text class="body" x="684" y="224">Primarily the current page or tab</text>
+    </g>
+<g>
+      <rect x="42" y="265" width="548" height="144" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      
+      <g transform="translate(66 287) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.7-8.94A5.5 5.5 0 0 1 17 8.5a4.8 4.8 0 1 1 .3 9.5H7Z"/><rect x="10" y="12" width="4" height="3.5" rx=".8"/><path d="M11 12v-1a1 1 0 0 1 2 0v1"/></g>
+      <text class="title" x="116" y="314">Cloud-only cue tools</text>
+      <text class="body" x="116" y="353">Live prompts generated in the cloud</text>
+      <text class="body" x="116" y="385">Processing details vary by tool</text>
+    </g>
+<g>
+      <rect x="610" y="265" width="548" height="144" rx="22" fill="url(#emphasis)" stroke="#3374ad" stroke-width="2" filter="url(#soft-shadow)"/>
+      <path class="card-pulse" d="M635 266h498" stroke="#0a84ff" stroke-width="2" stroke-linecap="round"/>
+      <g transform="translate(634 287) scale(1.34)" fill="none" style="color:#80c1ff" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l.8 3.4A5.5 5.5 0 0 1 12 10a5.5 5.5 0 0 1 8.2-1.6L21 5M8.8 10.1a4 4 0 1 0 2.2 3.6H8.5"/><circle cx="17" cy="13.7" r="4"/><circle cx="17" cy="13.7" r=".65" fill="currentColor" stroke="none"/></g>
+      <text class="title" x="684" y="314">Gloss</text>
+      <text class="body" x="684" y="353">No bot joins the call</text>
+      <text class="body" x="684" y="385">Live help grounded in your files</text>
+    </g></g>
+<path d="M42 427h1116" stroke="#333745" stroke-width="2"/>
+<text class="section-heading" x="42" y="463">What Gloss does during the meeting</text>
+<g>
+      <rect x="42" y="484" width="548" height="108" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      <rect x="64" y="508" width="44" height="44" rx="11" fill="#1e2330"/>
+      <rect class="card-pulse" x="64" y="508" width="44" height="44" rx="11" fill="none" stroke="#0a84ff" style="animation-delay:0s"/>
+      <g transform="translate(70 514) scale(1.34)" fill="none" style="color:#80c1ff" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13v-2a8 8 0 0 1 16 0v2"/><rect x="3.5" y="12" width="4.5" height="7.5" rx="2"/><rect x="16" y="12" width="4.5" height="7.5" rx="2"/><path d="M12 10v7m-2-5v3m4-3v3"/></g>
+      <text class="title" x="125" y="538">11 languages in one meeting</text>
+      <text class="body" x="125" y="572">Only gloss hard words · earphones</text>
+    </g>
+<g>
+      <rect x="610" y="484" width="548" height="108" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      <rect x="632" y="508" width="44" height="44" rx="11" fill="#1e2330"/>
+      <rect class="card-pulse" x="632" y="508" width="44" height="44" rx="11" fill="none" stroke="#ff9f0a" style="animation-delay:-0.8s"/>
+      <g transform="translate(638 514) scale(1.34)" fill="none" style="color:#ffc26b" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11c2-3 3 3 5 0s3 3 5 0M3 17h8m3-1 2.5 2.5L22 13"/><path d="M3 6h12"/></g>
+      <text class="title" x="693" y="538">Sound-alike correction</text>
+      <text class="body" x="693" y="572">Recover names and technical terms</text>
+    </g>
+<g>
+      <rect x="42" y="609" width="548" height="108" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      <rect x="64" y="633" width="44" height="44" rx="11" fill="#1e2330"/>
+      <rect class="card-pulse" x="64" y="633" width="44" height="44" rx="11" fill="none" stroke="#32d74b" style="animation-delay:-1.6s"/>
+      <g transform="translate(70 639) scale(1.34)" fill="none" style="color:#7be58c" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4M7 10h10m-9 4h8"/></g>
+      <text class="title" x="125" y="663">On-device OCR</text>
+      <text class="body" x="125" y="697">Read slides, photos and scans</text>
+    </g>
+<g>
+      <rect x="610" y="609" width="548" height="108" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      <rect x="632" y="633" width="44" height="44" rx="11" fill="#1e2330"/>
+      <rect class="card-pulse" x="632" y="633" width="44" height="44" rx="11" fill="none" stroke="#0a84ff" style="animation-delay:-2.4000000000000004s"/>
+      <g transform="translate(638 639) scale(1.34)" fill="none" style="color:#80c1ff" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h11a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8l-4 3v-3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><path d="M18 10h1a2 2 0 0 1 2 2v8l-4-3h-5m-6-8h7"/></g>
+      <text class="title" x="693" y="663">Replies from your files</text>
+      <text class="body" x="693" y="697">Use your notes and the conversation</text>
+    </g>
+<g>
+      <rect x="42" y="734" width="548" height="108" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      <rect x="64" y="758" width="44" height="44" rx="11" fill="#1e2330"/>
+      <rect class="card-pulse" x="64" y="758" width="44" height="44" rx="11" fill="none" stroke="#32d74b" style="animation-delay:-3.2s"/>
+      <g transform="translate(70 764) scale(1.34)" fill="none" style="color:#7be58c" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8M6 13l4-4 3 3 3-3m0 0v3m0-3h-3"/></g>
+      <text class="title" x="125" y="788">Excluded from screen share</text>
+      <text class="body" x="125" y="822">Windows Desktop App only</text>
+    </g>
+<g>
+      <rect x="610" y="734" width="548" height="108" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
+      <rect x="632" y="758" width="44" height="44" rx="11" fill="#1e2330"/>
+      <rect class="card-pulse" x="632" y="758" width="44" height="44" rx="11" fill="none" stroke="#ff9f0a" style="animation-delay:-4s"/>
+      <g transform="translate(638 764) scale(1.34)" fill="none" style="color:#ffc26b" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h10M10 12c3 0 3-7 7-7m-7 7c3 0 3 7 7 7"/></g>
+      <text class="title" x="693" y="788">Choose where data goes</text>
+      <text class="body" x="693" y="822">On device, your API Key, or the trial</text>
+    </g>
+</svg>

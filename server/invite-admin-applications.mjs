@@ -4,6 +4,44 @@ import { inviteError } from "./invite-store.mjs";
 
 const regions = { mainland: "中国大陆", other: "其他地区" };
 const mailbox = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const applicationId = /^[a-f0-9]{24}$/;
+const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const resendEmails = "https://api.resend.com/emails";
+const mailIdPattern = /^[a-z0-9_-]{1,128}$/i;
+const mailStatuses = new Set(["sent", "delivered", "delivery_delayed", "bounced", "complained", "failed", "suppressed", "opened", "clicked"]);
+const htmlEscape = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function approvalMessage(link) {
+  const intro = "这是你在 meetgloss.com 提交申请后收到的专属 7 天体验邀请。";
+  const duration = "体验从首次激活起计 7 天，在线网页版（PWA）和 Windows 桌面版可共用这一邀请。";
+  const footer = "如非本人申请，请直接忽略此邮件。有疑问可直接回复本邮件联系我们。";
+  const button = "打开 Gloss 开始体验";
+  const escapedLink = htmlEscape(link);
+  return {
+    subject: "你在 Gloss 申请的 7 天免费体验已开通",
+    text: `${intro}\n\n${button}\n${link}\n\n${duration}\n\n${footer}`,
+    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body style="font:16px/1.6 sans-serif;color:#20242a">
+<main style="max-width:560px;margin:24px auto;padding:0 16px">
+<p>${intro}</p>
+<p><a href="${escapedLink}" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#2454a0;color:#fff;text-decoration:none">${button}</a></p>
+<p>如果按钮无法打开，请复制完整链接。<br><span style="overflow-wrap:anywhere">${escapedLink}</span></p>
+<p>${duration}</p>
+<p>${footer}</p>
+</main></body></html>`,
+  };
+}
+
+function approvalSettings(body, profile, snapshot) {
+  const { label, limits } = body;
+  if (label !== undefined && (typeof label !== "string" || Array.from(label.trim()).length > 80))
+    throw inviteError(400, "受邀者备注最多 80 个字符。");
+  if (limits !== undefined && (!limits || typeof limits !== "object" || Array.isArray(limits)))
+    throw inviteError(400, "请填写有效的初始额度。");
+  const { budgetCents, ...quotas } = limits ?? {};
+  if (budgetCents !== undefined && (profile !== "mainland" || !Number.isSafeInteger(budgetCents) || budgetCents < 1 || budgetCents > 100))
+    throw inviteError(400, "大陆预算须在 1 到 100 美分之间。");
+  return { label, policy: snapshot(profile, quotas), limits: { budgetCents } };
+}
 
 export function readEmail(value) {
   if (typeof value !== "string") return null;
@@ -49,20 +87,93 @@ export function createInviteApplications({
   }
   const profiles = new Set([issueProfile]);
   if (mainlandEnabled) profiles.add("mainland");
+  const authorization = "Bearer " + resendKey;
+  const sending = new Map();
+  let pendingRefresh;
+  let sendingOnlyUntil = 0;
 
-  async function send(to, subject, text, key) {
+  function invitation(id) {
+    const code = "glinv_" + createHmac("sha256", secret).update("gloss-trial-application:" + id).digest("hex").slice(0, 32);
+    const link = new URL(base);
+    link.hash = "invite=" + code;
+    return { code, link: link.href };
+  }
+
+  async function send(to, message, key, legacyMessage) {
+    const signal = AbortSignal.timeout(6000);
+    const post = (content) => sendFetch(resendEmails, {
+      method: "POST",
+      headers: { Authorization: authorization, "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify({ from: "Gloss <" + sender + ">", to: [to], reply_to: sender, ...content }),
+      redirect: "error",
+      signal,
+    });
     try {
-      const response = await sendFetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + resendKey, "Content-Type": "application/json", "Idempotency-Key": key },
-        body: JSON.stringify({ from: "Gloss <" + sender + ">", to: [to], reply_to: sender, subject, text }),
-        redirect: "error",
-        signal: AbortSignal.timeout(6000),
-      });
-      if (response.ok && (await response.json()).id) return;
-      await response.body?.cancel();
+      let response = await post(message);
+      if (response.status === 409 && legacyMessage) {
+        // Recover the existing mail ID if the previous gateway already sent the old payload with this key.
+        if ((await response.json()).name === "invalid_idempotent_request") response = await post(legacyMessage);
+        else throw new Error("Mail send already in progress.");
+      }
+      if (response.ok) {
+        const { id } = await response.json();
+        if (typeof id === "string" && mailIdPattern.test(id)) return id;
+      } else {
+        await response.body?.cancel();
+      }
     } catch { /* Keep mail provider responses and credentials out of gateway errors. */ }
     throw inviteError(502, "邮件发送失败，请重试。");
+  }
+
+  function sendOnce(id, key, operation) {
+    const current = sending.get(id);
+    if (current) {
+      if (current.key === key) return current.pending;
+      throw inviteError(409, "正在发送邀请邮件，请稍后重试。");
+    }
+    const pending = operation().finally(() => sending.delete(id));
+    sending.set(id, { key, pending });
+    return pending;
+  }
+
+  async function refreshMailStatus() {
+    if (sendingOnlyUntil > Date.now()) return { sendingOnly: true, unavailable: false };
+    const pending = store.listPendingMail();
+    const signal = AbortSignal.timeout(4000);
+    let sendingOnly = false;
+    let throttled = false;
+    let unavailable = false;
+
+    async function check({ id, mailId }) {
+      let status = null;
+      try {
+        const response = await sendFetch(`${resendEmails}/${encodeURIComponent(mailId)}`, {
+          method: "GET", headers: { Authorization: authorization }, redirect: "error", signal,
+        });
+        if (response.ok) {
+          const event = (await response.json()).last_event;
+          if (mailStatuses.has(event)) status = event;
+        } else {
+          sendingOnly ||= response.status === 401 || response.status === 403;
+          throttled ||= response.status === 429;
+          await response.body?.cancel();
+        }
+      } catch { /* Keep the previously recorded event when a lookup fails. */ }
+      if (!sendingOnly) {
+        unavailable ||= status === null;
+        store.updateMailStatus(id, mailId, status);
+      }
+    }
+
+    // Probe once so sending-only keys do not trigger a batch of denied requests.
+    const first = pending.shift();
+    if (first) await check(first);
+    async function worker() {
+      while (pending.length && !sendingOnly && !throttled && !signal.aborted) await check(pending.shift());
+    }
+    await Promise.all([worker(), worker()]);
+    if (sendingOnly) sendingOnlyUntil = Date.now() + 5 * 60_000;
+    return { sendingOnly, unavailable: !sendingOnly && (unavailable || signal.aborted) };
   }
 
   return {
@@ -88,7 +199,8 @@ export function createInviteApplications({
         res.status(202).json({ ok: true });
         if (id) {
           try {
-            await send(sender, "Gloss 收到新的试用申请", `${email}（${regions[region]}）申请试用。请打开 Gloss 邀请管理查看。`, "invite-notice/" + id);
+            const text = `${email}（${regions[region]}）申请试用。请打开 Gloss 邀请管理查看。`;
+            await send(sender, { subject: "Gloss 收到新的试用申请", text, html: `<p>${htmlEscape(text)}</p>` }, "invite-notice/" + id);
           } catch {
             console.warn("The trial application was saved, but its notification email was not accepted.");
           }
@@ -97,20 +209,50 @@ export function createInviteApplications({
     },
     registerAdmin(app, api) {
       app.get(api + "/applications", (_req, res) => res.json({ items: store.listApplications() }));
+      app.post(api + "/applications/mail-status", async (_req, res) => {
+        pendingRefresh ??= refreshMailStatus().finally(() => { pendingRefresh = undefined; });
+        const result = await pendingRefresh;
+        res.json({ items: store.listApplications(), ...result });
+      });
       app.post(api + "/applications/:id/approve", async (req, res) => {
         const { id } = req.params;
         const profile = req.body?.profile;
-        if (!/^[a-f0-9]{24}$/.test(id) || !profiles.has(profile))
+        if (!applicationId.test(id) || !profiles.has(profile))
           throw inviteError(400, "请选择可用的试用路线。");
-        const code = "glinv_" + createHmac("sha256", secret).update("gloss-trial-application:" + id).digest("hex").slice(0, 32);
-        const approval = store.approveApplication(id, { code, profile, policy: snapshot(profile) });
-        if (!approval.sent) {
-          const link = new URL(base);
-          link.hash = "invite=" + code;
-          await send(approval.email, "你的 Gloss 7 天试用邀请",
-            `你的 Gloss 试用申请已通过。\n\n${link.href}\n\n首次激活起可用 7 天，可以用同一邀请在网页版和 Windows 客户端试用。需要帮助可以直接回复这封邮件。`,
-            "invite-approval/" + id);
-          store.markApplicationSent(id);
+        const { code, link } = invitation(id);
+        const approval = store.approveApplication(id, { code, profile, ...approvalSettings(req.body, profile, snapshot) });
+        const key = "invite-approval/" + id;
+        if (!approval.sent) await sendOnce(id, key, async () => {
+          const legacyMessage = {
+            subject: "你的 Gloss 7 天试用邀请",
+            text: `你的 Gloss 试用申请已通过。\n\n${link}\n\n首次激活起可用 7 天，可以用同一邀请在网页版和 Windows 客户端试用。需要帮助可以直接回复这封邮件。`,
+          };
+          const mailId = await send(approval.email, approvalMessage(link), key, legacyMessage);
+          store.markApplicationSent(id, mailId);
+        });
+        res.json({ ok: true });
+      });
+      app.post(api + "/applications/:id/link", (req, res) => {
+        const { id } = req.params;
+        if (!applicationId.test(id)) throw inviteError(400, "无效的试用申请编号。");
+        const { code, link } = invitation(id);
+        store.applicationForMail(id, code);
+        res.json({ invitation: link });
+      });
+      app.post(api + "/applications/:id/resend", async (req, res) => {
+        const { id } = req.params;
+        const requestId = req.body?.requestId;
+        if (!applicationId.test(id) || typeof requestId !== "string" || !requestIdPattern.test(requestId))
+          throw inviteError(400, "无效的申请或操作编号。");
+        const resendRequestId = requestId.toLowerCase();
+        const { code, link } = invitation(id);
+        const { email } = store.applicationForMail(id, code);
+        if (!store.hasCompletedApplicationResend(id, resendRequestId)) {
+          const key = `invite-resend/${id}/${resendRequestId}`;
+          await sendOnce(id, key, async () => {
+            const mailId = await send(email, approvalMessage(link), key);
+            store.markApplicationSent(id, mailId, { resendRequestId });
+          });
         }
         res.json({ ok: true });
       });

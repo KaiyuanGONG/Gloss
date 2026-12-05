@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="178" height="36" viewBox="0 0 178 36" xml:lang="en" role="img" aria-labelledby="title">
+<title id="title">Website &amp; demo</title>
+
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif; }
+
+</style>
+<g transform="scale(1)"><defs><linearGradient id="cta" x2="0.8" y2="1"><stop stop-color="#5cb1ff"/><stop offset="1" stop-color="#0a84ff"/></linearGradient></defs>
+<rect x="1" y="1" width="176" height="34" rx="17" fill="#141519" stroke="#333745" stroke-opacity=".55"/>
+<path d="M6 4h8v8m0-8-8 8m5 3H3V7" transform="translate(15 9)" fill="none" stroke="#f4f5f8" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="23.5" font-size="15" font-weight="700" fill="#f4f5f8" text-anchor="start">Website &amp; demo</text></g>
+</svg>

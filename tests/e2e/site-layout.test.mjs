@@ -71,8 +71,14 @@ test.after(async () => {
 
 const colors = { dark: ["#050507", "rgb(5, 5, 7)"], light: ["#f5f5f7", "rgb(245, 245, 247)"] };
 const copy = {
-  zh: { trial: "免配置直接试 7 天", web: "打开在线网页版（PWA）", privacy: "隐私说明" },
-  en: { trial: "Try 7 days with no setup", web: "Open Web App (PWA)", privacy: "Privacy notice" },
+  zh: {
+    trial: "免配置直接试 7 天", web: "打开在线网页版", scenes: "查看五种场景示例", github: "GitHub 开源",
+    promo: "限时推广福利 · 小白零配置免费用", invite: "打开体验入口", privacy: "隐私说明",
+  },
+  en: {
+    trial: "Try 7 days free", web: "Open Web App", scenes: "See 5 scene demos", github: "Star on GitHub",
+    promo: "Launch Offer · Free & Zero-Setup for Beginners", invite: "Open the invite page", privacy: "Privacy notice",
+  },
 };
 
 async function openPage(t, route, { viewport, lang, theme, reducedMotion = "reduce", deviceScaleFactor = 1 }) {
@@ -225,20 +231,59 @@ async function assertGlossNotes(scope, selector, paragraph) {
 
 async function assertCtas(page, lang) {
   const ctas = page.locator(".hero .cta");
-  const trial = ctas.getByRole("link", { name: copy[lang].trial, exact: true });
-  const web = ctas.getByRole("link", { name: copy[lang].web, exact: true });
+  const links = ["trial", "web", "scenes", "github"].map((key) =>
+    ctas.getByRole("link", { name: copy[lang][key], exact: true }));
+  const [trial, web, scenes, github] = links;
+  assert.equal(await ctas.locator("a:visible").count(), 4);
+  assert.equal(await ctas.locator("[data-download][hidden]").boundingBox(), null, "hidden download takes no space");
   assert.equal(await trial.getAttribute("href"), "#trial");
   assert.equal(await page.locator("section#trial").count(), 1);
   assert.equal(await web.getAttribute("href"), "https://app.meetgloss.com");
+  assert.equal(await scenes.getAttribute("href"), "#scenes");
+  assert.equal(await github.getAttribute("href"), "https://github.com/KaiyuanGONG/Gloss");
   assert.equal(await trial.evaluate((el) => el.matches(".button.primary")), true);
-  assert.equal(await web.evaluate((el) => el.matches(".button:not(.primary)")), true);
+  assert.equal(await web.evaluate((el) => el.matches(".button[data-web-app]:not(.primary)")), true);
+  assert.equal(await scenes.evaluate((el) => el.matches(".button:not(.primary)")), true);
+  assert.equal(await github.evaluate((el) => el.matches(".button.github[data-github]:not(.primary)")), true);
+  assert.equal(await github.locator('svg[aria-hidden="true"]:visible').count(), 1);
+
   const viewport = page.viewportSize();
-  for (const link of [trial, web]) {
-    const box = await link.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width && box.y >= 0 && box.y + box.height <= viewport.height,
-      `hero link fits in the first viewport: ${await link.innerText()}`);
+  const geometry = await Promise.all(links.map((link) => link.boundingBox()));
+  assertApart(geometry, "hero buttons");
+  const [topLeft, topRight, bottomLeft, bottomRight] = geometry;
+  const aligned = (a, b, message) => assert.ok(Math.abs(a - b) <= 1.5, `${message}: ${a}px vs ${b}px`);
+  aligned(topLeft.y, topRight.y, "top row");
+  aligned(bottomLeft.y, bottomRight.y, "bottom row");
+  assert.ok(topLeft.y + topLeft.height < bottomLeft.y, "the second row sits below the first");
+  assert.ok(topLeft.x + topLeft.width < topRight.x, "the second column sits to the right of the first");
+  aligned(topLeft.x, bottomLeft.x, "left column");
+  aligned(topRight.x, bottomRight.x, "right column");
+  for (const [i, link] of links.entries()) {
+    const box = geometry[i];
+    const name = await link.innerText();
+    assert.ok(box.x >= 0 && box.x + box.width <= viewport.width && box.y >= 0 && box.y + box.height <= viewport.height,
+      `hero link fits in the first viewport: ${name}`);
+    aligned(box.width, topLeft.width, `${name} button width`);
+    aligned(box.height, topLeft.height, `${name} button height`);
+    const label = await link.locator("span[lang]:visible").evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].filter((rect) => rect.width && rect.height).map((rect) => rect.toJSON());
+    });
+    assert.equal(label.length, 1, `${name} sits on one line`);
+    assert.ok(label[0].left >= box.x && label[0].right <= box.x + box.width, `${name} fits within its button`);
+    const icon = await link.locator("svg:visible").all();
+    const iconBox = icon.length ? await icon[0].boundingBox() : null;
+    const contentLeft = Math.min(label[0].left, iconBox?.x ?? label[0].left);
+    const contentRight = Math.max(label[0].right, iconBox ? iconBox.x + iconBox.width : label[0].right);
+    aligned((contentLeft + contentRight) / 2, box.x + box.width / 2, `${name} content center`);
     await link.click({ trial: true });
   }
+
+  const promo = page.locator(".hero-promo");
+  assert.ok(await promo.getByText(copy[lang].promo, { exact: true }).isVisible(), "launch offer badge is visible");
+  assert.equal(await promo.getByRole("link", { name: copy[lang].invite, exact: true }).getAttribute("href"),
+    "https://try.meetgloss.com");
   const edition = page.locator(".edition").filter({ has: page.locator("[data-web-app]") });
   for (const selector of ['[href="#trial"]', "[data-trial-link]", "[data-web-app]"]) {
     const links = edition.locator(`${selector}:visible`);
@@ -384,10 +429,10 @@ for (const [width, height, deviceScaleFactor] of viewports) {
             if (width >= 1280 && height <= 800) {
               const strip = await page.locator(".lang-strip").boundingBox();
               assert.equal(await page.locator(".lang-list li:visible").count(), 11);
-              assert.ok(strip && strip.y + strip.height <= height,
+              assert.ok(strip && strip.y >= 0 && strip.y + strip.height <= height,
                 `all 11 languages fit in the first viewport (strip ends at ${strip?.y + strip?.height}px)`);
               const heading = await page.locator("#compare-title").boundingBox();
-              assert.ok(heading && heading.y + heading.height <= height + 1,
+              assert.ok(heading && heading.y >= 0 && heading.y + heading.height <= height,
                 `the second section heading fits in the first viewport (ends at ${heading && heading.y + heading.height}px)`);
             }
             await assertDemo(page);
@@ -402,6 +447,50 @@ for (const [width, height, deviceScaleFactor] of viewports) {
     }
   }
 }
+
+test("dark aura has no bright line at the edges of an odd, fractionally scaled viewport", { timeout: 15_000 }, async (t) => {
+  const session = await openPage(t, "index.html", {
+    viewport: { width: 1521, height: 851 }, lang: "en", theme: "dark",
+    reducedMotion: "no-preference", deviceScaleFactor: 1.25,
+  });
+  const { page } = session;
+  await assertTheme(page, "dark");
+  assert.equal(await page.evaluate(() => window.devicePixelRatio), 1.25);
+  assert.ok(await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches));
+  // Keep the moving additive glow near both edges so incomplete clears accumulate.
+  await page.mouse.move(1510, 840);
+  const edges = await page.locator("canvas[data-aura]").evaluate(async (canvas) => {
+    for (let frame = 0; frame < 60; frame++) await new Promise(requestAnimationFrame);
+    const { width, height, clientWidth, clientHeight } = canvas;
+    const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+    // Raw RGB can be bright at very low alpha, so measure what is actually visible.
+    const brightness = (offset) => Math.max(pixels[offset], pixels[offset + 1], pixels[offset + 2]) * pixels[offset + 3] / 255;
+    function scan(start, count, step, inset) {
+      let peak = 0;
+      let spike = 0;
+      for (let i = 0; i < count; i++) {
+        const offset = (start + i * step) * 4;
+        const edge = brightness(offset);
+        peak = Math.max(peak, edge);
+        spike = Math.max(spike, edge - brightness(offset - inset * 4));
+      }
+      return { peak, spike };
+    }
+    return {
+      cssSize: [clientWidth, clientHeight],
+      right: scan(width - 1, height, width, 1),
+      bottom: scan((height - 1) * width, width, 1, width),
+    };
+  });
+  assert.deepEqual(edges.cssSize.map((size) => size % 2), [1, 1], "the canvas has two odd CSS dimensions");
+  for (const edge of ["right", "bottom"]) {
+    const { peak, spike } = edges[edge];
+    assert.ok(peak >= 40, `the animated glow reaches the ${edge} edge`);
+    assert.ok(peak < 225, `no saturated pixels on the ${edge} edge (peak ${peak.toFixed(1)})`);
+    assert.ok(spike < 32, `no abrupt bright pixels on the ${edge} edge (spike ${spike.toFixed(1)})`);
+  }
+  await assertHealthy(session);
+});
 
 test("the animated demo has populated panes on arrival, replay and loop", { timeout: 25_000 }, async (t) => {
   const session = await openPage(t, "index.html", {

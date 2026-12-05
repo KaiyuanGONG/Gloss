@@ -36,7 +36,7 @@ Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件�
 
 **部署新版分发台前，须先将 `GLOSS_INVITE_WINDOWS_EXE` 指向支持根路径邀请链接兑换的新 Windows 构建。** 网关启动时检查选中的下载路径和扩展名。两种下载路径均留空时，受邀者可联系邀请方索取客户端。下载需要通过网关的邀请码授权，打开分发台、复制链接和下载都不消耗额度。
 
-## 签发、兑换、撤销
+## 签发、兑换、撤销与删除
 
 在配置了 `vps` SSH 访问权限的管理员电脑上，双击项目根目录的 `Open-Gloss-Invites.cmd`。启动器会通过 SSH 领取一次性管理员登录码，打开管理页并自动登录，之后可以收藏 `/v1/admin`；浏览器管理会话有效期为 30 天。退出或会话到期后，页面回到登录，再次双击启动器即可。其他操作系统可以运行 `ssh vps /opt/gloss-invite/bin/gloss-invite-admin login`，打开输出中的 `login` 地址，同样会自动登录。此地址仅供管理员本人，10 分钟内可兑换一次。
 
@@ -48,11 +48,13 @@ Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件�
 
 点「签发邀请」打开签发窗口：选「7 天试用 · 直连优先」或「7 天试用 · 大陆」，按需修改份数（每次最多 20 份）、备注和试用额度，再点「生成邀请」。链接和邀请码只在这个窗口显示一次，复制前关闭会先提醒。
 
-邀请列表可按备注、编号、档位和状态查询，每页 50 份。「有效期」一栏写成一句话，例如「已激活 3 天 · 剩 4 天」，鼠标停留可看签发、激活和到期的具体时间。「用量」一栏用短条显示听写、问答、深答、总请求和大陆预算，下面是费用；未激活的邀请只列额度。24 小时内到期、或某项额度用掉八成以上的邀请用橙色标出。每行的「调整」追加额度或延期；「⋯」菜单里可以查看模型配置、复制编号和撤销邀请，撤销前会再确认一次。
+邀请列表可按备注、编号、档位和状态查询，每页 50 份。「有效期」一栏写成一句话，例如「已激活 3 天 · 剩 4 天」，鼠标停留可看签发、激活和到期的具体时间。「用量」一栏用短条显示听写、问答、深答、总请求和大陆预算，下面是费用；未激活的邀请只列额度。24 小时内到期、或某项额度用掉八成以上的邀请用橙色标出。每行的「调整」可修改备注、追加额度或延期；「⋯」菜单里可以查看模型配置、复制编号和撤销邀请，撤销前会再确认一次。
 
-「调整」可追加听写、问答、深答和总请求额度，大陆邀请还可以追加美元预算。只有已经激活的邀请可延期。未到期从原到期时间顺延，已到期从调整时起算，仍用原链接。若 Windows 桌面版或在线网页版已显示到期，用原链接重新兑换即可刷新。历史较早的邀请按原规则计总请求，独立用途上限仅在签发时已有配置的情况下可追加。
+清理旧记录时，可按「已到期」或「已撤销」筛选，再从该行「⋯」菜单选择「永久删除…」。确认窗口会显示待删除的备注和编号。确认后，该邀请的用量和关联试用申请也会永久删除。未激活和进行中的邀请只能先撤销，待进行中的请求结束后再删除。
 
-总览统计活跃邀请和累计已记录费用。已用分钟和次数以网关预留量为准，取消或失败也可能计入。费用区分 OpenRouter 响应实报、直连按公开价估算、大陆预算预留及未计价请求。已有历史用量保留，费用自启用统计开始记录。Key 的剩余额度来自 OpenRouter 的消费上限接口；其他上游以最近 24 小时的余额或配额错误提醒为准。 [OpenRouter Key 额度接口](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
+「调整」可追加听写、问答、深答、联网查询和总请求额度，大陆邀请还可以追加美元预算。只有已经激活的邀请可延期。未到期从原到期时间顺延，已到期从调整时起算，仍用原链接。若 Windows 桌面版或在线网页版已显示到期，用原链接重新兑换即可刷新。历史较早的邀请按原规则计总请求，独立用途上限仅在签发时已有配置的情况下可追加。
+
+总览统计活跃邀请和现存邀请累计已记录的费用。已用分钟和次数以网关预留量为准，取消或失败也可能计入。费用区分 OpenRouter 响应实报、直连按公开价估算、大陆预算预留及未计价请求。费用自启用统计开始记录。Key 的剩余额度来自 OpenRouter 的消费上限接口；其他上游以最近 24 小时的余额或配额错误提醒为准。 [OpenRouter Key 额度接口](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
 
 直连估算使用服务商返回的 token 数或已转发的听写时长，包含网关已配置的常用模型。账单可能另计免费额度、折扣和重试。 [OpenAI 语音模型](https://developers.openai.com/api/docs/models/gpt-transcribe) · [Gemini API 定价](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) · [Claude API 定价](https://platform.claude.com/docs/en/about-claude/pricing)
 
@@ -106,18 +108,23 @@ curl -i -X OPTIONS 'https://try.meetgloss.com/v1/invites/redeem' \
 
 ## 邮箱申请与审核
 
-邮件申请启用后，访客可在分发台展开「还没有邀请？免费申请 7 天体验」，填写邮箱和使用地区。申请进入管理页的「试用申请」标签（数字为待审核和发送失败的份数），网关同时向品牌邮箱发送通知。管理员选择直连优先或大陆路线，点「通过并发送」后签发邀请，沿用所选路线的默认额度。邮件发送失败时点「重试发送」，沿用同一邀请。七天从首次激活起算。
+邮件申请启用后，访客可在分发台展开「还没有邀请？免费申请 7 天体验」，填写邮箱和使用地区。申请进入管理页的「试用申请」标签（数字为待审核和发送失败的份数），网关同时向品牌邮箱发送通知。
+
+- 选择路线后点「通过并发送」，使用该路线的默认额度，并以申请人邮箱作为备注。需要自定备注、初始额度或大陆预算时，点「定制…」。七天从首次激活起算。
+- 已生成邀请的申请会显示激活状态和备注。邀请仍有效时，「复制链接」可取回原链接，「重发邮件」会把同一链接再次发给申请人，「调整」可直接打开对应邀请并修改备注或追加额度。邀请尚未激活时可以追加初始额度，激活后可延期。
+- 「打开 Resend 发信记录 ↗」进入发信列表，「发信详情 ↗」打开该申请最新一封邮件。点「同步投递状态」可查询近期邮件。邮局已签收表示收件服务器已接收，仍有可能被归入垃圾邮件箱。遇到退信或拦截，可复制原链接并通过其他渠道交给申请人。使用仅发信权限的 API Key 时，可直接在 Resend 查看详情。 [Resend 投递状态说明](https://resend.com/guides/email/users-never-got-login-code)
 
 1. 在 ImprovMX 添加 `meetgloss.com`，配置 `trial` 转发到常用收件箱，再使用它实际提供的 MX 和 SPF 记录。 [ImprovMX 接入 Vercel](https://improvmx.com/guides/vercel/)
-2. 在 Resend 验证发信域名，为该域名创建仅发信的 API key。将 Resend 提供的发信记录加到 DNS。收信沿用 ImprovMX。 [Resend 域名设置](https://resend.com/docs/dashboard/domains/introduction)
-3. 把以下变量放在 VPS 的私有服务环境。已有的 `GLOSS_INVITE_GATEWAY` 继续用于管理登录。`GLOSS_INVITE_PUBLIC_LINK_URL` 用于生成访客收到的链接。
+2. 在 Resend 验证发信域名，为该域名创建仅发信的 API Key。将 Resend 提供的 SPF、DKIM 等发信记录加到 DNS。收信沿用 ImprovMX。邀请邮件同时提供 HTML 和纯文本，可在 Resend 发信域名设置中关闭打开跟踪和链接跟踪。 [Resend 域名设置](https://resend.com/docs/dashboard/domains/introduction)
+3. 确认 SPF 和 DKIM 生效后，在 `meetgloss.com` 的 DNS 添加 `_dmarc` TXT 记录 `v=DMARC1; p=none; rua=mailto:trial@meetgloss.com`。已有 DMARC 时，在现有记录上核对配置，避免同一名称出现多条策略。`p=none` 可先收集报告，检查域名认证和对齐情况，帮助排查进箱问题。 [Resend DMARC 配置](https://resend.com/docs/dashboard/domains/dmarc)
+4. 把以下变量放在 VPS 的私有服务环境。已有的 `GLOSS_INVITE_GATEWAY` 继续用于管理登录。`GLOSS_INVITE_PUBLIC_LINK_URL` 用于生成访客收到的链接。
 
 | 变量 | 值 |
 |---|---|
 | `GLOSS_INVITE_MAIL_FROM` | `trial@meetgloss.com`，同时用作回复地址和申请通知的收件地址 |
 | `GLOSS_INVITE_PUBLIC_LINK_URL` | `https://try.meetgloss.com`，发信链接形如 `https://try.meetgloss.com/#invite=glinv_…` |
 | `GLOSS_INVITE_RESEND_API_KEY` | Resend 的发信密钥 |
-| `GLOSS_INVITE_MAIL_SIGNING_KEY` | 独立生成的 32 字节密钥，编码为 64 位十六进制。保留此值供发信重试 |
+| `GLOSS_INVITE_MAIL_SIGNING_KEY` | 独立生成的 32 字节密钥，编码为 64 位十六进制。保留此值供复制原链接和重发 |
 | `GLOSS_INVITE_APPLY_ORIGINS` | 可选。`https://meetgloss.com`：允许产品首页跨站提交申请，多个用逗号分隔。只有列出的来源能收到 CORS 头 |
 
 品牌域名的反代需要转发 `POST /v1/invites/apply`。启用前，用自己能收到邮件的地址验证申请通知转发、审核发码和回信转发。每 24 小时接收最多 40 条新申请，同一邮箱的待审核或有效邀请会合并。Resend 配置留空时，分发台提供已有邀请码和邀请链接的入口。

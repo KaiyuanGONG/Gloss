@@ -15,13 +15,94 @@ async function admin(fixture, { width = 1280, height = 900, clipboard = true, in
   });
   const page = await context.newPage();
   const prompts = [];
+  const csp = await observeCsp(page);
   page.on("dialog", (dialog) => { prompts.push(dialog.message()); void dialog.dismiss(); });
   if (init) await page.addInitScript(init);
   await page.goto(fixture.launcherUrl());
   await page.locator("#dashboard").waitFor();
-  return { context, page, prompts };
+  return { context, page, prompts, csp };
 }
 const rowOf = (page, text) => page.locator("#history tr", { hasText: text });
+const applicationOf = (page, email) => page.locator("#applications tr", { hasText: email });
+
+async function observeCsp(page) {
+  const violations = [];
+  await page.exposeFunction("recordAdminCspViolation", (violation) => violations.push(violation));
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", ({ effectiveDirective, blockedURI }) => {
+      void window.recordAdminCspViolation({ effectiveDirective, blockedURI });
+    });
+  });
+  return violations;
+}
+
+test("Both owl marks have a hollow orange frame, and the theme follows the system until a choice is saved", options, async () => {
+  const fixture = await adminFixture();
+  const context = await browser.newContext({ colorScheme: "dark", viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const csp = await observeCsp(page);
+  try {
+    await page.goto(fixture.origin + "/v1/admin");
+    await page.locator("#login").waitFor();
+    const rootColors = () => page.evaluate(() => {
+      const { colorScheme, backgroundColor } = getComputedStyle(document.documentElement);
+      return { colorScheme, backgroundColor, theme: document.documentElement.dataset.theme };
+    });
+    const systemDark = await rootColors();
+    assert.equal(systemDark.colorScheme, "dark");
+    assert.equal(systemDark.theme, undefined);
+    assert.equal(await page.evaluate(() => localStorage.getItem("gloss-admin-theme")), null);
+    for (const [selector, expectedWidth] of [[".topbar .owl", 38], ["#login .owl-large", 68]]) {
+      const mark = page.locator(selector);
+      assert.equal(await mark.getAttribute("viewBox"), "0 0 200 120");
+      const frame = mark.locator('circle[r="32"]');
+      const pupil = mark.locator('circle[r="10"]');
+      assert.equal(await frame.evaluate((circle) => getComputedStyle(circle).fill), "none");
+      assert.equal(await pupil.getAttribute("fill"), "var(--logo-orange)");
+      assert.equal(await pupil.evaluate((circle) => getComputedStyle(circle).fill), await frame.evaluate((circle) => getComputedStyle(circle).stroke));
+      assert.equal(await pupil.getAttribute("cx"), await frame.getAttribute("cx"));
+      assert.equal(await pupil.getAttribute("cy"), await frame.getAttribute("cy"));
+      const { width, height } = await mark.boundingBox();
+      assert.ok(Math.abs(width - expectedWidth) <= 2);
+      assert.ok(Math.abs(height - width * 0.6) <= 1);
+    }
+    const lighter = page.getByRole("button", { name: "切换到浅色模式" });
+    const darker = page.getByRole("button", { name: "切换到深色模式" });
+    await lighter.waitFor();
+    await page.emulateMedia({ colorScheme: "light" });
+    await darker.waitFor();
+    const systemLight = await rootColors();
+    assert.equal(systemLight.colorScheme, "light");
+    assert.equal(systemLight.theme, undefined);
+    assert.notEqual(systemLight.backgroundColor, systemDark.backgroundColor);
+    await darker.click();
+    await lighter.waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("gloss-admin-theme")), "dark");
+    await page.reload();
+    await lighter.waitFor();
+    assert.deepEqual(await rootColors(), { ...systemDark, theme: "dark" });
+    // Load the launcher into a fresh document because its sign-in routine reads the URL fragment at startup.
+    await page.goto("about:blank");
+    await page.goto(fixture.launcherUrl());
+    await page.locator("#dashboard").waitFor();
+    await lighter.click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await darker.waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("gloss-admin-theme")), "light");
+    assert.deepEqual(await rootColors(), { ...systemLight, theme: "light" });
+    await page.reload();
+    await page.locator("#dashboard").waitFor();
+    assert.deepEqual(await rootColors(), { ...systemLight, theme: "light" });
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await page.locator("#login").waitFor();
+    await darker.waitFor();
+    assert.equal(await page.locator("[style], script:not([src])").count(), 0);
+    assert.deepEqual(csp, []);
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
 
 test("The launcher's link signs in, and one invitation is issued through the dialog, copied before it closes", options, async () => {
   const fixture = await adminFixture();
@@ -116,6 +197,55 @@ test("Revoking goes through the row's menu and the page's own question", options
   }
 });
 
+test("Only expired or revoked invitations offer permanent deletion, with cancel focused before confirmation", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const [pending] = await fixture.issue({ label: "保留待激活邀请" });
+  const [active] = await fixture.issue({ label: "保留有效邀请" });
+  const [expired] = await fixture.issue({ label: "删除到期邀请" });
+  const [revoked] = await fixture.issue({ label: "保留撤销邀请" });
+  await fixture.activate(active);
+  await fixture.activate(expired, 8 * DAY);
+  await fixture.revoke(revoked);
+  const { context, page, csp } = await admin(fixture);
+  t.after(() => context.close());
+
+  const menu = page.locator("#menu");
+  const deleteItem = menu.getByRole("menuitem", { name: "永久删除…", exact: true });
+  const more = (label) => rowOf(page, label).getByRole("button", { name: `${label} 的更多操作` });
+  for (const [label, canDelete] of [["保留待激活邀请", false], ["保留有效邀请", false], ["保留撤销邀请", true]]) {
+    await more(label).click();
+    await menu.waitFor();
+    assert.equal(await deleteItem.isVisible(), canDelete, label);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+  }
+
+  const label = "删除到期邀请";
+  const row = rowOf(page, label);
+  const confirm = page.locator("#confirm-dialog");
+  const cancel = confirm.getByRole("button", { name: "取消", exact: true });
+  await more(label).click();
+  await deleteItem.click();
+  await confirm.getByRole("heading", { name: "永久删除这份邀请？" }).waitFor();
+  const warning = await confirm.textContent();
+  assert.ok(warning.includes(expired.id) && warning.includes(label), "the confirmation identifies the invitation");
+  assert.match(warning, /无法恢复/);
+  assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);
+  await cancel.click();
+  await confirm.waitFor({ state: "hidden" });
+  assert.equal(await row.isVisible(), true);
+  assert.ok(fixture.store.listInvites().items.some((item) => item.id === expired.id));
+
+  await more(label).click();
+  await deleteItem.click();
+  await confirm.getByRole("button", { name: "永久删除", exact: true }).click();
+  await row.waitFor({ state: "detached" });
+  assert.deepEqual(new Set(fixture.store.listInvites().items.map((item) => item.id)), new Set([pending.id, active.id, revoked.id]));
+  for (const other of ["保留待激活邀请", "保留有效邀请", "保留撤销邀请"]) assert.equal(await rowOf(page, other).isVisible(), true);
+  assert.deepEqual(csp, []);
+});
+
 test("An invitation ending within a day is marked; adjusting checks its fields and extends it", options, async () => {
   const fixture = await adminFixture();
   const [invite] = await fixture.issue({ label: "需要延期" });
@@ -128,14 +258,14 @@ test("An invitation ending within a day is marked; adjusting checks its fields a
     await row.getByRole("button", { name: "调整" }).click();
     const dialog = page.locator("#adjust-dialog");
     await dialog.getByRole("button", { name: "保存调整" }).click();
-    await dialog.getByText("至少填一项追加额度或延期天数。").waitFor();
+    await dialog.getByText("至少修改备注，或填写一项追加额度或延期天数", { exact: false }).waitFor();
     await dialog.getByLabel("延期（天）").fill("31");
     await dialog.getByRole("button", { name: "保存调整" }).click();
     await dialog.getByText(/要在 0 到 30 之间/).waitFor();
     await dialog.getByLabel("延期（天）").fill("2");
     await dialog.getByRole("button", { name: "保存调整" }).click();
     await dialog.waitFor({ state: "hidden" });
-    await page.getByText("已保存调整，原邀请继续可用。").waitFor();
+    await page.getByText("已保存调整，原邀请继续可用。", { exact: true }).waitFor();
     const after = fixture.store.listInvites().items[0];
     assert.ok(Date.parse(after.expiresAt) - fixture.clock.now() > 2 * DAY);
     await page.waitForFunction(() => !document.querySelector("#history tr.attention"));
@@ -205,30 +335,168 @@ test("Empty lists and a filter with no match say what to do next", options, asyn
   }
 });
 
-test("An application is approved and mailed; a mail that failed can be sent again", options, async () => {
+test("An application whose first mail failed keeps its invitation and can send it again", options, async () => {
   const fixture = await adminFixture({ failMail: 1 });
   assert.equal((await fixture.apply("sophie@example.fr", "other")).status, 202);
-  const { context, page } = await admin(fixture);
+  const { context, page, csp } = await admin(fixture);
   try {
     await page.locator("#applications-badge", { hasText: "1" }).waitFor();
     await page.locator("#applications-metric").click();
-    const row = page.locator("#applications tr", { hasText: "sophie@example.fr" });
+    const row = applicationOf(page, "sophie@example.fr");
     assert.equal(await row.getByRole("combobox").inputValue(), "direct");
     await row.getByRole("button", { name: "通过并发送" }).click();
     await page.getByText("邮件没有发出去，邀请已保留，可以重试发送。").waitFor();
     await row.getByText("发送失败", { exact: false }).waitFor();
-    await row.getByRole("button", { name: "重试发送" }).click();
-    await page.getByText("已把试用邀请发到 sophie@example.fr。").waitFor();
-    await row.getByText("已发送 · 直连优先").waitFor();
-    assert.equal(fixture.outbox.filter((mail) => mail.to.includes("sophie@example.fr")).length, 2);
+    assert.equal(await row.getByRole("button", { name: "复制链接" }).isVisible(), true);
+    await row.getByRole("button", { name: "重发邮件" }).click();
+    await row.getByText("已发送 · 直连优先", { exact: false }).waitFor();
+    const attempts = fixture.outbox.filter((mail) => mail.to.includes("sophie@example.fr"));
+    assert.equal(attempts.length, 2);
+    assert.match(attempts[0].idempotencyKey, /^invite-approval\//);
+    assert.match(attempts[1].idempotencyKey, /^invite-resend\//);
+    assert.equal(attempts[1].text, attempts[0].text);
     await page.locator("#applications-badge").waitFor({ state: "hidden" });
+    assert.deepEqual(csp, []);
   } finally {
     await context.close();
     await fixture.close();
   }
 });
 
-test("A phone-sized window shows each invitation as a card, with nothing to scroll sideways", options, async () => {
+test("Quick and custom approvals support delivery status, the original link, resending, and adjusting off-page invites", options, async () => {
+  const fixture = await adminFixture();
+  const quickEmail = "quick@example.fr";
+  const customEmail = "custom@example.cn";
+  assert.equal((await fixture.apply(quickEmail)).status, 202);
+  assert.equal((await fixture.apply(customEmail, "mainland")).status, 202);
+  const { context, page, csp } = await admin(fixture);
+  try {
+    await page.getByRole("tab", { name: "试用申请" }).click();
+    const resendConsole = page.getByRole("link", { name: "打开 Resend 发信记录 ↗" });
+    assert.equal(await resendConsole.getAttribute("href"), "https://resend.com/emails");
+    assert.equal(await resendConsole.getAttribute("target"), "_blank");
+    assert.match(await resendConsole.getAttribute("rel"), /\bnoreferrer\b/);
+    const quickRow = applicationOf(page, quickEmail);
+    const customRow = applicationOf(page, customEmail);
+    await quickRow.getByRole("button", { name: "通过并发送" }).click();
+    await quickRow.getByText("未激活", { exact: true }).waitFor();
+    assert.equal(fixture.store.listInvites().items.find((invite) => invite.label === quickEmail)?.label, quickEmail);
+
+    await customRow.getByRole("button", { name: "定制…" }).click();
+    const approval = page.locator("#approval-dialog");
+    await approval.getByRole("heading", { name: "定制试用邀请" }).waitFor();
+    assert.equal(await approval.getByLabel("受邀者备注").inputValue(), customEmail);
+    await approval.getByLabel("受邀者备注").fill("大陆定制试用");
+    await approval.locator("#approval-profile").selectOption("mainland");
+    const quotas = [
+      ["听写（分钟）", "speechMinutes", 45],
+      ["普通问答（次）", "answers", 17],
+      ["深度问答（次）", "deepAnswers", 4],
+      ["联网查询（次）", "webSearches", 2],
+      ["总请求（次）", "requests", 100],
+    ];
+    for (const [label, , amount] of quotas) await approval.getByLabel(label, { exact: true }).fill(String(amount));
+    await approval.getByLabel("大陆预算（美分）").fill("75");
+    await approval.getByRole("button", { name: "通过并发送" }).click();
+    await approval.waitFor({ state: "hidden" });
+    await customRow.getByText("大陆定制试用", { exact: false }).waitFor();
+    const application = () => fixture.store.listApplications().find((item) => item.email === customEmail);
+    const inviteId = application().inviteId;
+    const invitation = () => fixture.store.listInvites({ includeUsage: true, limit: 100 }).items.find((item) => item.id === inviteId);
+    const expectedQuotas = Object.fromEntries(quotas.map(([, key, amount]) => [key, amount]));
+    assert.deepEqual(invitation().limits, expectedQuotas);
+    assert.equal(invitation().budgetMicros, 750_000);
+
+    const quickMail = fixture.outbox.find((mail) => mail.to.includes(quickEmail));
+    const originalMail = fixture.outbox.find((mail) => mail.to.includes(customEmail));
+    const originalLink = originalMail.text.match(/https:\/\/try\.meetgloss\.test\/v1#invite=glinv_[a-f0-9]{32}/)?.[0];
+    assert.ok(originalLink);
+    const linkToMail = customRow.getByRole("link", { name: "发信详情 ↗" });
+    assert.equal(await linkToMail.getAttribute("href"), "https://resend.com/emails/" + originalMail.id);
+    fixture.setMailEvent(quickMail.id, "delivered");
+    fixture.setMailEvent(originalMail.id, "bounced");
+    await page.getByRole("button", { name: "同步投递状态" }).click();
+    await quickRow.getByText("邮局已签收", { exact: true }).waitFor();
+    await customRow.getByText("退信", { exact: true }).waitFor();
+
+    await customRow.getByRole("button", { name: "复制链接" }).click();
+    await page.waitForFunction(async (expected) => (await navigator.clipboard.readText()) === expected, originalLink);
+    const firstSent = application().sentAt;
+    fixture.clock.advance(30_000);
+    await customRow.getByRole("button", { name: "重发邮件" }).click();
+    await customRow.locator(`a[href^="https://resend.com/emails/"]:not([href="https://resend.com/emails/${originalMail.id}"])`).waitFor();
+    const resend = fixture.outbox.find((mail) => mail.id === application().mailId);
+    assert.equal(resend.text, originalMail.text);
+    assert.equal(resend.html, originalMail.html);
+    assert.match(resend.idempotencyKey, /^invite-resend\//);
+    assert.ok(Date.parse(application().sentAt) > Date.parse(firstSent));
+    assert.equal(application().inviteId, inviteId);
+    assert.equal(await customRow.getByText("退信", { exact: true }).count(), 0);
+
+    for (let i = 0; i < 50; i++) fixture.store.issue(`靠前的邀请 ${i + 1}`);
+    await page.getByRole("tab", { name: "邀请", exact: true }).click();
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await rowOf(page, "靠前的邀请 50").waitFor();
+    assert.equal(await rowOf(page, "大陆定制试用").count(), 0);
+    await page.getByRole("tab", { name: "试用申请" }).click();
+    await customRow.getByRole("button", { name: "调整", exact: true }).click();
+    const adjust = page.locator("#adjust-dialog");
+    await adjust.getByRole("heading", { name: "调整备注与额度" }).waitFor();
+    await adjust.getByText("首次激活起计 7 天，激活后可延期", { exact: false }).waitFor();
+    assert.equal(await adjust.getByLabel("延期（天）").count(), 0);
+    const remark = adjust.getByLabel("受邀者备注");
+    assert.equal(await remark.inputValue(), "大陆定制试用");
+    await remark.fill("定制试用新备注");
+    await adjust.getByRole("button", { name: "保存调整" }).click();
+    await adjust.waitFor({ state: "hidden" });
+    await customRow.getByText("定制试用新备注", { exact: false }).waitFor();
+    assert.deepEqual(invitation().limits, expectedQuotas);
+
+    await customRow.getByRole("button", { name: "调整", exact: true }).click();
+    await adjust.getByLabel("追加听写（分钟）").fill("5");
+    await adjust.getByLabel("追加大陆预算（美分）").fill("10");
+    await adjust.getByRole("button", { name: "保存调整" }).click();
+    await adjust.waitFor({ state: "hidden" });
+    assert.equal(invitation().limits.speechMinutes, 50);
+    assert.equal(invitation().budgetMicros, 850_000);
+    await fixture.activate({ code: new URLSearchParams(new URL(originalLink).hash.slice(1)).get("invite") });
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await customRow.getByText("进行中", { exact: true }).waitFor();
+    assert.equal(Date.parse(invitation().expiresAt) - fixture.clock.now(), 7 * DAY);
+    assert.deepEqual(csp, []);
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
+
+test("A sending-only Resend key shows the dashboard hint and keeps the mail link available", options, async () => {
+  const fixture = await adminFixture({ mailStatusError: 403 });
+  const email = "sending-only@example.fr";
+  await fixture.apply(email);
+  const { context, page, csp } = await admin(fixture);
+  try {
+    await page.getByRole("tab", { name: "试用申请" }).click();
+    const row = applicationOf(page, email);
+    await row.getByRole("button", { name: "通过并发送" }).click();
+    const details = row.getByRole("link", { name: "发信详情 ↗" });
+    await details.waitFor();
+    const sync = page.waitForResponse((response) => response.url().endsWith("/applications/mail-status") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "同步投递状态" }).click();
+    assert.equal((await sync).status(), 200);
+    await page.getByText(/当前 Key 仅限发信.*前往 Resend 查看/).waitFor();
+    const { mailId } = fixture.store.listApplications()[0];
+    assert.deepEqual(fixture.mailStatusRequests, [mailId]);
+    assert.equal(await details.getAttribute("href"), "https://resend.com/emails/" + mailId);
+    assert.equal(await row.getByRole("button", { name: "重发邮件" }).isEnabled(), true);
+    assert.deepEqual(csp, []);
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
+
+test("A phone-sized window shows invitations and applications without horizontal scrolling", options, async () => {
   const fixture = await adminFixture({ router: { limit: 10, limit_remaining: 0.4 } });
   await fixture.populate();
   const { context, page } = await admin(fixture, { width: 390, height: 844 });
@@ -243,6 +511,11 @@ test("A phone-sized window shows each invitation as a card, with nothing to scro
     // A long note wraps inside its card.
     const long = rowOf(page, "市场部");
     assert.ok((await long.boundingBox()).width <= 390);
+    await page.getByRole("tab", { name: "试用申请" }).click();
+    const sent = applicationOf(page, "li.na@example.cn");
+    await sent.getByRole("button", { name: "重发邮件" }).waitFor();
+    assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth), 0);
+    assert.ok((await applicationOf(page, "department.example-university.edu").boundingBox()).width <= 390);
   } finally {
     await context.close();
     await fixture.close();
