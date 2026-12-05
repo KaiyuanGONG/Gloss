@@ -429,8 +429,9 @@ test("A focused question and live captions stay visible at 390×430 above the ke
   const checkKeyboardLayout = async (mode, expectedHeight) => {
     await page.waitForFunction((expected) => {
       const { offsetTop, height } = visualViewport;
-      const sheet = document.querySelector('[data-answer-sheet="open"]').getBoundingClientRect();
-      return Math.abs(height - expected) <= 1 && sheet.bottom <= offsetTop + height + 1;
+      const sheetEl = document.querySelector('[data-answer-sheet="open"]');
+      const sheet = sheetEl.getBoundingClientRect();
+      return Math.abs(height - expected) <= 1 && sheetEl.getAnimations().length === 0 && sheet.bottom <= offsetTop + height + 1;
     }, expectedHeight);
     const layout = await ask.evaluate((el) => {
       const bar = document.querySelector('header[data-bar="stacked"]').getBoundingClientRect();
