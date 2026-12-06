@@ -98,7 +98,11 @@ async function desktopMeeting(t, scene = "general", session = {}, clockTime, exp
   if (expirySeconds !== undefined)
     await context.addInitScript(value => localStorage.setItem("gloss-floating-question-seconds", String(value)), expirySeconds);
   const page = await context.newPage();
-  if (clockTime) await page.clock.install({ time: new Date(clockTime) });
+  if (clockTime) {
+    // Keep browser setup and mouse interactions out of the expiry budget.
+    await page.clock.install({ time: new Date(clockTime - 60_000) });
+    await page.clock.pauseAt(new Date(clockTime));
+  }
   page.once("popup", opened => {
     popup = opened;
     if (requestedSize) void opened.setViewportSize(requestedSize);
@@ -238,13 +242,16 @@ test("Older questions expand and a pinned question stays while the completed ans
   }));
   const { page, floating } = await desktopMeeting(t, "interview", { utterances, answers }, at + 1000);
   const questions = floating.locator("[data-floating-question]");
+  const older = floating.getByRole("button", { name: "还有 1 题", expanded: false });
+  await older.waitFor();
   assert.equal(await questions.count(), 2);
-  const older = floating.getByRole("button", { name: "还有 1 题" });
   await older.click();
   await questions.getByText("How would you plan the release?", { exact: true }).waitFor();
-  await older.click();
-  const pin = questions.filter({ hasText: "How would you test it?" }).getByRole("button", { name: "固定此题" });
-  await pin.click();
+  await floating.getByRole("button", { name: "还有 1 题", expanded: true }).click();
+  await older.waitFor();
+  const pinnedQuestion = questions.filter({ hasText: "How would you test it?" });
+  await pinnedQuestion.getByRole("button", { name: "固定此题", pressed: false }).click();
+  await pinnedQuestion.getByRole("button", { name: "固定此题", pressed: true }).waitFor();
   await floating.mouse.move(1, 1);
   await page.clock.fastForward(31_000);
   await questions.getByText("What would it cost?", { exact: true }).waitFor({ state: "hidden" });

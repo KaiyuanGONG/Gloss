@@ -35,9 +35,11 @@ async function instrumentMedia(page) {
 function countScreenRequests(page) {
   const counts = { ocr: 0, image: 0 };
   page.on("request", (request) => {
+    if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
-    if (path === "/api/ocr") counts.ocr++;
-    if (path === "/api/screens" && request.method() === "POST") counts.image++;
+    // The status bar can probe OCR capabilities without sending a frame.
+    if (path === "/api/screens/inspect") counts.ocr++;
+    if (path === "/api/screens") counts.image++;
   });
   return counts;
 }
