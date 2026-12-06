@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -35,7 +35,7 @@ test("Tavily: the key is kept on the server, the query goes out alone, results a
   const view = publicConfig().search;
   assert.deepEqual(view, { kind: "tavily", name: "Tavily", key: "…wxyz", usable: true });
   assert.ok(!JSON.stringify(publicConfig()).includes("tvly-test-0000000000wxyz"), "the key never reaches the browser");
-  assert.equal(JSON.parse(readFileSync(path.join(dir, "secrets.json"), "utf8")).providers["web-search"], "tvly-test-0000000000wxyz");
+  assert.equal(JSON.parse(readFileSync(path.join(dir, "secrets.json"), "utf8")).webSearch, "tvly-test-0000000000wxyz");
 
   calls.length = 0;
   reply = () =>
@@ -128,7 +128,7 @@ test("Failures say what went wrong; privacy mode never searches", async () => {
 
   setSearch({ kind: "" });
   assert.equal(publicConfig().search, null);
-  assert.equal(JSON.parse(readFileSync(path.join(dir, "secrets.json"), "utf8")).providers["web-search"], undefined);
+  assert.equal(JSON.parse(readFileSync(path.join(dir, "secrets.json"), "utf8")).webSearch, undefined);
 });
 
 test("A previously redeemed invitation gets its current search provider and quota without touching personal search", async () => {
@@ -361,4 +361,34 @@ test("A truncated deep answer continues from its previous text and sources witho
   const legacy = await ask({ question: "Please answer", deep: true });
   assert.equal(legacy.at(-1).type, "error");
   assert.match(legacy.at(-1).error, /长度限制/);
+});
+
+test("Personal providers and search have independent keys, including legacy collisions", async () => {
+  const { createProvider, deleteProvider } = await import("../server/providers.mjs");
+  const { providerKey, saveProviders, searchKey, knownKeys } = await import("../server/config.mjs");
+  const file = path.join(dir, "secrets.json");
+  const saved = () => JSON.parse(readFileSync(file, "utf8"));
+  const custom = { kind: "openai", name: "Web Search", baseUrl: "https://models.example/v1", key: "test-personal-key" };
+  saveProviders([]);
+  writeFileSync(file, JSON.stringify({ providers: { "web-search": "test-legacy-search" } }));
+  assert.equal(searchKey("tavily"), "test-legacy-search");
+  assert.deepEqual(saved(), { providers: {}, webSearch: "test-legacy-search" });
+  const provider = createProvider(custom);
+  assert.equal(provider.id, "svc-web-search");
+  assert.equal(createProvider({ ...custom, name: "Gloss Invite" }).id, "svc-gloss-invite");
+  setSearch({ kind: "tavily", key: "test-search-only" });
+  assert.equal(providerKey(provider.id), custom.key);
+  assert.ok(knownKeys().includes("test-search-only"));
+  deleteProvider(provider.id);
+  assert.equal(searchKey("tavily"), "test-search-only");
+
+  saveProviders([{ ...provider, id: "web-search" }]);
+  writeFileSync(file, JSON.stringify({ providers: { "web-search": custom.key } }));
+  assert.equal(searchKey("searxng"), "");
+  setSearch({ kind: "tavily", key: "test-other-search" });
+  setSearch({});
+  assert.equal(providerKey("web-search"), custom.key);
+  setSearch({ kind: "tavily", key: "test-other-search" });
+  deleteProvider("web-search");
+  assert.equal(searchKey("tavily"), "test-other-search");
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss } from "./helpers.mjs";
 
 const browser = await launchBrowser(speechWav());
@@ -33,13 +34,15 @@ test("online microphone captions stay mine while computer audio receives remote 
   });
   await page.getByRole("radio", { name: "线上会议" }).click();
   await page.getByRole("switch", { name: "也收我的麦克风" }).check();
-  const saved = page.waitForRequest(request => {
-    if (new URL(request.url()).pathname !== "/api/session" || request.method() !== "PUT") return false;
-    const rows = request.postDataJSON()?.utterances ?? [];
-    return rows.some(r => r.channel === "system" && r.speaker === "them" && r.spk) &&
-      rows.some(r => r.channel === "mic");
-  }, { timeout: 25_000 });
   await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
-  const rows = (await saved).postDataJSON().utterances;
+  const until = Date.now() + 25_000;
+  let rows = [];
+  while (Date.now() < until) {
+    rows = (await gloss.api("/api/session")).utterances;
+    if (rows.some(r => r.channel === "system" && r.speaker === "them" && r.spk) && rows.some(r => r.channel === "mic")) break;
+    await delay(150);
+  }
+  assert.ok(rows.some(r => r.channel === "system" && r.speaker === "them" && r.spk));
+  assert.ok(rows.some(r => r.channel === "mic"));
   assert.ok(rows.filter(r => r.channel === "mic").every(r => r.speaker === "me" && !r.spk));
 });

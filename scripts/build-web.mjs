@@ -80,6 +80,8 @@ for (const entry of await readdir(out, { recursive: true, withFileTypes: true })
 }
 await write("_headers", `/*
   Content-Security-Policy: ${csp}
+  X-Robots-Tag: noindex, follow
+  Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
@@ -93,5 +95,6 @@ await write("_headers", `/*
   Cache-Control: no-store
 ${compressed.length ? "\n" + compressed.join("\n") : ""}
 `);
+await write("robots.txt", "User-agent: *\nDisallow:\n");
 await mkdir(new URL("api/", out), { recursive: true });
 await write("api/health", JSON.stringify({ app: "gloss-web", ready: true }));

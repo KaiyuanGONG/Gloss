@@ -99,6 +99,11 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     if (!applicationColumns.includes("mail_status")) db.exec("ALTER TABLE invite_applications ADD COLUMN mail_status TEXT");
     if (!applicationColumns.includes("mail_status_checked_at"))
       db.exec("ALTER TABLE invite_applications ADD COLUMN mail_status_checked_at INTEGER");
+    if (!applicationColumns.includes("language"))
+      db.exec("ALTER TABLE invite_applications ADD COLUMN language TEXT NOT NULL DEFAULT 'zh'");
+    db.exec(`CREATE TABLE IF NOT EXISTS invite_application_intake (
+      source_hash TEXT NOT NULL, requested_at INTEGER NOT NULL
+    )`);
     db.exec(`CREATE TABLE IF NOT EXISTS invite_application_resends (
       application_id TEXT NOT NULL REFERENCES invite_applications(id) ON DELETE CASCADE,
       request_id TEXT NOT NULL,
@@ -169,13 +174,21 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     WHERE a.email=? AND (a.invite_id IS NULL OR (i.revoked=0 AND (i.expires_at IS NULL OR i.expires_at>?))) LIMIT 1
   `);
   const countRecentApplications = db.prepare("SELECT COUNT(*) AS n FROM invite_applications WHERE requested_at>?");
-  const insertApplication = db.prepare("INSERT INTO invite_applications(id,email,region,requested_at) VALUES(?,?,?,?)");
+  const forgetIntake = db.prepare("DELETE FROM invite_application_intake WHERE requested_at<=?");
+  const intakeCounts = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE source_hash=?) AS source FROM invite_application_intake");
+  const recordIntake = db.prepare("INSERT INTO invite_application_intake VALUES(?,?)");
+  const insertApplication = db.prepare("INSERT INTO invite_applications(id,email,region,requested_at,language) VALUES(?,?,?,?,?)");
+  const pendingMailOrApproval = "(a.sent_at IS NULL AND (i.revoked IS NULL OR i.revoked=0) AND (i.expires_at IS NULL OR i.expires_at>$at))";
+  const applicationJoin = "FROM invite_applications a LEFT JOIN invitations i ON i.id=a.invite_id";
   const applicationRows = db.prepare(`
-    SELECT a.*, i.id AS linked_invite, i.label, i.profile, i.revoked, i.expires_at
-    FROM invite_applications a LEFT JOIN invitations i ON i.id=a.invite_id
-    ORDER BY (a.sent_at IS NULL AND (i.revoked IS NULL OR i.revoked=0) AND (i.expires_at IS NULL OR i.expires_at>?)) DESC,
-      a.rowid DESC LIMIT 50
-  `);
+    SELECT * FROM (SELECT a.*, a.rowid AS cursor, ${pendingMailOrApproval} AS priority,
+      i.id AS linked_invite, i.label, i.profile, i.revoked, i.expires_at ${applicationJoin})
+    WHERE $priority IS NULL OR priority<$priority OR (priority=$priority AND cursor<$cursor)
+    ORDER BY priority DESC, cursor DESC LIMIT 51`);
+  const applicationTotals = db.prepare(`SELECT count(*) AS total,
+    count(*) FILTER (WHERE a.invite_id IS NULL) AS waiting,
+    count(*) FILTER (WHERE a.invite_id IS NOT NULL AND ${pendingMailOrApproval}) AS failed ${applicationJoin}`);
+  const removePendingApplication = db.prepare("DELETE FROM invite_applications WHERE id=? AND invite_id IS NULL");
   const applicationById = db.prepare(`
     SELECT a.*, i.profile, i.revoked, i.expires_at, i.code_hash FROM invite_applications a
     LEFT JOIN invitations i ON i.id=a.invite_id WHERE a.id=?
@@ -237,6 +250,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       // Keep the candidate set stable while removing the foreign-key dependents.
       selectPrunableInvitations.run({ $cutoff: cutoff });
       deleteStaleApplications.run(cutoff);
+      forgetIntake.run(nowMs - DAY_MS);
       clearExpired.run(nowMs);
       deleteSelectedInvitations();
       pruneDeletedCodes.run(cutoff);
@@ -277,7 +291,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     const id = randomBytes(12).toString("hex");
     if (insert.run(id, codeHash, label, now(), profile, policy ? JSON.stringify(policy) : null, codeHash).changes) return { id, code };
     const existing = byCode.get(codeHash);
-    if (!existing) throw inviteError(409, "原邀请已永久删除，请重新创建。");
+    if (!existing) throw Object.assign(inviteError(409, "原邀请已永久删除。再次点「生成邀请」即可签发新邀请。"), { code: "INVITE_ISSUE_DELETED" });
     if (existing.issued_label !== label) throw inviteError(409, "This invitation was issued with a different label.");
     // A retry preserves the invitation's original routing after the default changes.
     return { id: existing.id, code };
@@ -306,6 +320,28 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     if (!row.code_hash) throw inviteError(409, "这份申请尚未生成邀请。");
     if (row.code_hash !== digest(code)) throw inviteError(503, "发码配置已变更，请联系管理员。");
   }
+  function applicationPage(before) {
+    if (before !== undefined && (typeof before !== "string" || !/^[01]\.[1-9]\d{0,15}$/.test(before)))
+      throw inviteError(400, "无效的申请页码。");
+    const [priority = null, cursor = null] = before === undefined ? [] : before.split(".").map(Number);
+    if (cursor !== null && !Number.isSafeInteger(cursor)) throw inviteError(400, "无效的申请页码。");
+    const at = now();
+    const rows = applicationRows.all({ $at: at, $priority: priority, $cursor: cursor });
+    const nextCursor = rows.length > 50 ? rows[49].priority + "." + rows[49].cursor : null;
+    const items = rows.slice(0, 50).map(row => {
+      const inviteStatus = row.linked_invite ? invitationStatus(row, at) : null;
+      const closed = row.invite_id && inviteStatus !== "active" && inviteStatus !== "pending";
+      return {
+        id: row.id, email: row.email, region: row.region, profile: row.profile,
+        status: closed ? "closed" : row.sent_at !== null ? "sent" : row.invite_id ? "send_failed" : "pending",
+        requestedAt: new Date(row.requested_at).toISOString(),
+        sentAt: row.sent_at === null ? null : new Date(row.sent_at).toISOString(),
+        inviteId: row.invite_id, inviteLabel: row.label, inviteStatus,
+        mailId: row.mail_id, mailStatus: row.mail_status,
+      };
+    });
+    return { items, ...applicationTotals.get({ $at: at }), nextCursor };
+  }
   return {
     requestLimit: totalRequests,
     pruneExpired,
@@ -332,7 +368,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         throw error;
       }
     },
-    applyForTrial(email, region) {
+    applyForTrial(email, region, { sourceHash, language = "zh" } = {}) {
       const at = now();
       db.exec("BEGIN IMMEDIATE");
       try {
@@ -341,11 +377,17 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
           db.exec("COMMIT");
           return null;
         }
-        // A new application and its approved invitation use two emails on the free mail plan.
-        if (countRecentApplications.get(at - 86_400_000).n >= 40)
+        // Keep one source from using the entire free mail budget. Intake
+        // survives an operator deleting an application and expires after a day.
+        forgetIntake.run(at - DAY_MS);
+        const counts = intakeCounts.get(sourceHash ?? "");
+        if (sourceHash && counts.source >= 5)
+          throw inviteError(429, "这个网络最近提交过多份试用申请，请稍后再试。");
+        if (counts.total >= 40 || countRecentApplications.get(at - DAY_MS).n >= 40)
           throw inviteError(429, "试用申请较多，请明天再试。");
         const id = randomBytes(12).toString("hex");
-        insertApplication.run(id, email, region, at);
+        insertApplication.run(id, email, region, at, language);
+        if (sourceHash) recordIntake.run(sourceHash, at);
         db.exec("COMMIT");
         return id;
       } catch (error) {
@@ -353,20 +395,11 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         throw error;
       }
     },
-    listApplications() {
-      const at = now();
-      return applicationRows.all(at).map(row => {
-        const inviteStatus = row.linked_invite ? invitationStatus(row, at) : null;
-        const closed = row.invite_id && inviteStatus !== "active" && inviteStatus !== "pending";
-        return {
-          id: row.id, email: row.email, region: row.region, profile: row.profile,
-          status: closed ? "closed" : row.sent_at !== null ? "sent" : row.invite_id ? "send_failed" : "pending",
-          requestedAt: new Date(row.requested_at).toISOString(),
-          sentAt: row.sent_at === null ? null : new Date(row.sent_at).toISOString(),
-          inviteId: row.invite_id, inviteLabel: row.label, inviteStatus,
-          mailId: row.mail_id, mailStatus: row.mail_status,
-        };
-      });
+    listApplications() { return applicationPage().items; },
+    applicationPage,
+    rejectApplication(id) {
+      if (!removePendingApplication.run(id).changes && applicationById.get(id))
+        throw inviteError(409, "申请已生成邀请，请按邀请状态处理。");
     },
     approveApplication(id, { code, profile, policy, label, limits }) {
       db.exec("BEGIN IMMEDIATE");
@@ -388,7 +421,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
           linkApplication.run(invite.id, id);
         }
         db.exec("COMMIT");
-        return { email: row.email, sent: row.sent_at !== null };
+        return { email: row.email, language: row.language, sent: row.sent_at !== null };
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
@@ -397,17 +430,17 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     applicationForMail(id, code) {
       const row = application(id);
       checkApplicationCode(row, code);
-      return { email: row.email, mailId: row.mail_id, sent: row.sent_at !== null };
+      return { email: row.email, language: row.language, mailId: row.mail_id, sent: row.sent_at !== null };
     },
     hasCompletedApplicationResend(id, requestId) { return !!completedResend.get(id, requestId); },
     markApplicationSent(id, mailId = null, { resendRequestId } = {}) {
-      if (resendRequestId === undefined) {
-        markApprovalSent.run(now(), mailId, mailId === null ? null : "sent", id);
-        return;
-      }
       db.exec("BEGIN IMMEDIATE");
       try {
-        if (saveResend.run(resendRequestId, id).changes) markResendSent.run(now(), mailId, id);
+        const row = applicationById.get(id);
+        if (!row?.invite_id || row.revoked || (row.expires_at !== null && row.expires_at <= now()))
+          throw inviteError(409, "邀请已撤销、删除或到期，收件人链接已失效。");
+        if (resendRequestId === undefined) markApprovalSent.run(now(), mailId, mailId === null ? null : "sent", id);
+        else if (saveResend.run(resendRequestId, id).changes) markResendSent.run(now(), mailId, id);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");

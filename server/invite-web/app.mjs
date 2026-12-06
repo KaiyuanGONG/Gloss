@@ -16,7 +16,7 @@ const messages = {
   applySending: ["正在提交申请…", "Submitting your application…"],
   applyReceived: ["申请已收到。审核通过后，邀请链接会发到你填写的邮箱。如果几分钟内没在收件箱看到审核邮件，也请留意垃圾邮件箱（Spam / Junk）。", "Application received. If approved, an invitation link will be sent to your email. If the email doesn’t appear in your inbox within a few minutes, please check your Spam or Junk folder."],
   applyInvalid: ["请检查邮箱和使用地区。", "Check your email address and region."],
-  applyLimit: ["今天的体验申请已满，请明天再试。", "Today's application limit has been reached. Try again tomorrow."],
+  applyLimit: ["近期申请较多，请稍后再试。", "The application limit has been reached. Please try again later."],
   applyUnavailable: ["暂时无法提交申请，请稍后重试。", "Applications are temporarily unavailable. Try again in a moment."],
   applyNetwork: ["暂时无法连接，请稍后重试。", "Couldn't connect. Try again in a moment."],
   themeLight: ["切换到浅色模式", "Switch to light mode"],
@@ -72,6 +72,8 @@ function showLanguage() {
   languageToggle.setAttribute("aria-label", language === "en" ? "切换到中文" : "Switch to English");
   codeInput.placeholder = localized("placeholder");
   copyFallback.setAttribute("aria-label", localized("copyLabel"));
+  const privacy = el("apply-privacy");
+  if (privacy) privacy.search = "lang=" + (language === "en" ? "en" : "zh");
   for (const [node, message] of feedback) node.textContent = localized(message);
   showTheme();
 }
@@ -184,7 +186,7 @@ el("apply-form")?.addEventListener("submit", async (event) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       redirect: "error",
-      body: JSON.stringify({ email: form.elements.email.value.trim(), region: form.elements.region.value }),
+      body: JSON.stringify({ email: form.elements.email.value.trim(), region: form.elements.region.value, language }),
       signal: AbortSignal.timeout(10000),
     });
     const results = { 202: "applyReceived", 400: "applyInvalid", 429: "applyLimit" };

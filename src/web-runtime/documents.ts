@@ -1,4 +1,4 @@
-import { decodeText, htmlText, pptxText, xlsxText, XLSX_LIMITS } from "../../server/document-formats.mjs";
+import { decodeText, htmlText, pptxText, xlsxText, spreadsheetNotice } from "../../server/document-formats.mjs";
 import type { SourceHit } from "../lib/ai.ts";
 import { cueTokens } from "../lib/slide-cues.mjs";
 import type { KnowledgeDoc } from "../lib/store.ts";
@@ -84,10 +84,9 @@ export async function extractDocument(file: Upload, options: { english?: boolean
   if (ext === ".pptx" || ext === ".xlsx") {
     try {
       if (ext === ".pptx") return { content: (await pptxText(bytes)).content };
-      const { content, cut } = await xlsxText(bytes);
-      return { content, ...(cut ? { notice: local(english,
-        `每张工作表最多收录 ${XLSX_LIMITS.rows} 行，已略过 ${cut} 行。`,
-        `Imported up to ${XLSX_LIMITS.rows} rows per worksheet. Skipped ${cut} rows.`) } : {}) };
+      const sheet = await xlsxText(bytes);
+      const notice = spreadsheetNotice(sheet, english);
+      return { content: sheet.content, ...(notice && { notice }) };
     } catch (error) {
       const kind = ext.slice(1).toUpperCase();
       throw apiError(!english && error instanceof Error ? error.message :

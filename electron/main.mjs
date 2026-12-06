@@ -150,7 +150,7 @@ function setupSession() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(
-      (details.requestingUrl ?? "").startsWith(origin) &&
+      sameOrigin(details.requestingUrl ?? "") &&
         ["media", "display-capture", "clipboard-sanitized-write", "clipboard-read"].includes(permission),
     ),
   );
@@ -182,31 +182,27 @@ function setupSession() {
   );
 }
 
-function createWindow(url) {
-  main = new BrowserWindow({
-    // Automated checks run without putting a window on the screen.
-    show: process.env.GLOSS_HIDE_WINDOWS !== "1",
-    width: 1440,
-    height: 900,
-    minWidth: 380,
-    minHeight: 560,
-    title: "Gloss",
-    icon: appIcon,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#141416" : "#f5f5f7",
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(here, "preload.cjs"),
-      contextIsolation: true,
-      sandbox: true,
-      // Keep transcription and screen watching running behind the meeting app.
-      backgroundThrottling: false,
-      spellcheck: false,
-    },
+function sameOrigin(target) {
+  return URL.canParse(target) && new URL(target).origin === origin;
+}
+
+function openExternalLink(target) {
+  if (URL.canParse(target) && ["https:", "http:"].includes(new URL(target).protocol) && !sameOrigin(target))
+    void shell.openExternal(target).catch(() => {});
+}
+
+function guardNavigation(contents, allowFloating = false) {
+  const checkDestination = (event) => {
+    if (sameOrigin(event.url)) return;
+    event.preventDefault();
+    openExternalLink(event.url);
+  };
+  contents.on("will-navigate", checkDestination);
+  contents.on("will-redirect", (event) => {
+    if (event.isMainFrame) checkDestination(event);
   });
-  // Exclude the app from screen sharing and its own screen recognition on Windows.
-  main.setContentProtection(true);
-  main.webContents.setWindowOpenHandler(({ url: target, frameName, features }) => {
-    if (frameName === "gloss-floating" && target === "about:blank") {
+  contents.setWindowOpenHandler(({ url: target, frameName, features }) => {
+    if (allowFloating && frameName === "gloss-floating" && target === "about:blank") {
       const compact = process.platform === "win32" && /\bglosscompact=1\b/i.test(features);
       // An interview: top centre, under a laptop's webcam.
       const camera = compact && /\bglosscamera=1\b/i.test(features);
@@ -235,10 +231,37 @@ function createWindow(url) {
         },
       };
     }
-    if (/^https?:\/\//.test(target) && !target.startsWith(origin)) void shell.openExternal(target);
+    openExternalLink(target);
     return { action: "deny" };
   });
+}
+
+function createWindow(url) {
+  main = new BrowserWindow({
+    // Automated checks run without putting a window on the screen.
+    show: process.env.GLOSS_HIDE_WINDOWS !== "1",
+    width: 1440,
+    height: 900,
+    minWidth: 380,
+    minHeight: 560,
+    title: "Gloss",
+    icon: appIcon,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#141416" : "#f5f5f7",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      // Keep transcription and screen watching running behind the meeting app.
+      backgroundThrottling: false,
+      spellcheck: false,
+    },
+  });
+  // Exclude the app from screen sharing and its own screen recognition on Windows.
+  main.setContentProtection(true);
+  guardNavigation(main.webContents, true);
   main.webContents.on("did-create-window", (child) => {
+    guardNavigation(child.webContents);
     child.setAlwaysOnTop(true, "screen-saver");
     child.setContentProtection(true);
     // Typing in the meeting app's chat must not end up in Gloss.
@@ -282,9 +305,11 @@ app.whenReady().then(async () => {
       {
         label: "Gloss",
         submenu: [
-          { role: "reload", label: isZh ? "重新加载" : "Reload" },
-          { role: "toggleDevTools", label: isZh ? "开发者工具" : "Toggle Developer Tools" },
-          { type: "separator" },
+          ...(!app.isPackaged ? [
+            { role: "reload", label: isZh ? "重新加载" : "Reload" },
+            { role: "toggleDevTools", label: isZh ? "开发者工具" : "Toggle Developer Tools" },
+            { type: "separator" },
+          ] : []),
           { role: "quit", label: isZh ? "退出" : "Quit" },
         ],
       },
@@ -292,7 +317,7 @@ app.whenReady().then(async () => {
     ]),
   );
   const url = await startServer();
-  origin = url;
+  origin = new URL(url).origin;
   setupSession();
   createWindow(url);
   for (const [accelerator, name] of Object.entries(SHORTCUTS))

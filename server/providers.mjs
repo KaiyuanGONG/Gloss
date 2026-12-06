@@ -63,7 +63,7 @@ function cleanName(value) {
   if (!name) throw new Error("请给这个服务起个名字。");
   return name;
 }
-const RESERVED_ENV_IDS = new Set(["openrouter", "anthropic", "openai", "gemini", "custom"]);
+const RESERVED_ENV_IDS = new Set(["openrouter", "anthropic", "openai", "gemini", "custom", "web-search", "gloss-invite"]);
 /** An unused id: the preset's, else one made from the name (never claims reserved env IDs). */
 function newId(list, preset, name) {
   const slug = name
@@ -139,11 +139,13 @@ export function deleteProvider(id) {
     if (parseRef(ref)?.id !== id) roles[role] = ref;
     else if (REQUIRED_ROLES.includes(role)) roles[role] = "auto";
   }
+  // Remove the key while its owner is still identifiable, including legacy
+  // providers named web-search. An interrupted deletion can then be retried.
+  saveProviderKey(id, "");
   saveProviders(
     raw.providers.filter((p) => p.id !== id),
     { roles },
   );
-  saveProviderKey(id, "");
 }
 
 // Speech models worth suggesting first, when a service lists several.

@@ -3,7 +3,8 @@ import { api, streamRequest, type SourceHit, type Timing } from "./ai";
 import { tr } from "./i18n";
 import type { MinutesData } from "./minutes.mjs";
 import type { normalizeSpeechUsage } from "./speech-usage.mjs";
-import { useGlossStore } from "./store";
+import { archiveDraftWrite, useGlossStore, type Session } from "./store";
+import { rowKey, sessionLimits, withEarlierRows } from "./session-merge.mjs";
 
 export type MeetingSummary = {
   id: string;
@@ -117,26 +118,94 @@ export function waitForMeeting(
   });
 }
 
-/**
- * Saves the meeting to the library (its screenshots too when asked). The
- * meeting is only to be cleared once this says "saved": that is the server's
- * answer, not a guess.
- */
-export async function saveMeetingToHistory({
-  saveScreens = false,
-  generateMinutes = false,
-  checkpointOnly = false,
-  signal,
-}: { saveScreens?: boolean; generateMinutes?: boolean; checkpointOnly?: boolean; signal?: AbortSignal } = {}): Promise<SaveResult> {
-  const s = useGlossStore.getState();
-  if (!hasSavableContent(s)) return { status: "empty" };
+type Live = ReturnType<typeof useGlossStore.getState>;
+type RowField = keyof typeof sessionLimits;
+const rowFields = Object.keys(sessionLimits) as RowField[];
+type Rows = Pick<Session, RowField>;
+const emptyRows = (): Rows => ({ utterances: [], screens: [], answers: [], checkpoints: [] });
+type ArchiveOptions = { saveScreens?: boolean; generateMinutes?: boolean; checkpointOnly?: boolean; signal?: AbortSignal };
+
+// Only rows leaving a full live window need to remain in memory until a checkpoint succeeds.
+let retained = emptyRows();
+let retainedFor = "";
+let scheduled = false;
+let checkpointFailed = false;
+let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
+let archiveQueue: Promise<unknown> = Promise.resolve();
+
+export function watchHistoryWindow(s: Live, prev: Live) {
+  if (s.sample || prev.sample) return;
+  if (retainedFor !== s.meetingId) {
+    clearTimeout(checkpointTimer);
+    retained = emptyRows();
+    retainedFor = s.meetingId;
+    checkpointFailed = false;
+    scheduled = false;
+  }
+  let due = checkpointFailed;
+  for (const field of rowFields) {
+    const rows = s[field], old = prev[field], limit = sessionLimits[field];
+    if (rows === old) continue;
+    if (prev.meetingId === s.meetingId && old.length >= limit) {
+      const current = new Set(rows.map(r => r.id));
+      for (const row of old) if (!current.has(row.id)) (retained[field] as typeof row[]).push(row);
+    }
+    const threshold = Math.ceil(limit * 0.8);
+    due ||= (rows.length >= threshold && old.length < threshold) || retained[field].length >= Math.ceil(limit * 0.2);
+  }
+  if (!due || scheduled) return;
+  scheduled = true;
+  const id = s.meetingId;
+  // Coalesce bursts. A final save also drains the buffer before clearing the live meeting.
+  checkpointTimer = setTimeout(async () => {
+    const live = useGlossStore.getState();
+    if (live.sample || live.meetingId !== id) { scheduled = false; return; }
+    const result = await saveMeetingToHistory({ checkpointOnly: true, saveScreens: Boolean(live.config?.saveScreens) });
+    if (retainedFor === id) {
+      scheduled = false;
+      checkpointFailed = result.status === "failed" || result.status === "pictures";
+    }
+  }, checkpointFailed ? 2000 : 0);
+}
+
+/** Serializes checkpoints and the final archive. Failed checkpoints retain evicted rows for retry. */
+export function saveMeetingToHistory(options: ArchiveOptions = {}): Promise<SaveResult> {
+  const state = useGlossStore.getState();
+  if (state.sample) return Promise.resolve({ status: "empty" });
+  const draftWrite = archiveDraftWrite(state);
+  const task = archiveQueue.then(async () => {
+    const buffer = retainedFor === state.meetingId ? retained : emptyRows();
+    const snapshot = { ...state };
+    for (const field of rowFields) {
+      if (!buffer[field].length) continue;
+      const rows = withEarlierRows(buffer[field], state[field], rowKey[field]);
+      Object.assign(snapshot, { [field]: rows });
+    }
+    const result = await archiveSnapshot(snapshot, options, draftWrite);
+    if (result.status === "saved" && retainedFor === state.meetingId) {
+      for (const field of rowFields) {
+        const saved = new Set(snapshot[field].map(row => row.id));
+        Object.assign(retained, { [field]: retained[field].filter(row => !saved.has(row.id)) });
+      }
+    }
+    return result;
+  });
+  archiveQueue = task.catch(() => {});
+  return task;
+}
+
+async function archiveSnapshot(s: Live, {
+  saveScreens = false, generateMinutes = false, checkpointOnly = false, signal,
+}: ArchiveOptions, draftWrite: unknown): Promise<SaveResult> {
   if (signal?.aborted) return { status: "failed" };
   try {
-    const saved = await api<{ failedScreens?: number }>("/api/meetings", {
+    const saved = await api<{ failedScreens?: number; empty?: boolean }>("/api/meetings", {
       method: "POST",
       signal,
       body: JSON.stringify({
         id: s.meetingId,
+        draftWrite,
+        allowEmpty: !hasSavableContent(s),
         saveScreens,
         generateMinutes,
         checkpointOnly,
@@ -157,6 +226,7 @@ export async function saveMeetingToHistory({
         },
       }),
     });
+    if (saved.empty) return { status: "empty" };
     if (saved.failedScreens) return { status: "pictures", failed: saved.failedScreens };
     if (!checkpointOnly) toast.success(tr("会议已保存，可在会议库查看记录和会后整理。", "Meeting saved. Find the record and minutes in the library."));
     return { status: "saved" };

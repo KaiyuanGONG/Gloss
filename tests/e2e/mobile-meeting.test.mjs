@@ -3,9 +3,12 @@ import { once } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { loadImage } from "@napi-rs/canvas";
 import { createInviteGateway } from "../../server/invite-gateway.mjs";
 import { openInviteStore } from "../../server/invite-store.mjs";
 import { cleanup, fakeProvider, launchBrowser, speechWav, startGloss } from "./helpers.mjs";
+
+import { connectInvitePwa, startInvitePwa, webappUrl } from "./invite-pwa.mjs";
 
 const browser = await launchBrowser(speechWav());
 const options = { skip: !browser && "No browser available", timeout: 95_000 };
@@ -21,9 +24,12 @@ const shot = async (page, name) => {
 async function phone(t, viewport) {
   const context = await browser.newContext({
     viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 1.5,
-    locale: "zh-CN", permissions: ["microphone"], serviceWorkers: "block"
+    locale: "zh-CN", permissions: ["microphone"]
   });
-  t.after(() => context.close());
+  t.after(async () => {
+    await context.unrouteAll({ behavior: "wait" });
+    await context.close();
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(13_000);
   return { context, page };
@@ -78,21 +84,28 @@ async function meetingPhoto(page, width, height, budget = "") {
 }
 
 test("A phone invitation works in six touch viewports and preserves the same meeting across microphone loss and offline export", options, async t => {
+  const pwa = await startInvitePwa(t);
   const store = openInviteStore(":memory:");
   const budgets = ["15,000", "8,500"];
-  let transcript = 0, answerPrompt = "", photoNumber = 0;
+  const uploaded = [];
+  let transcript = 0, answerPrompt = "";
   const app = createInviteGateway({
-    store, upstreamKey: "test-only", upstreamFetch: async (url, init) => {
+    store, webappUrl, webOrigins: pwa, upstreamKey: "test-only", upstreamFetch: async (url, init) => {
       if (url.endsWith("/audio/transcriptions")) return Response.json({ text: "What do we need for this launch? Clip " + ++transcript + "." });
-      const content = JSON.parse(init.body).messages.at(-1).content;
-      if (Array.isArray(content)) {
-        assert.ok(content.some(part => part.image_url?.url.startsWith("data:image/jpeg;base64,")));
-        const amount = budgets[photoNumber++];
-        return stream("TITLE: 航线计划\nPOINTS:\n- 新增晨间航班\nTEXT:\nGate B31\nUSD " + amount);
-      }
-      if (content.includes("Question:\n")) {
-        answerPrompt = content;
+      const messages = JSON.parse(init.body).messages;
+      const content = messages.at(-1).content;
+      const prompt = Array.isArray(content) ? content.map(p => p.text ?? "").join("\n") : content;
+      if (prompt.includes("两张照片里的预算")) {
+        answerPrompt = prompt;
         return stream("第一张是 15,000 美元，第二张是 8,500 美元，登机口是 B31。");
+      }
+      if (Array.isArray(content)) {
+        const jpeg = content.find(part => part.image_url)?.image_url.url;
+        assert.match(jpeg, /^data:image\/jpeg;base64,/);
+        const photo = await loadImage(Buffer.from(jpeg.split(",")[1], "base64"));
+        uploaded.push([photo.width, photo.height]);
+        const amount = photo.width > photo.height ? budgets[0] : budgets[1];
+        return stream("TITLE: 航线计划\nSUMMARY: 新增晨间航班\n- Gate B31\n- USD " + amount);
       }
       return stream("这次发布需要什么？");
     }
@@ -112,77 +125,92 @@ test("A phone invitation works in six touch viewports and preserves the same mee
       return source;
     };
   });
-  // Only the optional decoder fails. The AudioWorklet, mic track, gateway and
-  // transcript continue via the normal production path and a synthetic upstream.
-  await context.route("**/asr-preview/draft-worker.js", route => route.fulfill({
-    contentType: "text/javascript",
-    body: "onmessage = ({ data }) => { if (data.action === 'load') postMessage({event:'load', result:false}); }"
-  }));
-  await page.goto("http://127.0.0.1:" + server.address().port + "/v1#invite=" + store.issue().code);
+  const origin = "http://127.0.0.1:" + server.address().port;
+  await connectInvitePwa(context, origin, pwa);
+  await page.goto(origin + "/v1#invite=" + store.issue().code);
   for (const viewport of sizes) {
     await page.setViewportSize(viewport);
     await fits(page);
-    await accessible(page.locator("#start"));
+    await accessible(page.locator("#open-webapp"));
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#start").tap();
-  await page.locator("#rows").getByText("这次发布需要什么？").first().waitFor();
-  await page.getByText("英语即时草稿暂不可用，正式听写继续。", { exact: true }).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll("#rows article").length >= 2);
-  await page.locator("#pause-btn").tap();
-  await page.locator("#state").filter({ hasText: "麦克风已暂停" }).waitFor();
+  assert.equal(redemptions, 0);
+  await page.locator("#open-webapp").tap();
+  const header = page.locator("header").first();
+  const start = header.getByRole("button", { name: "开始聆听", exact: true });
+  const pause = header.getByRole("button", { name: "暂停聆听", exact: true });
+  await start.tap();
+  const rows = page.locator("[data-utterance]");
+  await rows.nth(1).waitFor({ timeout: 30_000 }).catch(async error => {
+    throw new Error("Microphone transcript count " + transcript + ". " + (await page.locator("body").innerText()).slice(-1800), { cause: error });
+  });
+  await pause.tap();
   for (const [index, [width, height]] of [[360, 240], [240, 360]].entries()) {
-    const file = await meetingPhoto(page, width, height, budgets[index]);
-    const chooser = page.waitForEvent("filechooser");
-    await page.locator("#photo-btn").tap();
-    await (await chooser).setFiles(file);
-    const picture = page.locator(".photo-row img").last();
-    await page.waitForFunction(([w, h]) => {
-      const last = [...document.querySelectorAll(".photo-row img")].at(-1);
-      return last?.naturalWidth === w && last?.naturalHeight === h;
-    }, [width, height]);
-    await picture.locator("..").getByText("航线计划", { exact: true }).waitFor();
+    await header.getByLabel(index ? "添加单张图片" : "拍照", { exact: true }).setInputFiles(await meetingPhoto(page, width, height, budgets[index]));
+    await page.locator("[data-screen-marker]").nth(index).getByText("航线计划", { exact: false }).first().waitFor();
   }
-  // Reduce the space available for the composer, as with a visible keyboard.
+  assert.deepEqual(uploaded, [[360, 240], [240, 360]]);
   await page.setViewportSize({ width: 390, height: 410 });
-  await page.locator("#question").fill("两张照片里的预算依次是多少，登机口在哪？");
-  await fits(page);
-  await page.getByRole("button", { name: "提问", exact: true }).tap();
-  await page.locator("#answer").getByText("第一张是 15,000 美元，第二张是 8,500 美元，登机口是 B31。").waitFor();
+  const input = page.getByRole("textbox", { name: "向 Gloss 提问" });
+  await input.fill("两张照片里的预算依次是多少，登机口在哪？");
+  await input.press("Enter");
+  await page.locator("[data-answer]").getByText(/第一张是 15,000 美元/).first().waitFor();
   for (const expected of ["航线计划", "新增晨间航班", "Gate B31", "USD 15,000", "USD 8,500"])
-    assert.ok(answerPrompt.includes(expected));
-  const spoken = await page.locator("#rows article:not(.photo-row)").allTextContents();
-  assert.doesNotMatch(spoken.join(" "), /15,000|8,500/);
+    assert.ok(answerPrompt.includes(expected), "Missing " + expected + " in " + answerPrompt);
+  assert.doesNotMatch((await rows.allTextContents()).join(" "), /15,000|8,500/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const collapse = page.getByRole("button", { name: /收起回答|收起|Collapse/ }).first();
+  if (await collapse.isVisible()) await collapse.tap();
   for (const viewport of sizes) {
     await page.setViewportSize(viewport);
     await fits(page);
-    for (const selector of ["#pause-btn", "#photo-btn", "#stop", "#question", "#ask-form button"]) await accessible(page.locator(selector));
-    await page.locator("#meeting-title").scrollIntoViewIfNeeded();
+    await accessible(start);
+    await accessible(header.getByRole("button", { name: "更多", exact: true }));
     await shot(page, "invite-" + viewport.width + "x" + viewport.height);
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#pause-btn").tap();
-  await page.locator("#state").filter({ hasText: "正在听麦克风" }).waitFor();
+  await start.tap();
+  await header.locator('[data-status="live"]').waitFor({ state: "attached" });
   await page.evaluate(() => window.currentMeetingMic.dispatchEvent(new Event("ended")));
-  await page.locator("#state").filter({ hasText: "麦克风已断开" }).waitFor();
-  const before = transcript;
-  await page.locator("#pause-btn").tap();
-  await page.locator("#rows").getByText("What do we need for this launch? Clip " + (before + 1) + ".", { exact: true }).waitFor();
+  await page.getByText(/麦克风已断开/).first().waitFor();
+  assert.equal(await page.evaluate(() => window.currentMeetingMic.readyState), "ended");
+  const before = await rows.count();
+  await start.tap();
+  await rows.nth(before).waitFor({ timeout: 30_000 });
   await context.setOffline(true);
-  await page.locator("#network-status").filter({ hasText: "网络已断开" }).waitFor();
-  assert.equal(await page.locator("#pause-btn").isEnabled(), false);
+  await page.getByText(/网络已断开，云端听写已暂停/).first().waitFor();
   assert.equal(await page.evaluate(() => window.currentMeetingMic.readyState), "ended");
   const download = page.waitForEvent("download");
-  await page.locator("#export").tap();
+  await header.getByRole("button", { name: "更多", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "导出 Markdown" }).tap();
   const content = await readFile(await (await download).path(), "utf8");
-  for (const expected of ["航线计划", "Gate B31", "第一张是 15,000 美元", "第二张是 8,500 美元", "Clip 1."])
-    assert.ok(content.includes(expected));
+  for (const expected of ["航线计划", "Gate B31", "第一张是 15,000 美元", "第二张是 8,500 美元", "Clip "])
+    assert.ok(content.includes(expected), expected);
   await shot(page, "invite-offline");
+  const offlineRows = await rows.count();
   await context.setOffline(false);
-  await page.locator("#pause-btn").tap();
-  await page.locator("#state").filter({ hasText: "正在听麦克风" }).waitFor();
-  await page.locator("#stop").tap();
-  await page.locator("#state").filter({ hasText: "会议已结束" }).waitFor();
+  await start.tap();
+  await rows.nth(offlineRows).waitFor({ timeout: 30_000 });
+  await header.getByRole("button", { name: "结束", exact: true }).tap();
+  await page.locator('[data-end-meeting] [data-save-screens]').check();
+  await page.locator('[data-end-meeting] [data-action="save-meeting"]').tap();
+  await page.getByRole("heading", { name: "新会议", exact: true }).first().waitFor();
+  await header.locator('[data-action="toggle-library"]').tap();
+  const saved = page.locator("[data-library-row]");
+  await saved.waitFor();
+  assert.equal(await saved.count(), 1);
+  await saved.locator('[data-action="open-meeting"]').tap();
+  const replay = page.locator("[data-replay]").filter({ has: page.locator("[data-replay-line]") });
+  assert.match(await replay.locator("[data-replay-line]").first().innerText(), /Clip 1\./);
+  assert.ok(await replay.locator("[data-replay-line]").count() > offlineRows);
+  assert.equal(await replay.locator("[data-replay-marker]").count(), 2);
+  const pictures = replay.locator("[data-replay-marker] img");
+  await pictures.nth(1).waitFor({ state: "attached" });
+  const sizesOnDisk = await pictures.evaluateAll(images => Promise.all(images.map(async image => {
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  })));
+  assert.deepEqual(sizesOnDisk, uploaded);
   assert.equal(redemptions, 1);
 });
 

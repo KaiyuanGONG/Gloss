@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -35,9 +36,20 @@ function webAssets(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), ...(process.env.VITE_WEB_ONLY === "1" ? [webAssets()] : [])],
+  plugins: [
+    react(), tailwindcss(),
+    {
+      name: "gloss-third-party-notices",
+      apply: "build",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "THIRD_PARTY_NOTICES.md",
+          source: readFileSync(path.join(rootDir, "THIRD_PARTY_NOTICES.md"), "utf8") });
+      },
+    },
+    ...(process.env.VITE_WEB_ONLY === "1" ? [webAssets()] : []),
+  ],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  build: { target: "es2022" },
+  build: { target: "es2022", license: { fileName: "frontend-licenses.md" } },
   // Meeting data, benchmarks and desktop builds are not source files; a running
   // desktop build even locks its DLLs, which crashes the file watcher.
   server: {

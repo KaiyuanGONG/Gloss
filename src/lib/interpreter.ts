@@ -5,7 +5,6 @@ import { playInterpreterLine } from "./interpreter-playback";
 import { nextSpeechChunk, TranslationSpeechCursor } from "./interpreter-segments.mjs";
 import { LANGUAGES } from "./languages.mjs";
 import { useGlossStore } from "./store";
-import { pickVoices } from "./voices.mjs";
 
 // Headphone interpretation shares the formal translation stream. Device
 // and voice choices live in this browser's storage.
@@ -44,17 +43,6 @@ export const useInterpreter = create<Prefs & { speaking: boolean; set: (p: Parti
     },
   }),
 );
-
-export const speechSupported = typeof window !== "undefined" && "speechSynthesis" in window;
-
-/**
- * System voices for a language, best first. In privacy mode only voices that
- * run on this computer: an online voice would send the text out.
- */
-export function voicesFor(lang: string) {
-  if (!speechSupported) return [];
-  return pickVoices(speechSynthesis.getVoices(), lang, { localOnly: !!useGlossStore.getState().config?.privacy });
-}
 
 type ActivePlayback = { cancel?: () => void; mark?: { text: string; until: number } };
 

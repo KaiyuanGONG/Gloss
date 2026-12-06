@@ -1,3 +1,4 @@
+import { numberArchivedScreens, rowKey, withEarlierRows } from "../src/lib/session-merge.mjs";
 // Past meetings: each finished meeting is a folder in the library (see
 // library.mjs) with meeting.json, Markdown files to read, and optionally the
 // screenshots. Meetings are searchable across the library (BM25 over what was
@@ -63,6 +64,7 @@ export function compactMeeting(session, id, ui = "zh") {
   const screens = (session.screens ?? [])
     .filter((s) => s?.status === "ready" && !s.repeatOf && validNumber(s.n))
     .map((s) => ({
+      ...(s.id ? { id: str(s.id, 100) } : {}),
       at: s.at,
       n: s.n,
       title: str(s.title, 200),
@@ -79,7 +81,7 @@ export function compactMeeting(session, id, ui = "zh") {
     .filter((c) => c?.status === "ready" || c?.raw?.trim())
     .map((c) => {
       const partial = c.status === "ready" ? null : parseCheckpoint(c.raw);
-      return { from: c.from, to: c.to, title: str(c.title || partial?.title, 200),
+      return { ...(c.id ? { id: str(c.id, 100) } : {}), from: c.from, to: c.to, title: str(c.title || partial?.title, 200),
         points: (c.points?.length ? c.points : partial?.points ?? []).filter(p => typeof p === "string"),
         ...(partial ? { incomplete: true, draft: str(c.raw) } : {}) };
     });
@@ -265,21 +267,6 @@ export const allMeetings = () => scan().map((found) => found.entry.meeting);
 /** The folder a saved meeting is in, or null. */
 export const meetingFolder = (id) => (validId(id) ? (scan().find((found) => found.entry.meeting.id === id)?.folder ?? null) : null);
 
-// A retry may arrive from an older tab after a longer snapshot was saved. New
-// versions of the same row can fix its speaker or translation; retain other rows.
-function withEarlierRows(old, current, key, combine = (_, row) => row) {
-  const byId = new Map(old.filter(row => row.id).map(row => [row.id, row]));
-  const byKey = new Map(old.map(row => [key(row), row]));
-  const matched = new Set();
-  const merged = current.map(row => {
-    const previous = byId.get(row.id) ?? byKey.get(key(row));
-    if (!previous) return row;
-    matched.add(previous);
-    return combine(previous, row);
-  });
-  return [...old.filter(row => !matched.has(row)), ...merged];
-}
-
 /**
  * Saves (or replaces) a meeting as a folder of the library: meeting.json,
  * the Markdown files, and with `saveScreens` the screenshots that are worth
@@ -288,21 +275,22 @@ function withEarlierRows(old, current, key, combine = (_, row) => row) {
  */
 export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", documents = [] } = {}) {
   if (!validId(id)) throw new Error("无效的会议编号。");
+  const existing = scan().find((found) => found.entry.meeting.id === id);
+  const previous = existing?.entry.meeting;
+  session = numberArchivedScreens(session, previous?.screens);
   const meeting = { format: 2, ...compactMeeting(session, id, ui) };
   // A meeting where only questions were asked and answered is worth keeping too.
   if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes)
     throw new Error("这场会议没有内容，不用保存。");
   const root = libraryDir();
   mkdirSync(root, { recursive: true });
-  const existing = scan().find((found) => found.entry.meeting.id === id);
-  const previous = existing?.entry.meeting;
   if (previous) {
-    meeting.utterances = withEarlierRows(previous.utterances, meeting.utterances, u => JSON.stringify([u.at, u.en]),
+    meeting.utterances = withEarlierRows(previous.utterances, meeting.utterances, rowKey.utterances,
       (old, next) => old.zh && !next.zh && old.en === next.en ? { ...next, zh: old.zh, draftZh: undefined } : next
     ).sort((a,b) => a.at - b.at);
-    meeting.screens = withEarlierRows(previous.screens, meeting.screens, s => s.n).sort((a,b) => a.n - b.n);
-    meeting.checkpoints = withEarlierRows(previous.checkpoints, meeting.checkpoints, c => c.from).sort((a,b) => a.from - b.from);
-    meeting.answers = withEarlierRows(previous.answers, meeting.answers, a => JSON.stringify([a.at, a.question]),
+    meeting.screens = withEarlierRows(previous.screens, meeting.screens, rowKey.screens).sort((a,b) => a.n - b.n);
+    meeting.checkpoints = withEarlierRows(previous.checkpoints, meeting.checkpoints, rowKey.checkpoints).sort((a,b) => a.from - b.from);
+    meeting.answers = withEarlierRows(previous.answers, meeting.answers, rowKey.answers,
       (old, next) => next.incomplete && !old.incomplete && typeof old.raw === "string" && old.raw.startsWith(next.raw) ? old : next
     ).sort((a,b) => b.at - a.at);
     const returns = withEarlierRows(previous.returns ?? [], meeting.returns ?? [], s => JSON.stringify([s.at,s.n]));

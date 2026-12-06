@@ -39,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useActions } from "@/hooks/meeting-context";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
 import { formatCost } from "@/lib/ai";
+import { useAppearance } from "@/lib/appearance";
 import { downloadText, meetingMarkdown } from "@/lib/export";
 import { floatingSupported, toggleFloating, useFloating } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
@@ -65,7 +66,7 @@ import {
   useScreenControls,
 } from "./session-fields";
 import { enCount } from "@/lib/count.mjs";
-import { activeInvite } from "@/lib/data-routes.mjs";
+import { activeInvite, describeMode } from "@/lib/data-routes.mjs";
 import { daysLeft } from "@/lib/route-env";
 
 /** Known costs for this meeting, including cloud transcription. */
@@ -356,7 +357,7 @@ function BarButton({
       <TooltipTrigger asChild>
         <Button variant="ghost" size="sm" aria-label={label} className={cn("px-1.5 w480:px-2 xl:px-2.5", className)} {...props}>
           {icon}
-          <span className="hidden xl:inline">{label}</span>
+          <span className="hidden min-[1440px]:inline">{label}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent className="max-w-64">{tip ?? label}</TooltipContent>
@@ -393,7 +394,7 @@ export function TopBar({
   onClear: () => void;
 }) {
   const { startScreen, stopScreen } = useActions();
-  const { tr: t } = useTr();
+  const { lang, tr: t } = useTr();
   const listening = useGlossStore((s) => s.listening),
     starting = useGlossStore((s) => s.starting),
     loaded = useGlossStore((s) => s.loaded),
@@ -490,7 +491,7 @@ export function TopBar({
             {(() => {
               const days = daysLeft(invite.inviteExpiresAt);
               const left = days === null ? "" : days < 0 ? t("已结束。", "It has ended. ") : days === 0 ? t("剩不到 1 天。", "Less than a day left. ") : t(`剩 ${days} 天。`, `${days} ${days === 1 ? "day" : "days"} left. `);
-              return t(`邀请试用，${left}会议内容经 Gloss 试用网关转发，网关不保存内容。`, `Invitation trial. ${left}Meeting content goes through the Gloss trial gateway, which keeps none of it.`);
+              return left + describeMode("trial", lang, invite);
             })()}
           </TooltipContent>
         </Tooltip>
@@ -547,13 +548,17 @@ export function TopBar({
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" aria-label={t("更多", "More")} className={cn("px-1.5 w480:px-2 xl:px-2.5", narrow && menuSize)}>
               <Ellipsis />
-              <span className="hidden xl:inline">{t("更多", "More")}</span>
+              <span className="hidden min-[1440px]:inline">{t("更多", "More")}</span>
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent>{t("更多", "More")}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="min-w-64">
+        <DropdownMenuItem onSelect={() => useAppearance.getState().set({ uiLang: lang === "en" ? "zh" : "en" })}>
+          <Languages />
+          {t("界面语言 · English", "Interface language · 中文")}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => showScreens()}>
           <Images />
           {t("全部画面", "All screens")}
@@ -595,12 +600,12 @@ export function TopBar({
     </DropdownMenu>
   );
   const settingsButton = (
-    <BarButton label={t("设置", "Settings")} icon={<Settings />} className={cn(narrow && menuSize)} onClick={() => openSettings()} />
+    <BarButton data-action="open-settings" label={t("设置", "Settings")} icon={<Settings />} className={cn(narrow && menuSize)} onClick={() => openSettings()} />
   );
   const startButton = !library && (
     <Button
       data-tour="start"
-      className={cn("shrink-0 rounded-full text-[15px]", stacked ? "h-10 px-4" : "ml-0.5 h-9 px-2.5 w480:ml-1.5 w480:px-4")}
+      className={cn("shrink-0 rounded-full text-[15px]", stacked ? "h-10 px-2 min-[380px]:px-4" : "ml-0.5 h-9 px-2.5 w480:ml-1.5 w480:px-4")}
       variant={busy ? "rec" : onReadyScreen ? "secondary" : "brand"}
       disabled={!loaded || preparing}
       aria-label={busy ? t("暂停聆听", "Pause listening") : t("开始聆听", "Start listening")}
@@ -637,9 +642,9 @@ export function TopBar({
             {settingsButton}
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-1.5" data-bar-actions>
+        <div className="flex min-w-0 items-center gap-0.5 min-[380px]:gap-1.5" data-bar-actions>
           {pictures}
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center min-[380px]:gap-1">
             {endButton}
             {shareButton}
             {minutesButton}

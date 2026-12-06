@@ -84,18 +84,25 @@ async function desktopMeeting(t, scene = "general", session = {}, clockTime, exp
   });
   context.setDefaultTimeout(12_000);
   t.after(async () => { await context.close(); await gloss.stop(); });
-  let popup;
+  // Playwright's setViewportSize also changes the emulated screen. A native
+  // window resize keeps the physical display (used to cap the compact height).
+  let popup, requestedSize;
   await context.exposeBinding("resizeFixturePopup", async (_source, layout, height) => {
-    if (popup && !popup.isClosed()) await popup.setViewportSize({
-      width: 500, height: layout === "full" ? 640 : height,
-    });
+    requestedSize = { width: 500, height: layout === "full" ? 640 : height };
+    if (popup && !popup.isClosed()) await popup.setViewportSize(requestedSize);
+  });
+  await context.addInitScript(() => {
+    Object.defineProperty(screen, "availHeight", { configurable: true, get: () => 768 });
   });
   await context.addInitScript(installDesktopFixture);
   if (expirySeconds !== undefined)
     await context.addInitScript(value => localStorage.setItem("gloss-floating-question-seconds", String(value)), expirySeconds);
   const page = await context.newPage();
   if (clockTime) await page.clock.install({ time: new Date(clockTime) });
-  page.once("popup", opened => { popup = opened; });
+  page.once("popup", opened => {
+    popup = opened;
+    if (requestedSize) void opened.setViewportSize(requestedSize);
+  });
   await page.goto(gloss.url, { waitUntil: "networkidle" });
   assert.deepEqual(await page.evaluate(() => [screen.width, screen.height]), [1366, 768]);
   let open = page.locator("header").getByRole("button", { name: /^悬浮窗/ });
@@ -150,7 +157,7 @@ function fixtureLineIndex(body) {
 
 test("On one screen the desktop popup switches between full and compact, shows the current caption and answers the current interview question", options, async t => {
   const { page, floating, provider } = await desktopMeeting(t, "interview");
-  assert.ok(await page.getByText("在 Gloss 的共享选择器中选择会议窗口。桌面版会同时收录电脑播放的声音。").isVisible());
+  assert.ok(await page.getByText("在 Gloss 的共享选择器中选择会议窗口。Windows 桌面版可同时收录电脑声音（任意软件系统音频）。").isVisible());
   await floating.getByRole("button", { name: "切换到完整视图" }).click();
   await floating.locator('[data-floating-layout="full"]').waitFor();
   await floating.getByRole("textbox", { name: "向 Gloss 提问" }).waitFor();

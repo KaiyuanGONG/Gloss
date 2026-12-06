@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { isCjkLang, isLang } from "../src/lib/languages.mjs";
 import { tidyCjk } from "../src/lib/ocr-text.mjs";
-import { decodeText, htmlText, pptxText, xlsxText, XLSX_LIMITS } from "./document-formats.mjs";
+import { decodeText, htmlText, pptxText, xlsxText, spreadsheetNotice } from "./document-formats.mjs";
 import { ocrLanguages, ocrSupported, readPdfText, readScreenText } from "./ocr.mjs";
 import { LOCAL_OCR_MB, localOcrDownloaded, readImageLocally, readPdfPagesLocally } from "./ocr-local.mjs";
 import { extractPdf } from "./pdf-text.mjs";
@@ -136,12 +136,8 @@ export async function extractDocument(name, buffer, { langs = {}, keepScans = fa
   if (/\.pptx$/i.test(name)) return { content: (await pptxText(buffer)).content };
   if (/\.xlsx$/i.test(name)) {
     const sheet = await xlsxText(buffer);
-    return {
-      content: sheet.content,
-      ...(sheet.cut
-        ? { notice: `表格较大，每张工作表最多收入 ${XLSX_LIMITS.rows.toLocaleString("en-US")} 行，有 ${sheet.cut.toLocaleString("en-US")} 行没有收入。` }
-        : {}),
-    };
+    const notice = spreadsheetNotice(sheet);
+    return { content: sheet.content, ...(notice && { notice }) };
   }
   if (PICTURE.test(name)) {
     const fresh = !localOcrDownloaded();

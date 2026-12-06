@@ -65,6 +65,9 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     const guide = page.locator("[data-welcome]");
     await guide.waitFor();
     assert.equal(await guide.getAttribute("data-welcome"), "1");
+    await guide.getByRole("button", { name: "Switch to English" }).click();
+    await guide.getByRole("heading", { name: "Welcome to Gloss" }).waitFor();
+    await guide.getByRole("button", { name: "切换到中文" }).click();
     await guide.getByRole("combobox", { name: "常开会的语言" }).selectOption("fr");
     await guide.locator('[data-action="welcome-next"]').click();
     // Step 2: connecting a service, or looking at the example first.
@@ -113,6 +116,15 @@ test("A fresh data folder opens on the guide; the tour of the example asks no mo
     await page.getByRole("heading", { name: "新会议" }).waitFor();
     assert.equal(await page.locator("[data-welcome]").count(), 0);
     assert.equal(await at.popover.count(), 0);
+
+    await page.locator("header").getByRole("button", { name: "更多", exact: true }).click();
+    await page.getByRole("menuitem", { name: "界面语言 · English" }).click();
+    await page.locator("header").getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Interface language · 中文" }).click();
+    const settings = page.locator("header").getByRole("button", { name: "设置", exact: true });
+    await settings.click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.matches('[data-action="open-settings"]'));
 
     // Reviewing the guide keeps the real meeting and the settings dialog in place.
     await page.locator("header").getByRole("button", { name: "设置" }).click();

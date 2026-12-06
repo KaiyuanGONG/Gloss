@@ -14,7 +14,7 @@ const FORM = {
     sending: "正在提交…",
     done: "已收到申请。审核通过后，我们会把邀请链接发到你的邮箱（同一邮箱无需重复提交）。如果几分钟内没在收件箱看到审核邮件，也请留意垃圾邮件箱（Spam / Junk）。",
     invalid: "邮箱地址或使用地区有误，请检查后再试。",
-    busy: "今天的体验申请名额已满，明天再来提交吧。",
+    busy: "短时间内申请较多，请稍后再试。",
     failed: `暂时无法提交，请稍后再试，或直接写信至 ${site.contact}。`,
     offline: "暂时连不上体验服务，请检查网络后重试。",
   },
@@ -25,7 +25,7 @@ const FORM = {
     sending: "Submitting…",
     done: "Application received. Once approved, we’ll email your invite link (no need to submit twice). If the email doesn’t appear in your inbox within a few minutes, please check your Spam or Junk folder.",
     invalid: "Please check your email address and region, then try again.",
-    busy: "Today’s application quota is full—please try again tomorrow.",
+    busy: "There have been too many applications. Please try again later.",
     failed: `Couldn’t submit right now. Please try again shortly, or write to ${site.contact}.`,
     offline: "Couldn’t reach the trial service. Please check your connection and try again.",
   },
@@ -144,10 +144,6 @@ function renderStatus() {
 function setLang(next, remember) {
   root.dataset.lang = next;
   root.lang = next === "zh" ? "zh-CN" : "en";
-  const title = root.dataset[next === "zh" ? "titleZh" : "titleEn"];
-  const description = root.dataset[next === "zh" ? "descZh" : "descEn"];
-  if (title) document.title = title;
-  if (description) document.querySelector('meta[name="description"]')?.setAttribute("content", description);
   for (const node of document.querySelectorAll("[data-aria-zh]")) {
     node.setAttribute("aria-label", next === "zh" ? node.dataset.ariaZh : node.dataset.ariaEn);
   }
@@ -157,9 +153,16 @@ function setLang(next, remember) {
   if (remember) {
     try { localStorage.setItem(LANG_KEY, next); } catch { /* Only this visit, then. */ }
     const url = new URL(location.href);
-    if (url.searchParams.has("lang")) {
+    url.searchParams.set("lang", next);
+    history.replaceState(null, "", url);
+  }
+  const explicitLanguage = new URLSearchParams(location.search).get("lang");
+  if (explicitLanguage === "en" || explicitLanguage === "zh") {
+    for (const link of document.querySelectorAll('a[href^="/"]')) {
+      const url = new URL(link.href);
+      if (url.origin !== location.origin || !["/", "/privacy"].includes(url.pathname)) continue;
       url.searchParams.set("lang", next);
-      history.replaceState(null, "", url);
+      link.setAttribute("href", url.pathname + url.search + url.hash);
     }
   }
   renderStatus();
@@ -253,7 +256,7 @@ if (form) {
         credentials: "omit",
         redirect: "error",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, region }),
+        body: JSON.stringify({ email, region, language: lang() }),
         signal: AbortSignal.timeout(12_000),
       });
       if (response.status === 202) {

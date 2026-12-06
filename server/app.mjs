@@ -25,7 +25,7 @@ import {
 } from "./llm.mjs";
 import { checkProvider, createProvider, deleteProvider, updateProvider } from "./providers.mjs";
 import { inviteUsage, redeemInvite } from "./redeem-invite.mjs";
-import { normalizeSpeechUsage } from "../src/lib/speech-usage.mjs";
+import { archiveInput, hasArchiveContent, openSession, writeSession } from "../src/lib/session-merge.mjs";
 import { roleDefault } from "../src/lib/providers.mjs";
 import {
   askParts,
@@ -55,8 +55,8 @@ import { screensDocument } from "../src/lib/meeting-markdown.mjs";
 import { screensToKeep } from "../src/lib/screen-keep.mjs";
 import { attachArchivedMinutesRoutes, queueArchivedMinutes, writeMeetingMinutes, writeMinutesEmail } from "./archived-minutes.mjs";
 import { cleanNotes } from "../src/lib/hard-words.mjs";
-import { isKnownScene, normalizeScene, sceneLabel, sceneText } from "../src/lib/scenes.mjs";
-import { cleanPresentation, cleanSlide } from "../src/lib/slide-cues.mjs";
+import { sceneLabel, sceneText } from "../src/lib/scenes.mjs";
+import { cleanSlide } from "../src/lib/slide-cues.mjs";
 import { translateStream } from "./translation.mjs";
 import {
   documents,
@@ -924,9 +924,17 @@ export function createApp() {
   // with its screenshots when asked to.
   app.post("/api/meetings", (req, res) => {
     const id = text(req.body?.id, 64);
-    const summary = archiveMeeting(req.body?.session ?? {}, id, {
-      saveScreens: req.body?.saveScreens === true,
-      ui: res.locals.english ? "en" : "zh",
+    const current = readJson("session.json", null);
+    const draftWrite = req.body?.draftWrite;
+    const session = archiveInput(current, id, req.body?.session ?? {}, draftWrite);
+    const options = { saveScreens: req.body?.saveScreens === true, ui: res.locals.english ? "en" : "zh" };
+    if (req.body?.allowEmpty && !hasArchiveContent(session)) {
+      if (current?.meetingId === id && !req.body.checkpointOnly)
+        saveJson("session.json", { ...current, _archive: { ...options, waiting: true } });
+      return res.json({ id, empty: true });
+    }
+    const summary = archiveMeeting(session, id, {
+      ...options,
       // What was added for this meeting only is filed with it.
       documents: meetingDocuments(id).map(({ id: docId, name, text }) => ({ id: docId, name, text })),
     });
@@ -934,6 +942,11 @@ export function createApp() {
     // step, not left to a later request that may not come. A save that kept
     // some pictures back leaves the meeting open, documents included.
     if (!summary.failedScreens && req.body?.checkpointOnly !== true) {
+      if (current?.meetingId === id) {
+        const canonical = draftWrite ? writeSession(current, draftWrite).session : current;
+        const saved = writeSession(canonical, { ...session, meetingId: id, reset: true }).session;
+        saveJson("session.json", { ...saved, _archive: { ...options, scene: session.scene, meetingLang: session.meetingLang, targetLang: session.targetLang } });
+      }
       dropMeetingDocuments(id).forEach(forgetDocument);
       if (req.body?.generateMinutes === true) queueArchivedMinutes(id, res.locals.english ? "en" : "zh");
     }
@@ -942,7 +955,7 @@ export function createApp() {
   // A screenshot kept with a saved meeting.
   app.get("/api/meetings/:id/screens/:file", (req, res) => {
     const folder = meetingFolder(req.params.id);
-    if (!folder || !/^\d{3}\.jpg$/.test(req.params.file)) return res.status(404).json({ error: "画面不存在。" });
+    if (!folder || !/^\d{3,4}\.jpg$/.test(req.params.file)) return res.status(404).json({ error: "画面不存在。" });
     res.sendFile(req.params.file, { root: path.join(folder, "screens") }, (error) => {
       if (error && !res.headersSent) res.status(404).json({ error: "画面不存在。" });
     });
@@ -1071,46 +1084,28 @@ export function createApp() {
   );
 
   app.get("/api/session", (_, res) => res.json(readJson("session.json", null)));
-  app.put("/api/session", (req, res) => {
-    const {
-      utterances,
-      answers,
-      screens,
-      checkpoints,
-      minutes,
-      speakers,
-      meetingId,
-      title,
-      brief,
-      source,
-      qaMode,
-      screenOn,
-      crop,
-    } = req.body;
-    if (!Array.isArray(utterances) || !Array.isArray(answers))
-      throw new Error("会议记录格式不正确。");
-    saveJson("session.json", {
-      speechUsage: normalizeSpeechUsage(req.body.speechUsage),
-      utterances: utterances.slice(-3000),
-      answers: answers.slice(0, 100),
-      screens: Array.isArray(screens) ? screens.slice(-400) : [],
-      checkpoints: Array.isArray(checkpoints) ? checkpoints.slice(-300) : [],
-      minutes: minutes && typeof minutes === "object" ? minutes : null,
-      speakers:
-        speakers && typeof speakers === "object" && !Array.isArray(speakers) ? speakers : {},
-      meetingId: text(meetingId, 64) || undefined,
-      title: text(title, 200) || undefined,
-      brief: brief && typeof brief === "object" ? brief : null,
-      source,
-      qaMode,
-      onlineMic: typeof req.body.onlineMic === "boolean" ? req.body.onlineMic : undefined,
-      minutesTemplate: isKnownScene(req.body.minutesTemplate) ? normalizeScene(req.body.minutesTemplate) : undefined,
-      screenOn: screenOn === true,
-      crop: crop && typeof crop === "object" ? crop : null,
-      presentation: cleanPresentation(req.body.presentation),
-    });
-    res.json({ ok: true });
+  app.post("/api/session/open", (req, res) => {
+    const current = readJson("session.json", null);
+    const session = openSession(current, req.body?.meetingId);
+    if (session !== current) saveJson("session.json", session);
+    res.json(session);
   });
+  const persistSession = (req, res) => {
+    const current = readJson("session.json", null);
+    const { session, active, overflow } = writeSession(current, req.body);
+    if (session !== current) {
+      const archive = session._archive;
+      if ((overflow && hasArchiveContent(overflow)) || (archive && hasArchiveContent(session) && (archive.waiting || getMeeting(session.meetingId)))) {
+        const options = archive ?? { ui: res.locals.english ? "en" : "zh", saveScreens: settings({ raw: true }).saveScreens };
+        archiveMeeting({ ...options, ...(overflow ?? session) }, session.meetingId, options);
+        if (archive?.waiting) delete archive.waiting;
+      }
+      saveJson("session.json", session);
+    }
+    res.json({ ok: true, active });
+  };
+  app.put("/api/session", persistSession);
+  app.post("/api/session/flush", persistSession);
 
   // One real request with a fixed input, for the speed tests in settings.
   app.post(

@@ -11,7 +11,7 @@ import { namedVision, pickSttEngine } from "./providers.mjs";
  * off: not done · none: nothing set up can do it.
  * @typedef {"device" | "lan" | "service" | "trial" | "browser" | "off" | "none"} Place
  * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search" | "web"} Job
- * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string }} Where
+ * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string, gateway?: string }} Where
  * @typedef {Where & { job: Job, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
  * @typedef {{ source?: string, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
  *   What this computer and browser can do: `ocr` is text recognition built into
@@ -33,6 +33,11 @@ function onThisComputer(url) {
   } catch {
     return false;
   }
+}
+
+function customGateway(invite) {
+  const url = URL.canParse(invite?.baseUrl) ? new URL(invite.baseUrl) : null;
+  return url?.origin === "https://try.meetgloss.com" ? undefined : url?.host;
 }
 
 /** The invitation the meeting uses, if it uses one. */
@@ -62,7 +67,7 @@ function placeOf(config, job, role) {
   if (provider.inviteExpiresAt) {
     const sources = provider.invite?.sources ?? {};
     const source = sources[INVITE_SOURCE[job]] ?? (job === "translate" ? sources.chat : undefined);
-    return { place: "trial", service, model: role.model, ...(source && { upstream: UPSTREAM[source] ?? source }) };
+    return { place: "trial", service, gateway: customGateway(provider), model: role.model, ...(source && { upstream: UPSTREAM[source] ?? source }) };
   }
   if (provider.kind === "local") return { place: onThisComputer(provider.baseUrl) ? "device" : "lan", service, model: role.model };
   return { place: "service", service, model: role.model };
@@ -166,7 +171,7 @@ export function dataRoutes(config, env = {}) {
   if (config.privacy) routes.push({ job: "web", place: "off", how: "privacy" });
   else if (config.search?.kind === "trial" && !config.search.usable) routes.push({ job: "web", place: "off", how: "trialUnavailable" });
   else if (!config.search?.usable) routes.push({ job: "web", place: "off", how: "unset" });
-  else if (config.search.kind === "trial") routes.push({ job: "web", place: "trial", service: config.search.name, upstream: config.search.provider ? config.search.name : undefined, how: "trialQuery" });
+  else if (config.search.kind === "trial") routes.push({ job: "web", place: "trial", gateway: customGateway(activeInvite(config)), service: config.search.name, upstream: config.search.provider ? config.search.name : undefined, how: "trialQuery" });
   else routes.push({ job: "web", place: "service", service: config.search.name, how: "query" });
 
   return { mode: dataMode(config), routes };
@@ -211,7 +216,7 @@ const withModel = (name, model, lang) => (model ? pick(lang, `${name}（${model}
 /** "发给 OpenAI（gpt-…）" / "sent to OpenAI (gpt-…)", by where the data goes. */
 function toWhom(w, lang) {
   if (w.place === "trial")
-    return pick(lang, `经 Gloss 试用发给 ${withModel(w.upstream ?? w.service, w.model, lang)}`, `sent through the Gloss trial to ${withModel(w.upstream ?? w.service, w.model, lang)}`);
+    return pick(lang, `经 ${w.gateway ?? "Gloss 试用"} 发给 ${withModel(w.upstream ?? w.service, w.model, lang)}`, `sent through ${w.gateway ?? "the Gloss trial"} to ${withModel(w.upstream ?? w.service, w.model, lang)}`);
   if (w.place === "device") return pick(lang, `交给本机的 ${withModel(w.service, w.model, lang)}`, `handled by ${withModel(w.service, w.model, lang)} on this computer`);
   if (w.place === "lan") return pick(lang, `交给局域网里的 ${withModel(w.service, w.model, lang)}`, `handled by ${withModel(w.service, w.model, lang)} on your local network`);
   return pick(lang, `发给 ${withModel(w.service, w.model, lang)}`, `sent to ${withModel(w.service, w.model, lang)}`);
@@ -257,7 +262,7 @@ function sentence(job, w, lang) {
       if (w.how === "trialUnavailable") return say("当前邀请的联网查询不可用。", "Web search is unavailable for this invitation.");
       if (w.how === "unset") return say("没有设置搜索服务，不联网查询。", "No search service is set up, so nothing is searched.");
       if (w.how === "trialQuery")
-        return say(`手动提问默认联网，发送前可以关闭。Gloss 试用网关把一句搜索词交给${w.upstream ? " " + w.upstream : "邀请提供的搜索服务"}，使用邀请的联网额度。回答模型会收到搜索结果和问题。自动听写和自动回应不触发搜索。`, `Web is on by default for manual questions. You can turn it off before sending. The Gloss trial gateway sends a short query to ${w.upstream ?? "the invitation’s search service"} using the invitation’s allowance. The answer model receives the results with the question. Transcription and automatic replies do not trigger searches.`);
+        return say(`手动提问默认联网，发送前可以关闭。${w.gateway ?? "Gloss 试用网关"}把一句搜索词交给${w.upstream ? " " + w.upstream : "邀请提供的搜索服务"}，使用邀请的联网额度。回答模型会收到搜索结果和问题。自动听写和自动回应不触发搜索。`, `Web is on by default for manual questions. You can turn it off before sending. ${w.gateway ?? "The Gloss trial gateway"} sends a short query to ${w.upstream ?? "the invitation’s search service"} using the invitation’s allowance. The answer model receives the results with the question. Transcription and automatic replies do not trigger searches.`);
       return say(`只在提问时打开「联网」才搜索：一句搜索词${to}，搜到的结果和问题一起交给回答模型。`, `Only when you turn on Web for a question: a short search query is ${to}, and the results go to the answer model with the question.`);
     case "search":
       if (w.how === "keyword") return say("在本机按关键词检索。", "Keyword search on this computer.");
@@ -302,6 +307,14 @@ export function describeMode(mode, lang = "zh", invite = null) {
   if (mode === "trial") {
     const list = upstreams(invite);
     const to = list.length ? list.join(lang === "en" ? ", " : "、") : say("邀请里的模型服务", "the model services of the invitation");
+    const gateway = URL.canParse(invite?.baseUrl) ? new URL(invite.baseUrl) : null;
+    if (gateway?.origin !== "https://try.meetgloss.com") {
+      const host = gateway?.host || say("此邀请的网关", "the invitation gateway");
+      return say(
+        `邀请试用：会议内容经 ${host} 转发给 ${to}。音频、文字和截图的留存策略由该网关运营方决定。`,
+        `Meeting content goes through ${host} to ${to}. The gateway operator determines how long audio, text and screenshots are kept.`,
+      );
+    }
     return say(
       `邀请试用：会议内容经 Gloss 试用网关转发给 ${to}。网关只转发和计数，不保存音频、文字和截图。`,
       `Invitation trial: meeting content goes through the Gloss trial gateway to ${to}. The gateway forwards and counts requests; it keeps no audio, text or screenshots.`,

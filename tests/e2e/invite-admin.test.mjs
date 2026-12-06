@@ -136,6 +136,40 @@ test("The launcher's link signs in, and one invitation is issued through the dia
   }
 });
 
+test("A signed invitation deleted before the response reached the operator can be reissued from the same form", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const { context, page } = await admin(fixture);
+  t.after(() => context.close());
+  let deletedId;
+  const requestIds = [];
+  await page.route("**/v1/admin/api/invitations", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    requestIds.push(route.request().postDataJSON().requestId);
+    if (deletedId) return route.continue();
+    const response = await route.fetch();
+    const invite = await response.json();
+    deletedId = invite.id;
+    fixture.store.revoke(deletedId);
+    fixture.store.deleteInvite(deletedId);
+    await route.abort("failed");
+  });
+  await page.locator("#open-issue").click();
+  await page.locator("#label").fill("Retry fixture");
+  await page.locator("#issue-submit").click();
+  await page.locator("#issue-error").filter({ hasText: /.+/ }).waitFor();
+  await page.locator("#issue-submit").click();
+  await page.locator("#issue-error").filter({ hasText: "原邀请已永久删除" }).waitFor();
+  await page.locator("#issue-submit").click();
+  await page.locator("#issued").waitFor();
+  const remaining = fixture.store.listInvites().items;
+  assert.equal(remaining.length, 1);
+  assert.notEqual(remaining[0].id, deletedId);
+  assert.equal(requestIds.length, 3);
+  assert.equal(requestIds[0], requestIds[1]);
+  assert.notEqual(requestIds[1], requestIds[2]);
+});
+
 test("A batch of twenty is listed once in the dialog and in the list", options, async () => {
   const fixture = await adminFixture();
   const { context, page } = await admin(fixture);
@@ -345,6 +379,7 @@ test("An application whose first mail failed keeps its invitation and can send i
     const row = applicationOf(page, "sophie@example.fr");
     assert.equal(await row.getByRole("combobox").inputValue(), "direct");
     await row.getByRole("button", { name: "通过并发送" }).click();
+    await page.locator("#confirm-ok").click();
     await page.getByText("邮件没有发出去，邀请已保留，可以重试发送。").waitFor();
     await row.getByText("发送失败", { exact: false }).waitFor();
     assert.equal(await row.getByRole("button", { name: "复制链接" }).isVisible(), true);
@@ -378,9 +413,22 @@ test("Quick and custom approvals support delivery status, the original link, res
     assert.match(await resendConsole.getAttribute("rel"), /\bnoreferrer\b/);
     const quickRow = applicationOf(page, quickEmail);
     const customRow = applicationOf(page, customEmail);
+    await quickRow.getByRole("combobox").selectOption("mainland");
+    const oldSelect = await quickRow.getByRole("combobox").elementHandle();
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.waitForFunction(select => !select.isConnected, oldSelect);
+    assert.equal(await quickRow.getByRole("combobox").inputValue(), "mainland");
+    for (const width of [1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const positions = await quickRow.locator(".approve-controls > *").evaluateAll(controls =>
+        controls.map(control => Math.round(control.getBoundingClientRect().top)));
+      assert.equal(Math.max(...positions) - Math.min(...positions) <= 1, true, width + "px: " + positions);
+    }
     await quickRow.getByRole("button", { name: "通过并发送" }).click();
+    assert.match(await page.locator("#confirm-message").textContent(), /大陆/);
+    await page.locator("#confirm-ok").click();
     await quickRow.getByText("未激活", { exact: true }).waitFor();
-    assert.equal(fixture.store.listInvites().items.find((invite) => invite.label === quickEmail)?.label, quickEmail);
+    assert.equal(fixture.store.listInvites().items.find((invite) => invite.label === quickEmail)?.profile, "mainland");
 
     await customRow.getByRole("button", { name: "定制…" }).click();
     const approval = page.locator("#approval-dialog");
@@ -470,6 +518,41 @@ test("Quick and custom approvals support delivery status, the original link, res
   }
 });
 
+test("Automatic refresh retains the route draft; the operator can review and reject an older application", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  for (let i = 0; i < 51; i++) {
+    if (i === 30) fixture.clock.advance(DAY + 1);
+    fixture.store.applyForTrial(`review-${i}@example.test`, "other");
+  }
+  const { context, page } = await admin(fixture);
+  t.after(() => context.close());
+  await page.clock.install();
+  await page.reload();
+  await page.locator("#dashboard").waitFor();
+  await page.getByRole("tab", { name: "试用申请" }).click();
+  const first = applicationOf(page, "review-50@example.test").getByRole("combobox");
+  await first.selectOption("mainland");
+  const before = await first.elementHandle();
+  await page.clock.fastForward(61_000);
+  await page.waitForFunction(select => !select.isConnected, before);
+  assert.equal(await first.inputValue(), "mainland");
+  await page.locator("#applications-next").click();
+  await page.locator("#applications-page").filter({ hasText: "第 2 页 · 共 51 份申请" }).waitFor();
+  const oldest = applicationOf(page, "review-0@example.test");
+  await oldest.getByRole("button", { name: "驳回" }).click();
+  await page.locator("#confirm-cancel").click();
+  assert.equal(fixture.store.applicationPage().total, 51);
+  await oldest.getByRole("button", { name: "驳回" }).click();
+  await page.locator("#confirm-ok").click();
+  await page.getByText("本页已没有申请").waitFor();
+  assert.equal(fixture.store.applicationPage().total, 50);
+  assert.equal(fixture.outbox.length, 0);
+  await page.locator("#applications-previous").click();
+  await page.locator("#applications-page").filter({ hasText: "第 1 页 · 共 50 份申请" }).waitFor();
+  assert.equal(await first.inputValue(), "mainland");
+});
+
 test("A sending-only Resend key shows the dashboard hint and keeps the mail link available", options, async () => {
   const fixture = await adminFixture({ mailStatusError: 403 });
   const email = "sending-only@example.fr";
@@ -479,12 +562,13 @@ test("A sending-only Resend key shows the dashboard hint and keeps the mail link
     await page.getByRole("tab", { name: "试用申请" }).click();
     const row = applicationOf(page, email);
     await row.getByRole("button", { name: "通过并发送" }).click();
+    await page.locator("#confirm-ok").click();
     const details = row.getByRole("link", { name: "发信详情 ↗" });
     await details.waitFor();
     const sync = page.waitForResponse((response) => response.url().endsWith("/applications/mail-status") && response.request().method() === "POST");
     await page.getByRole("button", { name: "同步投递状态" }).click();
     assert.equal((await sync).status(), 200);
-    await page.getByText(/当前 Key 仅限发信.*前往 Resend 查看/).waitFor();
+    await page.getByText(/Key 可能仅限发信或已失效.*前往 Resend 查看/).waitFor();
     const { mailId } = fixture.store.listApplications()[0];
     assert.deepEqual(fixture.mailStatusRequests, [mailId]);
     assert.equal(await details.getAttribute("href"), "https://resend.com/emails/" + mailId);

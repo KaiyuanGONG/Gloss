@@ -17,7 +17,7 @@ const sender = "trial@meetgloss.test";
 const applicant = "friend@example.test";
 const signingKey = "a".repeat(64);
 
-async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor } = {}) {
+async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor, beforeMail } = {}) {
   const store = openInviteStore(file, { now });
   const auth = openAdminAuth(":memory:");
   const server = createServer().listen(0, "127.0.0.1");
@@ -43,6 +43,7 @@ async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publi
     assert.equal(url, "https://api.resend.com/emails");
     const body = JSON.parse(options.body);
     outbox.push({ key: headers.get("idempotency-key"), ...body });
+    await beforeMail?.(outbox.at(-1));
     if (failOnce && body.to.includes(applicant)) {
       failOnce = false;
       return Response.json({ message: "fixture temporarily unavailable" }, { status: 503 });
@@ -99,6 +100,91 @@ test("An email application waits for review and sends one notification to the fo
   assert.equal(applications.length, 1);
   assert.deepEqual({ email: applications[0].email, region: applications[0].region, status: applications[0].status },
     { email: applicant, region: "mainland", status: "pending" });
+});
+
+test("A source shares an intake allowance across origins, with room for other applicants", async t => {
+  let time = Date.now();
+  const app = await fixture(t, { now: () => time });
+  const apply = (source, email) => fetch(app.origin + "/v1/invites/apply", {
+    method: "POST", headers: { Origin: publicOrigin, "Content-Type": "application/json", "X-Forwarded-For": source },
+    body: JSON.stringify({ email, region: "other", language: "en" }),
+  });
+  const uri = (await (await app.request("/")).text());
+  assert.match(uri, /id="apply-privacy"[^>]+href="https:\/\/meetgloss\.com\/privacy"/);
+  for (let i = 0; i < 5; i++) assert.equal((await apply("192.0.2.1", `one-${i}@example.test`)).status, 202);
+  assert.equal((await apply("192.0.2.1", "one-0@example.test")).status, 202);
+  assert.equal((await apply("192.0.2.1", "another@example.test")).status, 429);
+  assert.equal((await apply("192.0.2.2", "another@example.test")).status, 202);
+  await app.login();
+  const { id } = (await app.applications()).find(item => item.email === "another@example.test");
+  assert.equal((await app.approve(id)).status, 200);
+  assert.match(app.outbox.at(-1).subject, /7-day Gloss trial/);
+  assert.match(app.outbox.at(-1).text, /first activation/);
+  assert.equal((await app.action(id, "reject")).status, 409);
+  time += 86_400_001;
+  assert.equal((await apply("192.0.2.1", "later@example.test")).status, 202);
+});
+
+test("Application pagination counts the entire queue and pending rejection removes only the chosen record", async t => {
+  let time = Date.now();
+  const app = await fixture(t, { now: () => time });
+  for (let i = 0; i < 57; i++) {
+    if (i === 35) time += 86_400_001;
+    app.store.applyForTrial(`reader-${i}@example.test`, "other");
+  }
+  await app.login();
+  const route = "/v1/admin/api/applications";
+  const first = await (await app.request(route)).json();
+  const next = await (await app.request(route + "?before=" + first.nextCursor)).json();
+  assert.deepEqual([first.total, first.waiting, first.items.length, next.total, next.items.length, next.nextCursor], [57, 57, 50, 57, 7, null]);
+  assert.equal(new Set([...first.items, ...next.items].map(i => i.id)).size, 57);
+  const { id } = next.items[0];
+  assert.equal((await app.action(id, "reject", {}, { signedIn: false })).status, 401);
+  assert.equal((await app.action(id, "reject")).status, 200);
+  assert.equal((await app.action(id, "reject")).status, 200);
+  assert.equal((await app.approve(id)).status, 404);
+  assert.equal((await (await app.request(route)).json()).waiting, 56);
+});
+
+test("A receipt for mail still in flight reports an invitation deleted by a second administrator", async t => {
+  const started = Promise.withResolvers(), complete = Promise.withResolvers();
+  const app = await fixture(t, { beforeMail: async mail => {
+    if (mail.key.startsWith("invite-resend/")) { started.resolve(); await complete.promise; }
+  } });
+  await app.apply();
+  await app.login();
+  const [{ id }] = await app.applications();
+  await app.approve(id);
+  const [{ inviteId }] = await app.applications();
+  const resend = app.action(id, "resend", { requestId: randomUUID() });
+  try {
+    await started.promise;
+    const route = "/v1/admin/api/invitations/" + inviteId;
+    assert.equal((await app.request(route + "/revoke", {})).status, 200);
+    assert.equal((await app.request(route + "/delete", {})).status, 200);
+  } finally { complete.resolve(); }
+  const receipt = await resend;
+  assert.equal(receipt.status, 409);
+  assert.match((await receipt.json()).error.message, /收件人链接已失效/);
+  assert.deepEqual(await app.applications(), []);
+});
+
+test("Resend delivery refresh waits for Retry-After before its next probe", async t => {
+  let lookups = 0;
+  const app = await fixture(t, { statusFor: () => ++lookups === 1
+    ? new Response("", { status: 429, headers: { "Retry-After": "30" } })
+    : Response.json({ last_event: "delivered" }) });
+  await app.apply();
+  await app.login();
+  const [{ id }] = await app.applications();
+  await app.approve(id);
+  assert.equal((await (await app.sync()).json()).unavailable, true);
+  assert.equal((await (await app.sync()).json()).unavailable, true);
+  assert.equal(lookups, 1);
+  const later = Date.now() + 31_000;
+  t.mock.method(Date, "now", () => later);
+  assert.equal((await (await app.sync()).json()).items[0].mailStatus, "delivered");
+  assert.equal(lookups, 2);
 });
 
 test("Retrying approval sends the original branded seven-day invite and keeps the selected route", async t => {

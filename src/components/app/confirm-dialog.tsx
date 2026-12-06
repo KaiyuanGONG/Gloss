@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,9 +31,15 @@ export function ConfirmDialog({
   secondary?: { label: string; onClick: () => void };
 }) {
   const { tr: t } = useTr();
+  const cancel = useRef<HTMLButtonElement>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" hideClose>
+      <DialogContent className="max-w-md" hideClose onOpenAutoFocus={(event) => {
+        if (tone === "danger" && cancel.current) {
+          event.preventDefault();
+          cancel.current.focus();
+        }
+      }}>
         <DialogHeader className="pr-0">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -51,13 +58,13 @@ export function ConfirmDialog({
               {secondary.label}
             </Button>
           )}
-          <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+          <Button ref={cancel} variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
             {t("取消", "Cancel")}
           </Button>
           <Button
             variant={tone}
             size="sm"
-            autoFocus
+            autoFocus={tone !== "danger"}
             onClick={() => {
               onConfirm();
               onOpenChange(false);

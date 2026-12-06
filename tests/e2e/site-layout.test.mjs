@@ -18,7 +18,7 @@ const headersByPath = new Map();
 let activeHeaders;
 for (const line of (await readFile(new URL("_headers", site), "utf8")).split(/\r?\n/)) {
   if (!line.trim()) continue;
-  if (line.startsWith("/")) {
+  if (!/^\s/.test(line)) {
     activeHeaders = {};
     headersByPath.set(line.trim(), activeHeaders);
   } else {
@@ -35,7 +35,7 @@ let browser;
 test.before(async () => {
   server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, "http://localhost");
-    const file = pathname === "/" ? "/index.html" : pathname;
+    const file = pathname === "/" ? "/index.html" : pathname === "/privacy" ? "/privacy.html" : pathname;
     const type = mime[extname(file)];
     try {
       if (!type || !/^\/[\w.-]+$/.test(file)) throw new Error("Not a site file");
@@ -123,7 +123,8 @@ async function assertHealthy({ page, errors }) {
   assert.deepEqual(await page.evaluate(() => window.layoutViolations), [], "CSP violations");
   assert.deepEqual(errors, [], "browser console and page errors");
   assert.deepEqual(await page.evaluate(() => window.layoutInlineStyles), [], "no transient inline styles");
-  assert.equal(await page.locator("[style], script:not([src])").count(), 0, "no inline styles or scripts");
+  assert.equal(await page.locator('[style], script:not([src], [type="application/ld+json"])').count(), 0,
+    "no inline styles or executable scripts");
   const { rootWidth, rootScrollWidth, bodyWidth, bodyScrollWidth } = await page.evaluate(() => ({
     rootWidth: document.documentElement.clientWidth, rootScrollWidth: document.documentElement.scrollWidth,
     bodyWidth: document.body.clientWidth, bodyScrollWidth: document.body.scrollWidth,
@@ -409,6 +410,18 @@ const viewports = [
   [320, 720], [360, 780], [390, 844], [430, 900], [768, 1024],
   [1280, 720, 1.25], [1440, 800, 1.5], [1440, 900],
 ];
+test("Windows trials have a working entry and explicit language follows the privacy links", async (t) => {
+  const { page } = await openPage(t, "index.html", { viewport: { width: 360, height: 780 }, lang: "zh", theme: "light" });
+  await page.goto(`${origin}/?lang=en`);
+  assert.equal(await page.locator('[data-download-closed] a[href="#trial"]').isVisible(), true);
+  await page.locator(".consent").getByRole("link", { name: "privacy notice" }).click();
+  assert.equal(new URL(page.url()).searchParams.get("lang"), "en");
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  await page.locator("[data-lang-toggle]").click();
+  await page.locator("footer").getByRole("link", { name: "首页" }).click();
+  assert.equal(new URL(page.url()).searchParams.get("lang"), "zh");
+  assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
+});
 for (const [width, height, deviceScaleFactor] of viewports) {
   for (const lang of ["zh", "en"]) {
     for (const theme of ["light", "dark"]) {

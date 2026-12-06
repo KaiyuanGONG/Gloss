@@ -7,6 +7,7 @@
 }
 
 (invite_routes) {
+	header Strict-Transport-Security "max-age=31536000"
 	@invite path / /invite-assets/* /v1 /v1/*
 	handle @invite {
 		reverse_proxy 127.0.0.1:4387

@@ -191,7 +191,7 @@ const plainNumber = (raw) => {
  * Every sheet's cells, row by row, as tab-separated lines. Very large sheets
  * are cut short; `cut` says how many rows were left out.
  * @param {Buffer | Uint8Array} buffer
- * @returns {Promise<{ content: string, sheets: number, cut: number }>}
+ * @returns {Promise<{ content: string, sheets: number, cut: number, skippedSheets: string[] }>}
  */
 export async function xlsxText(buffer) {
   const zip = await openZip(buffer, "xlsx");
@@ -215,14 +215,15 @@ export async function xlsxText(buffer) {
 
   const blocks = [];
   let cells = 0;
+  const skippedSheets = [];
   let cut = 0;
   let sheets = 0;
   for (const tag of workbook.match(/<sheet\b[^>]*>/g) ?? []) {
-    const name = attr(tag, "name") ?? `Sheet${sheets + 1}`;
+    const name = attr(tag, "name") ?? `Sheet${sheets + skippedSheets.length + 1}`;
     const target = rels.get(attr(tag, "r:id") ?? "")?.target;
     if (!target) continue;
     if (sheets >= XLSX_LIMITS.sheets) {
-      cut += 1;
+      skippedSheets.push(name);
       continue;
     }
     const xml = await part(zip, target);
@@ -265,7 +266,7 @@ export async function xlsxText(buffer) {
     blocks.push([`[工作表：${name}${hidden ? "（隐藏）" : ""}]`, ...lines].join("\n"));
   }
   if (!sheets) throw new Error("这个 XLSX 文件里没有工作表。");
-  return { content: blocks.join("\n\n"), sheets, cut };
+  return { content: blocks.join("\n\n"), sheets, cut, skippedSheets };
 }
 
 // --- Web pages ---------------------------------------------------------------
@@ -308,4 +309,18 @@ export function htmlText(buffer) {
     .filter(Boolean)
     .join("\n");
   return title && !text.startsWith(title) ? `${title}\n\n${text}` : text;
+}
+
+/** Separate fully omitted sheets from rows omitted inside the imported sheets. */
+export function spreadsheetNotice({ cut, skippedSheets }, english = false) {
+  const notes = [];
+  if (skippedSheets.length) {
+    const names = skippedSheets.join(english ? ", " : "、");
+    notes.push(english ? `Skipped ${skippedSheets.length} worksheet(s): ${names}.` : `已略过 ${skippedSheets.length} 张工作表：${names}。`);
+  }
+  if (cut) {
+    const rows = XLSX_LIMITS.rows.toLocaleString("en-US");
+    notes.push(english ? `Skipped ${cut.toLocaleString("en-US")} rows in the imported worksheets.` : `每张工作表最多收入 ${rows} 行，有 ${cut.toLocaleString("en-US")} 行没有收入。`);
+  }
+  return notes.join(english ? " " : "");
 }

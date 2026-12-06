@@ -168,6 +168,7 @@ function Fold({ id, title, summary, children, initiallyOpen = false }: { id: str
 export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
   const { lang, tr: t } = useTr();
   const open = useGlossStore((s) => s.settingsOpen);
+  const trigger = useRef<HTMLElement | null>(null);
   const requested = useGlossStore((s) => s.settingsSection);
   const onOpenChange = (v: boolean) => useGlossStore.setState({ settingsOpen: v, settingsSection: null, settingsIntent: null });
   const config = useGlossStore((s) => s.config),
@@ -974,6 +975,17 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onOpenAutoFocus={() => {
+          trigger.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = trigger.current?.isConnected ? trigger.current : document.querySelector<HTMLElement>('header [data-action="open-settings"]');
+          if (target) {
+            event.preventDefault();
+            target.focus({ preventScroll: true });
+          }
+        }}
         // On a phone, clear of the notch and the home indicator as well.
         className="h-[min(760px,calc((100dvh_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))/var(--ui-zoom,1)_-_2rem))] max-w-[920px] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:grid-cols-[208px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
         onEscapeKeyDown={(e) => {
@@ -1570,6 +1582,12 @@ function HelpSection({ onShortcuts }: { onShortcuts: () => void }) {
     <>
       <Heading title={t("使用帮助", "Help")} />
       <Group>
+        <Row label={t("第三方许可证", "Third-party licenses")}>
+          <div className="flex flex-wrap gap-3 text-sm text-brand">
+            <a href="/THIRD_PARTY_NOTICES.md" download className="hover:underline">{t("发行声明", "Distribution notices")}</a>
+            {import.meta.env.PROD && <a href="/frontend-licenses.md" download className="hover:underline">{t("组件许可证", "Component licenses")}</a>}
+          </div>
+        </Row>
         <Row label={t("新手引导", "Meeting guide")} hint={t("会中也可以边听边看。", "You can read it while listening to a meeting.")}>
           <Button size="sm" variant="secondary" aria-expanded={step !== null} onClick={() => setStep(step === null ? 0 : null)}>
             {step === null ? t("打开新手引导", "Open meeting guide") : t("收起引导", "Close guide")}

@@ -7,6 +7,7 @@ import { AddService } from "./ai-services";
 import { LibraryLocation } from "./library-location";
 import { GlossMark } from "./gloss-mark";
 import { api } from "@/lib/ai";
+import { useAppearance } from "@/lib/appearance";
 import { saveConfig } from "@/lib/config-client";
 import { readLibrary } from "@/lib/library";
 import { useTr, type UiLang } from "@/lib/i18n";
@@ -89,11 +90,21 @@ export function Welcome() {
               {t(`三步准备好，然后带你看一场示例会议。第 ${step + 1} 步，共 ${steps.length} 步：${steps[step]}`, `Three steps to get ready, then a look at an example meeting. Step ${step + 1} of ${steps.length}: ${steps[step]}`)}
             </DialogDescription>
           </div>
-          <span className="col-start-3 row-start-1 flex shrink-0 gap-1 sm:gap-1.5" aria-hidden>
+          <span className="hidden shrink-0 gap-1.5 sm:flex" aria-hidden>
             {steps.map((label, i) => (
               <span key={label} className={cn("h-1.5 w-3.5 rounded-full sm:w-6", i <= step ? "bg-brand" : "bg-surface-3")} />
             ))}
           </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="col-start-3 row-start-1 h-11 min-w-11 sm:h-8"
+            lang={lang === "en" ? "zh-CN" : "en"}
+            aria-label={lang === "en" ? "切换到中文" : "Switch to English"}
+            onClick={() => useAppearance.getState().set({ uiLang: lang === "en" ? "zh" : "en" })}
+          >
+            {lang === "en" ? "中文" : "EN"}
+          </Button>
         </header>
         <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
           {step === 0 && (

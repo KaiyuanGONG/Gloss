@@ -536,7 +536,7 @@ const UtteranceRow = memo(function UtteranceRow({
         <button
           type="button"
           onClick={() => translateAnyway(u.id)}
-          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap text-muted opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
+          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap text-muted [@media(hover:hover)]:opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
         >
           <Languages className="size-3.5" />
           {t("翻译这句", "Translate")}
@@ -549,7 +549,7 @@ const UtteranceRow = memo(function UtteranceRow({
           "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap transition-[opacity,background-color,color] focus-visible:opacity-100",
           u.isQuestion && !u.answered
             ? "font-medium text-brand hover:bg-brand/10"
-            : "text-muted opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
+            : "text-muted [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
         )}
       >
         <MessageSquareQuote className="size-3.5" />

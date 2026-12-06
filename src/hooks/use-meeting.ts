@@ -57,7 +57,7 @@ import {
   wavSamples,
 } from "@/lib/voiceprint.mjs";
 import { MeetingSpeakers, SEGMENT_SEPARATION } from "@/lib/meeting-speakers.mjs";
-import { isElectron } from "@/lib/platform";
+import { isElectron, isWebOnly } from "@/lib/platform";
 import { slideForQuestion } from "@/lib/presentation";
 import { pickSttEngine } from "@/lib/providers.mjs";
 import { isKnownScene, minutesHeadings, normalizeScene } from "@/lib/scenes.mjs";
@@ -912,6 +912,19 @@ export function useMeeting() {
     });
     return drained;
   }, [screen, notes, makeMinutes, refineVoices]);
+  useEffect(() => {
+    if (!isWebOnly) return;
+    const disconnected = () => {
+      const current = useGlossStore.getState();
+      if (!(current.listening || current.starting) || current.source === "demo") return;
+      if (!Object.values(sttEngines(current.config, current.source)).includes("cloud")) return;
+      void stop();
+      toast.message(tr("网络已断开，云端听写已暂停。连接恢复后可继续聆听。", "Connection lost. Cloud transcription paused. Resume listening when you reconnect."));
+    };
+    window.addEventListener("offline", disconnected);
+    return () => window.removeEventListener("offline", disconnected);
+  }, [stop]);
+
   const cancelSave = useCallback(() => {
     saveAbort.current?.abort();
   }, []);
@@ -1344,6 +1357,10 @@ export function useMeeting() {
   const start = useCallback(async () => {
     const store = useGlossStore.getState();
     if (store.listening || store.starting || saving.current || !store.loaded) return;
+    if (isWebOnly && !navigator.onLine && store.source !== "demo" && Object.values(sttEngines(store.config, store.source)).includes("cloud")) {
+      toast.message(tr("网络已断开，重新联网后可继续云端听写。", "Reconnect to resume cloud transcription."));
+      return;
+    }
     if (draining.current) {
       toast.message(tr("正在处理上一段录音，请稍后开始。", "Finishing the last audio segment. Start again in a moment."));
       return;
@@ -1465,7 +1482,11 @@ export function useMeeting() {
             owned.push(mic);
             media.current.push(mic);
             mic.getAudioTracks().forEach((t) => {
-              t.addEventListener("ended", () => { if (attempt === startAttempt.current) stop(); });
+              t.addEventListener("ended", () => {
+                if (attempt !== startAttempt.current) return;
+                void stop();
+                toast.message(tr("麦克风已断开。重新连接后可继续聆听。", "Microphone disconnected. Reconnect it to resume listening."));
+              });
               t.addEventListener("mute", () => {
                 if (attempt === startAttempt.current && useGlossStore.getState().listening)
                   toast.message(tr("麦克风已静音或失去信号，请检查设备。", "Microphone muted or lost signal. Check your audio device."));

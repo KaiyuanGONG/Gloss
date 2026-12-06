@@ -205,7 +205,8 @@ export const envKey = (id, provider) => {
 };
 /** Every key Gloss knows of, saved or in the environment, to keep them out of messages and logs. */
 export function knownKeys() {
-  const saved = Object.values(readJson("secrets.json", {}).providers ?? {});
+  const stored = readJson("secrets.json", {});
+  const saved = [stored.webSearch, ...Object.values(stored.providers ?? {})];
   const env = Object.values(ENV_KEYS)
     .flat()
     .map((name) => process.env[name]?.trim());
@@ -216,11 +217,15 @@ export const providerKey = (id, provider) => secrets()[id]?.trim() || envKeyFor(
 /** "app", "env" or null: where a service's key comes from. */
 export const keySource = (id, provider) =>
   secrets()[id]?.trim() ? "app" : envKeyFor(id, resolveProvider(id, provider)) ? "env" : null;
+function validatedKey(value) {
+  const key = typeof value === "string" ? value.trim() : "";
+  if (key && !/^[\x21-\x7e]{8,300}$/.test(key)) throw new Error("API Key 格式不正确。");
+  return key;
+}
 export function saveProviderKey(id, value) {
   const all = readJson("secrets.json", {});
   const next = { ...(all.providers ?? {}) };
-  const key = typeof value === "string" ? value.trim() : "";
-  if (key && !/^[\x21-\x7e]{8,300}$/.test(key)) throw new Error("API Key 格式不正确。");
+  const key = validatedKey(value);
   if (key) next[id] = key;
   else delete next[id];
   saveJson("secrets.json", { ...all, providers: next });
@@ -421,12 +426,28 @@ export function updateSettings(body) {
   return next;
 }
 
-// The web search service (web-search.mjs); its key is kept with the services' keys.
+// The search credential has its own slot. A legacy collision belongs to the custom provider.
 export const SEARCH_KINDS = Object.keys(SEARCH_NAMES);
 export const SEARCH_KEY_ID = "web-search";
 export const SEARCH_LABEL = SEARCH_NAMES;
 // A self-hosted endpoint uses the key entered for it in Settings.
-export const searchKey = (kind) => providerKey(SEARCH_KEY_ID) || (kind === "searxng" ? "" : envKey(SEARCH_KEY_ID));
+function searchSecrets() {
+  const all = readJson("secrets.json", {});
+  if (all.providers?.[SEARCH_KEY_ID] && !resolveProvider(SEARCH_KEY_ID)) {
+    all.webSearch ??= all.providers[SEARCH_KEY_ID];
+    delete all.providers[SEARCH_KEY_ID];
+    saveJson("secrets.json", all);
+  }
+  return all;
+}
+export function saveSearchKey(value) {
+  const key = validatedKey(value);
+  const all = searchSecrets();
+  if (key) all.webSearch = key;
+  else delete all.webSearch;
+  saveJson("secrets.json", { providers: {}, ...all });
+}
+export const searchKey = (kind) => searchSecrets().webSearch || (kind === "searxng" ? "" : envKey(SEARCH_KEY_ID));
 export function selectedInvite(raw) {
   return raw.providers.find((p) => p.id === raw.inviteService && p.inviteExpiresAt);
 }

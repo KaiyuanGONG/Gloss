@@ -14,6 +14,7 @@ Environment=GLOSS_INVITE_ADMIN=1
 Environment=GLOSS_INVITE_DB=/var/lib/gloss-invite/access.sqlite
 EnvironmentFile=/etc/gloss-invite/gateway.conf
 EnvironmentFile=/etc/gloss-invite/private/openrouter.env
+EnvironmentFile=-/etc/gloss-invite/private/providers.env
 ExecStart=/opt/gloss-invite/bin/node --experimental-sqlite scripts/invite-gateway.mjs serve
 Restart=on-failure
 RestartSec=3

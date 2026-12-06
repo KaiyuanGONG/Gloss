@@ -124,10 +124,12 @@ test("An invitation: the trial gateway, and the provider behind each job", () =>
   assert.deepEqual([r.stt.place, r.stt.upstream], ["trial", "OpenAI"]);
   assert.equal(r.deep.upstream, "Anthropic");
   assert.equal(shortWhere(r.translate, "en"), "Google Gemini");
-  assert.match(describeRoute(r.stt, "zh"), /经 Gloss 试用发给 OpenAI（gpt-transcribe）/);
+  assert.match(describeRoute(r.stt, "zh"), /经 try\.example\.org 发给 OpenAI（gpt-transcribe）/);
   const summary = describeMode("trial", "zh", invite);
   for (const name of ["OpenAI", "Google Gemini", "Anthropic"]) assert.ok(summary.includes(name), name);
-  assert.match(summary, /不保存音频、文字和截图/);
+  assert.match(summary, /try\.example\.org/);
+  assert.match(summary, /留存策略由该网关运营方决定/);
+  assert.match(describeMode("trial", "zh", { ...invite, baseUrl: "https://try.meetgloss.com/v1" }), /不保存音频、文字和截图/);
   // Privacy mode wins over an invitation.
   assert.equal(dataMode({ ...trial, privacy: true }), "device");
 });

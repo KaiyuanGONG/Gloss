@@ -1,9 +1,8 @@
 import { createHmac } from "node:crypto";
-import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { publicInviteAddress } from "./invite-admin-applications.mjs";
-import { ADMIN_SESSION_MS } from "./invite-admin-auth.mjs";
+import { ADMIN_SESSION_MS, clientAddress } from "./invite-admin-auth.mjs";
 import { renderAdminPage } from "./invite-admin-ui/page.mjs";
 import { DEFAULT_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
 
@@ -14,10 +13,7 @@ const maxAddition = { days: 30, speechMinutes: 10_000, answers: 10_000, deepAnsw
 function loginAttempts() {
   const failures = new Map();
   return (req) => {
-    // The operator's Caddy proxy overwrites forwarded addresses from clients.
-    const peer = req.socket.remoteAddress;
-    const forwarded = req.get("X-Forwarded-For")?.split(",").at(-1)?.trim();
-    const client = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer) && isIP(forwarded || "") ? forwarded : peer;
+    const client = clientAddress(req);
     const now = Date.now();
     const item = failures.get(client);
     const count = item?.until > now ? item.count : 0;

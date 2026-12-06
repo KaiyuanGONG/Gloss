@@ -1,3 +1,4 @@
+import { archiveInput, hasArchiveContent, numberArchivedScreens, rowKey, withEarlierRows, writeSession } from "../lib/session-merge.mjs";
 import { parseCheckpoint } from "../lib/checkpoints.mjs";
 import type { SavedMeeting, SavedLine, SearchHit } from "../lib/history.ts";
 import { screensDocument } from "../lib/meeting-markdown.mjs";
@@ -13,6 +14,7 @@ import type { createAiRoutes } from "./ai-routes.ts";
 
 type Ui = "zh" | "en";
 type Snapshot = Partial<Session> & { scene?: string; targetLang?: string; meetingLang?: string };
+type ArchiveBody = { id?: string; session?: Snapshot; draftWrite?: unknown; saveScreens?: boolean; checkpointOnly?: boolean; allowEmpty?: boolean };
 export type BrowserMeeting = SavedMeeting & {
   archiveLang: Ui;
   targetLang?: string;
@@ -42,7 +44,7 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
   const cards = list(s.screens).filter((card) =>
     card?.status === "ready" && Number.isInteger(card.n) && card.n > 0 && card.n < 10000);
   const screens = cards.filter((card) => !card.repeatOf).map((card) => ({
-    at: card.at, n: card.n, title: trim(card.title, 200), summary: trim(card.summary, 8000),
+    id: card.id, at: card.at, n: card.n, title: trim(card.title, 200), summary: trim(card.summary, 8000),
     points: strings(card.points), ocr: card.ocr,
   }));
   const byId = new Map(cards.map((card) => [card.id, card.n]));
@@ -53,7 +55,7 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
   const checkpoints = list(s.checkpoints).filter((c) => c && (c.status === "ready" || c.raw?.trim())).map((c) => {
     const draft = c.status === "ready" ? undefined : parseCheckpoint(c.raw);
     return {
-      from: c.from, to: c.to, title: trim(c.title || draft?.title, 200),
+      id: c.id, from: c.from, to: c.to, title: trim(c.title || draft?.title, 200),
       points: strings(c.points?.length ? c.points : draft?.points),
       ...(draft ? { incomplete: true, draft: c.raw } : {}),
     };
@@ -82,23 +84,17 @@ function mergeRows<T>(
   earlier: T[], later: T[], key: (row: T) => string | number,
   combine: (old: T, next: T) => T = (_, next) => next,
 ) {
-  const rows = new Map(earlier.map((row) => [key(row), row]));
-  for (const row of later) {
-    const id = key(row);
-    const old = rows.get(id);
-    rows.set(id, old ? combine(old, row) : row);
-  }
-  return [...rows.values()];
+  return withEarlierRows(earlier, later, key, combine) as T[];
 }
 
 function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
-  next.utterances = mergeRows(previous.utterances, next.utterances, (u) => u.id || JSON.stringify([u.at, u.en]),
+  next.utterances = mergeRows(previous.utterances, next.utterances, rowKey.utterances,
     (old, row) => old.zh && !row.zh && old.en === row.en ? { ...row, zh: old.zh, draftZh: undefined } : row).sort((a, b) => a.at - b.at);
-  next.screens = mergeRows(previous.screens, next.screens, (s) => s.n,
+  next.screens = mergeRows(previous.screens, next.screens, rowKey.screens,
     (old, row) => ({ ...row, image: old.image, imageOf: old.imageOf })).sort((a, b) => a.n - b.n);
-  next.answers = mergeRows(previous.answers, next.answers, (a) => JSON.stringify([a.at, a.question]),
+  next.answers = mergeRows(previous.answers, next.answers, rowKey.answers,
     (old, row) => row.incomplete && !old.incomplete && old.raw.startsWith(row.raw) ? old : row).sort((a, b) => b.at - a.at);
-  next.checkpoints = mergeRows(previous.checkpoints, next.checkpoints, (c) => c.from).sort((a, b) => a.from - b.from);
+  next.checkpoints = mergeRows(previous.checkpoints, next.checkpoints, rowKey.checkpoints).sort((a, b) => a.from - b.from);
   next.returns = mergeRows(previous.returns ?? [], next.returns ?? [], (s) => JSON.stringify([s.at, s.n])).sort((a, b) => a.at - b.at);
   next.startedAt = Math.min(previous.startedAt, next.startedAt);
   next.endedAt = Math.max(previous.endedAt, next.endedAt);
@@ -214,44 +210,58 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     })).sort((a, b) => b.score - a.score || b.startedAt - a.startedAt).slice(0, limit);
   }
 
-  async function archive(body: { id?: string; session?: Snapshot; saveScreens?: boolean; checkpointOnly?: boolean }, ui: Ui) {
+  async function archiveInTransaction(tx: WebStorage, body: ArchiveBody, ui: Ui, mergeActive = true) {
     const { id } = body;
     if (!validId(id)) throw apiError("无效的会议编号。 / Invalid meeting ID.");
-    const session = body.session ?? {};
+    const active = mergeActive ? await tx.get<Snapshot>("session", "active") : undefined;
+    const prior = await tx.get<BrowserMeeting>("meetings", id);
+    const snapshot = archiveInput(active, id, body.session ?? {}, body.draftWrite);
+    if (body.allowEmpty && !hasArchiveContent(snapshot)) {
+      if (active?.meetingId === id && !body.checkpointOnly)
+        await tx.put("session", "active", { ...active, _archive: { ui, saveScreens: !!body.saveScreens, waiting: true } });
+      return { id, empty: true };
+    }
+    const session: Snapshot = numberArchivedScreens(snapshot, prior?.screens);
     const meeting = compact(session, id, ui);
     if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes)
       throw apiError("这场会议没有内容。 / This meeting is empty.");
-    await db.update(["meetings", "documents", "screens", "glossary"], async (tx) => {
-      const prior = await tx.get<BrowserMeeting>("meetings", id);
-      if (prior) mergeMeeting(prior, meeting);
-      const docs = (await tx.all<{ id: string; name: string; text: string; scope?: string; meetingId?: string }>("documents"))
-        .filter((d) => d.scope === "meeting" && (!d.meetingId || d.meetingId === id));
-      meeting.documents = mergeRows(meeting.documents, docs.map(({ id, name, text }) => ({ id, name, text })), (d) => d.id);
-      if (body.saveScreens) {
-        const cards = list(session.screens).filter((s) => s && typeof s.id === "string");
-        const { keep, replacedBy } = screensToKeep(cards);
-        const cardsById = new Map(cards.map((s) => [s.id, s.n]));
-        const savedByNumber = new Map(meeting.screens.map((s) => [s.n, s]));
-        for (const screenId of keep) {
-          const target = savedByNumber.get(cardsById.get(screenId) ?? 0);
-          const image = target && await tx.get<Blob>("screens", liveScreenKey(screenId));
-          if (!target || !image) continue;
-          target.image = `screens/${String(target.n).padStart(3, "0")}.jpg`;
-          delete target.imageOf;
-          await tx.put("screens", savedScreenKey(id, target.image), image);
-        }
-        for (const [from, to] of Object.entries(replacedBy)) {
-          const previous = savedByNumber.get(cardsById.get(from) ?? 0);
-          const replacement = savedByNumber.get(cardsById.get(to) ?? 0);
-          if (!previous || !replacement?.image || previous.n === replacement.n) continue;
-          if (previous.image) await tx.delete("screens", savedScreenKey(id, previous.image));
-          delete previous.image;
-          previous.imageOf = replacement.n;
-        }
+    if (prior) mergeMeeting(prior, meeting);
+    const docs = (await tx.all<{ id: string; name: string; text: string; scope?: string; meetingId?: string }>("documents"))
+      .filter((d) => d.scope === "meeting" && (!d.meetingId || d.meetingId === id));
+    meeting.documents = mergeRows(meeting.documents, docs.map(({ id, name, text }) => ({ id, name, text })), (d) => d.id);
+    if (body.saveScreens) {
+      const cards = list(session.screens).filter((s) => s && typeof s.id === "string");
+      const { keep, replacedBy } = screensToKeep(cards);
+      const cardsById = new Map(cards.map((s) => [s.id, s.n]));
+      const savedByNumber = new Map(meeting.screens.map((s) => [s.n, s]));
+      for (const screenId of keep) {
+        const target = savedByNumber.get(cardsById.get(screenId) ?? 0);
+        const image = target && await tx.get<Blob>("screens", liveScreenKey(screenId));
+        if (!target || !image) continue;
+        target.image = `screens/${String(target.n).padStart(3, "0")}.jpg`;
+        delete target.imageOf;
+        await tx.put("screens", savedScreenKey(id, target.image), image);
       }
-      if (body.checkpointOnly !== true) await documents.dropMeeting(id, tx);
-      await tx.put("meetings", id, meeting);
-    });
+      for (const [from, to] of Object.entries(replacedBy)) {
+        const previous = savedByNumber.get(cardsById.get(from) ?? 0);
+        const replacement = savedByNumber.get(cardsById.get(to) ?? 0);
+        if (!previous || !replacement?.image || previous.n === replacement.n) continue;
+        if (previous.image) await tx.delete("screens", savedScreenKey(id, previous.image));
+        delete previous.image;
+        previous.imageOf = replacement.n;
+      }
+    }
+    if (body.checkpointOnly !== true) {
+      await documents.dropMeeting(id, tx);
+      if (active?.meetingId === id) {
+        const canonical = body.draftWrite ? writeSession(active, body.draftWrite).session : active;
+        // Archival renumbering belongs only to the library. Keep live capture numbers intact.
+        const saved = writeSession(canonical, { ...snapshot, meetingId: id, reset: true }).session;
+        await tx.put("session", "active", { ...saved, _archive: { ui, saveScreens: !!body.saveScreens,
+          scene: snapshot.scene, meetingLang: snapshot.meetingLang, targetLang: snapshot.targetLang } });
+      }
+    }
+    await tx.put("meetings", id, meeting);
     return { ...summary(meeting), failedScreens: 0 };
   }
 
@@ -310,8 +320,8 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
         const body = await request.json();
         if (!body || typeof body !== "object" || Array.isArray(body))
           throw apiError("会议记录格式不正确。 / Invalid meeting record.");
-        const result = await archive(body, ui);
-        if (body.generateMinutes === true && body.checkpointOnly !== true)
+        const result = await db.update(["session", "meetings", "documents", "screens", "glossary"], tx => archiveInTransaction(tx, body, ui));
+        if (!("empty" in result) && body.generateMinutes === true && body.checkpointOnly !== true)
           void requireMeeting(result.id).then((m) => queueMinutes(m, ai, ui)).catch(() => {});
         return json(result);
       }
@@ -361,5 +371,5 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     }
   }
 
-  return { route, historyHits };
+  return { route, historyHits, archiveInTransaction };
 }

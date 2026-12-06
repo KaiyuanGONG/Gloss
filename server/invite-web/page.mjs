@@ -48,6 +48,7 @@ const applicationForm = `<details id="apply-trial" class="application">
       </select>
     </div>
     ${label("button", "提交申请", "Submit application", 'type="submit" class="button secondary"')}
+    ${label("a", "申请隐私说明", "Trial application privacy notice", 'id="apply-privacy" class="text-link" href="https://meetgloss.com/privacy" target="_blank" rel="noreferrer"')}
   </form>
   <p id="apply-status" class="feedback" role="status"></p>
 </details>`;
@@ -136,9 +137,9 @@ export function renderInvitePage({
         ${label("p",
           "包含全部功能，还能收录任意软件的电脑声音（系统音频），并使用全局快捷键和 Windows 原生文字识别。",
           "Includes all features, plus system audio from any app, global shortcuts, and native Windows OCR.")}
-        <p>${label("strong", "共享屏幕自动防入画。", "Excluded from screen share.")}
-          ${label("span", "主窗口与悬浮窗均不进入共享画面。全屏放映时，共享画面只显示幻灯片。",
-            "Both the main window and floating window stay out of your screen share. During a full-screen presentation, others see only your slides.")}</p>
+        <p>${label("strong", "共享屏幕防入画。", "Screen share exclusion.")}
+          ${label("span", "在 Windows 10 2004 及以上版本，支持捕获保护的共享方式可排除主窗口与悬浮窗。",
+            "On Windows 10 version 2004 or later, capture protection can exclude the main window and floating window in supported screen-sharing setups.")}</p>
         <div class="actions">
           ${download}
           ${label("button", "复制邀请链接", "Copy invitation link", 'id="copy" type="button" class="button secondary" disabled')}
@@ -152,8 +153,8 @@ export function renderInvitePage({
         ${smartScreen}`, true)}
       ${card("local", "local", showGitHub ? ["开源本机版", "Open-Source Local Build"] : ["本机自部署版", "Local Self-Hosted Build"], `
         ${label("p",
-          "在 Windows、macOS 或 Linux 本机运行 Node.js 服务，会议记录可存为本机磁盘上的 Markdown，支持完全离线的隐私模式。",
-          "Run a Node.js service on Windows, macOS, or Linux, save your meetings as Markdown on disk, and use the fully offline privacy mode.")}
+          "在 Windows、macOS 或 Linux 本机运行 Node.js 服务，会议记录可存为本机磁盘上的 Markdown。配置相应的本机模型后可离线使用。",
+          "Run a Node.js service on Windows, macOS, or Linux, save your meetings as Markdown on disk, and configure compatible local models for offline use.")}
         <div class="actions">${showGitHub
           ? label("a", "查看 GitHub 仓库", "View GitHub repository", `class="text-link" href="${repository}" rel="noreferrer"`)
           : label("p", "源码公开筹备中。", "Public source release is in preparation.", 'class="hint"')}</div>`)}

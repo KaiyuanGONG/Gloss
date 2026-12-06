@@ -32,6 +32,20 @@ async function withApp(settings, options, run) {
   }
 }
 
+test("A library read error can be retried without showing an empty library", { skip }, async () => {
+  await withApp({}, {}, async ({ page }) => {
+    await page.route("**/api/meetings", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
+    await page.locator("header").getByRole("radio", { name: "会议库" }).click();
+    const library = page.locator("[data-library]");
+    await library.getByRole("alert").waitFor();
+    assert.equal(await library.locator("[data-library-empty]").count(), 0);
+    await page.unroute("**/api/meetings");
+    await library.getByRole("button", { name: "重试" }).click();
+    await library.locator("[data-library-empty]").waitFor();
+    assert.ok((await library.locator("[data-library-empty]").innerText()).includes("顶栏"));
+  });
+});
+
 /** Runs the demo meeting to its end, with screens read and questions answered. */
 async function demoMeeting(page) {
   await page.getByRole("button", { name: "示例会议" }).click();
@@ -197,10 +211,11 @@ test("Ending a meeting with its screenshots: the folder has the pictures, and th
     await row.locator('[data-action="delete-meeting"]').click();
     const confirm = page.getByRole("dialog");
     assert.ok((await confirm.innerText()).includes(`整个文件夹「${saved.folder}」`));
+    assert.ok(await confirm.getByRole("button", { name: "取消" }).evaluate((el) => el === document.activeElement));
     await confirm.getByRole("button", { name: "删除整个文件夹" }).click();
     const empty = page.locator("[data-library-empty]");
     await empty.waitFor();
-    assert.match(await empty.innerText(), /还没有保存过会议[\s\S]*结束并保存[\s\S]*保存位置：/);
+    assert.match(await empty.innerText(), /还没有保存过会议[\s\S]*顶栏点「结束」并保存[\s\S]*保存位置：/);
     assert.ok((await empty.innerText()).includes(gloss.library));
     assert.equal(existsSync(folder), false);
   });

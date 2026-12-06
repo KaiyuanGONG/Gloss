@@ -13,6 +13,8 @@ import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
 import { isWebOnly } from "./platform";
+import { mergeSession, sessionChanges } from "./session-merge.mjs";
+import { watchHistoryWindow } from "./history";
 
 export type { GlossaryEntry };
 /** A running note: what was said between `from` and `to`, summarized. */
@@ -508,13 +510,37 @@ export function describedScreen(screens: ScreenCard[], card: ScreenCard) {
     : card;
 }
 
+const recoveryPrefix = `gloss-session-recovery-${isWebOnly ? "web" : "local"}:`;
+async function openDraft() {
+  // A large unload write can outlive its tab. Replaying a writer/sequence is idempotent.
+  const opened = await api<Session>("/api/session/open", {
+    method: "POST", body: JSON.stringify({ meetingId: useGlossStore.getState().meetingId }),
+  });
+  let recovered = false;
+  try {
+    for (const key of Object.keys(localStorage).filter(key => key.startsWith(recoveryPrefix))) {
+      const body = localStorage.getItem(key);
+      if (!body) continue;
+      await api("/api/session/flush", { method: "POST", body });
+      if (localStorage.getItem(key) === body) localStorage.removeItem(key);
+      recovered = true;
+    }
+  } catch { /* The unacknowledged copy is kept for the next opening. */ }
+  return recovered ? api<Session>("/api/session") : opened;
+}
+
+let hydratedBaseline: Session | undefined;
+let prepareArchive: ((state: Session) => unknown) | undefined;
+export const archiveDraftWrite = (state: State) => prepareArchive?.(sessionOf(state)) ?? null;
+
 export async function hydrateGlossStore() {
   const [config, docs, session, glossary] = await Promise.all([
     api<AiConfig>("/api/config"),
     api<KnowledgeDoc[]>("/api/documents"),
-    api<Session | null>("/api/session"),
+    openDraft(),
     api<GlossaryState>("/api/glossary"),
   ]);
+  hydratedBaseline = session ? sessionOf({ ...useGlossStore.getState(), ...session }) : undefined;
   useGlossStore.setState({
     config,
     aiAvailable: config.available,
@@ -596,89 +622,127 @@ export const sessionOf = (s: State): Session => ({
 });
 
 export function watchGlossStore() {
-  let timer: ReturnType<typeof setTimeout> | undefined,
-    saving = false,
-    dirty = false,
-    disposed = false;
-  let warned = false;
-  async function save() {
-    if (saving || disposed) return;
-    saving = true;
-    while (dirty && !disposed && !useGlossStore.getState().sample) {
-      dirty = false;
-      try {
-        await api("/api/session", {
-          method: "PUT",
-          body: JSON.stringify(sessionOf(useGlossStore.getState())),
-        });
-        warned = false;
-      } catch {
-        if (!warned) {
-          toast.error(isWebOnly
-            ? tr("会议记录未能保存，请检查浏览器存储空间和权限。", "Failed to save session. Check browser storage space and permissions.")
-            : tr("会议记录未能保存，请检查本地服务是否运行。", "Failed to save session. Check that the local server is running."));
-          warned = true;
-        }
-      }
-    }
-    saving = false;
+  const writer = uid("tab"), recoveryKey = recoveryPrefix + writer;
+  const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(recoveryPrefix) : undefined;
+  let baseline = hydratedBaseline ?? sessionOf(useGlossStore.getState()), sequence = 0, remoteRead = 0;
+  hydratedBaseline = undefined;
+  let localStart: Session | undefined, deferredRefresh = false, reading = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let saving = false, queued = false, applying = false, disposed = false, warned = false;
+
+  function pending(current: Session) {
+    const switched = baseline.meetingId !== current.meetingId;
+    const edits = switched ? current : sessionChanges(baseline, current);
+    if (!Object.keys(edits).length) return null;
+    return { ...edits, meetingId: current.meetingId, write: {
+      writer, seq: ++sequence, ...(switched && { replaces: baseline.meetingId }),
+    } };
   }
-  const unsub = useGlossStore.subscribe((s, prev) => {
-    if (
-      !s.loaded ||
-      // The example meeting is not the user's: it never reaches the disk.
-      s.sample ||
-      // Coming back from it, the user's own meeting is saved as it is.
-      (!prev.sample &&
-        s.utterances === prev.utterances &&
-        s.speechUsage === prev.speechUsage &&
-        s.answers === prev.answers &&
-        s.screens === prev.screens &&
-        s.checkpoints === prev.checkpoints &&
-        s.minutes === prev.minutes &&
-        s.speakers === prev.speakers &&
-        s.brief === prev.brief &&
-        s.title === prev.title &&
-        s.meetingId === prev.meetingId &&
-        s.source === prev.source &&
-        s.onlineMic === prev.onlineMic &&
-        s.minutesTemplate === prev.minutesTemplate &&
-        s.qaMode === prev.qaMode &&
-        s.screenOn === prev.screenOn &&
-        s.crop === prev.crop &&
-        s.presentation === prev.presentation)
-    )
-      return;
-    dirty = true;
-    if (!timer)
-      timer = setTimeout(() => {
-        timer = undefined;
-        void save();
-      }, 600);
-  });
-  const flush = () => {
+  prepareArchive = pending;
+  async function refresh(force = false) {
+    if (saving && !force) { deferredRefresh = true; return; }
+    const n = ++remoteRead;
+    reading = true;
+    const remote = await api<Session>("/api/session").catch(() => null);
+    if (n !== remoteRead) return;
+    reading = false;
     const state = useGlossStore.getState();
-    if (!state.loaded || !dirty || state.sample) return;
-    const init = {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", ...langHeader() },
-      body: JSON.stringify(sessionOf(state)),
-      keepalive: true,
-    };
-    const persist = isWebOnly ? api("/api/session", init) : fetch("/api/session", init);
-    void persist.catch(() => {});
-  };
-  const flushWhenHidden = () => {
-    if (document.visibilityState === "hidden") flush();
-  };
-  if (isWebOnly) document.addEventListener("visibilitychange", flushWhenHidden);
+    if (!remote || disposed || state.sample) return;
+    if (state.meetingId !== baseline.meetingId && !force) return;
+    const local = state.meetingId === baseline.meetingId
+      ? remote.meetingId === baseline.meetingId ? sessionChanges(baseline, sessionOf(state)) : {}
+      : localStart ? sessionChanges(localStart, sessionOf(state)) : {};
+    // Keep defaults for older session formats; clear optional values removed by a different tab.
+    const next = Object.fromEntries(Object.keys(baseline).map(key => [key, remote[key as keyof Session]])) as Session;
+    next.source ??= state.source; next.qaMode ??= state.qaMode; next.speechUsage ??= normalizeSpeechUsage();
+    next.screens ??= []; next.checkpoints ??= []; next.speakers ??= {}; next.presentation ??= {};
+    const merged = mergeSession(next, local);
+    baseline = next;
+    localStart = undefined;
+    applying = true;
+    try { useGlossStore.setState(merged); } finally { applying = false; }
+    if (Object.keys(local).length) schedule(0);
+  }
+  if (channel) channel.onmessage = () => { void refresh(); };
+
+  async function save() {
+    if (disposed || applying || useGlossStore.getState().sample) return;
+    if (saving) { queued = true; return; }
+    const current = sessionOf(useGlossStore.getState()), edits = pending(current);
+    if (!edits) return;
+    if (reading) { remoteRead++; reading = false; deferredRefresh = true; }
+    saving = true;
+    try {
+      const { active } = await api<{ active: boolean }>("/api/session", { method: "PUT", body: JSON.stringify(edits) });
+      if (active) {
+        baseline = (edits.write.replaces || baseline.meetingId !== current.meetingId)
+          ? current : mergeSession(baseline, edits);
+        // Keep only actual session fields in the baseline for diffing.
+        baseline = sessionOf(baseline as State);
+        warned = false;
+        if (!disposed) channel?.postMessage(current.meetingId);
+      } else await refresh(true);
+    } catch {
+      if (!warned) toast.error(tr("会议记录未能保存，正在等待重试。", "Meeting changes could not be saved. Waiting to retry."));
+      warned = true;
+      if (!disposed) schedule(2000);
+    } finally {
+      saving = false;
+      if (deferredRefresh) { deferredRefresh = false; void refresh(); }
+      if (queued) { queued = false; if (!warned) void save(); }
+    }
+  }
+  function schedule(ms: number) {
+    if (timer !== undefined && ms !== 0) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { timer = undefined; void save(); }, ms);
+  }
+  const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+  const unsub = useGlossStore.subscribe((s, prev) => {
+    if (s.listening !== prev.listening) {
+      if (s.listening) window.addEventListener("beforeunload", beforeUnload);
+      else window.removeEventListener("beforeunload", beforeUnload);
+    }
+    if (!s.loaded || applying) return;
+    if (s.sample) {
+      if (!prev.sample) persistOnLeave(prev);
+      return;
+    }
+    if (prev.sample) { void refresh(); return; }
+    if (s.meetingId !== prev.meetingId) localStart = sessionOf(s);
+    watchHistoryWindow(s, prev);
+    const changed = Object.keys(baseline).some(key => s[key as keyof Session] !== prev[key as keyof Session]);
+    if (!changed) return;
+    const discrete = s.meetingId !== prev.meetingId || s.title !== prev.title ||
+      s.speakers !== prev.speakers || s.utterances.length !== prev.utterances.length;
+    schedule(discrete ? 0 : 600);
+  });
+  function persistOnLeave(state: State) {
+    if (!state.loaded || state.sample) return;
+    const edits = pending(sessionOf(state));
+    if (!edits) return;
+    const body = JSON.stringify(edits);
+    try { localStorage.setItem(recoveryKey, body); } catch { /* Try the network when browser storage is full. */ }
+    const small = new Blob([body]).size <= 48 * 1024;
+    void api("/api/session/flush", { method: "POST", body, keepalive: small }).then(() => {
+      try { if (localStorage.getItem(recoveryKey) === body) localStorage.removeItem(recoveryKey); } catch { /* Storage is optional. */ }
+      channel?.postMessage(state.meetingId);
+    }).catch(() => {});
+  }
+  const flush = () => persistOnLeave(useGlossStore.getState());
+  const visibility = () => { if (document.visibilityState === "hidden") flush(); else void refresh(); };
+  document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pagehide", flush);
+  schedule(0);
   return () => {
     flush();
     disposed = true;
+    if (prepareArchive === pending) prepareArchive = undefined;
     clearTimeout(timer);
     unsub();
-    if (isWebOnly) document.removeEventListener("visibilitychange", flushWhenHidden);
+    channel?.close();
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("beforeunload", beforeUnload);
     window.removeEventListener("pagehide", flush);
   };
 }

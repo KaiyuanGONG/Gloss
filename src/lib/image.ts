@@ -127,7 +127,7 @@ export function colorGrid(image: Drawable) {
 }
 
 /** A screenshot in the two sizes Gloss stores, plus its change-detection sample. */
-export async function shotFromBitmap(bitmap: ImageBitmap): Promise<Shot> {
+export async function shotFromBitmap(bitmap: ImageBitmap | HTMLImageElement): Promise<Shot> {
   const sample = sampleOf(bitmap);
   const colors = colorGrid(bitmap);
   const [full, thumb] = await Promise.all([
@@ -139,6 +139,17 @@ export async function shotFromBitmap(bitmap: ImageBitmap): Promise<Shot> {
 
 /** Pasted or dropped image files. */
 export async function shotFromFile(file: Blob) {
+  if (typeof createImageBitmap !== "function") {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return await shotFromBitmap(image);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
   const bitmap = await createImageBitmap(file);
   try {
     return await shotFromBitmap(bitmap);

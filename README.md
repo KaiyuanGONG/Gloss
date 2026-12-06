@@ -22,9 +22,13 @@
   <img src="docs/images/demo-light-en.svg" alt="A live demo of glosses on hard words, headphone interpretation, sound-alike correction to Kubernetes, talk cues checked off as you speak, and a suggested reply based on your documents." width="100%">
 </picture>
 
+**Heard in the meeting** · “Le vrai goulot d’étranglement reste le déploiement en production.”<br>
+**Live translation** · “The real bottleneck is still the production rollout.” *Goulot d’étranglement* means “bottleneck.”<br>
+**Suggested reply** · “Which rollout step is slowing us down?”
+
 ## Choose your setup in 30 seconds
 
-1. **Try it free.** [Apply for a trial](https://meetgloss.com/#trial) with a ready-to-use model allowance. One invitation covers the Web App (PWA) and Windows Desktop App for **7 days from first activation**. Preview and download anytime.
+1. **Try it free.** [Apply for a trial](https://meetgloss.com/#trial) with a ready-to-use model allowance. One invitation covers the Web App (PWA) and Windows Desktop App for **7 days from first activation**. Previewing the app and downloading the installer leave all seven days intact.
 2. **Bring your own API Key.** [Open the Web App (PWA)](https://app.meetgloss.com) or get the Windows installer from [GitHub Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) or the [invitation page](https://try.meetgloss.com). Add your key under **Settings → AI services**.
 3. **Run it on your computer.** [Start from source](#quick-start) or set up [free offline use with Whisper and a local model](docs/guide.md#privacy-mode).
 
@@ -111,7 +115,7 @@ Pick a mode under **New meeting** for cues, questions and notes shaped around th
 | Capability | Web App (PWA) | Windows Desktop App | Open-Source Local Build |
 | --- | --- | --- | --- |
 | Transcription, translation, answers, minutes | All five modes | All five modes | All five modes |
-| Audio and shared screen | Microphone, photos on mobile, shared tab on supported desktop browsers | Microphone and computer audio from any app | Microphone and shared tab; system audio depends on the browser and OS |
+| Audio and shared screen | Microphone, photos on mobile, shared tab on supported desktop browsers | Microphone, computer audio from any app, and shared screen capture | Microphone and shared tab; system audio depends on the browser and OS |
 | OCR | On-device OCR for supported browser workflows | Native Windows OCR | Native Windows OCR or PaddleOCR on macOS and Linux |
 | Meeting library | Current browser; replay and Markdown export | Local folder with Markdown | Local folder with Markdown |
 | Fully offline with local models | Use the Windows Desktop App or Open-Source Local Build | Whisper, Ollama or LM Studio | Whisper, Ollama or LM Studio |

@@ -383,12 +383,20 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
 function List() {
   const { tr: t } = useTr();
   const [list, setList] = useState<MeetingSummary[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const request = useRef(0);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [doomed, setDoomed] = useState<MeetingSummary | null>(null);
-  const load = () =>
-    listMeetings()
-      .then(setList)
-      .catch(() => setList([]));
+  const load = async () => {
+    const id = ++request.current;
+    setLoadFailed(false);
+    try {
+      const meetings = await listMeetings();
+      if (request.current === id) setList(meetings);
+    } catch {
+      if (request.current === id) setLoadFailed(true);
+    }
+  };
   // Read again whenever the list comes back into view (a meeting may have
   // been saved or deleted), and when meetings are saved somewhere else.
   const replaying = useGlossStore((s) => !!s.replay);
@@ -433,7 +441,12 @@ function List() {
         </header>
         <SearchAndAsk />
         <section aria-label={t("保存的会议", "Saved meetings")}>
-          {!list ? (
+          {loadFailed ? (
+            <div className="grid justify-items-start gap-2 py-6">
+              <p role="alert">{t("无法读取会议库。", "Could not load the meeting library.")}</p>
+              <Button variant="secondary" size="sm" onClick={() => void load()}>{t("重试", "Retry")}</Button>
+            </div>
+          ) : !list ? (
             <p className="flex items-center gap-2 py-6 text-[15px] text-muted">
               <LoaderCircle className="size-4 animate-spin" />
               {t("正在读取…", "Loading…")}
@@ -444,8 +457,8 @@ function List() {
               <p className="text-[17px] font-semibold tracking-[-0.01em]">{t("还没有保存过会议", "No saved meetings yet")}</p>
               <p className="max-w-md text-[15px] leading-relaxed text-muted">
                 {t(
-                  "会议结束时在「更多 → 结束并保存」里保存，它就会出现在这里，可以回放、搜索原话、跨会议提问。",
-                  "End a meeting with More → End and save and it appears here, to replay, search and ask about.",
+                  "在会议顶栏点「结束」并保存，就能在这里回放、搜索原话或跨会议提问。",
+                  "Select End meeting in the toolbar and save. You can then replay the meeting, find quotes or ask questions across meetings here.",
                 )}
               </p>
               {info && (

@@ -67,7 +67,9 @@ export const secretKey = (id: string) => "provider:" + id;
 
 export async function settings(db: WebStorage): Promise<Settings> {
   const saved = await db.get<Settings>("settings", CONFIG);
-  return { ...defaults, ...saved, providers: [...(saved?.providers ?? [])], roles: { ...defaults.roles, ...saved?.roles } };
+  const browserLang = !saved && typeof window !== "undefined" ? window.navigator.language.split("-")[0].toLowerCase() : "";
+  const targetLang = isLang(browserLang) ? browserLang : defaults.targetLang;
+  return { ...defaults, targetLang, ...saved, providers: [...(saved?.providers ?? [])], roles: { ...defaults.roles, ...saved?.roles } };
 }
 
 export function uniqueId(providers: SavedProvider[], stem: string) {

@@ -26,7 +26,7 @@
   <text class="heading" x="42" y="72">Gloss 与常见会议工具</text>
 <g class="comparison-wide"><g>
       <rect x="42" y="104" width="264" height="305" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
-      
+
       <g transform="translate(66 136) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5m-8 7H2m20 0h-2m-11 0v2m6-2v2"/><circle cx="12" cy="3.5" r="1.5"/></g>
       <text class="wide-title" x="66" y="220">录音机器人</text>
       <path d="M66 246h216" stroke="#333745" stroke-width="2"/>
@@ -34,7 +34,7 @@
     </g>
 <g>
       <rect x="326" y="104" width="264" height="305" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
-      
+
       <g transform="translate(350 136) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h4m2 0h4M7 14h10"/></g>
       <text class="wide-title" x="350" y="220">字幕插件</text>
       <path d="M350 246h216" stroke="#333745" stroke-width="2"/>
@@ -42,7 +42,7 @@
     </g>
 <g>
       <rect x="610" y="104" width="264" height="305" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
-      
+
       <g transform="translate(634 136) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.7-8.94A5.5 5.5 0 0 1 17 8.5a4.8 4.8 0 1 1 .3 9.5H7Z"/><rect x="10" y="12" width="4" height="3.5" rx=".8"/><path d="M11 12v-1a1 1 0 0 1 2 0v1"/></g>
       <text class="wide-title" x="634" y="220">纯云端提词器</text>
       <path d="M634 246h216" stroke="#333745" stroke-width="2"/>
@@ -58,7 +58,7 @@
     </g></g>
 <g class="comparison-compact"><g>
       <rect x="42" y="104" width="548" height="144" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
-      
+
       <g transform="translate(66 126) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5m-8 7H2m20 0h-2m-11 0v2m6-2v2"/><circle cx="12" cy="3.5" r="1.5"/></g>
       <text class="title" x="116" y="153">录音机器人</text>
       <text class="body" x="116" y="192">机器人加入会议</text>
@@ -66,7 +66,7 @@
     </g>
 <g>
       <rect x="610" y="104" width="548" height="144" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
-      
+
       <g transform="translate(634 126) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h4m2 0h4M7 14h10"/></g>
       <text class="title" x="684" y="153">字幕插件</text>
       <text class="body" x="684" y="192">提供字幕和页面翻译</text>
@@ -74,7 +74,7 @@
     </g>
 <g>
       <rect x="42" y="265" width="548" height="144" rx="22" fill="#141519" stroke="#333745" stroke-width="2" filter="url(#soft-shadow)"/>
-      
+
       <g transform="translate(66 287) scale(1.34)" fill="none" style="color:#a9afbf" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.7-8.94A5.5 5.5 0 0 1 17 8.5a4.8 4.8 0 1 1 .3 9.5H7Z"/><rect x="10" y="12" width="4" height="3.5" rx=".8"/><path d="M11 12v-1a1 1 0 0 1 2 0v1"/></g>
       <text class="title" x="116" y="314">纯云端提词器</text>
       <text class="body" x="116" y="353">在云端生成实时提示</text>

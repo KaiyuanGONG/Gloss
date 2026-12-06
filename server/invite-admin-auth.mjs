@@ -1,9 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
+import { isIP } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const LOGIN_MS = 10 * 60_000;
 export const ADMIN_SESSION_MS = 30 * 24 * 60 * 60_000;
+
+export function clientAddress(req) {
+  const peer = req.socket.remoteAddress;
+  // Only the operator's loopback reverse proxy supplies a trusted final hop.
+  const forwarded = req.get("X-Forwarded-For")?.split(",").at(-1)?.trim();
+  const address = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer) && isIP(forwarded || "") ? forwarded : peer;
+  if (isIP(address) === 6) return new URL("http://[" + address.split("%", 1)[0] + "]").hostname;
+  return address || "unknown";
+}
 
 // Only the SSH operator CLI can mint a login code. The public gateway can
 // exchange an unspent code or validate an existing browser session.

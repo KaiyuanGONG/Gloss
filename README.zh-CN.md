@@ -22,6 +22,10 @@
   <img src="docs/images/demo-light-zh.svg" alt="Gloss 动效演示。难词上方浮出注释，耳机可听同传。听错的「红蒙」按读音改为「鸿蒙」，讲过的要点自动勾选，旁边出现一条基于个人资料的建议回复。" width="100%">
 </picture>
 
+**会议原话** · “Le vrai goulot d’étranglement reste le déploiement en production.”<br>
+**实时译文** · “真正的瓶颈还是生产环境的部署。” *Goulot d’étranglement* 在这里指“瓶颈”。<br>
+**建议回答** · “部署的哪一步最耗时间？”
+
 ## 30 秒选好上手方式
 
 1. **先免费试试。** [申请 7 天免费体验](https://meetgloss.com/#trial)。模型额度已备好，无需写代码或申请 API Key。在线网页版（PWA）和 Windows 桌面版共用邀请额度，**从首次激活起计 7 天**。预览和下载安装包都不计时。

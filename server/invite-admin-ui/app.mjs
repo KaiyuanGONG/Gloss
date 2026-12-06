@@ -35,6 +35,8 @@ const approvalDialog = el("approval-dialog"), applicationLinkDialog = el("applic
 let pages = [null], nextCursor = null, filters = "";
 let loading = null, lastLoaded = 0, refreshFailed = false, timer = null;
 let applicationSyncVersion = 0;
+let applicationPages = [undefined], applicationNext = null;
+const selectedRoutes = new Map();
 let pendingIssue = null, issued = null, editing = null, approving = null;
 const openers = new Map();
 const applicationSends = new Set(), resendRequests = new Map();
@@ -83,8 +85,9 @@ async function api(endpoint, body) {
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
-    let detail = "";
-    try { detail = (await response.json())?.error?.message ?? ""; } catch { /* not JSON */ }
+    let problem;
+    try { problem = (await response.json())?.error; } catch { /* not JSON */ }
+    const detail = problem?.message ?? "";
     const messages = {
       400: detail && /[一-鿿]/.test(detail) ? detail : "请检查填写的内容后再试。",
       401: endpoint === "login" ? "登录码无效、已用过或已过期，请重新获取。" : "登录已过期，请重新登录。",
@@ -97,6 +100,7 @@ async function api(endpoint, body) {
     };
     const error = new Error(messages[response.status] || "管理服务暂时不可用，请稍后重试。");
     error.status = response.status;
+    error.code = problem?.code;
     throw error;
   }
   const text = await response.text();
@@ -271,6 +275,10 @@ function showLogin(message = "") {
   editing = null;
   approving = null;
   resendRequests.clear();
+  selectedRoutes.clear();
+  applicationPages = [undefined];
+  applicationNext = null;
+  pendingIssue = null;
   applicationSyncVersion++;
   if (options.applications) setMailStatusNote("");
   pages = [null]; nextCursor = null; filters = "";
@@ -518,11 +526,13 @@ function renderInvites(items) {
 
 // ---- Applications ----------------------------------------------------------
 
-function renderApplications(items) {
+function renderApplications({ items, waiting, failed, total, nextCursor }) {
   const body = el("applications");
   if (!body) return;
-  const waiting = items.filter((a) => a.status === "pending").length;
-  const failed = items.filter((a) => a.status === "send_failed").length;
+  applicationNext = nextCursor;
+  el("applications-page").textContent = `第 ${applicationPages.length} 页 · 共 ${total} 份申请`;
+  el("applications-previous").hidden = applicationPages.length <= 1;
+  el("applications-next").hidden = !nextCursor;
   el("pending-count").textContent = String(waiting);
   el("pending-note").textContent = failed ? `${failed} 份邮件发送失败，需要重试` : waiting ? "点这里去审核" : "没有待处理的申请";
   el("applications-metric").classList.toggle("warn", failed > 0);
@@ -532,6 +542,10 @@ function renderApplications(items) {
   body.replaceChildren(...items.map(applicationRow));
   el("applications-table").hidden = !items.length;
   el("applications-empty").hidden = !!items.length;
+  if (!items.length) {
+    el("applications-empty-title").textContent = total ? "本页已没有申请" : "还没有试用申请";
+    el("applications-empty-hint").textContent = total ? "点「上一页」继续查看申请。" : "有人在试用页提交邮箱后会出现在这里。通过后，邀请会直接发到对方邮箱。";
+  }
 }
 
 function applicationRow(item) {
@@ -571,11 +585,17 @@ function applicationRow(item) {
   if (item.status === "pending") {
     const route = document.createElement("select");
     route.setAttribute("aria-label", `${item.email} 的试用路线`);
-    approvalRoutes(route, mainland && options.mainland ? "mainland" : options.profile);
+    approvalRoutes(route, selectedRoutes.get(item.id) ?? (mainland && options.mainland ? "mainland" : options.profile));
+    route.addEventListener("change", () => selectedRoutes.set(item.id, route.value));
     controls.append(
       route,
-      applicationAction("通过并发送", "primary", (button) => sendApplication(item, "approve", { profile: route.value }, button)),
+      applicationAction("通过并发送", "primary", async (button) => {
+        const profile = route.value;
+        if (await ask({ title: "通过这份试用申请？", message: `将按「${PROFILES[profile]}」路线向 ${item.email} 发送邀请。`, ok: "确认发送", danger: false }))
+          await sendApplication(item, "approve", { profile }, button);
+      }),
       applicationAction("定制…", "secondary", (button) => openApproval(item, route.value, button)),
+      applicationAction("驳回", "secondary", () => rejectApplication(item)),
     );
   } else if (canManage) {
     controls.append(
@@ -586,6 +606,19 @@ function applicationRow(item) {
   } else controls.append(node("span", "hint", "—"));
   cell(row, "操作", controls, "cell-actions");
   return row;
+}
+
+async function rejectApplication(item) {
+  if (!await ask({ title: "驳回并删除这份申请？", message: `将删除 ${item.email} 的待审申请。不会签发邀请或发送邮件。`, ok: "驳回并删除" })) return;
+  try {
+    await api("applications/" + encodeURIComponent(item.id) + "/reject", {});
+    selectedRoutes.delete(item.id);
+    toast("已驳回并删除申请。");
+  } catch (error) {
+    if (expired(error)) return showLogin(errorText(error));
+    toast(errorText(error), { tone: "error" });
+  }
+  await refresh({ quiet: true });
 }
 
 function applicationAction(label, className, run) {
@@ -631,9 +664,10 @@ async function sendApplication(item, action, settings, button, errorField) {
   if (errorField) errorField.textContent = "";
   try {
     await api("applications/" + encodeURIComponent(item.id) + "/" + action, settings);
+    selectedRoutes.delete(item.id);
     resendRequests.delete(item.id);
     if (errorField) approvalDialog.close();
-    if (!dashboard.hidden) toast(`已把试用邀请发到 ${item.email}。`);
+    if (!dashboard.hidden) toast(`已把${PROFILES[settings.profile ?? item.profile] ?? "试用"}邀请发到 ${item.email}。`);
   } catch (error) {
     if (expired(error)) return showLogin(errorText(error));
     if (errorField && error.status !== 502) errorField.textContent = errorText(error);
@@ -704,11 +738,14 @@ async function syncMailStatus() {
   button.disabled = true;
   button.textContent = "正在同步…";
   try {
-    const result = await api("applications/mail-status", {});
+    const before = applicationPages.at(-1);
+    const result = await api("applications/mail-status", { before });
     if (dashboard.hidden) return;
-    applicationSyncVersion++;
-    renderApplications(result.items);
-    setMailStatusNote(result.sendingOnly ? "当前 Key 仅限发信，点「发信详情 ↗」前往 Resend 查看。"
+    if (before === applicationPages.at(-1)) {
+      applicationSyncVersion++;
+      renderApplications(result);
+    }
+    setMailStatusNote(result.sendingOnly ? "当前 Key 可能仅限发信或已失效。请检查密钥权限，或前往 Resend 查看发信详情。"
       : result.unavailable ? "部分投递状态暂时无法获取，请稍后同步。" : "");
     if (!result.sendingOnly && !result.unavailable) toast("已同步投递状态。");
   } catch (error) {
@@ -732,6 +769,12 @@ function selectTab(name, focus = false) {
   }
 }
 if (options.applications) {
+  el("applications-next").addEventListener("click", () => {
+    if (applicationNext) void refresh({ applicationStack: [...applicationPages, applicationNext] });
+  });
+  el("applications-previous").addEventListener("click", () => {
+    if (applicationPages.length > 1) void refresh({ applicationStack: applicationPages.slice(0, -1) });
+  });
   el("tab-invites").addEventListener("click", () => selectTab("invites"));
   el("tab-applications").addEventListener("click", () => selectTab("applications"));
   el("applications-metric").addEventListener("click", () => selectTab("applications", true));
@@ -778,21 +821,24 @@ function markUpdated(failed = false) {
   label.classList.toggle("stale", failed);
 }
 
-async function load(stack = pages) {
+async function load(stack = pages, applicationStack = applicationPages) {
   const before = stack.at(-1);
   const syncVersion = applicationSyncVersion;
   const query = new URLSearchParams(filters);
   if (before != null) query.set("before", before);
   const [result, incoming, overview] = await Promise.all([
     api("invitations" + (query.size ? "?" + query : "")),
-    options.applications ? api("applications") : null,
+    options.applications ? api("applications" + (applicationStack.at(-1) ? "?before=" + encodeURIComponent(applicationStack.at(-1)) : "")) : null,
     api("overview").catch((error) => { if (expired(error)) throw error; return null; }),
   ]);
   nextCursor = result.nextCursor;
   pages = stack;
   renderInvites(result.items);
   // An overview request can still be in flight after a newer mail sync has rendered.
-  if (incoming && syncVersion === applicationSyncVersion) renderApplications(incoming.items);
+  if (incoming && (syncVersion === applicationSyncVersion || applicationStack.at(-1) !== applicationPages.at(-1))) {
+    applicationPages = applicationStack;
+    renderApplications(incoming);
+  }
   renderOverview(overview);
   lastLoaded = Date.now();
   refreshFailed = false;
@@ -800,16 +846,16 @@ async function load(stack = pages) {
 }
 
 /** Loads again; `quiet` keeps errors to one toast and the data on screen. */
-async function refresh({ stack = pages, quiet = false } = {}) {
+async function refresh({ stack = pages, applicationStack = applicationPages, quiet = false } = {}) {
   while (loading) await loading;
   const button = el("refresh");
   button.classList.add("refreshing");
   el("panel-invites").setAttribute("aria-busy", "true");
   loading = (async () => {
-    try { await load(stack); }
+    try { await load(stack, applicationStack); }
     catch (error) {
       if (expired(error)) return showLogin(errorText(error));
-      if (!quiet || !refreshFailed) toast(errorText(error), { tone: "error", action: { label: "重试", run: () => void refresh({ stack }) } });
+      if (!quiet || !refreshFailed) toast(errorText(error), { tone: "error", action: { label: "重试", run: () => void refresh({ stack, applicationStack }) } });
       refreshFailed = true;
       markUpdated(true);
     } finally {
@@ -829,7 +875,7 @@ function scheduleRefresh() {
   stopRefresh();
   timer = setTimeout(async () => {
     const quietNow = document.visibilityState === "visible" && !dashboard.hidden && !issueDialog.open && !adjustDialog.open
-      && !approvalDialog?.open && !applicationLinkDialog?.open && menu.hidden;
+      && !approvalDialog?.open && !applicationLinkDialog?.open && !confirmDialog.open && menu.hidden;
     if (quietNow) await refresh({ quiet: true });
     if (!dashboard.hidden) scheduleRefresh();
   }, REFRESH_MS);
@@ -931,6 +977,7 @@ el("issue-form").addEventListener("submit", async (event) => {
     el("clear-filter").hidden = true;
     void refresh({ stack: [null], quiet: true });
   } catch (failure) {
+    if (failure.code === "INVITE_ISSUE_DELETED") pendingIssue = null;
     if (expired(failure)) return showLogin(errorText(failure));
     error.textContent = errorText(failure);
   } finally {

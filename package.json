@@ -29,7 +29,7 @@
     "start": "node server/index.mjs",
     "typecheck": "tsc --noEmit && node scripts/check-server.mjs",
     "test": "node --experimental-sqlite --experimental-strip-types --test tests/*.test.mjs",
-    "test:e2e": "vite build && node --experimental-sqlite --test --test-concurrency=1 tests/e2e/*.test.mjs",
+    "test:e2e": "vite build && npm run build:web && node --experimental-sqlite --test --test-concurrency=1 tests/e2e/*.test.mjs",
     "bench:fixtures": "node --experimental-strip-types scripts/make-screen-fixtures.mjs",
     "bench:screen": "node scripts/benchmark-screen.mjs",
     "screenshots": "vite build && node --experimental-strip-types scripts/readme-screenshots.mjs",
@@ -115,6 +115,8 @@
       "!**/node_modules/paddleocr/dist/*.map"
     ],
     "extraResources": [
+      { "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" },
+      { "from": "dist-app/frontend-licenses.md", "to": "frontend-licenses.md" },
       { "from": "output/desktop-models/asr-preview", "to": "asr-preview", "filter": ["vosk-model-small-en-us-0.15.zip"] }
     ],
     "asarUnpack": [

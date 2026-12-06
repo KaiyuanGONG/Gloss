@@ -1,7 +1,4 @@
-import { cleanPresentation } from "../lib/slide-cues.mjs";
-import { isKnownScene, normalizeScene } from "../lib/scenes.mjs";
-import { normalizeSpeechUsage } from "../lib/speech-usage.mjs";
-import type { Session } from "../lib/store.ts";
+import { hasArchiveContent, openSession, writeSession } from "../lib/session-merge.mjs";
 import { createAiRoutes } from "./ai-routes.ts";
 import { browserAsset, isBrowserAsset, liveScreenKey } from "./assets.ts";
 import { createDocuments } from "./documents.ts";
@@ -21,28 +18,6 @@ type RuntimeOptions = {
   assetWorker?: () => Promise<void>;
   onInviteError?: (message: string) => void;
 };
-
-function activeSession(value: Partial<Session>) {
-  if (!Array.isArray(value?.utterances) || !Array.isArray(value.answers))
-    throw apiError("会议记录格式不正确。 / Invalid meeting session.");
-  return {
-    utterances: value.utterances.slice(-3000),
-    answers: value.answers.slice(0, 100),
-    screens: Array.isArray(value.screens) ? value.screens.slice(-400) : [],
-    checkpoints: Array.isArray(value.checkpoints) ? value.checkpoints.slice(-300) : [],
-    speechUsage: normalizeSpeechUsage(value.speechUsage),
-    minutes: value.minutes && typeof value.minutes === "object" ? value.minutes : null,
-    speakers: value.speakers && typeof value.speakers === "object" && !Array.isArray(value.speakers) ? value.speakers : {},
-    meetingId: typeof value.meetingId === "string" ? value.meetingId.slice(0, 64) : undefined,
-    title: typeof value.title === "string" ? value.title.slice(0, 200) : undefined,
-    brief: value.brief && typeof value.brief === "object" ? value.brief : null,
-    source: value.source, qaMode: value.qaMode, onlineMic: value.onlineMic,
-    minutesTemplate: isKnownScene(value.minutesTemplate) ? normalizeScene(value.minutesTemplate) : undefined,
-    screenOn: value.screenOn === true,
-    crop: value.crop && typeof value.crop === "object" ? value.crop : null,
-    presentation: cleanPresentation(value.presentation),
-  };
-}
 
 export function createWebRuntime({
   db = createIndexedStorage(),
@@ -84,12 +59,29 @@ export function createWebRuntime({
   async function local(request: Request, path: string): Promise<Response | undefined> {
     const method = request.method;
     if (method === "GET" && isBrowserAsset(path)) return browserAsset(db, path);
-    if (path === "/api/session") {
-      if (method === "GET") return json((await db.get("session", "active")) ?? null);
-      if (method === "PUT") {
-        await db.put("session", "active", activeSession(await request.json()));
-        return json({ ok: true });
-      }
+    if (path === "/api/session" && method === "GET") return json((await db.get("session", "active")) ?? null);
+    const opening = path === "/api/session/open" && method === "POST";
+    if (opening || (path === "/api/session" && method === "PUT") || (path === "/api/session/flush" && method === "POST")) {
+      const body = await request.json();
+      return db.update(opening ? ["session"] : ["session", "meetings", "documents", "screens", "glossary", "settings"], async (tx) => {
+        const previous = await tx.get("session", "active");
+        const { session, active, overflow } = opening
+          ? { session: openSession(previous, body.meetingId), active: true }
+          : writeSession(previous, body);
+        if (previous !== session) {
+          const archive = session._archive;
+          if (!opening && ((overflow && hasArchiveContent(overflow)) || (archive && hasArchiveContent(session) && (archive.waiting || await tx.get("meetings", session.meetingId))))) {
+            const config = archive ?? await tx.get<{ saveScreens?: boolean }>("settings", "config");
+            await meetings.archiveInTransaction(tx, {
+              id: session.meetingId, session: { ...archive, ...(overflow ?? session) },
+              checkpointOnly: true, saveScreens: !!config?.saveScreens,
+            }, archive?.ui ?? (request.headers.get("X-Gloss-Lang") === "en" ? "en" : "zh"), false);
+            if (archive?.waiting) delete archive.waiting;
+          }
+          await tx.put("session", "active", session);
+        }
+        return json(opening ? session : { ok: true, active });
+      });
     }
     if (path === "/api/glossary/extract" && method === "POST") {
       const { docId } = await request.json();

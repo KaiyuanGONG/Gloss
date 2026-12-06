@@ -62,8 +62,8 @@ test("An invitation: the trial badge, the gateway in the summary, the providers 
     const dialog = page.getByRole("dialog");
     const summary = dialog.locator('[data-routes-mode="trial"]');
     await summary.waitFor();
-    for (const name of ["OpenAI", "Google Gemini", "Anthropic", "不保存音频、文字和截图"]) assert.ok((await summary.innerText()).includes(name), name);
-    assert.match(await dialog.locator('[data-route="deep"]').innerText(), /经 Gloss 试用发给 Anthropic（claude-sonnet-5-5）/);
+    for (const name of ["OpenAI", "Google Gemini", "Anthropic", new URL(provider.url).host, "留存策略由该网关运营方决定"]) assert.ok((await summary.innerText()).includes(name), name);
+    assert.match(await dialog.locator('[data-route="deep"]').innerText(), /经 127\.0\.0\.1:\d+ 发给 Anthropic（claude-sonnet-5-5）/);
   } finally {
     await close();
   }

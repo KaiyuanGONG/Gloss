@@ -898,3 +898,10 @@
 .driver-popover > * {
   zoom: var(--ui-zoom, 1);
 }
+
+/* A focused toolbar button can keep its tooltip open after a touch menu closes. */
+@media (hover: none) {
+  [data-radix-popper-content-wrapper]:has([role="tooltip"]) {
+    pointer-events: none;
+  }
+}

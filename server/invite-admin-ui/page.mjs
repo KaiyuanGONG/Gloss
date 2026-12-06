@@ -26,10 +26,15 @@ function applicationsPanel() {
             <tbody id="applications"></tbody>
           </table>
           <div id="applications-empty" class="empty-state" hidden>
-            <p class="empty-title">还没有试用申请</p>
-            <p class="hint">有人在试用页提交邮箱后会出现在这里。通过后，邀请会直接发到对方邮箱。</p>
+            <p class="empty-title" id="applications-empty-title">还没有试用申请</p>
+            <p class="hint" id="applications-empty-hint"></p>
           </div>
         </div>
+        <nav class="pagination" aria-label="试用申请翻页">
+          <button type="button" class="secondary" id="applications-previous" hidden>上一页</button>
+          <span id="applications-page" aria-live="polite"></span>
+          <button type="button" class="secondary" id="applications-next" hidden>下一页</button>
+        </nav>
       </section>`;
 }
 

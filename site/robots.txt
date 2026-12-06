@@ -1,0 +1,11 @@
+# Public search crawlers can discover the official website.
+User-agent: *
+Allow: /
+
+# These controls are separate from regular search crawling.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+Disallow: /
+
+Sitemap: https://meetgloss.com/sitemap.xml

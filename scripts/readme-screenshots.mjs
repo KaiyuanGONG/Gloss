@@ -1244,7 +1244,7 @@ function writeReadmeCards(outputDir, langs) {
       `<path d="M42 427h1116" stroke="${colors.line}" stroke-width="2"/>`,
       label(42, 463, words.featureTitle, "section-heading"),
       ...features,
-    ].join("\n"));
+    ].join("\n")).replace(/[ \t]+$/gm, "");
   }
 
   function modes(lang, colors) {

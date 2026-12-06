@@ -378,11 +378,13 @@ test("First-run Web App guide fits all three steps at 360×780", options, async 
     assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y >= 0 && box.y + box.height <= 780,
       `Welcome step ${step} is outside 360×780: ${JSON.stringify(box)}`);
     await fits(page, `Welcome step ${step}`);
+    await reachable(guide.getByRole("button", { name: "切换到中文" }), `Welcome step ${step} language switch`, 44);
     for (const button of await guide.locator("footer button").all()) await reachable(button, `Welcome step ${step}`, 44);
   };
 
   const target = guide.getByRole("combobox", { name: "Your language" });
   const meeting = guide.getByRole("combobox", { name: "Language of most meetings" });
+  assert.equal(await target.inputValue(), "en", "a fresh browser uses its supported language");
   await meeting.selectOption("fr");
   await target.selectOption("zh");
   await checkStep(1);

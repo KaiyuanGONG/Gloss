@@ -4,7 +4,7 @@
 // search service sees the query and nothing else of the meeting. Privacy mode
 // never searches.
 import { fail } from "./errors.mjs";
-import { SEARCH_KEY_ID, SEARCH_KINDS, captureSearchRoute, envKey, patchSettings, refreshSearchStatus, sameSearchRoute, saveProviderKey, searchKey, searchSetup, searchView, settings } from "./config.mjs";
+import { SEARCH_KEY_ID, SEARCH_KINDS, captureSearchRoute, envKey, patchSettings, refreshSearchStatus, sameSearchRoute, saveSearchKey, searchKey, searchSetup, searchView, settings } from "./config.mjs";
 import { MAX_RESULTS, cleanResults, searchWith } from "./search-services.mjs";
 
 export { MAX_RESULTS, cleanResults };
@@ -26,7 +26,7 @@ export function setSearch(body = {}) {
   const kind = typeof body.kind === "string" ? body.kind : "";
   if (!kind) {
     patchSettings({ search: null });
-    saveProviderKey(SEARCH_KEY_ID, "");
+    saveSearchKey("");
     return;
   }
   if (!SEARCH_KINDS.includes(kind)) throw fail("input", "不认识这个联网查询服务。");
@@ -35,7 +35,7 @@ export function setSearch(body = {}) {
   const baseUrl = kind === "searxng" ? checkUrl(typeof body.baseUrl === "string" ? body.baseUrl.trim() : "") : undefined;
   if (!baseUrl && !key && !(sameService ? searchKey(kind) : envKey(SEARCH_KEY_ID)))
     throw fail("input", "请填写联网查询服务的 Key。");
-  if (key || !sameService) saveProviderKey(SEARCH_KEY_ID, key);
+  if (key || !sameService) saveSearchKey(key);
   patchSettings({ search: baseUrl ? { kind, baseUrl } : { kind } });
 }
 

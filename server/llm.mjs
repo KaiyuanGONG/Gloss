@@ -228,7 +228,7 @@ export function supportsVision(ref) {
   if (provider.kind === "local") return localVision(model);
   if (provider.kind === "openai") return namedVision(model);
   return (
-    (provider.kind === "anthropic" ? directVision(model) : modelInfo(model)?.vision) ?? VISION_NAMES.test(model)
+    (provider.kind === "anthropic" ? directVision(provider, model) : modelInfo(model)?.vision) ?? VISION_NAMES.test(model)
   );
 }
 

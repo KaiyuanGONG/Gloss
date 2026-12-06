@@ -11,6 +11,8 @@ test("visual questions use the screen at the time of speech; plain questions sta
   const pick = (question, options) => questionScreen(screens, { question, ...options })?.id;
   assert.equal(pick("When do we ship?"), undefined);
   assert.equal(pick("左边的蓝线代表什么？", { at: 3 }), "one");
+  assert.equal(pick("两张照片里的预算依次是多少？"), "two");
+  assert.equal(pick("How do the two pictures compare?"), "two");
   assert.equal(pick("Que voit-on à l’écran ?", { at: 3 }), "one");
   assert.equal(pick("What did the previous slide show?"), "one");
   assert.equal(pick("Explain why", { screenId: "one" }), "one");

@@ -153,6 +153,11 @@ tr.attention:hover { background: color-mix(in srgb, var(--warn) 10%, transparent
 #invites-table th:nth-child(1) { width: 27%; }
 #invites-table th:nth-child(3) { width: 30%; }
 #applications-table th:nth-child(1) { width: 32%; }
+@media (min-width: 1100px) {
+  #applications-table th:nth-child(1) { width: 27%; }
+  #applications-table .cell-actions { width: 1%; }
+  #applications-table .approve-controls { flex-wrap: nowrap; }
+}
 .who { font-weight: 600; overflow-wrap: anywhere; }
 .who.unnamed { color: var(--muted); font-weight: 500; }
 .sub { display: block; margin-top: 2px; font-size: 12px; color: var(--faint); font-family: var(--font-mono); overflow-wrap: anywhere; }

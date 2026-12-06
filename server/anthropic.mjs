@@ -20,6 +20,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const HEADROOM = { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 };
 /** @type {Map<string, { vision: boolean, adaptive: boolean, efforts: string[], maxTokens: number }>} */
 const caps = new Map();
+const capabilityKey = (provider, model) => `${provider.baseUrl ?? ""}\n${model}`;
 function readCaps(model) {
   const c = model.capabilities;
   return {
@@ -32,15 +33,16 @@ function readCaps(model) {
   };
 }
 async function capsFor(provider, model) {
-  if (!caps.has(model))
+  const key = capabilityKey(provider, model);
+  if (!caps.has(key))
     try {
-      caps.set(model, readCaps(await sdk(provider).models.retrieve(model)));
+      caps.set(key, readCaps(await sdk(provider).models.retrieve(model)));
     } catch (error) {
       throw friendly(error);
     }
-  return caps.get(model);
+  return caps.get(key);
 }
-export const directVision = (model) => caps.get(model)?.vision;
+export const directVision = (provider, model) => caps.get(capabilityKey(provider, model))?.vision;
 
 /** Claude models available to this key, for the model picker. */
 export async function anthropicModels(provider, signal) {
@@ -51,7 +53,7 @@ export async function anthropicModels(provider, signal) {
       signal?.throwIfAborted();
       if (model.lifecycle === "retired") continue;
       const c = readCaps(model);
-      caps.set(model.id, c);
+      caps.set(capabilityKey(provider, model.id), c);
       out.push({
         id: model.id,
         name: model.display_name,

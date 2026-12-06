@@ -20,5 +20,17 @@ www.{$GLOSS_SITE_HOST:meetgloss.com} {
 	}
 	@assets path *.css *.js *.svg *.png
 	header @assets Cache-Control "public, max-age=3600"
-	file_server
+	route {
+		@legacy_home path /index.html
+		redir @legacy_home /{http.request.uri.prefixed_query} 301
+		@legacy_privacy path /privacy.html /privacy.html/ /privacy/
+		redir @legacy_privacy /privacy{http.request.uri.prefixed_query} 301
+		@privacy path /privacy
+		rewrite @privacy /privacy.html
+		file_server
+	}
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
 }
