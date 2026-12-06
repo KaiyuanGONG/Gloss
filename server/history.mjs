@@ -13,6 +13,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -25,6 +26,7 @@ import { displayMinutes, ownerLabel, speakerText } from "../src/lib/minutes.mjs"
 import { screensToKeep } from "../src/lib/screen-keep.mjs";
 import { normalizeSpeechUsage } from "../src/lib/speech-usage.mjs";
 import { parseCheckpoint } from "../src/lib/checkpoints.mjs";
+import { AUDIO_FILE, audioFileName, cleanAudio } from "../src/lib/audio-timeline.mjs";
 
 /** Where meetings were kept before they had folders: one JSON file each. */
 export const oldMeetingsDir = path.join(dataDir, "meetings");
@@ -50,6 +52,8 @@ export function compactMeeting(session, id, ui = "zh") {
       at: u.at,
       en: u.en,
       ...(u.id ? { id: str(u.id, 100) } : {}),
+      // Where the line starts in the meeting's recording, if one is kept.
+      ...(Number.isFinite(u.spokenAt) ? { spokenAt: u.spokenAt } : {}),
       ...(u.joinedFrom ? { joinedFrom: str(u.joinedFrom, 100) } : {}),
       ...(u.translationLead ? { translationLead: str(u.translationLead, 400) } : {}),
       ...(u.translatedWithNext === true ? { translatedWithNext: true } : {}),
@@ -221,6 +225,8 @@ function complete(meeting) {
     answers: Array.isArray(meeting.answers) ? meeting.answers : [],
     speakers: meeting.speakers && typeof meeting.speakers === "object" ? meeting.speakers : {},
     minutes: meeting.minutes && typeof meeting.minutes === "object" ? meeting.minutes : null,
+    // Older meetings have no recording; a broken description is left out.
+    audio: cleanAudio(meeting.audio),
   };
 }
 /**
@@ -381,6 +387,9 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
     filed.push({ ...(docId ? { id: docId } : {}), name, file, chars: doc.text.length });
   }
   if (filed.length) meeting.documents = filed;
+  // A recording saved with an earlier save of this meeting stays, while its files do.
+  const audio = cleanAudio(previous?.audio);
+  if (audio && audio.files.every((file) => existsSync(path.join(folder, file.name)))) meeting.audio = audio;
   writeWhole(path.join(folder, MEETING_FILE), JSON.stringify(meeting));
   for (const [name, text] of Object.entries(meetingFiles(meeting, ui))) writeWhole(path.join(folder, name), text);
   cache.delete(path.join(folder, MEETING_FILE));
@@ -405,6 +414,79 @@ export function updateArchivedMinutes(id, patch, ui) {
   const file = path.join(found.folder, MEETING_FILE);
   writeWhole(file, JSON.stringify(meeting));
   cache.delete(file);
+}
+
+/** Moves an uploaded file into place; a library on another drive gets a copy. */
+function moveInto(from, to) {
+  const tmp = `${to}.tmp`;
+  try {
+    renameSync(from, tmp);
+  } catch {
+    copyFileSync(from, tmp);
+    rmSync(from, { force: true });
+  }
+  renameSync(tmp, to);
+}
+
+/**
+ * Keeps a meeting's recording in its folder: audio.webm (audio-2.webm… when
+ * the page was reloaded mid-meeting) and its description in meeting.json.
+ * `uploads` are the files as received ({ path, size }), in order; `meta` says
+ * their type, their lengths and the meeting stretches they cover. Replaces a
+ * recording saved before. Returns the description.
+ */
+export function saveMeetingAudio(id, uploads, meta) {
+  if (!validId(id)) throw new Error("无效的会议编号。");
+  const found = scan().find((item) => item.entry.meeting.id === id);
+  if (!found) throw new Error("这场会议不存在。");
+  const lengths = Array.isArray(meta?.files) ? meta.files : [];
+  if (!uploads.length || uploads.length !== lengths.length) throw new Error("录音文件不完整，请重试。");
+  const audio = cleanAudio({
+    mime: meta?.mime,
+    segments: meta?.segments,
+    files: uploads.map((file, i) => ({ name: audioFileName(meta?.mime, i), durationSec: lengths[i]?.durationSec, bytes: file.size })),
+  });
+  if (!audio || audio.files.length !== uploads.length) throw new Error("录音格式不正确。");
+  const folder = found.folder;
+  for (const [i, file] of uploads.entries()) {
+    const to = path.join(folder, audio.files[i].name);
+    if (!inside(to, folder)) throw new Error("录音格式不正确。");
+    moveInto(file.path, to);
+  }
+  // Files of an earlier recording that this one does not have.
+  for (const old of found.entry.meeting.audio?.files ?? [])
+    if (!audio.files.some((file) => file.name === old.name) && AUDIO_FILE.test(old.name)) rmSync(path.join(folder, old.name), { force: true });
+  const file = path.join(folder, MEETING_FILE);
+  writeWhole(file, JSON.stringify({ ...found.entry.meeting, audio }));
+  cache.delete(file);
+  return audio;
+}
+
+/** Deletes a saved meeting's recording, files and description; the meeting stays. */
+export function deleteMeetingAudio(id) {
+  const found = validId(id) ? scan().find((item) => item.entry.meeting.id === id) : undefined;
+  if (!found) throw new Error("这场会议不存在。");
+  const { audio, ...meeting } = found.entry.meeting;
+  for (const name of readdirSync(found.folder))
+    if (AUDIO_FILE.test(name)) {
+      try { unlinkSync(path.join(found.folder, name)); } catch { /* already gone */ }
+    }
+  const file = path.join(found.folder, MEETING_FILE);
+  if (audio) {
+    writeWhole(file, JSON.stringify(meeting));
+    cache.delete(file);
+  }
+}
+
+/** A file of a saved meeting's recording: its path and type, or null. */
+export function meetingAudioFile(id, name) {
+  if (!validId(id) || typeof name !== "string" || !AUDIO_FILE.test(name)) return null;
+  const found = scan().find((item) => item.entry.meeting.id === id);
+  const listed = found?.entry.meeting.audio?.files.find((file) => file.name === name);
+  if (!listed) return null;
+  const file = path.join(found.folder, name);
+  if (!inside(file, found.folder) || !existsSync(file)) return null;
+  return { file, type: found.entry.meeting.audio.mime.split(";")[0] };
 }
 
 /** Deletes a meeting: its whole folder, pictures and Markdown files included. */
@@ -433,6 +515,7 @@ function summaryOf(m, folder) {
     answers: m.answers?.length ?? 0,
     documents: m.documents?.length ?? 0,
     hasMinutes: !!m.minutes,
+    ...(m.audio ? { audioSec: Math.round(m.audio.durationSec) } : {}),
     participants: Object.values(m.speakers ?? {}).map((s) => s.name).filter(Boolean),
     summary: speakerText(m.minutes?.summary?.[0] ?? m.checkpoints?.[0]?.title ?? "", m.speakers, m.archiveLang),
     folder,

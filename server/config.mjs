@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
 import { cleanNames } from "../src/lib/addressed.mjs";
-import { isKnownScene, normalizeScene } from "../src/lib/scenes.mjs";
+import { DEFAULT_REPLY_STYLE, patchMeetingPresetSettings, readMeetingPresetSettings } from "../src/lib/meeting-presets.mjs";
 import {
   PRESETS,
   REQUIRED_ROLES,
@@ -51,6 +51,11 @@ export const defaults = {
   libraryDir: "",
   /** Keep the screenshots of a meeting when it is saved. */
   saveScreens: false,
+  /**
+   * Keep the meeting's recording when it is saved. Off: the recording made
+   * during the meeting stays on this device and is deleted when it ends.
+   */
+  saveAudio: false,
   qaEffort: "none",
   deepEffort: "medium",
   meetingLang: "en",
@@ -94,6 +99,9 @@ export const defaults = {
    */
   scene: "general",
   sceneNote: "",
+  replyStyle: DEFAULT_REPLY_STYLE,
+  presets: [],
+  activePresetId: null,
   /**
    * Privacy mode: speech is recognized in the browser, every model call goes
    * to a local service, screens are read by local OCR. Nothing is sent to a
@@ -251,8 +259,7 @@ export function settings({ raw = false } = {}) {
   const saved = {
     ...defaults,
     ...stored,
-    // Earlier versions wrote "client" and "internal": read as business and general.
-    scene: normalizeScene(stored.scene),
+    ...readMeetingPresetSettings(stored),
     providers: Array.isArray(stored.providers) ? stored.providers : [],
     roles: { ...defaults.roles, ...stored.roles },
   };
@@ -358,7 +365,7 @@ function applyLocalFields(next, body) {
 }
 
 /** Validated settings from a PUT body; unknown fields are ignored. */
-export function updateSettings(body) {
+export function updateSettings(body, lang = "zh") {
   const next = settings({ raw: true });
   if (body.inviteService === null) next.inviteService = null;
   else if (typeof body.inviteService === "string") {
@@ -401,9 +408,6 @@ export function updateSettings(body) {
     next.separation = body.separation;
   if (Number.isInteger(body.speakerMax) && body.speakerMax >= 0 && body.speakerMax <= 8)
     next.speakerMax = body.speakerMax;
-  if (isKnownScene(body.scene)) next.scene = normalizeScene(body.scene);
-  if (typeof body.sceneNote === "string")
-    next.sceneNote = body.sceneNote.trim().slice(0, 1500);
   if (typeof body.privacy === "boolean") next.privacy = body.privacy;
   applyLocalFields(next, body);
   if (typeof body.hfMirror === "string") {
@@ -413,7 +417,7 @@ export function updateSettings(body) {
     next.hfMirror = url;
   }
   if (LOCAL_STT.includes(body.localStt)) next.localStt = body.localStt;
-  for (const key of ["alertOn", "alertSound", "autoGlossary", "checkpoints", "autoMinutes", "diarize", "onboarded", "saveScreens"])
+  for (const key of ["alertOn", "alertSound", "autoGlossary", "checkpoints", "autoMinutes", "diarize", "onboarded", "saveScreens", "saveAudio"])
     if (typeof body[key] === "boolean") next[key] = body[key];
   if ([1, 2, 3, 5].includes(body.checkpointMinutes))
     next.checkpointMinutes = body.checkpointMinutes;
@@ -422,6 +426,7 @@ export function updateSettings(body) {
   if (["fewer", "more"].includes(body.annotateLevel))
     next.annotateLevel = body.annotateLevel;
   if (["name", "view"].includes(body.alertScope)) next.alertScope = body.alertScope;
+  patchMeetingPresetSettings(next, body, lang);
   saveJson("settings.json", next);
   return next;
 }
@@ -503,8 +508,7 @@ export function searchView(raw = settings({ raw: true })) {
 const hint = (key) => (key ? `…${key.slice(-4)}` : null);
 
 /** Settings for the browser: services without their keys, and what each job resolves to. */
-export function publicConfig() {
-  const raw = settings({ raw: true });
+export function publicConfig(raw = settings({ raw: true })) {
   const providers = raw.providers.map((p) => ({
     ...p,
     key: hint(providerKey(p.id, p)),

@@ -301,7 +301,8 @@ test("The new meeting page: translation, session mode, background and documents 
     assert.equal(await modes.getByRole("radio", { name: /通用会议/ }).getAttribute("aria-checked"), "true");
     const auto = page.getByRole("radio", { name: "别人的每个问题都给回答" });
     assert.equal(await auto.getAttribute("aria-checked"), "false");
-    assert.equal(await page.getByRole("textbox", { name: /^会议背景/ }).getAttribute("placeholder"), "你的角色、参会人是谁、想讨论什么。例如：和产品、设计同步下周发版计划。");
+    const generalBackground = page.getByRole("textbox", { name: /^会议背景/ });
+    assert.match(await generalBackground.getAttribute("placeholder"), /角色、参会人和议题.*希望 Gloss 怎么帮你答/);
     await modes.getByRole("radio", { name: /求职面试/ }).click();
     await until(async () => (await config()).scene === "interview", "the mode was not saved");
     await until(async () => (await auto.getAttribute("aria-checked")) === "true", "an interview did not turn automatic answers on");
@@ -449,7 +450,7 @@ test("Settings keeps basic preferences, advanced controls and help easy to find"
     const dialog = page.getByRole("dialog");
     const nav = dialog.locator("aside");
     await nav.getByRole("button", { name: "语言", exact: true }).waitFor();
-    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "AI 服务", "保存位置", "隐私", "数据去向", "称呼与提醒", "外观", "高级", "使用帮助"]);
+    assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["语言", "我的常用方案", "AI 服务", "保存位置", "隐私", "数据去向", "称呼与提醒", "外观", "高级", "使用帮助"]);
 
     // AI services: the connected services, then the four jobs; the deep model only on request.
     await nav.getByRole("button", { name: "AI 服务" }).click();

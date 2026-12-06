@@ -3,6 +3,11 @@ import type { WebStorage } from "./storage.ts";
 
 export const liveScreenKey = (id: string) => `live/${id}`;
 export const savedScreenKey = (meeting: string, file: string) => `meeting/${meeting}/${file}`;
+/**
+ * A saved meeting's recording (audio.webm…) sits beside its screenshots, under
+ * the same meeting/<id>/ prefix, so deleting the meeting deletes it too.
+ */
+export const savedAudioKey = savedScreenKey;
 
 export function isBrowserAsset(path: string) {
   return path === "/api/health" || /^\/api\/(?:screens\/[^/]+|meetings\/[\w-]+\/screens\/[^/]+)$/.test(path);

@@ -198,7 +198,7 @@ Open **Settings → Where data goes** to see your active setup.
 | Web search | A short query for a typed question when **Web** is on | Off |
 | Read-aloud | System or browser voice | Local voice |
 
-Speech segmentation, speaker separation, sound-alike correction, name alerts, upload OCR, keyword search and the meeting library run on your computer. The Web App (PWA) saves transcripts, screen summaries, minutes and any retained screenshots in its browser database. The Windows Desktop App and Open-Source Local Build store meetings, documents, settings and API Keys on your computer without encryption. Their local server listens on `127.0.0.1` by default. Chrome or Edge can send microphone audio to its own provider when you use browser speech recognition.
+Speech segmentation, speaker separation, sound-alike correction, name alerts, upload OCR, keyword search and the meeting library run on your computer. The Web App (PWA) saves transcripts, screen summaries, minutes and any retained screenshots and recordings in its browser database. A meeting recording is optional: it stays on your device and is kept only when you tick it at the end. The Windows Desktop App and Open-Source Local Build store meetings, documents, settings and API Keys on your computer without encryption. Their local server listens on `127.0.0.1` by default. Chrome or Edge can send microphone audio to its own provider when you use browser speech recognition.
 
 </details>
 

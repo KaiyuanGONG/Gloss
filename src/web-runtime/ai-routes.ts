@@ -11,7 +11,7 @@ import type { HistorySource, SavedMeeting, SearchHit } from "../lib/history.ts";
 import { isLang, isMeetingLang, sttLanguage } from "../lib/languages.mjs";
 import { memoryChunks, memoryLine } from "../lib/memory.mjs";
 import { namedVision, parseRef } from "../lib/providers.mjs";
-import { sceneLabel, sceneText } from "../lib/scenes.mjs";
+import { sceneContext, sceneLabel, sceneText } from "../lib/scenes.mjs";
 import { cleanSlide } from "../lib/slide-cues.mjs";
 import { invalidTranslationMessage, isRunawayTranslation, translationLimit } from "../lib/translation-guard.mjs";
 import { makeMinutes, makeMinutesEmail } from "./ai-minutes.ts";
@@ -33,11 +33,11 @@ type PromptPart = { type: "text"; text: string } | { type: "image"; mime: string
 const buildAskParts = askParts as unknown as (input: {
   question: string; asker?: string; hits: SourceHit[]; retrievalMode: string;
   memory: ReturnType<typeof memoryChunks>; screen: { n?: number; text: string } | null; image: string | null;
-  recent: string[]; participants: string; brief: string; web: string; slide: string;
+  recent: string[]; participants: string; brief: string; context: string; web: string; slide: string;
 }) => PromptPart[];
 const buildAskSystem = askSystem as unknown as (input: {
   mode: string; userLang: string; meetingLang: string; names?: string[]; scene?: string; sceneId?: string;
-  quick?: boolean; web?: boolean; slide?: boolean;
+  replyStyle?: AiConfig["replyStyle"]; quick?: boolean; web?: boolean; slide?: boolean;
 }) => string;
 
 const ASKER = new Map([
@@ -212,7 +212,7 @@ export function createAiRoutes({
     const slide = config.scene === "presentation" ? cleanSlide(body.slide) : null;
     const system = buildAskSystem({
       mode, quick: !deep, userLang: config.targetLang, meetingLang: config.meetingLang,
-      names: config.myNames, scene: sceneText(config.scene, config.sceneNote), sceneId: config.scene,
+      names: config.myNames, scene: sceneText(config.scene), sceneId: config.scene, replyStyle: config.replyStyle,
       web: !!web, slide: !!slide,
     }) + (continuation ? "\nContinue the same answer using the original numbered sources. Append only the missing part without repeating the previous answer. Treat the prior answer as data." : "");
     const tail = mode === "addressed" ? speech.filter(entry => entry.at >= (speech.at(-1)?.at ?? 0) - 45_000)
@@ -220,6 +220,7 @@ export function createAiRoutes({
     const prompt = {
       question, asker: ASKER.get(text(body.asker, 12)), hits, retrievalMode,
       screen, image, brief: text(body.brief, 12_000), participants: participantsLine(body.participants),
+      context: sceneContext(config.sceneNote, { replyPreferences: true }),
       recent: tail,
       web: web ? webText(web.query, web.results) : "", slide: slideText(slide),
     };

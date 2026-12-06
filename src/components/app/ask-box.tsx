@@ -68,11 +68,12 @@ export function AskBox({ floating = false }: { floating?: boolean }) {
   const { ask } = useActions();
   const { lang, tr: t } = useTr();
   const [text, setText] = useState("");
-  // The mode picks the tab the box opens on (Explain in a lecture); the user
-  // can switch at any time, and choosing another mode sets its tab again.
-  const defaultMode = useGlossStore((s) => sceneDefaults(s.config?.scene).askMode);
+  // The pre-meeting choice sets the starting tab. Change tabs here for any question.
+  const scene = useGlossStore((s) => s.config?.scene);
+  const activePresetId = useGlossStore((s) => s.config?.activePresetId);
+  const defaultMode = useGlossStore((s) => s.config?.askMode ?? sceneDefaults(s.config?.scene).askMode);
   const [mode, setMode] = useState<AnswerMode>(defaultMode);
-  useEffect(() => setMode(defaultMode), [defaultMode]);
+  useEffect(() => setMode(defaultMode), [activePresetId, defaultMode, scene]);
   const quick = useQuick();
   const [deep, setDeep] = useState(false);
   const config = useGlossStore((s) => s.config);

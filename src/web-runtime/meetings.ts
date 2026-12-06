@@ -4,9 +4,10 @@ import type { SavedMeeting, SavedLine, SearchHit } from "../lib/history.ts";
 import { screensDocument } from "../lib/meeting-markdown.mjs";
 import { displayMinutes, ownerLabel, speakerText } from "../lib/minutes.mjs";
 import { screensToKeep } from "../lib/screen-keep.mjs";
+import { AUDIO_FILE, MAX_AUDIO_FILES, audioBaseType, audioFileName, cleanAudio } from "../lib/audio-timeline.mjs";
 import { normalizeSpeechUsage } from "../lib/speech-usage.mjs";
 import type { Session } from "../lib/store.ts";
-import { liveScreenKey, savedScreenKey } from "./assets.ts";
+import { liveScreenKey, savedAudioKey, savedScreenKey } from "./assets.ts";
 import type { WebDocuments } from "./documents.ts";
 import { apiError, errorBody, json } from "./http.ts";
 import type { WebStorage } from "./storage.ts";
@@ -106,6 +107,9 @@ function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
     next.minutesSource = previous.minutesSource;
   }
   next.minutesPending = previous.minutesPending;
+  // A recording saved before stays with the meeting when it is saved again.
+  const audio = cleanAudio(previous.audio);
+  if (audio) next.audio = audio;
 }
 
 function summary(m: BrowserMeeting) {
@@ -114,6 +118,7 @@ function summary(m: BrowserMeeting) {
     scene: m.scene, lines: m.utterances.length, screens: m.screens.length,
     images: m.screens.filter((s) => s.image).length, answers: m.answers.length,
     documents: m.documents.length, hasMinutes: !!m.minutes,
+    ...(m.audio ? { audioSec: Math.round(m.audio.durationSec) } : {}),
     participants: Object.values(m.speakers).map((s) => s?.name).filter(Boolean),
     summary: speakerText(m.minutes?.summary?.[0] ?? m.checkpoints[0]?.title ?? "", m.speakers, m.archiveLang),
     folder: "",
@@ -311,6 +316,64 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     return { state: "pending" };
   }
 
+  /**
+   * A saved meeting's recording, in this browser's database: saved from the
+   * end dialog when ticked (its files under meeting/<id>/, its description in
+   * the meeting), read whole by the replay player, and deletable.
+   */
+  async function audioRoute(request: Request, id: string, file?: string): Promise<Response | undefined> {
+    const method = request.method;
+    const invalid = () => apiError("录音格式不正确。 / The recording is not in a supported format.");
+    if (file) {
+      if (method !== "GET") return undefined;
+      const audio = cleanAudio((await requireMeeting(id)).audio);
+      const blob = AUDIO_FILE.test(file) && audio?.files.some((f) => f.name === file)
+        ? await db.get<Blob>("screens", savedAudioKey(id, file)) : undefined;
+      if (!blob || !audio) return json({ error: "录音不存在。 / This recording no longer exists.", kind: "input" }, 404);
+      return new Response(blob, { headers: { "Content-Type": audioBaseType(audio.mime), "Cache-Control": "no-store" } });
+    }
+    if (method === "DELETE") {
+      await db.update(["meetings", "screens"], async (tx) => {
+        const meeting = await tx.get<BrowserMeeting>("meetings", id);
+        if (!meeting) throw missing();
+        const prefix = `meeting/${id}/`;
+        for (const key of await tx.keys("screens"))
+          if (key.startsWith(prefix) && AUDIO_FILE.test(key.slice(prefix.length))) await tx.delete("screens", key);
+        const { audio: _, ...rest } = meeting;
+        await tx.put("meetings", id, rest);
+      });
+      return json({ ok: true });
+    }
+    if (method !== "PUT") return undefined;
+    const form = await request.formData().catch(() => { throw invalid(); });
+    let meta: { mime?: string; segments?: unknown; files?: { durationSec?: number }[] } | null;
+    try {
+      meta = JSON.parse(String(form.get("meta") ?? "null"));
+    } catch {
+      throw invalid();
+    }
+    const blobs = form.getAll("audio").filter((part): part is File => typeof part !== "string");
+    const lengths = Array.isArray(meta?.files) ? meta.files : [];
+    if (!blobs.length || blobs.length > MAX_AUDIO_FILES || blobs.length !== lengths.length || blobs.some((blob) => !audioBaseType(blob.type)))
+      throw apiError("录音文件不完整，请重试。 / The recording arrived incomplete. Please retry.");
+    const audio = cleanAudio({
+      mime: meta?.mime, segments: meta?.segments,
+      files: blobs.map((blob, i) => ({ name: audioFileName(meta?.mime, i), durationSec: lengths[i]?.durationSec, bytes: blob.size })),
+    });
+    if (!audio || audio.files.length !== blobs.length) throw invalid();
+    // Read before the transaction: an IndexedDB transaction ends while anything else is awaited.
+    const parts = await Promise.all(blobs.map(async (blob) => new Blob([await blob.arrayBuffer()], { type: audioBaseType(audio.mime) })));
+    await db.update(["meetings", "screens"], async (tx) => {
+      const meeting = await tx.get<BrowserMeeting>("meetings", id);
+      if (!meeting) throw missing();
+      for (const old of cleanAudio(meeting.audio)?.files ?? [])
+        if (!audio.files.some((f) => f.name === old.name)) await tx.delete("screens", savedAudioKey(id, old.name));
+      for (const [i, part] of parts.entries()) await tx.put("screens", savedAudioKey(id, audio.files[i].name), part);
+      await tx.put("meetings", id, { ...meeting, audio });
+    });
+    return json({ audio });
+  }
+
   async function route(request: Request, path: string, ai: Ai): Promise<Response | undefined> {
     const method = request.method;
     const ui = request.headers.get("X-Gloss-Lang") === "en" ? "en" : "zh";
@@ -328,6 +391,8 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     }
     if (path === "/api/meetings/search" && method === "GET")
       return json(await historyHits(new URL(request.url).searchParams.get("q") || "", { limit: 40, includeCurrent: true, ui }));
+    const audioMatch = path.match(/^\/api\/meetings\/([\w-]{6,64})\/audio(?:\/([^/]+))?$/);
+    if (audioMatch) return audioRoute(request, audioMatch[1], audioMatch[2] && decodeURIComponent(audioMatch[2]));
     const match = path.match(/^\/api\/meetings\/([\w-]{6,64})(?:\/(minutes\/email|minutes|documents))?$/);
     if (!match || match[1] === "search") return undefined;
     const [, id, endpoint] = match;

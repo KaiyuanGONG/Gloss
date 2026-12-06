@@ -58,6 +58,30 @@ async function withModel(answer) {
   return { runtime, db };
 }
 
+test("the Web App answer route uses the applied preset's reply style and background", async () => {
+  const requested = [];
+  const background = "Focus on my documented results.";
+  const { runtime } = await withModel(({ messages }) => {
+    requested.push(messages);
+    return "---REPLY---\nI shipped the dashboard.\n---NOTES---\n- dashboard\n- reviews\n- release";
+  });
+  const configure = (body) => send(runtime, "/api/config", body, { method: "PUT" }).then(ok);
+  const preset = {
+    id: "preset_interview", name: "Interview", scene: "interview", sceneNote: background,
+    replyStyle: "detailed", source: "mic", screenOn: false, meetingLang: "en", targetLang: "en",
+    translateMode: "off", autoAnswer: true, alertOn: true, askMode: "reply",
+  };
+  await configure({ presetAction: { type: "save", preset } });
+  await configure({ scene: "general", sceneNote: "Unrelated background", replyStyle: "concise" });
+  await configure({ presetAction: { type: "apply", id: preset.id } });
+  await packets(await send(runtime, "/api/ask", { question: "What did you build?", mode: "reply" }));
+  const [system, ...user] = requested[0];
+  assert.match(system.content, /SPOKEN REPLY:/);
+  assert.match(system.content, /Under 160 words in total/);
+  assert.ok(!system.content.includes(background));
+  assert.match(JSON.stringify(user), /MEETING CONTEXT.*Focus on my documented results/);
+});
+
 test("the asset worker decodes a same-origin WASM response when its gzip header was stripped", { timeout: 5000 }, async (t) => {
   const origin = "https://app.meetgloss.com";
   const listeners = new Map();

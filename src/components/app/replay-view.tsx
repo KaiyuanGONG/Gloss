@@ -16,7 +16,9 @@ import {
   LoaderCircle,
   MessageSquareReply,
   MonitorPlay,
+  Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -28,6 +30,8 @@ import {
 import { Segmented } from "@/components/ui/segmented";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AnswerMarkdown } from "./answer-markdown";
+import { ConfirmDialog } from "./confirm-dialog";
+import { AudioBar, formatDuration, ListenButton, useReplayAudio } from "./replay-audio";
 import { IconButton } from "./icon-button";
 import { addScreensToDocuments, exportMeeting, meetingDay, meetingMinutes, showFolder, Sources } from "./library-view";
 import { MinutesBody } from "./minutes-dialog";
@@ -36,7 +40,7 @@ import { useMediaQuery, useWindowWidth } from "@/hooks/use-shortcuts";
 import { columnWidths } from "@/lib/columns.mjs";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { useAppearance } from "@/lib/appearance";
-import { archivedMinutesJob, draftArchivedEmail, readMeeting, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
+import { archivedMinutesJob, draftArchivedEmail, readMeeting, removeMeetingAudio, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
 import { minutesSceneOf } from "@/lib/meeting-markdown.mjs";
 import { displayMinutes, speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
@@ -176,15 +180,21 @@ function Line({
   i,
   follows,
   selected,
+  playing,
   speakers,
   onSelect,
+  onListen,
 }: {
   u: SavedLine;
   i: number;
   follows: boolean;
   selected: boolean;
+  /** The recording is at this line. */
+  playing?: boolean;
   speakers: SavedMeeting["speakers"];
   onSelect: () => void;
+  /** Plays the line in the meeting's recording, when one was kept and it was said while recording. */
+  onListen?: () => void;
 }) {
   const { tr: t } = useTr();
   const display = useAppearance((s) => s.display);
@@ -194,6 +204,7 @@ function Line({
   return (
     <li
       data-replay-line={i}
+      data-playing={playing || undefined}
       aria-current={selected || undefined}
       role="button"
       tabIndex={0}
@@ -206,11 +217,18 @@ function Line({
       className={cn(
         "relative -mx-3 cursor-pointer rounded-xl px-3 outline-none transition-colors duration-200 focus-visible:shadow-focus",
         follows ? "py-1" : "mt-2 pt-2 pb-1.5",
+        follows && onListen && "pr-9",
         u.isQuestion && "bg-warn/[0.05]",
         u.addressed && "bg-brand/[0.06]",
         selected ? "bg-brand/[0.09] shadow-[inset_3px_0_0_0_var(--brand)]" : !u.isQuestion && !u.addressed && "hover:bg-surface-2/50",
+        playing && !selected && "bg-live/[0.08] shadow-[inset_3px_0_0_0_var(--live)]",
       )}
     >
+      {follows && onListen && (
+        <span className="absolute top-1 right-1.5">
+          <ListenButton compact current={playing} onListen={onListen} />
+        </span>
+      )}
       {!follows && (
         <div className="flex min-h-6 items-center gap-2 text-[12px]">
           {who && (
@@ -224,6 +242,7 @@ function Line({
           </time>
           {u.addressed && <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium text-brand">{t("叫到你", "To you")}</span>}
           {u.isQuestion && <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium text-warn">{t("问题", "Question")}</span>}
+          {onListen && <span className="ml-auto"><ListenButton current={playing} onListen={onListen} /></span>}
         </div>
       )}
       {showSource && (
@@ -451,6 +470,14 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
   const events = useMemo(() => (meeting ? screenEvents(meeting) : []), [meeting]);
   // Answers in the order they were given, as the meeting is read from the top.
   const answers = useMemo(() => (meeting ? [...meeting.answers].sort((a, b) => a.at - b.at) : []), [meeting]);
+  // The meeting's recording, when one was kept: the bar under the transcript and "listen" on each line.
+  const recording = useReplayAudio(meeting);
+  const [dropAudio, setDropAudio] = useState(false);
+  // While it plays, the line being heard stays in view.
+  useEffect(() => {
+    if (!recording.playing || recording.active < 0) return;
+    left.current?.querySelector(`[data-replay-line="${recording.active}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [recording.active, recording.playing]);
   const shown = !meeting ? null : moment ? screenAt(meeting, moment.at) : (events[0]?.screen ?? null);
   const nearest = moment && answers.length ? nearestIndex(answers, moment.at) : -1;
 
@@ -534,6 +561,7 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
     t(`${meetingMinutes(meeting)} 分钟`, `${meetingMinutes(meeting)} min`),
     t(`${meeting.utterances.length} 句`, enCount(meeting.utterances.length, "line")),
     t(`${meeting.screens.length} 个画面`, enCount(meeting.screens.length, "screen")),
+    ...(recording.audio ? [t(`录音 ${formatDuration(recording.audio.durationSec)}`, `Recording ${formatDuration(recording.audio.durationSec)}`)] : []),
   ];
 
   const transcript = (
@@ -577,8 +605,13 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
                       i={row.i}
                       follows={row.follows}
                       selected={moment?.key === `line-${row.i}`}
+                      playing={recording.active === row.i}
                       speakers={meeting.speakers}
                       onSelect={() => select(row.at, `line-${row.i}`)}
+                      onListen={recording.canListen(row.u) ? () => {
+                        select(row.at, `line-${row.i}`);
+                        recording.listen(row.u);
+                      } : undefined}
                     />
                   ) : row.kind === "screen" ? (
                     <Marker
@@ -601,6 +634,8 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
           </div>
         </div>
       </section>
+      <AudioBar state={recording} />
+      {recording.player}
     </div>
   );
 
@@ -721,6 +756,20 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-replay={meeting.id}>
+      <ConfirmDialog
+        open={dropAudio}
+        onOpenChange={setDropAudio}
+        title={t("删除这场会议的录音？", "Delete this meeting's recording?")}
+        description={t("只删除录音文件，转写、画面和会后整理都保留。删除后无法恢复。", "Only the recording is deleted; the transcript, screens and minutes stay. This cannot be undone.")}
+        confirm={t("删除录音", "Delete recording")}
+        onConfirm={() => {
+          setDropAudio(false);
+          void removeMeetingAudio(meeting.id)
+            .then(() => readMeeting(meeting.id))
+            .then((updated) => setMeeting(updated))
+            .catch((e) => toast.error(e instanceof Error ? e.message : t("删除失败，请重试。", "Could not delete it. Please retry.")));
+        }}
+      />
       <div data-replay-header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-bg px-3 py-2 md:px-4">
         <IconButton label={t("回到会议库", "Back to the library")} data-action="back-to-library" onClick={showLibrary}>
           <ArrowLeft />
@@ -762,6 +811,12 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
                 <BookPlus />
                 {t("把画面加入资料库", "Add the screens to the documents")}
               </DropdownMenuItem>
+              {recording.audio && (
+                <DropdownMenuItem data-action="delete-recording" onSelect={() => setDropAudio(true)}>
+                  <Trash2 />
+                  {t("删除这场的录音", "Delete this meeting's recording")}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <Button variant="secondary" size="sm" data-action="back-to-meeting" onClick={showMeeting}>

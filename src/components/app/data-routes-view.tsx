@@ -11,6 +11,8 @@ import {
   jobLabel,
   modeLabel,
   placeLabel,
+  presetStorageNote,
+  recordingNote,
   voiceNote,
   type Place,
 } from "@/lib/data-routes.mjs";
@@ -115,6 +117,13 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
                 ? t("尚未配置读屏模型，扫描页和图片只保存在这个浏览器里。", "No screen model configured. Scans and pictures are only kept in this browser.")
                 : t("尚未配置读屏模型，上传时的文字识别在本机完成。", "No screen model configured. Recognition on upload runs on this computer.")}</p>
         </div>
+        <div data-recording-route className="grid gap-1 px-3.5 py-2.5">
+          <div className="flex min-h-7 items-center gap-2">
+            <span className="text-[15px] text-fg">{t("会议录音", "Meeting recording")}</span>
+            <PlaceChip place="device" className="ml-auto" />
+          </div>
+          <p className="text-[13px] leading-[1.5] text-muted">{recordingNote(lang, { web: isWebOnly, saveAudio: config.saveAudio })}</p>
+        </div>
       </Group>
       <Group title={isWebOnly ? t("始终留在这个浏览器里", "Always in this browser") : t("始终在这台电脑上", "Always on this computer")}>
         <ul className="grid gap-1.5 px-3.5 py-3 text-[13px] leading-5 text-muted">
@@ -126,6 +135,9 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
           ))}
         </ul>
       </Group>
+      <p className="px-1 text-[13px] leading-5 text-muted">{presetStorageNote(lang, isWebOnly)}{" "}
+        {t("应用后，回答模型会收到你填写的背景和回答偏好，翻译模型也可能参考其中的背景来判断词义。", "Once applied, the answer model receives your background and reply preferences. The translation model may also use the background to resolve ambiguous words.")}
+      </p>
       <p className="px-1 text-[13px] leading-5 text-faint">
         {voiceNote(config, lang)}{" "}
         {t("要改去向：", "To change where data goes: ")}

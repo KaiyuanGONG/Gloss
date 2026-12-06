@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alwaysLocal, dataMode, dataRoutes, describeMode, describeRoute, shortWhere } from "../src/lib/data-routes.mjs";
+import { alwaysLocal, dataMode, dataRoutes, describeMode, describeRoute, recordingNote, shortWhere } from "../src/lib/data-routes.mjs";
 
 const openrouter = { id: "openrouter", name: "OpenRouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1" };
 const ollama = { id: "local", name: "Ollama", kind: "local", baseUrl: "http://127.0.0.1:11434/v1" };
@@ -185,4 +185,20 @@ test("A job no service can do says so", () => {
   assert.deepEqual([r.answer.place, r.answer.how], ["none", "none"]);
   assert.match(describeRoute(r.answer, "zh"), /到「AI 服务」添加一个/);
   assert.ok(alwaysLocal("zh", { windows: true }).some((line) => line.includes("Windows 自带的文字识别")));
+});
+
+test("Where data goes: the meeting recording stays on the device, is off by default, and is said in both languages", () => {
+  const zh = recordingNote("zh");
+  assert.match(zh, /本机临时保留/);
+  assert.match(zh, /默认不保存/);
+  assert.match(zh, /这场会议的文件夹/);
+  assert.match(zh, /不会额外发往任何云端/);
+  assert.doesNotMatch(zh, /本地/);
+  const web = recordingNote("en", { web: true });
+  assert.match(web, /in this browser/);
+  assert.match(web, /IndexedDB/);
+  assert.match(web, /never sent to any cloud service/);
+  assert.match(web, /privacy mode/);
+  assert.match(recordingNote("en", { saveAudio: true }), /ticked by default/);
+  assert.match(recordingNote("zh", { saveAudio: true }), /默认勾选保存/);
 });

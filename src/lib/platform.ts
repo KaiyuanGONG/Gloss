@@ -4,6 +4,18 @@ export const isElectron =
 
 export const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 
+/** Whether this browser can share a screen or tab with Gloss. */
+export const screenCaptureSupported = (() => {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) return false;
+  const ua = navigator.userAgent;
+  const mobile =
+    (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|OpenHarmony/i.test(ua) ||
+    // iPadOS presents itself as a Mac.
+    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return !mobile;
+})();
+
 export type ShareSource = {
   id: string;
   name: string;

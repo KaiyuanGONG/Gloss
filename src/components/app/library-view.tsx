@@ -298,6 +298,7 @@ function Row({ m, onDelete }: { m: MeetingSummary; onDelete: () => void }) {
     t(`${meetingMinutes(m)} 分钟`, `${meetingMinutes(m)} min`),
     t(`${m.lines} 句`, `${m.lines} line${m.lines === 1 ? "" : "s"}`),
     t(`${m.screens} 个画面`, `${m.screens} screen${m.screens === 1 ? "" : "s"}`) + (m.images ? t(`（存了 ${m.images} 张图）`, ` (${m.images} picture${m.images === 1 ? "" : "s"} kept)`) : ""),
+    ...(m.audioSec ? [t("有录音", "Recording kept")] : []),
   ];
   const menuActions = (
     <>

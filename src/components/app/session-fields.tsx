@@ -20,12 +20,12 @@ import { selectClass } from "@/components/ui/form-list";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { useActions } from "@/hooks/meeting-context";
-import type { AiConfig } from "@/lib/ai";
+import type { AiConfig, AiConfigPatch } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
 import { clickThroughSupported, compactFloatingSupported, openTopmostOverlay } from "@/lib/floating";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, langLabel } from "@/lib/languages.mjs";
-import { isElectron } from "@/lib/platform";
+import { isElectron, screenCaptureSupported } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
 import { SCENE_IDS, normalizeScene, sceneDefaults, sceneHint, sceneLabel, sceneSubtitle } from "@/lib/scenes.mjs";
 import { speechSupported } from "@/lib/speech";
@@ -44,28 +44,14 @@ const SOURCE_LABELS = {
 export const sourceLabel = (value: CaptureSource, lang: UiLang) =>
   (SOURCE_LABELS[value] ?? SOURCE_LABELS.mic)[lang];
 
-/**
- * Whether this browser can share a screen or a tab with Gloss. Phones and
- * tablets cannot, even where the call exists: only a desktop browser or the
- * desktop app capture the computer's sound and screen.
- */
-export const screenCaptureSupported = (() => {
-  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) return false;
-  const ua = navigator.userAgent;
-  const mobile =
-    (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true ||
-    /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|OpenHarmony/i.test(ua) ||
-    // iPadOS presents itself as a Mac.
-    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  return !mobile;
-})();
+export { screenCaptureSupported };
 
 /** Touch first (phones, tablets): the picture button opens the camera, and the photo library sits next to it. */
 export const cameraFirst =
   !screenCaptureSupported || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches);
 
 /** Saves a setting, saying so when it fails. */
-export function saveSetting(patch: Partial<AiConfig>) {
+export function saveSetting(patch: AiConfigPatch) {
   return saveConfig(patch).catch((e) => {
     toast.error(e instanceof Error ? e.message : tr("保存失败", "Failed to save"));
     throw e;
@@ -347,9 +333,9 @@ export function useChangeScene() {
     const { autoAnswer, alertOn } = sceneDefaults(scene);
     const before = useGlossStore.getState().config;
     // Shown at once; the server's answer follows.
-    if (before) useGlossStore.setState({ config: { ...before, scene, alertOn } });
+    if (before) useGlossStore.setState({ config: { ...before, scene, alertOn, askMode: undefined } });
     if (useGlossStore.getState().qaMode !== autoAnswer) toggleQa(autoAnswer);
-    void saveSetting({ scene, alertOn }).catch(() => {
+    void saveSetting({ scene, alertOn, askMode: null }).catch(() => {
       if (before && useGlossStore.getState().config?.scene === scene) useGlossStore.setState({ config: before });
     });
   };

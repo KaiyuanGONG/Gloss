@@ -112,16 +112,17 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     return signal ? AbortSignal.any([signal, cancel]) : cancel;
   }
 
-  async function snapshot() {
-    return db.update(["settings", "secrets"], async (tx) => {
-      const saved = await settings(tx);
-      const entries = await Promise.all(saved.providers.map(async (provider) =>
-        [provider.id, await tx.get<string>("secrets", secretKey(provider.id)) ?? ""] as const));
-      const keys = new Map(entries);
-      const providers = saved.providers.map((provider) => publicProvider(provider, keys.get(provider.id) ?? "", gateway));
-      const searchKey = await tx.get<string>("secrets", SEARCH_KEY) ?? "";
-      return { saved, keys, providers, searchKey };
-    });
+  async function readSnapshot(tx: WebStorage, saved: Settings) {
+    const entries = await Promise.all(saved.providers.map(async (provider) =>
+      [provider.id, await tx.get<string>("secrets", secretKey(provider.id)) ?? ""] as const));
+    const keys = new Map(entries);
+    const providers = saved.providers.map((provider) => publicProvider(provider, keys.get(provider.id) ?? "", gateway));
+    const searchKey = await tx.get<string>("secrets", SEARCH_KEY) ?? "";
+    return { saved, keys, providers, searchKey };
+  }
+
+  function snapshot() {
+    return db.update(["settings", "secrets"], async (tx) => readSnapshot(tx, await settings(tx)));
   }
 
   function searchView(snap: Awaited<ReturnType<typeof snapshot>>): SearchService | null {
@@ -162,20 +163,21 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
   const save = (tx: WebStorage, value: Settings) => tx.put("settings", CONFIG, value);
 
   async function updateConfig(body: Record<string, unknown>, lang?: string) {
-    await db.update(["settings", "secrets"], async (tx) => {
+    const snap = await db.update(["settings", "secrets"], async (tx) => {
       const next = await settings(tx);
       const oldLocal = next.providers.find((p) => p.kind === "local");
       patchSettings(next, body, lang);
       if (oldLocal && next.providers.find((p) => p.id === oldLocal.id)?.baseUrl !== oldLocal.baseUrl)
         await tx.delete("secrets", secretKey(oldLocal.id));
       await save(tx, next);
+      if (body.presetAction !== undefined) return readSnapshot(tx, next);
     });
     if (body.privacy === true) {
       cloud.abort(new DOMException("Privacy mode is enabled.", "AbortError"));
       cloud = new AbortController();
     }
     catalogCache = undefined;
-    return config();
+    return snap ? configView(snap) : config();
   }
 
   function checkInvite(settings: Settings, lang?: string) {

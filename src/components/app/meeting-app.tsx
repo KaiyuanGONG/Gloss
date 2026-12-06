@@ -135,14 +135,15 @@ export function MeetingApp() {
     meeting.clear();
     return true;
   }, [meeting]);
-  // Cleared only once the server says it is saved. Screenshots that could
-  // not be copied keep the meeting here; the end dialog says so and offers
-  // the retry, with or without the pictures.
+  // Cleared only once the server says it is saved. Screenshots or a recording
+  // that could not be kept keep the meeting here; the end dialog says so and
+  // offers the retry, with or without them.
   const saveAndStartNew = useCallback(
-    async (saveScreens: boolean, skipMinutes = false, forcePartial = false): Promise<SaveOutcome> => {
-      const result = await meeting.save(saveScreens, skipMinutes, forcePartial);
+    async (saveScreens: boolean, skipMinutes = false, forcePartial = false, saveAudio = false): Promise<SaveOutcome> => {
+      const result = await meeting.save(saveScreens, skipMinutes, forcePartial, saveAudio);
       if (result === "saved") return true;
       if (typeof result === "object" && result.status === "pictures") return { pictures: result.failed };
+      if (typeof result === "object" && result.status === "audio") return { audio: true };
       return false;
     },
     [meeting],

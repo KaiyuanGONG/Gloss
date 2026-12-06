@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { BookA, Check, ClipboardPaste, FileText, LoaderCircle, Mic, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/segmented";
+import { Kbd, Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { DOCUMENT_TYPES, addTextDocument, keepDocument, removeDocument, uploadDocument } from "./document-actions";
 import { GlossMark } from "./gloss-mark";
+import { MeetingPresetBar } from "./meeting-presets";
 import { PreflightList } from "./preflight-list";
 import {
   MeetingLanguageSelect,
@@ -22,9 +23,13 @@ import {
   useSameLanguage,
 } from "./session-fields";
 import { SlideCuesSetup } from "./slide-cues";
+import type { AiConfig, AiConfigPatch, MeetingPresetOptions, ReplyStyle } from "@/lib/ai";
+import { saveConfig } from "@/lib/config-client";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
-import { backgroundCopy, documentsHint, normalizeScene } from "@/lib/scenes.mjs";
+import { presetConfigOptions, presetSessionOptions } from "@/lib/meeting-preset-client";
+import { screenCaptureSupported } from "@/lib/platform";
+import { backgroundCopy, documentsHint, normalizeScene, sceneDefaults, SCENES } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-shortcuts";
@@ -112,36 +117,68 @@ function TranslateChoice() {
   );
 }
 
+const NOTE_LIMIT = 1500;
+
+type BackgroundProps = {
+  busy: boolean;
+  note: string;
+  onEdit: (note: string) => void;
+  onSave: (note: string) => void;
+};
+
 /** Optional background for answers, translation and minutes; asked for in the words of the mode. */
-function MeetingBackground({ compact }: { compact: boolean }) {
+function MeetingBackground({ busy, note, onEdit, onSave }: BackgroundProps) {
   const { lang, tr: t } = useTr();
-  const saved = useGlossStore((s) => s.config?.sceneNote ?? "");
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
-  const [note, setNote] = useState(saved);
-  useEffect(() => setNote(saved), [saved]);
   const copy = backgroundCopy(scene, lang);
+  const existing = note.trimEnd();
   return (
-    <div>
+    <div className="grid gap-2">
       <label className="grid gap-1 sm:mt-1 sm:gap-1.5" title={t("用于字幕选词、问答和纪要", "Used for captions, answers and minutes")}>
         <span className="px-1 text-[13px] font-medium text-muted">{copy.title}</span>
         <Textarea
           value={note}
-          maxLength={1500}
+          maxLength={NOTE_LIMIT}
           rows={2}
+          disabled={busy}
           className="min-h-16 max-sm:min-h-[52px] max-sm:py-1.5 max-sm:leading-5"
-          onChange={(e) => setNote(e.target.value)}
-          onBlur={() => {
-            if (note.trim() !== saved.trim()) void saveSetting({ sceneNote: note }).catch(() => {});
-          }}
-          placeholder={compact ? copy.placeholder.split(/例如：| e\.g\. /, 1)[0] : copy.placeholder}
+          onChange={(e) => onEdit(e.target.value)}
+          onBlur={() => onSave(note)}
+          placeholder={copy.placeholder}
         />
       </label>
+      <div role="group" aria-label={t("插入回答偏好", "Insert an answer preference")} className="flex flex-wrap gap-1.5">
+        {SCENES[scene].background.preferences.map(([zh, en]) => {
+          const label = t(zh, en);
+          const next = existing ? `${existing}\n${label}` : label;
+          const added = note.includes(zh) || note.includes(en);
+          return (
+            <Button
+              key={en}
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-auto min-h-8 max-w-full rounded-full py-1 text-left whitespace-normal max-sm:min-h-10"
+              aria-pressed={added}
+              disabled={busy || (!added && next.length > NOTE_LIMIT)}
+              onClick={() => {
+                if (added) return;
+                onEdit(next);
+                onSave(next);
+              }}
+            >
+              {added && <Check aria-hidden />}
+              {label}
+            </Button>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
 /** The chosen mode, what it does, and what it asks for before the meeting. */
-function SceneSection({ compact }: { compact: boolean }) {
+function SceneSection(background: BackgroundProps) {
   const { tr: t } = useTr();
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   return (
@@ -151,8 +188,44 @@ function SceneSection({ compact }: { compact: boolean }) {
       {scene === "interview" && <InterviewOverlayTip />}
       {scene === "business" && <InterpretationTip />}
       {scene === "presentation" && <SlideCuesSetup />}
-      <MeetingBackground compact={compact} />
+      <MeetingBackground {...background} />
     </Section>
+  );
+}
+
+function AnswerPreferences({ config, busy }: { config: AiConfig; busy: boolean }) {
+  const { tr: t } = useTr();
+  const defaultAskMode = sceneDefaults(config.scene).askMode;
+  const replyLength = t("回答详略", "Reply length");
+  const askMode = t("默认提问方式", "Default answer mode");
+  return (
+    <div className={cn(card, "grid gap-3 p-3 sm:grid-cols-2 sm:p-3.5")}>
+      <div className="grid gap-1.5">
+        <span className="text-[13px] font-medium text-muted">{replyLength}</span>
+        <Segmented<ReplyStyle>
+          stretch size="sm" label={replyLength} value={config.replyStyle ?? "balanced"} disabled={busy}
+          className="max-sm:[&>button]:min-h-10"
+          onChange={(replyStyle) => void saveSetting({ replyStyle }).catch(() => {})}
+          options={[
+            { value: "concise", label: t("简洁", "Concise") },
+            { value: "balanced", label: t("适中", "Balanced") },
+            { value: "detailed", label: t("详细", "Detailed") },
+          ]}
+        />
+      </div>
+      <div className="grid gap-1.5">
+        <span className="text-[13px] font-medium text-muted">{askMode}</span>
+        <Segmented<MeetingPresetOptions["askMode"]>
+          stretch size="sm" label={askMode} value={config.askMode ?? defaultAskMode} disabled={busy}
+          className="max-sm:[&>button]:min-h-10"
+          onChange={(askMode) => void saveSetting({ askMode }).catch(() => {})}
+          options={[
+            { value: "reply", label: t("帮我回答", "Reply") },
+            { value: "explain", label: t("帮我理解", "Explain") },
+          ]}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -366,7 +439,74 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
   const { tr: t } = useTr();
   const loaded = useGlossStore((s) => s.loaded);
   const starting = useGlossStore((s) => s.starting);
-  const busy = preparing || starting;
+  const config = useGlossStore((s) => s.config);
+  const source = useGlossStore((s) => s.source);
+  const screenOn = useGlossStore((s) => s.screenOn);
+  const autoAnswer = useGlossStore((s) => s.qaMode);
+  const [savingSetup, setSavingSetup] = useState(false);
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  const note = noteDraft ?? config?.sceneNote ?? "";
+  const noteVersion = useRef(0);
+  const savingNoteVersion = useRef<number | null>(null);
+  const busy = preparing || starting || savingSetup;
+
+  function editNote(value: string) {
+    noteVersion.current++;
+    setNoteDraft(value);
+  }
+  function saveNote(value: string) {
+    const version = noteVersion.current;
+    if (savingNoteVersion.current === version) return;
+    savingNoteVersion.current = version;
+    void saveSetting({ sceneNote: value })
+      .then(() => {
+        if (noteVersion.current === version && useGlossStore.getState().config?.sceneNote === value.trim()) {
+          setNoteDraft(null);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (savingNoteVersion.current === version) savingNoteVersion.current = null;
+      });
+  }
+  async function changePreset(action: NonNullable<AiConfigPatch["presetAction"]>) {
+    setSavingSetup(true);
+    try {
+      const next = await saveConfig((latest) => ({
+        presetAction: action.type === "update"
+          ? { ...action, preset: { ...action.preset, ...presetConfigOptions(latest) } }
+          : action,
+      }));
+      if (action.type === "apply") {
+        const preset = next.presets.find(({ id }) => id === action.id);
+        if (preset) {
+          const options = presetSessionOptions(preset, screenCaptureSupported);
+          useGlossStore.setState(options);
+          noteVersion.current++;
+          setNoteDraft(null);
+          if (options.source !== preset.source || options.screenOn !== preset.screenOn) {
+            toast.message(t(
+              "已应用方案。此设备使用麦克风，自动读屏不可用。",
+              "Preset applied. This device uses the microphone and can’t read a shared screen automatically.",
+            ));
+          }
+        }
+      } else {
+        toast.success(t("常用方案已更新", "Preset updated"));
+      }
+    } catch {
+      toast.error(t("未能应用或保存方案，请重试。", "Couldn’t apply or save the preset. Try again."));
+    } finally {
+      setSavingSetup(false);
+    }
+  }
+  const current: MeetingPresetOptions | null = config && {
+    ...presetConfigOptions(config),
+    sceneNote: note.trim(),
+    source,
+    screenOn,
+    autoAnswer,
+  };
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
@@ -389,7 +529,21 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
                   )}
             </p>
           </div>
-          <SceneSection compact={narrow} />
+          {config && current && (
+            <MeetingPresetBar
+              config={config}
+              current={current}
+              busy={busy}
+              onApply={(id) => void changePreset({ type: "apply", id })}
+              onUpdate={(preset) => void changePreset({ type: "update", preset })}
+            />
+          )}
+          <SceneSection
+            busy={busy}
+            note={note}
+            onEdit={editNote}
+            onSave={(value) => { if (noteDraft !== null || value !== note) saveNote(value); }}
+          />
           <Section title={t("声音从哪来", "Audio source")}>
             <div className={cn(card, "overflow-hidden")}>
               <div className="px-3 py-2 sm:px-3.5 sm:py-3"><SourceField busy={busy} /></div>
@@ -403,6 +557,7 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
           )}
           <Section title={t("Gloss 帮到什么程度", "How Gloss helps")}>
             <AssistanceField compactOnMobile />
+            {config && <AnswerPreferences config={config} busy={busy} />}
           </Section>
           <details className="grid gap-3">
             <summary className="cursor-pointer py-2 text-[15px] font-medium max-sm:min-h-11 max-sm:py-3">{t("语言与翻译", "Languages and translation")}</summary>

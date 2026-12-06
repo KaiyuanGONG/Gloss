@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   AlertCircle,
   BellRing,
+  Bookmark,
   ChevronRight,
   CircleHelp,
   Cpu,
@@ -29,6 +30,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { Services } from "./ai-services";
 import { LibraryLocation } from "./library-location";
+import { PresetManagement } from "./meeting-presets";
 import { ModelPicker, type PickerService } from "./model-picker";
 import {
   api,
@@ -98,13 +100,14 @@ const VOICE_SAMPLE: Record<string, string> = {
 };
 
 type TestKind = "translate" | "qa" | "deep" | "screen";
-type Section = "language" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "advanced" | "help";
+type Section = "language" | "presets" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "advanced" | "help";
 type SetDraft = (patch: Partial<AiConfig>) => void;
 type T = (zh: string, en: string) => string;
 
 // Basics first; everything that is rarely touched is under Advanced.
 const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; basic: boolean }[] = [
   { id: "language", icon: Languages, zh: "语言", en: "Languages", basic: true },
+  { id: "presets", icon: Bookmark, zh: "我的常用方案", en: "My presets", basic: true },
   { id: "ai", icon: Cpu, zh: "AI 服务", en: "AI services", basic: true },
   { id: "library", icon: FolderOpen, zh: "保存位置", en: "Save location", basic: true },
   { id: "privacy", icon: ShieldCheck, zh: "隐私", en: "Privacy", basic: true },
@@ -286,8 +289,8 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
   async function save() {
     setSaving(true);
     try {
-      // Services and the local server's fields are saved where they are edited.
-      const { providers: _, resolved: __, localBaseUrl: ___, localModel: ____, localEmbedModel: _____, ...body } = draft!;
+      // These settings are saved where they are edited.
+      const { providers, resolved, localBaseUrl, localModel, localEmbedModel, presets, activePresetId, ...body } = draft!;
       const next = await api<AiConfig>("/api/config", { method: "PUT", body: JSON.stringify(body) });
       useGlossStore.setState({ config: next, aiAvailable: next.available });
       onOpenChange(false);
@@ -520,6 +523,14 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
         </Group>
       </>
     ),
+    presets: (
+      <>
+        <Heading title={t("我的常用方案", "My presets")}>
+          {t("在新会议页应用方案。这里的重命名和删除会立即保存。", "Apply presets on the New meeting page. Renaming and deleting here take effect right away.")}
+        </Heading>
+        <PresetManagement />
+      </>
+    ),
     ai: (
       <>
         <Heading title={t("AI 服务", "AI services")}>
@@ -680,6 +691,14 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
             hint={t("默认不保存：会议里只留画面的标题、摘要、要点和识别出的文字。结束会议时还可以单独为那一场决定。", "Off by default: a meeting keeps only each screen's title, summary, key points and recognized text. You can still decide for one meeting when you end it.")}
           >
             <Switch checked={draft.saveScreens} onCheckedChange={(on) => set({ saveScreens: on })} aria-label={t("保存会议时也保存画面截图", "Keep the screenshots when saving a meeting")} />
+          </Row>
+          <Row
+            label={t("保存会议时也保存录音", "Keep the recording when saving a meeting")}
+            hint={isWebOnly
+              ? t("默认不保存：开会时录音只临时留在这个浏览器里，结束会议时不勾选就立即删除。勾选后存进这个浏览器的会议库，回放时可以点每句话听原音。", "Off by default: during a meeting the recording is only kept temporarily in this browser, and it is deleted at the end unless you tick it. Kept recordings go to this browser's library, where the replay plays each line's original audio.")
+              : t("默认不保存：开会时录音只临时留在本机，结束会议时不勾选就立即删除。勾选后存进这场会议的文件夹，回放时可以点每句话听原音。", "Off by default: during a meeting the recording is only kept temporarily on this computer, and it is deleted at the end unless you tick it. Kept recordings go into the meeting's folder, where the replay plays each line's original audio.")}
+          >
+            <Switch checked={draft.saveAudio} onCheckedChange={(on) => set({ saveAudio: on })} aria-label={t("保存会议时也保存录音", "Keep the recording when saving a meeting")} />
           </Row>
         </Group>
       </>
@@ -1052,11 +1071,13 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
               <CircleHelp />{t("使用帮助", "Help")}
             </Button>
           )}
-          <p className="hidden min-w-0 flex-1 truncate text-[13px] text-faint md:block">
-            {section === "look"
-              ? t("外观已经生效；其余改动点「保存」后生效。", "Appearance has applied; other changes take effect when you save.")
-              : t("改动点「保存」后生效；服务的增删改立即保存。", "Changes apply when you save; services are saved as you change them.")}
-          </p>
+          {section !== "presets" && (
+            <p className="hidden min-w-0 flex-1 truncate text-[13px] text-faint md:block">
+              {section === "look"
+                ? t("外观已经生效；其余改动点「保存」后生效。", "Appearance has applied; other changes take effect when you save.")
+                : t("改动点「保存」后生效；服务的增删改立即保存。", "Changes apply when you save; services are saved as you change them.")}
+            </p>
+          )}
           <div className="ml-auto flex gap-2">
             <Button variant="ghost" size="sm" className="h-9" onClick={() => onOpenChange(false)}>
               {t("取消", "Cancel")}

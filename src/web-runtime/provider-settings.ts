@@ -3,7 +3,7 @@ import { isLang, isMeetingLang } from "../lib/languages.mjs";
 import {
   capsOf, isLocalUrl, isRef, KINDS, namedVision, parseRef, presetOf, REQUIRED_ROLES, ROLES, STT_ENGINES,
 } from "../lib/providers.mjs";
-import { isKnownScene, normalizeScene } from "../lib/scenes.mjs";
+import { DEFAULT_REPLY_STYLE, patchMeetingPresetSettings, readMeetingPresetSettings } from "../lib/meeting-presets.mjs";
 import type { AiConfig, ErrorKind, InviteUsage, Provider, ProviderCaps, ProviderKind, Role, SearchService } from "../lib/ai.ts";
 import type { WebStorage } from "./storage.ts";
 
@@ -34,13 +34,14 @@ const STT_MODELS = ["tiny", "base", "small"].map((size) => "onnx-community/whisp
 const defaults: Settings = {
   providers: [], roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto" },
   inviteService: null, inviteDeepModel: "",
-  sttEngine: "auto", onboarded: false, saveScreens: false,
+  sttEngine: "auto", onboarded: false, saveScreens: false, saveAudio: false,
   qaEffort: "none", deepEffort: "medium", meetingLang: "en", targetLang: "zh",
   translateMode: "full", localTranslate: false, screenSensitivity: "normal", screenMode: "image",
   myNames: [], alertOn: true, alertScope: "view", alertSound: false,
   autoGlossary: true, checkpoints: true, checkpointMinutes: 2, autoMinutes: true,
   understood: [], annotateLevel: "fewer", diarize: true, speakerMax: 0, separation: "normal",
   scene: "general", sceneNote: "", privacy: false, localStt: "onnx-community/whisper-base", hfMirror: "",
+  replyStyle: DEFAULT_REPLY_STYLE, presets: [], activePresetId: null,
 };
 
 export class ProviderError extends Error {
@@ -69,7 +70,10 @@ export async function settings(db: WebStorage): Promise<Settings> {
   const saved = await db.get<Settings>("settings", CONFIG);
   const browserLang = !saved && typeof window !== "undefined" ? window.navigator.language.split("-")[0].toLowerCase() : "";
   const targetLang = isLang(browserLang) ? browserLang : defaults.targetLang;
-  return { ...defaults, targetLang, ...saved, providers: [...(saved?.providers ?? [])], roles: { ...defaults.roles, ...saved?.roles } };
+  return {
+    ...defaults, targetLang, ...saved, ...readMeetingPresetSettings(saved ?? {}),
+    providers: [...(saved?.providers ?? [])], roles: { ...defaults.roles, ...saved?.roles },
+  };
 }
 
 export function uniqueId(providers: SavedProvider[], stem: string) {
@@ -164,7 +168,7 @@ export function patchSettings(next: Settings, body: Record<string, unknown>, lan
     }
     next.roles = roles;
   }
-  for (const key of ["onboarded", "saveScreens", "localTranslate", "alertOn", "alertSound",
+  for (const key of ["onboarded", "saveScreens", "saveAudio", "localTranslate", "alertOn", "alertSound",
     "autoGlossary", "checkpoints", "autoMinutes", "diarize", "privacy"] as const) {
     if (typeof body[key] === "boolean") next[key] = body[key];
   }
@@ -188,10 +192,9 @@ export function patchSettings(next: Settings, body: Record<string, unknown>, lan
   if (body.myNames !== undefined) next.myNames = cleanNames(body.myNames);
   if (typeof body.speakerMax === "number" && Number.isInteger(body.speakerMax) && body.speakerMax >= 0 && body.speakerMax <= 8)
     next.speakerMax = body.speakerMax;
-  if (isKnownScene(body.scene)) next.scene = normalizeScene(body.scene);
-  if (typeof body.sceneNote === "string") next.sceneNote = body.sceneNote.trim().slice(0, 1500);
   if (typeof body.hfMirror === "string") next.hfMirror = body.hfMirror.trim() ? providerAddress(body.hfMirror, "openai", lang) : "";
   patchLocal(next, body, lang);
+  patchMeetingPresetSettings(next, body, lang);
 }
 
 export function usageCounts(value: unknown): InviteUsage | undefined {

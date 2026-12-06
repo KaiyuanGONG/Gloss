@@ -38,13 +38,14 @@ import { DEMO_SCRIPT } from "@/lib/demo-meeting";
 import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { getSpeechRecognition, speechSupported } from "@/lib/speech";
 import { captureAudio, audioBase64 } from "@/lib/audio-capture";
+import { attachRecording, collectRecording, discardRecording, pauseRecording, pruneRecordings } from "@/lib/meeting-recorder";
 import { adaptiveCapture, captureStrategy, SpeechDraft, splitConfirmedQuestions, trimSeamRepeat } from "@/lib/audio-segmenter.mjs";
 import { isRunawayTranslation } from "@/lib/translation-guard.mjs";
 import { LiveTranslation, streamedTranslation } from "@/lib/live-translation";
 import { finishesPriorQuestion, openQuestionFragment } from "@/lib/floating-questions";
 import { LiveTranscriptSegmenter } from "@/lib/live-transcript.mjs";
 import { buildMemory, participants } from "@/lib/meeting-memory";
-import { saveMeetingToHistory, waitForMeeting } from "@/lib/history";
+import { saveMeetingAudio, saveMeetingToHistory, waitForMeeting } from "@/lib/history";
 import { screenMemoryText } from "@/lib/screen-format.mjs";
 import { questionScreen } from "@/lib/question-screen.mjs";
 import { captionContext } from "@/lib/caption-context.mjs";
@@ -676,7 +677,7 @@ export function useMeeting() {
     [runAnswer],
   );
   const ingestFinal = useCallback(
-    (input: string, origin?: Origin, voice?: string, cloudTranslation?: string, heardAt?: number) => {
+    (input: string, origin?: Origin, voice?: string, cloudTranslation?: string, heardAt?: number, spokenAt?: number) => {
       const text = input.replace(/\s+/g, " ").trim();
       if (!text) return;
       // Our own interpretation in the headphones, heard back through computer audio.
@@ -726,7 +727,7 @@ export function useMeeting() {
           return;
         }
       }
-      const row = store.addFinal(text, origin, voice, previous, heardAt);
+      const row = store.addFinal(text, origin, voice, previous, heardAt, spokenAt);
       const continued = finishesPriorQuestion(last, row);
       if (continued && last) {
         clearTimeout(autoTimers.current.get(last.id));
@@ -879,6 +880,8 @@ export function useMeeting() {
     const attempt = ++startAttempt.current;
     const browserEnd = stopSpeech.current?.();
     const channels = Array.from(stopAudio.current, (finish) => finish());
+    // The recording pauses with the meeting: the paused stretch is not in it.
+    pauseRecording();
     screen.stop();
     media.current.forEach((m) => m.getTracks().forEach((t) => t.stop()));
     media.current = [];
@@ -928,7 +931,7 @@ export function useMeeting() {
   const cancelSave = useCallback(() => {
     saveAbort.current?.abort();
   }, []);
-  const save = useCallback(async (saveScreens: boolean, skipMinutes = false, forcePartial = false) => {
+  const save = useCallback(async (saveScreens: boolean, skipMinutes = false, forcePartial = false, saveAudio = false) => {
     if (saving.current) return false;
     saving.current = true;
     const controller = new AbortController();
@@ -970,8 +973,16 @@ export function useMeeting() {
       }
       if (id !== useGlossStore.getState().meetingId || controller.signal.aborted) return false;
       const result = await archive();
-      if (result.status === "saved" || result.status === "empty") return "saved" as const;
-      return result.status === "pictures" ? result : false;
+      if (result.status === "empty") return "saved" as const;
+      if (result.status !== "saved") return result.status === "pictures" ? result : false;
+      // The recording goes into the saved meeting only when asked for; otherwise
+      // it is deleted with the meeting's other temporary data when it is cleared.
+      if (saveAudio) {
+        const recording = await collectRecording(id);
+        if (recording && !await saveMeetingAudio(id, recording, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)])))
+          return { status: "audio" as const };
+      }
+      return "saved" as const;
     } catch (error) {
       toast.error(errorText(error));
       return false;
@@ -981,6 +992,8 @@ export function useMeeting() {
     }
   }, [stop]);
   const clear = useCallback(() => {
+    // Saved with the meeting, or not wanted: the temporary recording goes now.
+    void discardRecording(useGlossStore.getState().meetingId);
     notes.reset();
     minutesRequest.current?.abort();
     minutesRequest.current = null;
@@ -1147,6 +1160,8 @@ export function useMeeting() {
       let onIdle: (() => void) | undefined;
       const completed = new Map<number, string>();
       const capturedAt = new Map<number, number>();
+      // When each segment's new speech began, for playing it in the recording.
+      const spokenFrom = new Map<number, number>();
       // Segments cut inside a word start with the previous one's last words.
       const overlapping = new Set<number>();
       let lastText = "";
@@ -1233,6 +1248,8 @@ export function useMeeting() {
                 let text = completed.get(next)!;
                 const heardAt = capturedAt.get(next);
                 capturedAt.delete(next);
+                const spokenAt = spokenFrom.get(next);
+                spokenFrom.delete(next);
                 const ticket = voicesOf.get(next);
                 voicesOf.delete(next);
                 const hadOverlap = overlapping.delete(next);
@@ -1249,7 +1266,7 @@ export function useMeeting() {
                   lastText = text;
                   const lines = adaptive ? splitConfirmedQuestions(text) : [text];
                   for (const line of lines) {
-                    const rowId = ingestFinal(line, origin, ticket?.id, lines.length === 1 ? draftTranslation : "", heardAt);
+                    const rowId = ingestFinal(line, origin, ticket?.id, lines.length === 1 ? draftTranslation : "", heardAt, spokenAt);
                     voices.current?.attach(ticket, rowId);
                   }
                 }
@@ -1277,7 +1294,11 @@ export function useMeeting() {
           voicesOf.set(serial, voice);
           if (voice?.id) lastVoice = voice.id;
         }
-        capturedAt.set(serial, Date.now());
+        const now = Date.now();
+        capturedAt.set(serial, now);
+        // The segment ends now; its new speech began its length (less the repeated overlap) earlier.
+        const rate = wav.byteLength > 44 ? new DataView(wav).getUint32(24, true) : 0;
+        if (rate) spokenFrom.set(serial, now - Math.max(0, (wav.byteLength - 44) / (2 * rate) - (info.overlap || 0)) * 1000);
         pending.push({ seq: serial++, wav, reuse });
         // Backlog is visible and capture stops, rather than silently dropping words.
         if (pending.length >= 12) {
@@ -1311,7 +1332,11 @@ export function useMeeting() {
         return true;
       };
       if (attempt !== startAttempt.current) void stopCapture();
-      else stopAudio.current.add(finish);
+      else {
+        stopAudio.current.add(finish);
+        // A compressed copy for the meeting's recording, on this device only.
+        void attachRecording(store.meetingId, stream);
+      }
     },
     [ingestFinal, stop, updateInterim, previews, whoIsSpeaking],
   );
@@ -1692,6 +1717,8 @@ export function useMeeting() {
     void hydrateGlossStore()
       .then(() => {
         if (!disposed) unwatch = watchGlossStore();
+        // Recordings of meetings that ended while the page was closed are not kept.
+        void pruneRecordings(useGlossStore.getState().meetingId);
       })
       .catch((error) => {
         useGlossStore.getState().setError(appError(error));

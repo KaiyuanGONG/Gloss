@@ -244,9 +244,9 @@ function sentence(job, w, lang) {
       if (w.how === "gloss") return say(`只标难词：句子${to}，找出难词。`, `Glosses only: sentences are ${to} to find the hard words.`);
       return say(`句子${to}。`, `Sentences are ${to}.`);
     case "answer":
-      return say(`问题、最近的转写、画面文字和资料片段${to}；提问时默认带上当前画面的截图。`, `Your question, the recent transcript, screen text and document excerpts are ${to}; a question carries the current screenshot unless you turn it off.`);
+      return say(`问题、会议背景和回答偏好、最近的转写、画面文字和资料片段${to}。与画面有关的提问也可能附带截图。`, `Your question, meeting background and reply preferences, recent transcript, screen text and document excerpts are ${to}. Questions about what's on screen may also include a screenshot.`);
     case "deep":
-      return say(`深度回答和会后整理${to}；会后整理会发送整场转写。`, `Deep answers and minutes are ${to}; minutes send the whole transcript.`);
+      return say(`深度回答和会后整理${to}。深度回答会参考背景和回答偏好，会后整理会使用整场转写。`, `Deep answers and minutes are ${to}. Deep answers use the background and reply preferences. Minutes use the full transcript.`);
     case "notes":
       if (w.how === "off") return say("会中小结已关闭。", "Running notes are off.");
       return say(`每隔几分钟，最近的转写${to}。`, `Every few minutes the recent transcript is ${to}.`);
@@ -333,6 +333,36 @@ export function alwaysLocal(lang = "zh", { windows = false } = {}) {
     : ["切分语音、检测静音", "按声音区分对方的说话人", "音近术语纠错", "点名提醒", "从资料里取出文字（PDF、Word、PowerPoint、Excel、网页），扫描页和图片也在本机识别", "关键词检索", "会议库：每场会议存成你选的文件夹里的文件"];
   if (windows) list.splice(5, 0, lang === "en" ? "Windows' own text recognition (screens and scanned PDFs)" : "Windows 自带的文字识别（读屏、扫描版 PDF）");
   return list;
+}
+
+/**
+ * The meeting's own recording (src/lib/meeting-recorder.ts): kept on this
+ * device during the meeting, saved only when ticked at the end, never sent
+ * anywhere. `web`: the browser-only version, where it stays in this browser.
+ */
+export function recordingNote(lang = "zh", { web = false, saveAudio = false } = {}) {
+  const say = (zh, en) => pick(lang, zh, en);
+  const during = web
+    ? say("开会时，会在这个浏览器里临时保留一份压缩录音（约 24 kbps），只为结束时让你决定是否保存。", "During a meeting, a compressed recording (about 24 kbps) is kept temporarily in this browser, only so you can decide at the end whether to keep it.")
+    : say("开会时，会在本机临时保留一份压缩录音（约 24 kbps），只为结束时让你决定是否保存。", "During a meeting, a compressed recording (about 24 kbps) is kept temporarily on this computer, only so you can decide at the end whether to keep it.");
+  const kept = web
+    ? say("勾选后只存进这个浏览器的会议库（IndexedDB），删除会议时一起删除。", "Ticked, it is kept only in this browser's library (IndexedDB) and deleted with the meeting.")
+    : say("勾选后只存进这场会议的文件夹，删除会议时一起删除。", "Ticked, it is kept only in the meeting's folder and deleted with the meeting.");
+  return [
+    during,
+    saveAudio
+      ? say("结束会议时默认勾选保存（你在设置里选的）；不勾选或清空会议，临时录音立即删除。", "Keeping it is ticked by default when a meeting ends (your choice in Settings); unticked, or when the meeting is cleared, it is deleted at once.")
+      : say("默认不保存：结束时不勾选或清空会议，临时录音立即删除。", "Not kept by default: unticked at the end, or when the meeting is cleared, it is deleted at once."),
+    kept,
+    say("录音不会额外发往任何云端，隐私模式下照常可用；听写用到的声音片段仍按上面「听写」的去向处理。麦克风交给浏览器自带识别时，不录麦克风。", "The recording is never sent to any cloud service and works in privacy mode too. Audio clips for speech to text still go where Speech to text says above. When the microphone is heard by the browser's own recognizer, it is not recorded."),
+  ].join(lang === "en" ? " " : "");
+}
+
+/** Presets are settings; applied background follows the meeting's model settings. */
+export function presetStorageNote(lang = "zh", web = false) {
+  return web
+    ? pick(lang, "常用方案的名称和配置保存在这个浏览器。", "Preset names and settings are kept in this browser.")
+    : pick(lang, "常用方案的名称和配置保存在本机。", "Preset names and settings are kept on this computer.");
 }
 
 /** Reading answers aloud: system voices only in privacy mode. */

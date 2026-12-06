@@ -18,6 +18,31 @@ function tr(zh: string, en: string): string {
 const langHeader = () => ({ "X-Gloss-Lang": uiLang() });
 
 export type Effort = "none" | "low" | "medium" | "high";
+export type ReplyStyle = "concise" | "balanced" | "detailed";
+export type AskMode = "reply" | "explain";
+export type MeetingPresetOptions = {
+  scene: string;
+  sceneNote: string;
+  replyStyle: ReplyStyle;
+  source: "mic" | "tab" | "both" | "demo";
+  screenOn: boolean;
+  meetingLang: string;
+  targetLang: string;
+  translateMode: "full" | "gloss" | "off";
+  autoAnswer: boolean;
+  alertOn: boolean;
+  askMode: AskMode;
+};
+export type MeetingPreset = MeetingPresetOptions & { id: string; name: string };
+export type MeetingPresetAction =
+  | { type: "save" | "update"; preset: MeetingPreset }
+  | { type: "apply" | "delete"; id: string }
+  | { type: "rename"; id: string; name: string };
+export type AiConfigPatch = Omit<Partial<AiConfig>, "askMode" | "presets" | "activePresetId"> & {
+  askMode?: AskMode | null;
+  activePresetId?: null;
+  presetAction?: MeetingPresetAction;
+};
 export type ProviderKind = "openrouter" | "openai" | "anthropic" | "local";
 export type ProviderDefaults = { chat?: string; vision?: string; stt?: string; embed?: string };
 export type InviteUsage = { requests: number; speechMs?: number; answers?: number; deepAnswers?: number; webSearches?: number };
@@ -71,6 +96,8 @@ export type AiConfig = {
   onboarded: boolean;
   /** Keep the screenshots of a meeting when it is saved. */
   saveScreens: boolean;
+  /** Keep the meeting's recording when it is saved (it is only on this device until then). */
+  saveAudio: boolean;
   qaEffort: Effort;
   deepEffort: Effort;
   /** Spoken language of the meeting, or "auto". */
@@ -106,6 +133,11 @@ export type AiConfig = {
   /** Meeting type (scenes.mjs) and the user's note about the meeting. */
   scene: string;
   sceneNote: string;
+  replyStyle: ReplyStyle;
+  /** Without an override, the question box opens in the scene's default mode. */
+  askMode?: AskMode;
+  presets: MeetingPreset[];
+  activePresetId: string | null;
   /** Privacy mode: local speech recognition, local models, local OCR only. */
   privacy: boolean;
   /** The local service the privacy page edits: its address and models. */
@@ -246,6 +278,15 @@ export async function api<T>(
       value?.detail,
     );
   return value as T;
+}
+/** A response that is a file (a recording), with the same error handling as `api`. */
+export async function apiBlob(url: string, options: RequestInit = {}): Promise<Blob> {
+  const res = await reach(url, { ...options, headers: { ...langHeader(), ...options.headers } });
+  if (!res.ok) {
+    const value = await res.json().catch(() => null);
+    throw new ApiError(value?.error || tr(`请求失败 ${res.status}`, `Request failed (${res.status})`), value?.kind, value?.detail);
+  }
+  return res.blob();
 }
 export async function streamRequest(
   url: string,

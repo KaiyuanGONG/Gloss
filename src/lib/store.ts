@@ -12,7 +12,8 @@ import type { SlideCue, SlideNotice } from "./slide-cues.mjs";
 import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
-import { isWebOnly } from "./platform";
+import { isWebOnly, screenCaptureSupported } from "./platform";
+import { presetSessionOptions } from "./meeting-preset-client";
 import { mergeSession, sessionChanges } from "./session-merge.mjs";
 import { watchHistoryWindow } from "./history";
 
@@ -81,6 +82,11 @@ export type Utterance = Timing &
     translatedWithNext?: boolean;
     /** When capture completed, before transcription or retries. */
     heardAt?: number;
+    /**
+     * When its audio segment began (wall clock): where the meeting's recording
+     * plays it from. Only lines cut from captured audio have it.
+     */
+    spokenAt?: number;
     /** Meeting language when recognized ("auto" when detected per segment). */
     lang?: string;
     /** Language of the translation. */
@@ -278,7 +284,7 @@ type State = Session & {
   recordSpeechUsage: (seconds: number, cost?: number) => void;
   setError: (error: AppError | string | null) => void;
   setKnowledgeOpen: (knowledgeOpen: boolean) => void;
-  addFinal: (en: string, origin?: Origin, spk?: string, previousTranslation?: string, heardAt?: number) => Utterance;
+  addFinal: (en: string, origin?: Origin, spk?: string, previousTranslation?: string, heardAt?: number, spokenAt?: number) => Utterance;
   updateUtterance: (id: string, patch: Partial<Utterance>) => void;
   startAnswer: (card: Omit<AnswerCard, "id" | "raw" | "sources" | "at" | "status">) => string;
   updateAnswer: (id: string, patch: Partial<AnswerCard>) => void;
@@ -368,7 +374,7 @@ export const useGlossStore = create<State>()((set, get) => ({
     set((state) => ({ speechUsage: addSpeechUsage(state.speechUsage, seconds, cost) })),
   setError: (error) => set({ error: typeof error === "string" ? { message: error } : error }),
   setKnowledgeOpen: (knowledgeOpen) => set({ knowledgeOpen }),
-  addFinal: (en, origin, spk, previousTranslation, heardAt) => {
+  addFinal: (en, origin, spk, previousTranslation, heardAt, spokenAt) => {
     const config = get().config;
     const meeting = config?.meetingLang ?? "en";
     // "auto" meetings: each sentence's own language, when it can be told.
@@ -384,6 +390,7 @@ export const useGlossStore = create<State>()((set, get) => ({
       isQuestion: isQuestion(en, meeting),
       ...(previousTranslation && { zh: previousTranslation }),
       ...(heardAt !== undefined && { heardAt }),
+      ...(spokenAt !== undefined && Number.isFinite(spokenAt) && { spokenAt }),
       ...origin,
       ...(spk ? { spk } : {}),
     };
@@ -540,6 +547,15 @@ export async function hydrateGlossStore() {
     openDraft(),
     api<GlossaryState>("/api/glossary"),
   ]);
+  const preset = config.presets.find(({ id }) => id === config.activePresetId);
+  const sceneAutoAnswer = sceneDefaults(config.scene).autoAnswer;
+  const idlePresetSetup = preset && !session?.utterances?.length && !session?.screens?.length
+    ? presetSessionOptions({
+        source: session?.source ?? preset.source,
+        screenOn: session?.screenOn ?? preset.screenOn,
+        autoAnswer: session?.qaMode ?? preset.autoAnswer,
+      }, screenCaptureSupported)
+    : undefined;
   hydratedBaseline = session ? sessionOf({ ...useGlossStore.getState(), ...session }) : undefined;
   useGlossStore.setState({
     config,
@@ -547,14 +563,14 @@ export async function hydrateGlossStore() {
     docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
     glossary: glossary.entries,
     loaded: true,
-    qaMode: sceneDefaults(config.scene).autoAnswer,
+    qaMode: sceneAutoAnswer,
     ...(session
       ? {
           source: session.source || "mic",
           speechUsage: normalizeSpeechUsage(session.speechUsage),
           onlineMic: session.onlineMic ?? session.source !== "tab",
           minutesTemplate: session.minutesTemplate,
-          qaMode: session.qaMode ?? sceneDefaults(config.scene).autoAnswer,
+          qaMode: session.qaMode ?? sceneAutoAnswer,
           // Resuming a saved meeting keeps its notes and audio source. Reading
           // a new screen needs a fresh choice for this browser session.
           screenOn: false,
@@ -598,6 +614,7 @@ export async function hydrateGlossStore() {
               : (session.brief ?? null),
         }
       : {}),
+    ...idlePresetSetup,
   });
 }
 

@@ -1,10 +1,11 @@
 import { toast } from "sonner";
-import { api, streamRequest, type SourceHit, type Timing } from "./ai";
+import { api, apiBlob, streamRequest, type SourceHit, type Timing } from "./ai";
 import { tr } from "./i18n";
 import type { MinutesData } from "./minutes.mjs";
 import type { normalizeSpeechUsage } from "./speech-usage.mjs";
 import { archiveDraftWrite, useGlossStore, type Session } from "./store";
 import { rowKey, sessionLimits, withEarlierRows } from "./session-merge.mjs";
+import type { Recording } from "./meeting-recorder";
 
 export type MeetingSummary = {
   id: string;
@@ -22,6 +23,8 @@ export type MeetingSummary = {
   answers: number;
   /** Its folder in the library. */
   folder: string;
+  /** Seconds of the recording kept with it, when one was. */
+  audioSec?: number;
 };
 export type SavedScreen = {
   at: number;
@@ -35,7 +38,19 @@ export type SavedScreen = {
   /** The screen whose picture stands for this one (a page that filled in step by step). */
   imageOf?: number;
 };
-export type SavedLine = { id?: string; at: number; en: string; zh?: string; draftZh?: string; joinedFrom?: string; translationLead?: string; translatedWithNext?: boolean; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean };
+/**
+ * The recording kept with a meeting (src/lib/audio-timeline.mjs): its files
+ * in order (one, unless the page was reloaded mid-meeting) and the stretches
+ * of the meeting it covers, as wall-clock times and offsets into it.
+ */
+export type SavedAudio = {
+  mime: string;
+  durationSec: number;
+  bytes: number;
+  segments: { fromAt: number; toAt: number; offsetSec: number }[];
+  files: { name: string; startSec: number; durationSec: number; bytes: number }[];
+};
+export type SavedLine = { id?: string; at: number; spokenAt?: number; heardAt?: number; en: string; zh?: string; draftZh?: string; joinedFrom?: string; translationLead?: string; translatedWithNext?: boolean; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean };
 export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number; incomplete?: boolean; truncated?: boolean; screenLabel?: string };
 /** A meeting as it is kept in the library (server/history.mjs). */
 export type SavedMeeting = {
@@ -55,6 +70,8 @@ export type SavedMeeting = {
   answers: SavedAnswer[];
   speakers: Record<string, { name?: string }>;
   speechUsage?: ReturnType<typeof normalizeSpeechUsage>;
+  /** The meeting's recording, when it was saved with it. */
+  audio?: SavedAudio;
 };
 /**
  * Where a passage of a meeting comes from, as fields the page puts into
@@ -307,6 +324,37 @@ export const archivedMinutesJob = (id: string, start = false, signal?: AbortSign
     method: start ? "POST" : "GET", signal,
   });
 export const removeMeeting = (id: string) => api(`/api/meetings/${id}`, { method: "DELETE" });
+
+/**
+ * Saves a meeting's recording into it (its folder, or this browser's
+ * database): every file and the timeline in one request. false when it failed.
+ */
+export async function saveMeetingAudio(id: string, recording: Recording, signal?: AbortSignal) {
+  const form = new FormData();
+  form.append("meta", JSON.stringify({
+    mime: recording.mime,
+    segments: recording.segments,
+    files: recording.files.map(({ durationSec }) => ({ durationSec })),
+  }));
+  recording.files.forEach((file, i) => form.append("audio", file.blob, `part-${i + 1}`));
+  try {
+    await api(`/api/meetings/${id}/audio`, { method: "PUT", body: form, signal });
+    return true;
+  } catch (error) {
+    if (!signal?.aborted)
+      toast.error(tr(
+        `录音没能保存：${error instanceof Error ? error.message : "请重试"}`,
+        `The recording could not be saved: ${error instanceof Error ? error.message : "Please retry"}`,
+      ));
+    return false;
+  }
+}
+/** Deletes the recording of a saved meeting; the meeting itself stays. */
+export const removeMeetingAudio = (id: string) => api<{ ok: boolean }>(`/api/meetings/${id}/audio`, { method: "DELETE" });
+/** The address of one file of a saved recording (the local server streams it with Range support). */
+export const meetingAudioUrl = (id: string, file: string) => `/api/meetings/${encodeURIComponent(id)}/audio/${encodeURIComponent(file)}`;
+/** One file of a saved recording, whole: the browser-only version keeps it in IndexedDB. */
+export const meetingAudioBlob = (id: string, file: string, signal?: AbortSignal) => apiBlob(meetingAudioUrl(id, file), { signal });
 /** Drafts the email a saved meeting's lecture notes left out; the minutes with it, or null when it failed. */
 export async function draftArchivedEmail(id: string): Promise<MinutesData | null> {
   try {
