@@ -128,7 +128,28 @@
 
 ## 快速开始
 
-安装 [Node.js](https://nodejs.org/) 22.12 或更新版本，再从本机的 Gloss 仓库目录运行对应系统的启动脚本。
+在 Windows、macOS 或 Linux 上运行开源本机版，需从源码启动（GitHub Releases 目前仅提供 Windows 安装包，macOS / Linux 无需下载 Release）。
+
+**1. 安装 Node.js**
+
+安装 [Node.js](https://nodejs.org/) 22.12 或更新版本（在终端运行 `node -v` 确认）。
+
+**2. 获取源码**
+
+```bash
+git clone https://github.com/KaiyuanGONG/Gloss.git
+cd Gloss
+```
+
+未安装 Git 时，也可点击仓库页 **Code → Download ZIP** 下载并解压，再在终端进入解压目录。
+
+**3. 启动本机服务**
+
+**macOS / Linux · 终端**
+
+```bash
+bash scripts/start.sh
+```
 
 **Windows · PowerShell**
 
@@ -136,13 +157,9 @@
 .\Start-Gloss.cmd
 ```
 
-**macOS / Linux · 终端**
+启动脚本会自动安装依赖、完成构建，并打开 `http://127.0.0.1:3210`（推荐使用桌面版 Chrome 或 Edge 116+）。首次启动按引导填写 API Key 或粘贴邀请链接；需要完全离线时，在 **设置 → 隐私** 配置 Whisper 与 Ollama / LM Studio。
 
-```bash
-scripts/start.sh
-```
-
-启动脚本安装依赖、完成构建并打开 `http://127.0.0.1:3210`。用 `.\Stop-Gloss.cmd` 或 `scripts/stop.sh` 停止。
+停止服务：macOS / Linux 运行 `bash scripts/stop.sh`，Windows 运行 `.\Stop-Gloss.cmd`。
 
 **开发与测试**。在仓库目录下运行。
 

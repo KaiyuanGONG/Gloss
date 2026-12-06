@@ -128,7 +128,28 @@ Chrome and Edge 116+ support the browser floating window on desktop. A browser P
 
 ## Quick start
 
-Install [Node.js](https://nodejs.org/) 22.12 or newer. From your local checkout of Gloss, run the launcher for your platform.
+Run the Open-Source Local Build from source on Windows, macOS or Linux (GitHub Releases currently provide Windows installers only; macOS and Linux users do not need to download a Release).
+
+**1. Install Node.js**
+
+Install [Node.js](https://nodejs.org/) 22.12 or newer (check with `node -v`).
+
+**2. Get the source code**
+
+```bash
+git clone https://github.com/KaiyuanGONG/Gloss.git
+cd Gloss
+```
+
+Without Git, choose **Code → Download ZIP** on GitHub, unzip it, and open a terminal in that folder.
+
+**3. Start the local server**
+
+**macOS / Linux · Terminal**
+
+```bash
+bash scripts/start.sh
+```
 
 **Windows · PowerShell**
 
@@ -136,13 +157,9 @@ Install [Node.js](https://nodejs.org/) 22.12 or newer. From your local checkout 
 .\Start-Gloss.cmd
 ```
 
-**macOS / Linux · Terminal**
+The launcher installs dependencies, builds Gloss and opens `http://127.0.0.1:3210` (desktop Chrome or Edge 116+ recommended). On first launch, follow setup to add an API Key or paste an invitation link; for offline use, configure Whisper and Ollama or LM Studio under **Settings → Privacy**.
 
-```bash
-scripts/start.sh
-```
-
-The launcher installs dependencies, builds Gloss and opens `http://127.0.0.1:3210`. Stop it with `.\Stop-Gloss.cmd` or `scripts/stop.sh`.
+Stop the server with `bash scripts/stop.sh` on macOS / Linux or `.\Stop-Gloss.cmd` on Windows.
 
 **Develop and test** from the project directory.
 
