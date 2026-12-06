@@ -44,6 +44,8 @@ const codeInput = el("invite-input");
 const webappLink = el("open-webapp");
 const webappUrl = webappLink?.href;
 const download = el("download");
+const publicDownload = el("download-public");
+const portableDownload = el("download-portable");
 const application = el("apply-trial");
 const copyButton = el("copy");
 const copyFallback = el("copy-fallback");
@@ -116,10 +118,14 @@ function showInvite(nextCode, error = "") {
   codeInput.setAttribute("aria-invalid", String(Boolean(error)));
   setFeedback("entry-status", error);
   if (webappLink) webappLink.href = new URL(inviteHash(code), webappUrl).href;
+  if (publicDownload) publicDownload.hidden = ready;
+  if (portableDownload) portableDownload.hidden = ready;
   if (download) {
+    if (publicDownload) download.hidden = !ready;
     download.elements.code.value = code;
     download.querySelector("button").disabled = !ready;
   }
+  if (publicDownload) copyButton.hidden = !ready;
   copyButton.disabled = !ready;
   copyFallback.value = "";
   copyFallback.hidden = true;

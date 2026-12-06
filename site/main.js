@@ -1,4 +1,4 @@
-import { site } from "./config.js?v=2";
+import { site } from "./config.js?v=3";
 import { startDemo } from "./demo.js?v=2";
 import { initScenes } from "./scenes.js?v=2";
 import { initFx } from "./fx.js?v=2";
@@ -193,12 +193,22 @@ for (const link of document.querySelectorAll("[data-douyin]")) {
   link.hidden = !douyinOpen;
   if (douyinOpen) link.href = site.douyin.url;
 }
+const xiaohongshuOpen = Boolean(site.xiaohongshu?.show && site.xiaohongshu.url);
+for (const link of document.querySelectorAll("[data-xiaohongshu]")) {
+  link.hidden = !xiaohongshuOpen;
+  if (xiaohongshuOpen) link.href = site.xiaohongshu.url;
+}
 // Public Windows download: off while the build is invite-only.
 const download = site.download ?? {};
 const downloadOpen = Boolean(download.show && download.windowsUrl);
+const heroDownloadOpen = Boolean(download.heroShow && download.windowsUrl);
 for (const node of document.querySelectorAll("[data-download]")) {
-  node.hidden = !downloadOpen;
-  if (downloadOpen && node.tagName === "A") node.href = download.windowsUrl;
+  const open = node.closest(".hero") ? heroDownloadOpen : downloadOpen;
+  node.hidden = !open;
+  if (open && node.tagName === "A") node.href = download.windowsUrl;
+}
+if (download.portableUrl) {
+  for (const link of document.querySelectorAll("[data-download-portable]")) link.href = download.portableUrl;
 }
 for (const node of document.querySelectorAll("[data-download-closed]")) {
   node.hidden = downloadOpen;

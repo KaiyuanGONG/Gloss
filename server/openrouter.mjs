@@ -342,6 +342,19 @@ export async function transcribe(provider, audioBase64, model, signal, language,
   return transcriptionResult(data, model, started, audioBase64);
 }
 
+export async function verifyOpenRouterKey(provider, signal) {
+  if (provider.inviteExpiresAt) return;
+  const timed = AbortSignal.timeout(10_000);
+  const response = await fetch(`${base(provider)}/key`, {
+    headers: { Authorization: `Bearer ${provider.key}` },
+    signal: signal ? AbortSignal.any([signal, timed]) : timed,
+  });
+  await response.body?.cancel().catch(() => {});
+  if (response.status === 404 || response.status === 405) return;
+  if (response.status === 401 || response.status === 403) throw apiError(401);
+  if (!response.ok) throw apiError(response.status);
+}
+
 export async function listModels(provider, modality, signal) {
   const timed = AbortSignal.timeout(12_000);
   const response = await fetch(

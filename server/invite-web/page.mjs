@@ -1,5 +1,7 @@
 const assets = "/invite-assets";
 const repository = "https://github.com/KaiyuanGONG/Gloss";
+const githubInstaller = repository + "/releases/latest/download/Gloss.Setup.1.1.1.exe";
+const githubPortable = repository + "/releases/latest/download/Gloss-1.1.1-portable.exe";
 
 const icons = {
   theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>',
@@ -32,7 +34,12 @@ function card(id, iconName, heading, content, featured = false) {
   </section>`;
 }
 
-const applicationForm = `<details id="apply-trial" class="application">
+function renderApplicationForm({ douyin, xiaohongshu } = {}) {
+  const socials = [douyin, xiaohongshu].filter(Boolean).join(" · ");
+  const watchHint = socials
+    ? `<p class="hint">${label("span", "等待审核期间可先看实机演示：", "Watch quick demos while waiting: ")}${socials}</p>`
+    : "";
+  return `<details id="apply-trial" class="application">
   ${label("summary", "还没有邀请？免费申请 7 天体验", "No invitation yet? Apply for 7 days of free access")}
   <form id="apply-form" method="post" action="/v1/invites/apply">
     <div>
@@ -51,7 +58,9 @@ const applicationForm = `<details id="apply-trial" class="application">
     ${label("a", "申请隐私说明", "Trial application privacy notice", 'id="apply-privacy" class="text-link" href="https://meetgloss.com/privacy" target="_blank" rel="noreferrer"')}
   </form>
   <p id="apply-status" class="feedback" role="status"></p>
+  ${watchHint}
 </details>`;
+}
 
 export function renderInvitePage({
   downloadFormat,
@@ -59,6 +68,7 @@ export function renderInvitePage({
   allowApplications = false,
   showGitHub = false,
   douyinUrl,
+  xiaohongshuUrl,
   contactEmail = "trial@meetgloss.com",
 } = {}) {
   const webAction = webappUrl
@@ -67,7 +77,11 @@ export function renderInvitePage({
   const downloadButton = downloadFormat === "exe"
     ? ["下载 Windows 桌面版（.exe）", "Download Windows Desktop App (.exe)"]
     : ["下载 Windows 桌面版（.zip）", "Download Windows Desktop App (.zip)"];
-  const download = downloadFormat ? `<form id="download" method="post" action="/v1/download/windows">
+  const publicDownload = downloadFormat && showGitHub
+    ? label("a", "下载 Windows 安装版（.exe）", "Download Windows Installer (.exe)", `id="download-public" class="button primary" href="${githubInstaller}" rel="noreferrer"`) +
+      label("a", "下载免安装便携版", "Download Portable (.exe)", `id="download-portable" class="button secondary" href="${githubPortable}" rel="noreferrer"`)
+    : "";
+  const download = downloadFormat ? `<form id="download" method="post" action="/v1/download/windows"${showGitHub ? " hidden" : ""}>
     <input type="hidden" name="code" autocomplete="off">
     ${label("button", ...downloadButton, 'type="submit" class="button primary" disabled')}
   </form>` : label("p", "Windows 安装包暂不可下载。", "The Windows installer is currently unavailable.", 'class="hint"');
@@ -81,7 +95,9 @@ export function renderInvitePage({
   const contact = contactEmail
     ? `<a href="mailto:${encodeURIComponent(contactEmail).replace("%40", "@")}">${escape(contactEmail)}</a>` : "";
   const douyin = douyinUrl
-    ? label("a", "抖音 · 使用演示与 AI 视频", "Douyin · Demos and AI videos", `href="${escape(douyinUrl)}" rel="noreferrer"`) : "";
+    ? label("a", "抖音 · 演示视频", "Douyin · Demo videos", `href="${escape(douyinUrl)}" rel="noreferrer"`) : "";
+  const xiaohongshu = xiaohongshuUrl
+    ? label("a", "小红书 · 使用指南", "Xiaohongshu · Guides", `href="${escape(xiaohongshuUrl)}" rel="noreferrer"`) : "";
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -125,7 +141,7 @@ export function renderInvitePage({
           maxlength="2048" placeholder="粘贴邀请码或完整邀请链接" aria-describedby="entry-status">
         <p id="entry-status" class="feedback" role="status"></p>
       </div>
-      ${allowApplications ? applicationForm : ""}
+      ${allowApplications ? renderApplicationForm({ douyin, xiaohongshu }) : ""}
     </div>
     <div class="entry-choices">
       ${card("web", "web", ["在线网页版（PWA）", "Web App (PWA)"], `
@@ -141,8 +157,9 @@ export function renderInvitePage({
           ${label("span", "在 Windows 10 2004 及以上版本，支持捕获保护的共享方式可排除主窗口与悬浮窗。",
             "On Windows 10 version 2004 or later, capture protection can exclude the main window and floating window in supported screen-sharing setups.")}</p>
         <div class="actions">
+          ${publicDownload}
           ${download}
-          ${label("button", "复制邀请链接", "Copy invitation link", 'id="copy" type="button" class="button secondary" disabled')}
+          ${label("button", "复制邀请链接", "Copy invitation link", `id="copy" type="button" class="button secondary"${downloadFormat && showGitHub ? " hidden" : ""} disabled`)}
         </div>
         <input id="copy-fallback" aria-label="完整邀请链接" readonly hidden>
         <p id="copy-status" class="feedback" role="status"></p>
@@ -168,6 +185,7 @@ export function renderInvitePage({
     <span>Gloss</span>
     <div class="footer-links">
       ${douyin}
+      ${xiaohongshu}
       ${showGitHub ? `<a href="${repository}" rel="noreferrer">GitHub</a>` : ""}
       ${contact}
     </div>

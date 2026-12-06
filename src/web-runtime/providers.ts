@@ -10,7 +10,7 @@ import {
   type SavedProvider, type Settings,
 } from "./provider-settings.ts";
 import {
-  chatStream, fetchModels, jsonPost, outbound, responseData, transcribeAudio,
+  chatStream, fetchModels, jsonPost, outbound, responseData, transcribeAudio, verifyRouterKey,
   type ChatMessage, type ChatOptions, type ModelRecord, type SpeechOptions, type Target,
 } from "./provider-transport.ts";
 import { isSearch, searchName, searchService, type SearchOptions } from "./provider-search.ts";
@@ -421,12 +421,17 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       throw configError(lang, "本地隐私模式下不连接云端服务。", "Local privacy mode does not connect to cloud services.");
     if (next.inviteExpiresAt && !publicProvider(next, key, gateway).usable)
       return { ok: false, code: "auth", message: localize(lang, "邀请已到期或不可用。", "The invitation expired or is unavailable.") };
-    if (!key && !["local", "openrouter"].includes(next.kind))
+    if (!key && next.kind !== "local" && !next.inviteExpiresAt)
       return { ok: false, code: "auth", message: localize(lang, "请先填写 API Key。", "Enter your API Key first.") };
     let models: ModelRecord[];
     let noList = false;
     try {
-      models = await fetchModels(send, { provider: next, key }, next.kind === "local" ? signal : cloudSignal(cancel, signal), lang);
+      const targetSignal = next.kind === "local" ? signal : cloudSignal(cancel, signal);
+      const [, fetched] = await Promise.all([
+        verifyRouterKey(send, { provider: next, key }, targetSignal, lang),
+        fetchModels(send, { provider: next, key }, targetSignal, lang),
+      ]);
+      models = fetched;
       noList = models.length === 0;
     } catch (error) {
       if (!(error instanceof ProviderError)) throw error;

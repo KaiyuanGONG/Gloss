@@ -31,7 +31,8 @@ Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件�
 | `GLOSS_INVITE_WINDOWS_EXE` | Windows 安装包或便携版 `.exe` 的路径，例如 `/opt/gloss-invite/downloads/Gloss Setup 1.1.1.exe`。下载沿用原文件名。 |
 | `GLOSS_INVITE_WINDOWS_ZIP` | 旧 ZIP 包路径，仅在 EXE 路径留空时生效。下载文件名为 `Gloss-Windows-x64.zip`。 |
 | `GLOSS_INVITE_SHOW_GITHUB=1` | 仓库公开后设置，在本机版卡片和页脚显示 GitHub 链接。 |
-| `GLOSS_INVITE_DOUYIN_URL` | 可选的 HTTPS 地址，配置后页脚显示「抖音 · 使用演示与 AI 视频」。 |
+| `GLOSS_INVITE_DOUYIN_URL` | 可选的 HTTPS 地址，配置后分发台页脚、申请提示和获批邮件显示抖音演示视频入口。 |
+| `GLOSS_INVITE_XIAOHONGSHU_URL` | 可选的 HTTPS 地址，配置后分发台页脚、申请提示和获批邮件显示小红书使用指南入口。 |
 | `GLOSS_INVITE_CONTACT_EMAIL` | 页脚联系邮箱，默认 `trial@meetgloss.com`。 |
 
 **部署新版分发台前，须先将 `GLOSS_INVITE_WINDOWS_EXE` 指向支持根路径邀请链接兑换的新 Windows 构建。** 网关启动时检查选中的下载路径和扩展名。两种下载路径均留空时，受邀者可联系邀请方索取客户端。下载需要通过网关的邀请码授权，打开分发台、复制链接和下载都不消耗额度。

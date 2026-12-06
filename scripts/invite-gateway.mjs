@@ -78,6 +78,7 @@ function run() {
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
         douyinUrl: env.GLOSS_INVITE_DOUYIN_URL,
+        xiaohongshuUrl: env.GLOSS_INVITE_XIAOHONGSHU_URL,
         contactEmail: env.GLOSS_INVITE_CONTACT_EMAIL || undefined,
         webOrigins: env.GLOSS_INVITE_WEB_ORIGINS,
         showGitHub: env.GLOSS_INVITE_SHOW_GITHUB === "1",
@@ -88,6 +89,8 @@ function run() {
           sender: env.GLOSS_INVITE_MAIL_FROM,
           signingKey: env.GLOSS_INVITE_MAIL_SIGNING_KEY,
           resendKey: env.GLOSS_INVITE_RESEND_API_KEY,
+          douyinUrl: env.GLOSS_INVITE_DOUYIN_URL,
+          xiaohongshuUrl: env.GLOSS_INVITE_XIAOHONGSHU_URL,
           applyOrigins: (env.GLOSS_INVITE_APPLY_ORIGINS ?? "").split(",").map((item) => item.trim()).filter(Boolean),
         } : undefined,
       });

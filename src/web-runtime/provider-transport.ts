@@ -126,6 +126,17 @@ function modelRecord(item: unknown, target: Target, modality?: "transcription"):
     input: price(pricing.prompt), output: price(pricing.completion) }];
 }
 
+export async function verifyRouterKey(send: Send, target: Target, signal?: AbortSignal, lang?: string) {
+  if (!isRouter(target) || isGateway(target)) return;
+  try {
+    const response = await send(apiBase(target) + "/key", { headers: auth(target), signal }, lang, 10_000);
+    await response.body?.cancel().catch(() => {});
+  } catch (error) {
+    if (error instanceof ProviderError && (error.status === 404 || error.status === 405)) return;
+    throw error;
+  }
+}
+
 export async function fetchModels(send: Send, target: Target, signal?: AbortSignal, lang?: string, timeout = 10_000) {
   const list = async (modality?: "transcription") => {
     const query = modality ? "?output_modalities=transcription" : "";

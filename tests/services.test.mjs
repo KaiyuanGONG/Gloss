@@ -443,10 +443,23 @@ test("Checking a service that is not saved yet never borrows the key of one that
   // A second DeepSeek-style service at another address, key left empty.
   const second = (await post("/api/providers/check", { preset: "deepseek", kind: "openai", baseUrl: "https://relay.example.com/v1" })).body;
   assert.deepEqual([second.ok, second.code], [false, "auth"]);
+  // An empty-key check against OpenRouter is rejected before any upstream call.
+  const emptyRouter = (await post("/api/providers/check", { preset: "openrouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1" })).body;
+  assert.deepEqual([emptyRouter.ok, emptyRouter.code], [false, "auth"]);
+  assert.equal(upstream.calls.length, 0);
+  // A rejected /key check fails OpenRouter even if /models is public.
+  upstream.reply = (call) => call.url.endsWith("/key")
+    ? Response.json({ error: { message: "Invalid key" } }, { status: 401 })
+    : Response.json({ data: [{ id: "google/gemini-3.5-flash-lite", architecture: { output_modalities: ["text"] } }] });
+  const badRouter = (await post("/api/providers/check", { preset: "openrouter", kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", key: "sk-or-wrong-00000000" })).body;
+  assert.deepEqual([badRouter.ok, badRouter.code], [false, "auth"]);
+  upstream.calls.length = 0;
+  upstream.reply = () => Response.json({ data: [{ id: "deepseek-chat" }] });
   // The same with OpenRouter: the saved one's key, and the proxy set for it in the environment, stay with it.
   process.env.OPENROUTER_BASE_URL = "https://proxy.example.com/api/v1";
   try {
-    await post("/api/providers/check", { preset: "openrouter", kind: "openrouter", baseUrl: "https://relay2.example.com/api/v1" });
+    const relayCheck = (await post("/api/providers/check", { preset: "openrouter", kind: "openrouter", baseUrl: "https://relay2.example.com/api/v1", key: "sk-or-fresh-00000000" })).body;
+    assert.equal(relayCheck.ok, true);
   } finally {
     delete process.env.OPENROUTER_BASE_URL;
   }

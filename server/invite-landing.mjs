@@ -39,11 +39,12 @@ function optionalHttps(value, name) {
 
 export function attachInviteLanding(app, {
   store, windowsExe, windowsZip, webappUrl, showGitHub, allowApplications,
-  douyinUrl, contactEmail = "trial@meetgloss.com",
+  douyinUrl, xiaohongshuUrl, contactEmail = "trial@meetgloss.com",
 } = {}) {
   const fullWebapp = optionalHttps(webappUrl, "GLOSS_INVITE_WEBAPP_URL");
   if (fullWebapp) fullWebapp.hash = "";
   const douyin = optionalHttps(douyinUrl, "GLOSS_INVITE_DOUYIN_URL");
+  const xiaohongshu = optionalHttps(xiaohongshuUrl, "GLOSS_INVITE_XIAOHONGSHU_URL");
   const contact = readEmail(contactEmail);
   if (!contact) throw new Error("GLOSS_INVITE_CONTACT_EMAIL must be an email address.");
   const windowsPackage = windowsExe || windowsZip;
@@ -78,7 +79,8 @@ export function attachInviteLanding(app, {
   }
   const content = renderInvitePage({
     downloadFormat: windowsPackage ? downloadFormat : undefined,
-    webappUrl: fullWebapp?.href, allowApplications, showGitHub, douyinUrl: douyin?.href, contactEmail: contact,
+    webappUrl: fullWebapp?.href, allowApplications, showGitHub,
+    douyinUrl: douyin?.href, xiaohongshuUrl: xiaohongshu?.href, contactEmail: contact,
   });
   const securityPolicy = [
     "default-src 'none'", "img-src 'self' data:", "style-src 'self'", "script-src 'self'",

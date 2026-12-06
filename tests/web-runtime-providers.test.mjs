@@ -152,3 +152,35 @@ test("browser BYOK uses Anthropic headers and image streaming, reports CORS fail
   await assert.rejects(() => Array.fromAsync(runtime.chat("screen", messages, { model: ref })), { kind: "config" });
   assert.equal(calls.length, before);
 });
+
+test("browser OpenRouter check rejects empty keys and invalid /key responses even when /models is public", async () => {
+  const seen = [];
+  const runtime = createProviders(createMemoryStorage(), {
+    gateway,
+    fetch: async (url, init) => {
+      seen.push({ url: String(url), auth: new Headers(init.headers).get("Authorization") });
+      if (String(url).endsWith("/key")) {
+        return new Headers(init.headers).get("Authorization") === "Bearer sk-or-valid-0000"
+          ? Response.json({ data: { limit_remaining: 5 } })
+          : Response.json({ error: { message: "Invalid key" } }, { status: 401 });
+      }
+      if (String(url).includes("output_modalities=transcription")) {
+        return Response.json({ data: [{ id: "nvidia/parakeet-tdt-0.6b-v3", architecture: { output_modalities: ["text"] } }] });
+      }
+      return Response.json({ data: [{ id: "google/gemini-3.5-flash-lite", architecture: { output_modalities: ["text"] } }] });
+    },
+  });
+  const check = (body) => route(runtime, "/api/providers/check", "POST", {
+    preset: "openrouter", kind: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", ...body,
+  }).then((r) => r.json());
+  const empty = await check({});
+  assert.deepEqual([empty.ok, empty.code], [false, "auth"]);
+  assert.equal(seen.length, 0);
+  const invalid = await check({ key: "sk-or-invalid-0000" });
+  assert.deepEqual([invalid.ok, invalid.code], [false, "auth"]);
+  const valid = await check({ key: "sk-or-valid-0000" });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.models, 2);
+  assert.deepEqual(valid.lists.chat, ["google/gemini-3.5-flash-lite"]);
+  assert.deepEqual(valid.lists.stt, ["nvidia/parakeet-tdt-0.6b-v3"]);
+});

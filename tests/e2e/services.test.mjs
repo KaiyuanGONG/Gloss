@@ -170,7 +170,13 @@ test("Adding OpenRouter and then saving the settings keeps the deep model it set
   try {
     await page.locator('[data-action="add-first-service"]').click();
     const flow = dialog.locator("[data-add-service]");
+    await flow.locator('[data-preset="invite"]').click();
+    assert.equal(await dialog.locator('a[href="https://meetgloss.com/#trial"]').isVisible(), true);
+    await dialog.getByRole("button", { name: "返回", exact: true }).click();
     await flow.locator('[data-preset="openrouter"]').click();
+    await flow.locator('[data-action="check"]').click();
+    await flow.locator('[data-check-result="auth"]').waitFor();
+    assert.ok(await flow.locator('[data-action="next"]').isDisabled(), "an empty OpenRouter key cannot continue");
     await flow.getByRole("button", { name: "高级" }).click();
     await flow.locator('[data-field="baseUrl"]').fill(provider.url);
     await flow.locator('[data-field="key"]').fill(`sk-or-v1-${"1".repeat(64)}`);

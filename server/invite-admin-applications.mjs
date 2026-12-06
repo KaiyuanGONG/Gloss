@@ -12,32 +12,55 @@ const mailIdPattern = /^[a-z0-9_-]{1,128}$/i;
 const mailStatuses = new Set(["sent", "delivered", "delivery_delayed", "bounced", "complained", "failed", "suppressed", "opened", "clicked"]);
 const htmlEscape = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-function approvalMessage(link, language) {
+function optionalHttps(value) {
+  if (!value) return null;
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
+}
+
+function approvalMessage(link, language, { douyinUrl, xiaohongshuUrl } = {}) {
   const escapedLink = htmlEscape(link);
+  const socialItems = [
+    ...(douyinUrl ? [[language === "en" ? "Douyin" : "抖音", douyinUrl]] : []),
+    ...(xiaohongshuUrl ? [[language === "en" ? "Xiaohongshu" : "小红书", xiaohongshuUrl]] : []),
+  ];
   if (language === "en") {
     const intro = "Your Gloss trial invitation is ready.";
     const button = "Open Gloss and activate your trial";
     const duration = "Your 7 days start with the first activation. Use the same invitation in the Web App (PWA) and the Windows Desktop App.";
+    const socialText = socialItems.length
+      ? `\n\nDemo videos & guides:\n${socialItems.map(([name, url]) => `${name}: ${url}`).join("\n")}`
+      : "";
+    const socialHtml = socialItems.length
+      ? `<p>Demo videos &amp; guides: ${socialItems.map(([name, url]) => `<a href="${htmlEscape(url)}">${htmlEscape(name)}</a>`).join(" · ")}</p>`
+      : "";
     const footer = "If you did not request this invitation, you can ignore this email. Reply here if you need help.";
     return {
       subject: "Your 7-day Gloss trial invitation",
-      text: `${intro}\n\n${button}\n${link}\n\n${duration}\n\n${footer}`,
-      html: `<!doctype html><html lang="en"><body><p>${intro}</p><p><a href="${escapedLink}">${button}</a></p><p>${escapedLink}</p><p>${duration}</p><p>${footer}</p></body></html>`,
+      text: `${intro}\n\n${button}\n${link}\n\n${duration}${socialText}\n\n${footer}`,
+      html: `<!doctype html><html lang="en"><body><p>${intro}</p><p><a href="${escapedLink}">${button}</a></p><p>${escapedLink}</p><p>${duration}</p>${socialHtml}<p>${footer}</p></body></html>`,
     };
   }
   const intro = "这是你在 meetgloss.com 提交申请后收到的专属 7 天体验邀请。";
   const duration = "体验从首次激活起计 7 天，在线网页版（PWA）和 Windows 桌面版可共用这一邀请。";
+  const socialText = socialItems.length
+    ? `\n\n实机演示与使用指南：\n${socialItems.map(([name, url]) => `${name}：${url}`).join("\n")}`
+    : "";
+  const socialHtml = socialItems.length
+    ? `<p>实机演示与使用指南：${socialItems.map(([name, url]) => `<a href="${htmlEscape(url)}" style="color:#2454a0">${htmlEscape(name)}</a>`).join(" · ")}</p>`
+    : "";
   const footer = "如非本人申请，请直接忽略此邮件。有疑问可直接回复本邮件联系我们。";
   const button = "打开 Gloss 开始体验";
   return {
     subject: "你在 Gloss 申请的 7 天免费体验已开通",
-    text: `${intro}\n\n${button}\n${link}\n\n${duration}\n\n${footer}`,
+    text: `${intro}\n\n${button}\n${link}\n\n${duration}${socialText}\n\n${footer}`,
     html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body style="font:16px/1.6 sans-serif;color:#20242a">
 <main style="max-width:560px;margin:24px auto;padding:0 16px">
 <p>${intro}</p>
 <p><a href="${escapedLink}" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#2454a0;color:#fff;text-decoration:none">${button}</a></p>
 <p>如果按钮无法打开，请复制完整链接。<br><span style="overflow-wrap:anywhere">${escapedLink}</span></p>
 <p>${duration}</p>
+${socialHtml}
 <p>${footer}</p>
 </main></body></html>`,
   };
@@ -82,8 +105,9 @@ function siteOrigin(value) {
 
 export function createInviteApplications({
   store, adminAddress, issueProfile, mainlandEnabled, snapshot, publicAddress, sender, signingKey, resendKey, fetch: sendFetch = fetch,
-  applyOrigins = [],
+  applyOrigins = [], douyinUrl, xiaohongshuUrl,
 }) {
+  const socials = { douyinUrl: optionalHttps(douyinUrl), xiaohongshuUrl: optionalHttps(xiaohongshuUrl) };
   const base = publicInviteAddress(publicAddress);
   if (!readEmail(sender) || sender !== sender.trim()) throw new Error("GLOSS_INVITE_MAIL_FROM must be a sender address.");
   if (typeof signingKey !== "string" || !/^[a-f0-9]{64}$/i.test(signingKey))
@@ -252,7 +276,7 @@ export function createInviteApplications({
             subject: "你的 Gloss 7 天试用邀请",
             text: `你的 Gloss 试用申请已通过。\n\n${link}\n\n首次激活起可用 7 天，可以用同一邀请在网页版和 Windows 客户端试用。需要帮助可以直接回复这封邮件。`,
           };
-          const mailId = await send(approval.email, approvalMessage(link, approval.language), key,
+          const mailId = await send(approval.email, approvalMessage(link, approval.language, socials), key,
             approval.language === "en" ? undefined : legacyMessage);
           store.markApplicationSent(id, mailId);
         });
@@ -276,7 +300,7 @@ export function createInviteApplications({
         if (!store.hasCompletedApplicationResend(id, resendRequestId)) {
           const key = `invite-resend/${id}/${resendRequestId}`;
           await sendOnce(id, key, async () => {
-            const mailId = await send(email, approvalMessage(link, language), key);
+            const mailId = await send(email, approvalMessage(link, language, socials), key);
             store.markApplicationSent(id, mailId, { resendRequestId });
           });
         }

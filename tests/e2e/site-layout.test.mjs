@@ -410,15 +410,29 @@ const viewports = [
   [320, 720], [360, 780], [390, 844], [430, 900], [768, 1024],
   [1280, 720, 1.25], [1440, 800, 1.5], [1440, 900],
 ];
-test("Windows trials have a working entry and explicit language follows the privacy links", async (t) => {
+test("Windows download links, social profiles, and explicit language work across pages", async (t) => {
   const { page } = await openPage(t, "index.html", { viewport: { width: 360, height: 780 }, lang: "zh", theme: "light" });
   await page.goto(`${origin}/?lang=en`);
-  assert.equal(await page.locator('[data-download-closed] a[href="#trial"]').isVisible(), true);
-  await page.locator(".consent").getByRole("link", { name: "privacy notice" }).click();
+  const windowsCard = page.locator("#editions .edition.featured");
+  assert.equal(await windowsCard.locator("a[data-download]").isVisible(), true);
+  assert.match(await windowsCard.locator("a[data-download]").getAttribute("href"), /Gloss\.Setup\.1\.1\.1\.exe$/);
+  assert.equal(await windowsCard.locator("[data-download-portable]:visible").count(), 1);
+  assert.equal(await windowsCard.locator('a[href="#trial"]:visible').count(), 1);
+  assert.equal(await page.locator("footer [data-douyin]").isVisible(), true);
+  assert.equal(await page.locator("footer [data-xiaohongshu]").isVisible(), true);
+  await Promise.all([
+    page.waitForURL((url) => url.pathname === "/privacy" && url.searchParams.get("lang") === "en"),
+    page.locator(".consent").getByRole("link", { name: "privacy notice" }).click(),
+  ]);
+  await page.waitForFunction(() => document.documentElement.lang === "en");
   assert.equal(new URL(page.url()).searchParams.get("lang"), "en");
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   await page.locator("[data-lang-toggle]").click();
-  await page.locator("footer").getByRole("link", { name: "首页" }).click();
+  await Promise.all([
+    page.waitForURL((url) => url.pathname === "/" && url.searchParams.get("lang") === "zh"),
+    page.locator("footer").getByRole("link", { name: "首页" }).click(),
+  ]);
+  await page.waitForFunction(() => document.documentElement.lang === "zh-CN");
   assert.equal(new URL(page.url()).searchParams.get("lang"), "zh");
   assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
 });

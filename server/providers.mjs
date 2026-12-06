@@ -10,7 +10,7 @@ import {
 import { anthropicModels } from "./anthropic.mjs";
 import { compatModels } from "./openai-compat.mjs";
 import { localModels } from "./local.mjs";
-import { listModels } from "./openrouter.mjs";
+import { listModels, verifyOpenRouterKey } from "./openrouter.mjs";
 import { guardProvider } from "./llm.mjs";
 import { redact } from "./errors.mjs";
 import {
@@ -218,7 +218,12 @@ export async function checkProvider(body) {
     noList = false;
   try {
     if (kind === "openrouter") {
-      const [chat, stt] = await Promise.all([listModels(provider), listModels(provider, "transcription")]);
+      if (!provider.key) return { ok: false, code: "auth", message: "请先填写密钥。" };
+      const [, chat, stt] = await Promise.all([
+        verifyOpenRouterKey(provider),
+        listModels(provider),
+        listModels(provider, "transcription"),
+      ]);
       models = [
         ...chat
           .filter((m) => m.architecture?.output_modalities?.includes("text"))

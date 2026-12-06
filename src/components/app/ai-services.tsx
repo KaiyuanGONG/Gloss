@@ -241,6 +241,7 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
   const local = kind === "local";
   const blocked = useCheckBlocked(kind);
   const label = preset ? (lang === "en" ? preset.nameEn : preset.name) : name.trim() || t("这个服务", "this service");
+  const trialSiteUrl = lang === "en" ? "https://meetgloss.com/?lang=en#trial" : "https://meetgloss.com/#trial";
 
   function choose(next: Preset | null) {
     setPreset(next);
@@ -332,6 +333,12 @@ export function AddService({ onDone, onCancel }: { onDone: (id: string) => void;
         <Input autoFocus type="password" autoComplete="off" aria-label={t("邀请码或邀请链接", "Invitation code or link")} value={invite} onChange={e => setInvite(e.target.value)} />
       </Row>
       {inviteHost && <p className="break-all text-[13px] text-muted">{t("邀请服务地址", "Invitation host")} · {inviteHost}</p>}
+      <p className="text-[13px] text-muted">
+        {t("还没有邀请码？", "No invitation yet? ")}
+        <a href={trialSiteUrl} target="_blank" rel="noreferrer" className="font-medium text-brand underline-offset-4 hover:underline">
+          {t("前往官网免费申请 7 天体验或查看详情", "Apply for a free 7-day trial or learn more on our website")}
+        </a>
+      </p>
       <div className="flex gap-2">
         <Button type="submit" disabled={saving || !invite.trim()}>{saving && <LoaderCircle className="animate-spin" />}{t("兑换并使用", "Redeem and use")}</Button>
         <Button type="button" variant="ghost" disabled={saving} onClick={() => setInvite(null)}>{t("返回", "Back")}</Button>
@@ -638,6 +645,16 @@ function ServiceRow({
           <span className={cn("mt-[7px] size-1.5 shrink-0 rounded-full", status.ok ? "bg-live" : "bg-warn")} />
           <span className="min-w-0 break-words">{provider.inviteExpiresAt && !provider.usable ? t("邀请已到期", "Invitation expired") : status.text}</span>
         </span>
+        {provider.inviteExpiresAt && !provider.usable && (
+          <a
+            href={lang === "en" ? "https://meetgloss.com/?lang=en#trial" : "https://meetgloss.com/#trial"}
+            target="_blank"
+            rel="noreferrer"
+            className="text-[13px] font-medium text-brand underline-offset-4 hover:underline"
+          >
+            {t("前往官网续申或了解详情", "Visit website for details")}
+          </a>
+        )}
         {provider.inviteExpiresAt && <time dateTime={provider.inviteExpiresAt} className="text-[13px] text-muted">{t("有效期至 ", "Expires ")}{new Date(provider.inviteExpiresAt).toLocaleString(lang)}</time>}
       </div>
       <Button

@@ -424,7 +424,7 @@ const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 
 export function createInviteGateway({
   store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
-  mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, contactEmail,
+  mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, xiaohongshuUrl, contactEmail,
   admin, applications, search, mainlandSearch, logUpstreamError, webOrigins = process.env.GLOSS_INVITE_WEB_ORIGINS ?? "",
 }) {
   const allowedWebOrigins = parseWebOrigins(webOrigins);
@@ -501,7 +501,7 @@ export function createInviteGateway({
     ...applications, store, adminAddress: admin.publicAddress, issueProfile, mainlandEnabled, snapshot,
   });
   attachInviteLanding(app, {
-    store, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, contactEmail, allowApplications: !!trialApplications,
+    store, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, xiaohongshuUrl, contactEmail, allowApplications: !!trialApplications,
   });
   trialApplications?.registerPublic(app);
   if (admin) attachInviteAdmin(app, {

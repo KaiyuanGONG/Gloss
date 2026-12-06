@@ -11,9 +11,13 @@ export const site = {
   contact: "trial@meetgloss.com",
   // Public open-source repository: shows GitHub links and Open-Source Local Build copy.
   github: { show: true, url: "https://github.com/KaiyuanGONG/Gloss" },
-  douyin: { show: false, url: "https://www.douyin.com" },
-  // Public Windows download. While false, the download buttons stay hidden and
-  // the installer is only offered on the invite page. Set true once the
-  // release is public: the hero and the Windows edition card then link here.
-  download: { show: false, windowsUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest" },
+  douyin: { show: true, url: "https://www.douyin.com/user/MS4wLjABAAAAo4JNqAdKNNSjxgBtYmWVCJbsM8U4nCCoYPKKU6zARZo" },
+  xiaohongshu: { show: true, url: "https://xhslink.cn/o/1QCBXowFFHf" },
+  // Public Windows download: card download enabled; hero stays 2x2 while heroShow is false.
+  download: {
+    show: true,
+    heroShow: false,
+    windowsUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss.Setup.1.1.1.exe",
+    portableUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss-1.1.1-portable.exe",
+  },
 };

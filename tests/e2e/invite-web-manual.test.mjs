@@ -248,7 +248,7 @@ test("The four cards reflow on mobile and the application runs under the strict 
         ]);
         await assertMobileGroup(page, ".entry-choices", cards.map((_, i) => `.entry-card:nth-child(${i + 1})`));
         await assertMobileGroup(page, "[aria-labelledby=web-title]", ["#web-title", "#open-webapp"]);
-        await assertMobileGroup(page, "[aria-labelledby=windows-title]", ["#windows-title", "#download button", "#copy"]);
+        await assertMobileGroup(page, "[aria-labelledby=windows-title]", ["#windows-title", "#download-public", "#download-portable"]);
         await assertMobileGroup(page, "[aria-labelledby=local-title]", ["#local-title", ".entry-card .text-link"]);
         await assertMobileGroup(page, "[aria-labelledby=macos-title]", ["#macos-title"]);
 
@@ -262,6 +262,7 @@ test("The four cards reflow on mobile and the application runs under the strict 
 
         await page.locator("#invite-input").fill(code);
         await assertMobileGroup(page, "#invite-ready", ["#invite-ready > div", "#change-invite"]);
+        await assertMobileGroup(page, "[aria-labelledby=windows-title]", ["#windows-title", "#download button", "#copy"]);
         await page.locator("#change-invite").click();
         await page.locator("#language-toggle").click();
       }

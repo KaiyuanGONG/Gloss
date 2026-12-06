@@ -164,16 +164,24 @@ for (const { filename, includeZip } of [
 }
 
 test("Configured author links appear on the distribution page", async (t) => {
+  const dir = packageDirectory(t);
+  const windowsExe = path.join(dir, "Gloss Setup 1.1.1.exe");
+  writeFileSync(windowsExe, Buffer.from([0x4d, 0x5a, 0, 1]));
   const store = openInviteStore(":memory:");
   t.after(() => store.close());
   const app = createInviteGateway({
-    store, upstreamKey: "test", showGitHub: true,
-    douyinUrl: "https://www.douyin.com/user/author", contactEmail: "help@example.test",
+    store, upstreamKey: "test", windowsExe, showGitHub: true,
+    douyinUrl: "https://www.douyin.com/user/author",
+    xiaohongshuUrl: "https://xhslink.cn/o/author",
+    contactEmail: "help@example.test",
   });
   const address = await listen(t, app);
   const page = await (await fetch(address + "/")).text();
   assert.match(page, /href="https:\/\/github\.com\/KaiyuanGONG\/Gloss"/);
+  assert.match(page, /id="download-public"[^>]*href="https:\/\/github\.com\/KaiyuanGONG\/Gloss\/releases\/latest\/download\/Gloss\.Setup\.1\.1\.1\.exe"/);
+  assert.match(page, /id="download-portable"[^>]*href="https:\/\/github\.com\/KaiyuanGONG\/Gloss\/releases\/latest\/download\/Gloss-1\.1\.1-portable\.exe"/);
   assert.match(page, /href="https:\/\/www\.douyin\.com\/user\/author"/);
+  assert.match(page, /href="https:\/\/xhslink\.cn\/o\/author"/);
   assert.match(page, /href="mailto:help@example\.test"/);
 });
 

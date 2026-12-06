@@ -17,7 +17,7 @@ const sender = "trial@meetgloss.test";
 const applicant = "friend@example.test";
 const signingKey = "a".repeat(64);
 
-async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor, beforeMail } = {}) {
+async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor, beforeMail, douyinUrl, xiaohongshuUrl } = {}) {
   const store = openInviteStore(file, { now });
   const auth = openAdminAuth(":memory:");
   const server = createServer().listen(0, "127.0.0.1");
@@ -53,7 +53,7 @@ async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publi
   server.on("request", createInviteGateway({
     store, upstreamKey: "fixture-model", mainlandEnabled: true,
     admin: { auth, publicAddress: origin + "/v1" },
-    applications: { publicAddress: shareAddress, sender, signingKey, resendKey: "resend-fixture", fetch: resendFetch, applyOrigins },
+    applications: { publicAddress: shareAddress, sender, signingKey, resendKey: "resend-fixture", fetch: resendFetch, applyOrigins, douyinUrl, xiaohongshuUrl },
   }));
   let cookie = "";
   const request = (path, body, { from = origin, signedIn = true } = {}) =>
@@ -104,7 +104,11 @@ test("An email application waits for review and sends one notification to the fo
 
 test("A source shares an intake allowance across origins, with room for other applicants", async t => {
   let time = Date.now();
-  const app = await fixture(t, { now: () => time });
+  const app = await fixture(t, {
+    now: () => time,
+    douyinUrl: "https://www.douyin.com/user/demo",
+    xiaohongshuUrl: "https://xhslink.cn/o/demo",
+  });
   const apply = (source, email) => fetch(app.origin + "/v1/invites/apply", {
     method: "POST", headers: { Origin: publicOrigin, "Content-Type": "application/json", "X-Forwarded-For": source },
     body: JSON.stringify({ email, region: "other", language: "en" }),
@@ -120,6 +124,8 @@ test("A source shares an intake allowance across origins, with room for other ap
   assert.equal((await app.approve(id)).status, 200);
   assert.match(app.outbox.at(-1).subject, /7-day Gloss trial/);
   assert.match(app.outbox.at(-1).text, /first activation/);
+  assert.match(app.outbox.at(-1).text, /https:\/\/www\.douyin\.com\/user\/demo/);
+  assert.match(app.outbox.at(-1).html, /href="https:\/\/xhslink\.cn\/o\/demo"/);
   assert.equal((await app.action(id, "reject")).status, 409);
   time += 86_400_001;
   assert.equal((await apply("192.0.2.1", "later@example.test")).status, 202);
@@ -127,7 +133,11 @@ test("A source shares an intake allowance across origins, with room for other ap
 
 test("Application pagination counts the entire queue and pending rejection removes only the chosen record", async t => {
   let time = Date.now();
-  const app = await fixture(t, { now: () => time });
+  const app = await fixture(t, {
+    now: () => time,
+    douyinUrl: "https://www.douyin.com/user/demo",
+    xiaohongshuUrl: "https://xhslink.cn/o/demo",
+  });
   for (let i = 0; i < 57; i++) {
     if (i === 35) time += 86_400_001;
     app.store.applyForTrial(`reader-${i}@example.test`, "other");
