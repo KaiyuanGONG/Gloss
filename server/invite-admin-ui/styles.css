@@ -136,6 +136,16 @@ main { max-width: 1180px; margin: 0 auto; padding: clamp(16px, 3vw, 28px) clamp(
 .filters label { display: block; }
 .filter-search { flex: 1 1 220px; }
 .filters select { width: auto; min-width: 116px; padding-right: 28px; }
+.invite-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 12px; }
+.invite-select-page, .invite-select-row { display: inline-flex; align-items: center; cursor: pointer; min-height: 28px; }
+.invite-select-page { gap: 8px; }
+.invite-select-page:has(input:disabled), .invite-select-row:has(input:disabled) { cursor: default; }
+.invite-checkbox { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; box-shadow: none; accent-color: var(--brand-fill); cursor: inherit; }
+.invite-who { display: flex; align-items: flex-start; gap: 8px; }
+.invite-who > div { min-width: 0; }
+.invite-select-row { flex: 0 0 28px; justify-content: center; }
+.batch-delete { color: var(--danger); }
+.batch-delete:hover:enabled { background: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
 
 /* Tables */
 .route-table-scroll { max-width: 100%; overflow-x: auto; }

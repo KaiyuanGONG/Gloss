@@ -12,6 +12,8 @@ const owl = `<svg class="owl" viewBox="0 0 200 120" aria-hidden="true">
 </svg>`;
 
 const profileName = (issueProfile) => (issueProfile === "direct" ? "7 天试用 · 直连优先" : "7 天试用 · 默认");
+const adminLanguage = "zh-CN";
+const t = (zh, en) => adminLanguage === "zh-CN" ? zh : en;
 
 function applicationsPanel() {
   return `<section id="panel-applications" class="panel" role="tabpanel" aria-labelledby="tab-applications" hidden>
@@ -78,7 +80,7 @@ function applicationDialogs(limits) {
 export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits = {}, allowApplications = false } = {}) {
   const defaultProfile = issueProfile === "direct" ? "direct" : "default";
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${adminLanguage}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -177,6 +179,16 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
           <button type="submit" class="secondary">筛选</button>
           <button type="button" id="clear-filter" class="link" hidden>清除筛选</button>
         </form>
+        <div id="invite-batch" class="invite-batch" role="group" aria-label="${t("批量处理已撤销邀请", "Manage revoked invitations in bulk")}" hidden>
+          <label class="invite-select-page">
+            <input id="invite-select-page" class="invite-checkbox" type="checkbox">
+            <span>${t("全选本页已撤销邀请", "Select all revoked invitations on this page")}</span>
+          </label>
+          <button type="button" id="invite-select-results" class="link" hidden>${t("全选筛选结果", "Select all filtered results")}</button>
+          <span id="invite-selected-count" class="hint" role="status"></span>
+          <button type="button" id="invite-clear-selection" class="link" disabled>${t("取消选择", "Clear selection")}</button>
+          <button type="button" id="invite-delete-selected" class="secondary batch-delete" disabled>${t("批量删除", "Delete selected")}</button>
+        </div>
         <div class="table-card">
           <table id="invites-table" aria-label="已签发邀请">
             <thead><tr><th scope="col">备注 / 档位</th><th scope="col">状态</th><th scope="col">用量</th><th scope="col">有效期</th><th scope="col" class="actions-head">操作</th></tr></thead>

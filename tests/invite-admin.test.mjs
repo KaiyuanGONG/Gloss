@@ -134,3 +134,44 @@ test("the operator signs in, issues one invitation on retry, sees its activation
   assert.equal((await post(api + "/logout", {}, cookie)).status, 200);
   assert.equal((await fetch(api + "/invitations", { headers: { Cookie: cookie } })).status, 401);
 });
+
+test("Bulk deletion is session-protected and uses explicit revoked IDs across all matching pages", async (t) => {
+  const auth = openAdminAuth(":memory:"), store = openInviteStore(":memory:");
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => { await new Promise(r => server.close(r)); auth.close(); store.close(); });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  server.on("request", createInviteGateway({ store, upstreamKey: "test", admin: { auth, publicAddress: origin + "/v1" } }));
+  const api = origin + "/v1/admin/api";
+  const post = (url, body, cookie = "", from = origin) => fetch(api + url, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: from, Cookie: cookie }, body: JSON.stringify(body) });
+  const ids = Array.from({ length: 81 }, () => {
+    const { id } = store.issue("SESSION clean-up");
+    store.revoke(id);
+    return id;
+  });
+  const otherProfile = store.issue("Session clean-up", "mainland");
+  store.revoke(otherProfile.id);
+  const otherLabel = store.issue("Other selection");
+  store.revoke(otherLabel.id);
+  const pending = store.issue("Session clean-up");
+
+  const selectPath = "/invitations/revoked-ids?q=%20session%20&profile=default";
+  const removePath = "/invitations/delete-revoked";
+  assert.equal((await fetch(api + selectPath)).status, 401);
+  assert.equal((await post(removePath, { ids })).status, 401);
+  const login = await post("/login", { password: auth.issueLogin().code });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const get = path => fetch(api + path, { headers: { Cookie: cookie } });
+  assert.equal((await post(removePath, { ids }, cookie, "https://example.test")).status, 403);
+  assert.equal((await get("/invitations/revoked-ids?profile=unknown")).status, 400);
+  assert.deepEqual(await (await get(selectPath)).json(), { ids: ids.toReversed() });
+  assert.deepEqual(await (await get(`/invitations/revoked-ids?q=${otherLabel.id}`)).json(), { ids: [otherLabel.id] });
+  for (const invalidIds of [[], [ids[0], "invalid"], [ids[0], 24], ids[0]])
+    assert.equal((await post(removePath, { ids: invalidIds }, cookie)).status, 400);
+  assert.equal((await post(removePath, { ids: [ids[0], pending.id] }, cookie)).status, 409);
+  assert.equal((await post("/invitations", { ids }, cookie)).status, 413);
+  assert.deepEqual(await (await post(removePath, { ids }, cookie)).json(), { deleted: 81 });
+  assert.deepEqual(await (await post(removePath, { ids }, cookie)).json(), { deleted: 0 });
+  assert.deepEqual(store.listInvites().items.map(({ id }) => id), [pending.id, otherLabel.id, otherProfile.id]);
+});

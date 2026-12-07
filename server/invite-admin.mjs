@@ -72,7 +72,14 @@ export function attachInviteAdmin(app, {
     if (!auth.authorized(token)) return res.status(401).json({ error: { message: "请先登录邀请管理。" } });
     res.locals.adminToken = token;
     next();
-  }, express.json({ limit: "2kb", inflate: false }));
+  });
+  app.post(api + "/invitations/delete-revoked", express.json({ limit: "512kb", inflate: false }), (req, res) => {
+    const { ids } = req.body ?? {};
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== "string" || !invitationIdPattern.test(id)))
+      throw inviteError(400, "请选择编号有效的邀请。");
+    res.json({ deleted: store.deleteRevokedInvites(ids) });
+  });
+  app.use(api, express.json({ limit: "2kb", inflate: false }));
   trialApplications?.registerAdmin(app, api);
   app.post(api + "/login", (req, res) => {
     const attempt = rate(req);
@@ -98,6 +105,10 @@ export function attachInviteAdmin(app, {
     const { before, q, profile, status } = req.query;
     const result = store.listInvites({ before, q, profile, status, includeUsage: true });
     res.json({ ...result, items: result.items.map(describeInvite) });
+  });
+  app.get(api + "/invitations/revoked-ids", (req, res) => {
+    const { q, profile } = req.query;
+    res.json({ ids: store.listRevokedIds({ q, profile }) });
   });
   app.get(api + "/invitations/:id", (req, res) => {
     if (!invitationIdPattern.test(req.params.id)) throw inviteError(400, "邀请编号无效。");

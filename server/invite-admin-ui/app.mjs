@@ -31,8 +31,12 @@ const dashboard = el("dashboard"), password = el("password");
 const issueDialog = el("issue-dialog"), adjustDialog = el("adjust-dialog"), confirmDialog = el("confirm-dialog");
 const modelsDialog = el("models-dialog"), menu = el("menu"), filter = el("history-filter");
 const approvalDialog = el("approval-dialog"), applicationLinkDialog = el("application-link-dialog");
+const t = (zh, en) => document.documentElement.lang === "zh-CN" ? zh : en;
+const pageSelection = el("invite-select-page"), selectResults = el("invite-select-results");
+const deleteSelected = el("invite-delete-selected"), selectedInvites = new Set();
 
 let pages = [null], nextCursor = null, filters = "";
+let loadedInviteFilters = null, selectionLookup = null, deletingSelection = false;
 let loading = null, lastLoaded = 0, refreshFailed = false, timer = null;
 let applicationSyncVersion = 0;
 let applicationPages = [undefined], applicationNext = null;
@@ -94,6 +98,7 @@ async function api(endpoint, body) {
       403: "这个请求没有获准，请从管理页面重新打开。",
       404: "找不到这份邀请，列表已刷新。",
       409: detail && /[一-鿿]/.test(detail) ? detail : "操作和别的改动冲突了，请刷新后再试。",
+      413: endpoint === "invitations/delete-revoked" ? t("选中的邀请过多，请缩小筛选范围后分批删除。", "Too many selected invitations. Narrow the filter and delete in smaller batches.") : undefined,
       429: "操作太频繁，请一分钟后再试。",
       502: endpoint.startsWith("applications/") ? "邮件没有发出去，邀请已保留，可以重试发送。" : undefined,
       503: detail && /[一-鿿]/.test(detail) ? detail : undefined,
@@ -282,6 +287,8 @@ function showLogin(message = "") {
   applicationSyncVersion++;
   if (options.applications) setMailStatusNote("");
   pages = [null]; nextCursor = null; filters = "";
+  loadedInviteFilters = null;
+  resetInviteSelection();
   filter.reset();
   el("clear-filter").hidden = true;
   el("history").replaceChildren();
@@ -481,7 +488,23 @@ function inviteRow(item) {
   sub.append(node("span", "profile-tag", PROFILES[item.profile ?? "default"] ?? item.profile), ` · ${item.id.slice(-8)}`);
   sub.title = item.id;
   who.append(sub);
-  cell(row, "备注", who, "cell-who");
+  const identity = node("div", "invite-who");
+  if (item.status === "revoked") {
+    const label = node("label", "invite-select-row");
+    const checkbox = node("input", "invite-checkbox");
+    checkbox.type = "checkbox";
+    checkbox.value = item.id;
+    checkbox.setAttribute("aria-label", t(`选中 ${item.label || item.id}`, `Select ${item.label || item.id}`));
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedInvites.add(item.id);
+      else selectedInvites.delete(item.id);
+      renderInviteSelection();
+    });
+    label.append(checkbox);
+    identity.append(label);
+  }
+  identity.append(who);
+  cell(row, "备注", identity, "cell-who");
   const state = Object.hasOwn(STATES, item.status) ? item.status : "pending";
   cell(row, "状态", node("span", "chip chip-" + state, STATES[state]));
   cell(row, "用量", usageBlock(item));
@@ -522,7 +545,75 @@ function renderInvites(items) {
   el("page-number").textContent = "第 " + pages.length + " 页";
   el("previous").disabled = pages.length <= 1;
   el("next").disabled = nextCursor == null;
+  renderInviteSelection();
 }
+
+function inviteCheckboxes() {
+  return [...el("history").querySelectorAll(".invite-checkbox")];
+}
+
+function renderInviteSelection() {
+  const checkboxes = inviteCheckboxes();
+  const current = loadedInviteFilters === filters;
+  const busy = !current || selectionLookup !== null || deletingSelection;
+  const paginated = pages.length > 1 || nextCursor != null;
+  const status = new URLSearchParams(filters).get("status");
+  const canSelectResults = paginated && (!status || status === "revoked");
+  for (const checkbox of checkboxes) {
+    checkbox.checked = selectedInvites.has(checkbox.value);
+    checkbox.disabled = busy;
+  }
+  const checked = checkboxes.filter((checkbox) => checkbox.checked).length;
+  pageSelection.checked = checked > 0 && checked === checkboxes.length;
+  pageSelection.indeterminate = checked > 0 && checked < checkboxes.length;
+  pageSelection.disabled = busy || !checkboxes.length;
+  el("invite-batch").hidden = !current || (!checkboxes.length && !selectedInvites.size && !canSelectResults);
+  selectResults.hidden = !canSelectResults;
+  selectResults.disabled = busy;
+  const count = el("invite-selected-count");
+  const text = t(`已选 ${selectedInvites.size} 份`, `${selectedInvites.size} selected`);
+  if (count.textContent !== text) count.textContent = text;
+  el("invite-clear-selection").disabled = deleteSelected.disabled = busy || !selectedInvites.size;
+  deleteSelected.textContent = deletingSelection ? t("正在删除…", "Deleting…") : t("批量删除", "Delete selected");
+}
+
+function resetInviteSelection() {
+  selectedInvites.clear();
+  selectionLookup = null;
+  renderInviteSelection();
+}
+
+pageSelection.addEventListener("change", () => {
+  for (const checkbox of inviteCheckboxes()) {
+    if (pageSelection.checked) selectedInvites.add(checkbox.value);
+    else selectedInvites.delete(checkbox.value);
+  }
+  renderInviteSelection();
+});
+el("invite-clear-selection").addEventListener("click", resetInviteSelection);
+selectResults.addEventListener("click", async () => {
+  const query = new URLSearchParams(filters);
+  query.delete("status");
+  const lookup = api("invitations/revoked-ids" + (query.size ? "?" + query : ""));
+  selectionLookup = lookup;
+  renderInviteSelection();
+  try {
+    const { ids } = await lookup;
+    if (selectionLookup !== lookup) return;
+    selectedInvites.clear();
+    for (const id of ids) selectedInvites.add(id);
+    if (!ids.length) toast(t("没有符合筛选条件的已撤销邀请。", "No revoked invitations match these filters."));
+  } catch (error) {
+    if (selectionLookup !== lookup) return;
+    if (expired(error)) return showLogin(errorText(error));
+    toast(errorText(error), { tone: "error" });
+  } finally {
+    if (selectionLookup === lookup) {
+      selectionLookup = null;
+      renderInviteSelection();
+    }
+  }
+});
 
 // ---- Applications ----------------------------------------------------------
 
@@ -824,16 +915,20 @@ function markUpdated(failed = false) {
 async function load(stack = pages, applicationStack = applicationPages) {
   const before = stack.at(-1);
   const syncVersion = applicationSyncVersion;
-  const query = new URLSearchParams(filters);
+  const inviteFilters = filters;
+  const query = new URLSearchParams(inviteFilters);
   if (before != null) query.set("before", before);
   const [result, incoming, overview] = await Promise.all([
     api("invitations" + (query.size ? "?" + query : "")),
     options.applications ? api("applications" + (applicationStack.at(-1) ? "?before=" + encodeURIComponent(applicationStack.at(-1)) : "")) : null,
     api("overview").catch((error) => { if (expired(error)) throw error; return null; }),
   ]);
-  nextCursor = result.nextCursor;
-  pages = stack;
-  renderInvites(result.items);
+  if (inviteFilters === filters) {
+    loadedInviteFilters = inviteFilters;
+    nextCursor = result.nextCursor;
+    pages = stack;
+    renderInvites(result.items);
+  }
   // An overview request can still be in flight after a newer mail sync has rendered.
   if (incoming && (syncVersion === applicationSyncVersion || applicationStack.at(-1) !== applicationPages.at(-1))) {
     applicationPages = applicationStack;
@@ -847,7 +942,9 @@ async function load(stack = pages, applicationStack = applicationPages) {
 
 /** Loads again; `quiet` keeps errors to one toast and the data on screen. */
 async function refresh({ stack = pages, applicationStack = applicationPages, quiet = false } = {}) {
+  const inviteFilters = filters;
   while (loading) await loading;
+  if (inviteFilters !== filters) return;
   const button = el("refresh");
   button.classList.add("refreshing");
   el("panel-invites").setAttribute("aria-busy", "true");
@@ -973,9 +1070,7 @@ el("issue-form").addEventListener("submit", async (event) => {
     el("issue-count").value = "1";
     toast(`已签发 ${issued.items.length} 份邀请。`);
     filter.reset();
-    filters = "";
-    el("clear-filter").hidden = true;
-    void refresh({ stack: [null], quiet: true });
+    applyFilters({ quiet: true });
   } catch (failure) {
     if (failure.code === "INVITE_ISSUE_DELETED") pendingIssue = null;
     if (expired(failure)) return showLogin(errorText(failure));
@@ -1149,6 +1244,8 @@ async function deleteInvitation(item, opener) {
   opener.disabled = true;
   try {
     await api("invitations/" + encodeURIComponent(item.id) + "/delete", {});
+    selectedInvites.delete(item.id);
+    renderInviteSelection();
     toast("已永久删除邀请。");
   } catch (error) {
     if (expired(error)) return showLogin(errorText(error));
@@ -1165,6 +1262,41 @@ async function deleteInvitation(item, opener) {
   (focusRow ?? el("tab-invites") ?? el("open-issue")).focus();
 }
 
+deleteSelected.addEventListener("click", async () => {
+  const ids = [...selectedInvites];
+  if (!ids.length) return;
+  const confirmed = await ask({
+    title: t("永久删除选中的邀请？", "Permanently delete the selected invitations?"),
+    message: t(
+      `将永久删除选中的 ${ids.length} 份已撤销邀请及关联的试用申请和用量记录，无法恢复。`,
+      `This permanently deletes the ${ids.length} selected revoked invitations, their trial applications and usage records.`,
+    ),
+    ok: t("永久删除", "Permanently delete"),
+    cancel: t("取消", "Cancel"),
+  });
+  if (!confirmed) return;
+  deletingSelection = true;
+  renderInviteSelection();
+  try {
+    const { deleted } = await api("invitations/delete-revoked", { ids });
+    for (const id of ids) selectedInvites.delete(id);
+    toast(deleted
+      ? t(`已永久删除 ${deleted} 份邀请。`, `Permanently deleted ${deleted} invitations.`)
+      : t("选中的邀请已删除。", "The selected invitations have already been deleted."));
+    await refresh({ stack: [null], quiet: true });
+  } catch (error) {
+    if (expired(error)) return showLogin(errorText(error));
+    toast(errorText(error), { tone: "error" });
+  } finally {
+    deletingSelection = false;
+    renderInviteSelection();
+    if (!dashboard.hidden && document.activeElement === document.body) {
+      const target = !deleteSelected.disabled ? deleteSelected : !pageSelection.disabled ? pageSelection : filter.elements.status;
+      target.focus();
+    }
+  }
+});
+
 function showModels(item, opener) {
   el("models-label").textContent = `${item.label || "未备注"} · ${PROFILES[item.profile ?? "default"]}`;
   const list = el("models-list");
@@ -1179,16 +1311,20 @@ function showModels(item, opener) {
 
 // ---- Filters, paging, login ----------------------------------------------------
 
-function applyFilters() {
-  filters = new URLSearchParams([...new FormData(filter)].filter(([, value]) => String(value).trim())).toString();
+function applyFilters({ quiet = false } = {}) {
+  const next = new URLSearchParams([...new FormData(filter)].filter(([, value]) => String(value).trim())).toString();
+  if (filters !== next) {
+    filters = next;
+    resetInviteSelection();
+  }
   el("clear-filter").hidden = !filters;
-  void refresh({ stack: [null] });
+  void refresh({ stack: [null], quiet });
 }
 filter.addEventListener("submit", (event) => { event.preventDefault(); applyFilters(); });
-for (const select of filter.querySelectorAll("select")) select.addEventListener("change", applyFilters);
+for (const select of filter.querySelectorAll("select")) select.addEventListener("change", () => applyFilters());
 el("clear-filter").addEventListener("click", () => { filter.reset(); applyFilters(); });
-el("previous").addEventListener("click", () => { if (pages.length > 1) void refresh({ stack: pages.slice(0, -1) }); });
-el("next").addEventListener("click", () => { if (nextCursor != null) void refresh({ stack: [...pages, nextCursor] }); });
+el("previous").addEventListener("click", () => { if (loadedInviteFilters === filters && pages.length > 1) void refresh({ stack: pages.slice(0, -1) }); });
+el("next").addEventListener("click", () => { if (loadedInviteFilters === filters && nextCursor != null) void refresh({ stack: [...pages, nextCursor] }); });
 el("refresh").addEventListener("click", () => void refresh());
 el("retry-load").addEventListener("click", () => void start());
 

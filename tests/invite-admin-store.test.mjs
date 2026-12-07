@@ -89,3 +89,42 @@ test("Invitation pages use exclusive stable cursors and only expose dashboard fi
     assert.throws(() => store.issueOnce("", "bad"), { status: 400 });
   } finally { store.close(); }
 });
+
+test("Deleting revoked invitations rolls back the full selection and cleans up linked data on success", t => {
+  let at = Date.UTC(2026, 11, 1);
+  const store = openInviteStore(":memory:", { now: () => at });
+  t.after(() => store.close());
+
+  const expired = store.issue("Expired invitation");
+  store.redeem(expired.code, newToken());
+  at += INVITE_MS;
+  const application = store.applyForTrial("bulk@example.test", "other");
+  const code = newCode();
+  store.approveApplication(application, { code, profile: "default", label: "Linked invitation" });
+  const linked = store.listApplications()[0].inviteId;
+  const token = newToken();
+  store.redeem(code, token);
+  store.reserve(token, 0, { purpose: "answer" }).release();
+  store.revoke(linked);
+
+  const busy = store.issue("Busy invitation");
+  const busyToken = newToken();
+  store.redeem(busy.code, busyToken);
+  const lease = store.reserve(busyToken);
+  store.revoke(busy.id);
+
+  assert.throws(() => store.deleteRevokedInvites([linked, expired.id]), { status: 409, message: /只适用于已撤销/ });
+  assert.throws(() => store.deleteRevokedInvites([linked, busy.id]), { status: 409, message: /Busy invitation.*仍有请求在处理/ });
+  assert.deepEqual(store.listRevokedIds(), [busy.id, linked]);
+  assert.equal(store.listApplications().length, 1);
+  assert.equal(store.overview().usage.answers, 1);
+
+  lease.release();
+  const missing = "a".repeat(24);
+  assert.equal(store.deleteRevokedInvites([linked, busy.id, linked, missing]), 2);
+  assert.equal(store.deleteRevokedInvites([linked, busy.id, missing]), 0);
+  assert.deepEqual(store.listInvites().items.map(({ id }) => id), [expired.id]);
+  assert.deepEqual(store.listApplications(), []);
+  assert.equal(store.overview().usage.answers, 0);
+  assert.throws(() => store.issueOnce("Linked invitation", code), { status: 409, code: "INVITE_ISSUE_DELETED" });
+});

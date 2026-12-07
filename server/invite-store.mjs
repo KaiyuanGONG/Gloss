@@ -40,6 +40,12 @@ function positiveInteger(value, name) {
   return parsed;
 }
 
+function invitationFilters(q, profile, status = "") {
+  if (typeof q !== "string" || q.length > 80 || !["", "default", "direct", "mainland"].includes(profile) ||
+      !["", "pending", "active", "expired", "revoked"].includes(status)) throw inviteError(400, "Invalid invitation filters.");
+  return { $search: q.trim(), $profile: profile };
+}
+
 export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRequests = 6000, maxActive = 6 } = {}) {
   if (![perMinute, totalRequests, maxActive].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new Error("Invitation request limits must be positive integers.");
@@ -125,13 +131,15 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const inviteFields = `id, label, issued_at, activated_at, expires_at, revoked, profile, policy,
     speech_ms, answers, deep_answers, web_searches, requests, reported_micros, estimated_micros, priced_requests, reserved_micros`;
   const detail = db.prepare(`SELECT ${inviteFields} FROM invitations WHERE id=?`);
+  const searchInvitations = `($search='' OR instr(lower(label), lower($search))>0 OR instr(id, lower($search))>0)
+    AND ($profile='' OR profile=$profile)`;
   const page = db.prepare(`SELECT rowid AS cursor, ${inviteFields} FROM invitations
     WHERE rowid <= coalesce($before, 9223372036854775807)
-      AND ($search='' OR instr(lower(label), lower($search))>0 OR instr(id, lower($search))>0)
-      AND ($profile='' OR profile=$profile)
+      AND ${searchInvitations}
       AND ($status='' OR $status=CASE WHEN revoked=1 THEN 'revoked' WHEN expires_at IS NULL THEN 'pending'
         WHEN expires_at<=$at THEN 'expired' ELSE 'active' END)
     ORDER BY rowid DESC LIMIT $size`);
+  const revokedIds = db.prepare(`SELECT id FROM invitations WHERE revoked=1 AND ${searchInvitations} ORDER BY rowid DESC`);
   const totals = db.prepare(`SELECT
     coalesce(sum(revoked=0 AND expires_at>?),0) AS active, count(*) AS total,
     coalesce(sum(speech_ms),0) AS speech_ms, coalesce(sum(answers),0) AS answers,
@@ -238,6 +246,34 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       DELETE FROM invitations WHERE id IN (SELECT id FROM prunable_invitations);
       DELETE FROM prunable_invitations;
     `);
+  }
+
+  function deleteInvitations(ids, { revokedOnly = false } = {}) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const at = now();
+      let deleted = 0;
+      for (const id of ids) {
+        const row = detail.get(id);
+        if (!row) continue;
+        const status = invitationStatus(row, at);
+        if (!(status === "revoked" || (!revokedOnly && status === "expired")))
+          throw inviteError(409, revokedOnly ? "批量删除只适用于已撤销的邀请。" : "只能永久删除已到期或已撤销的邀请。");
+        if (hasLiveRequest.get(id, at)) throw inviteError(409, revokedOnly
+          ? `「${row.label || "未备注"}」（${id}）仍有请求在处理，请取消勾选或稍后重试。`
+          : "这份邀请仍有请求在处理，请稍后删除。");
+        // A retried issuance must not restore the deleted code during the admin session.
+        rememberDeletedCode.run(at, id);
+        selectInvitationForDeletion.run(id);
+        deleted++;
+      }
+      if (deleted) deleteSelectedInvitations();
+      db.exec("COMMIT");
+      return deleted;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   function pruneExpired(nowMs = now()) {
@@ -457,13 +493,15 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       const upperBound = before === null ? null : positiveInteger(before, "invitation cursor") - 1;
       const size = positiveInteger(limit, "invitation page size");
       if (size > 100) throw inviteError(400, "Invitation page size cannot exceed 100.");
-      if (typeof q !== "string" || q.length > 80 || !["", "default", "direct", "mainland"].includes(profile) ||
-          !["", "pending", "active", "expired", "revoked"].includes(status)) throw inviteError(400, "Invalid invitation filters.");
+      const filters = invitationFilters(q, profile, status);
       const at = now();
-      const rows = page.all({ $before: upperBound, $size: size + 1, $search: q.trim(), $profile: profile, $status: status, $at: at });
+      const rows = page.all({ ...filters, $before: upperBound, $size: size + 1, $status: status, $at: at });
       const nextCursor = rows.length > size ? String(rows[size - 1].cursor) : null;
       const items = rows.slice(0, size).map(row => invitationItem(row, at, includeUsage));
       return { items, nextCursor };
+    },
+    listRevokedIds({ q = "", profile = "" } = {}) {
+      return revokedIds.all(invitationFilters(q, profile)).map(({ id }) => id);
     },
     overview() {
       const at = now();
@@ -549,25 +587,10 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       if (!revoke.run(now(), id).changes) throw inviteError(404, "Unknown invitation ID.");
     },
     deleteInvite(id) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const row = detail.get(id);
-        if (row) {
-          const at = now();
-          const status = invitationStatus(row, at);
-          if (status !== "expired" && status !== "revoked")
-            throw inviteError(409, "只能永久删除已到期或已撤销的邀请。");
-          if (hasLiveRequest.get(id, at)) throw inviteError(409, "这份邀请仍有请求在处理，请稍后删除。");
-          // A retried issuance must not restore the deleted code during the admin session.
-          rememberDeletedCode.run(at, id);
-          selectInvitationForDeletion.run(id);
-          deleteSelectedInvitations();
-        }
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
+      deleteInvitations([id]);
+    },
+    deleteRevokedInvites(ids) {
+      return deleteInvitations(new Set(ids), { revokedOnly: true });
     },
     authorize,
     remaining(token, searchCostMicros = 0) {

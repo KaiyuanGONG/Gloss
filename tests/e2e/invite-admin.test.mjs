@@ -280,6 +280,122 @@ test("Only expired or revoked invitations offer permanent deletion, with cancel 
   assert.deepEqual(csp, []);
 });
 
+test("Bulk deletion on a phone only removes the revoked invitations selected and confirmed", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const [pending] = await fixture.issue({ label: "未激活保留" });
+  const [active] = await fixture.issue({ label: "进行中保留" });
+  const [expired] = await fixture.issue({ label: "已到期保留" });
+  const [keep] = await fixture.issue({ label: "已撤销保留" });
+  const [remove] = await fixture.issue({ label: "已撤销删除" });
+  await fixture.activate(active);
+  await fixture.activate(expired, 8 * DAY);
+  await fixture.revoke(keep);
+  await fixture.revoke(remove);
+  const { context, page, csp } = await admin(fixture, { width: 390, height: 844 });
+  t.after(() => context.close());
+
+  const selectPage = page.getByRole("checkbox", { name: "全选本页已撤销邀请", exact: true });
+  const selectKeep = rowOf(page, "已撤销保留").getByRole("checkbox", { name: "选中 已撤销保留", exact: true });
+  const selectRemove = rowOf(page, "已撤销删除").getByRole("checkbox", { name: "选中 已撤销删除", exact: true });
+  const bulkDelete = page.getByRole("button", { name: "批量删除", exact: true });
+  const selected = (count) => page.getByText(`已选 ${count} 份`, { exact: true });
+  await selectRemove.waitFor();
+  assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth), 0);
+  for (const label of ["未激活保留", "进行中保留", "已到期保留"]) {
+    assert.equal(await rowOf(page, label).getByRole("checkbox").count(), 0, label);
+  }
+  await selectRemove.check();
+  await selected(1).waitFor();
+  assert.equal(await selectPage.evaluate((input) => input.indeterminate), true);
+  await selectPage.check();
+  await selected(2).waitFor();
+  assert.equal(await selectKeep.isChecked(), true);
+  await selectPage.uncheck();
+  assert.equal(await selectRemove.isChecked(), false);
+  assert.equal(await selectKeep.isChecked(), false);
+
+  await selectRemove.check();
+  const confirm = page.locator("#confirm-dialog");
+  const cancel = confirm.getByRole("button", { name: "取消", exact: true });
+  await bulkDelete.click();
+  await confirm.getByRole("heading", { name: "永久删除选中的邀请？", exact: true }).waitFor();
+  assert.match(await confirm.textContent(), /1\s*份/);
+  assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);
+  await cancel.click();
+  await confirm.waitFor({ state: "hidden" });
+  assert.equal(await selectRemove.isChecked(), true);
+  assert.ok(fixture.store.getInvite(remove.id));
+
+  await bulkDelete.click();
+  await confirm.getByRole("button", { name: "永久删除", exact: true }).click();
+  await rowOf(page, "已撤销删除").waitFor({ state: "detached" });
+  assert.equal(await selectKeep.isChecked(), false);
+  assert.deepEqual(new Set(fixture.store.listInvites().items.map((item) => item.id)), new Set([pending.id, active.id, expired.id, keep.id]));
+
+  await page.getByRole("combobox", { name: "状态" }).selectOption("active");
+  await rowOf(page, "已撤销保留").waitFor({ state: "detached" });
+  assert.equal(await selectPage.isVisible(), false);
+  assert.equal(await bulkDelete.isVisible(), false);
+  assert.deepEqual(csp, []);
+});
+
+test("Bulk select keeps page selections and can select all matching revoked invitations across pages", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const unmatched = fixture.store.issue("另一批已撤销");
+  fixture.store.revoke(unmatched.id);
+  const pending = fixture.store.issue("待清理批次未激活");
+  const revoked = Array.from({ length: 81 }, (_, index) => {
+    const invite = fixture.store.issue(`待清理批次 ${String(index + 1).padStart(2, "0")}`);
+    fixture.store.revoke(invite.id);
+    return invite;
+  });
+  const { context, page } = await admin(fixture);
+  t.after(() => context.close());
+
+  const status = page.getByRole("combobox", { name: "状态" });
+  const search = page.getByRole("searchbox", { name: "搜索邀请" });
+  const filter = page.getByRole("button", { name: "筛选", exact: true });
+  const bulkDelete = page.getByRole("button", { name: "批量删除", exact: true });
+  const selectPage = page.getByRole("checkbox", { name: "全选本页已撤销邀请", exact: true });
+  const selectResults = page.getByRole("button", { name: "全选筛选结果", exact: true });
+  const selected = (count) => page.getByText(`已选 ${count} 份`, { exact: true });
+  const newest = rowOf(page, "待清理批次 81").getByRole("checkbox");
+
+  await newest.check();
+  await selected(1).waitFor();
+  await status.selectOption("revoked");
+  await search.fill("待清理批次");
+  await filter.click();
+  await selectPage.waitFor();
+  assert.equal(await newest.isChecked(), false, "filtering clears the previous selection");
+  await selectPage.check();
+  await selected(50).waitFor();
+  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await page.locator("#page-number", { hasText: "第 2 页" }).waitFor();
+  await selected(50).waitFor();
+  assert.equal(await selectPage.isChecked(), false);
+
+  await selectResults.click();
+  await selected(81).waitFor();
+  assert.equal(await selectPage.isChecked(), true);
+  await page.getByRole("button", { name: "上一页", exact: true }).click();
+  await page.locator("#page-number", { hasText: "第 1 页" }).waitFor();
+  assert.equal(await newest.isChecked(), true);
+  await newest.uncheck();
+  await selected(80).waitFor();
+
+  await bulkDelete.click();
+  const confirm = page.locator("#confirm-dialog");
+  await confirm.getByRole("heading", { name: "永久删除选中的邀请？", exact: true }).waitFor();
+  assert.match(await confirm.textContent(), /80\s*份/);
+  await confirm.getByRole("button", { name: "永久删除", exact: true }).click();
+  await rowOf(page, "待清理批次 80").waitFor({ state: "detached" });
+  assert.equal(await newest.isChecked(), false);
+  assert.deepEqual(new Set(fixture.store.listInvites().items.map((item) => item.id)), new Set([unmatched.id, pending.id, revoked.at(-1).id]));
+});
+
 test("An invitation ending within a day is marked; adjusting checks its fields and extends it", options, async () => {
   const fixture = await adminFixture();
   const [invite] = await fixture.issue({ label: "需要延期" });

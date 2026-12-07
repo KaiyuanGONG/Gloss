@@ -46,6 +46,11 @@ const EXACT = new Map([
   ["兑换过于频繁，请稍后再试。", "Too many redemption attempts. Try again shortly."],
   ["邀请服务暂时不可用，请稍后重试。", "The invitation service is temporarily unavailable. Try again shortly."],
   ["邀请码无效、已到期或已撤销。", "The invitation is invalid, expired or revoked."],
+  ["请选择编号有效的邀请。", "Select invitations with valid IDs."],
+  ["未备注", "Unlabeled"],
+  ["批量删除只适用于已撤销的邀请。", "Bulk deletion is only available for revoked invitations."],
+  ["只能永久删除已到期或已撤销的邀请。", "Only expired or revoked invitations can be permanently deleted."],
+  ["这份邀请仍有请求在处理，请稍后删除。", "This invitation still has a request in progress. Try deleting it later."],
   // Keys and providers
   ["尚未配置 OpenRouter API Key。", "No OpenRouter API key yet. Add one in Settings → AI services."],
   ["尚未配置 Anthropic API Key，请在设置 → AI 服务中填写。", "No Anthropic API key yet. Add one in Settings → AI services."],
@@ -226,6 +231,8 @@ const EXACT = new Map([
 
 /** Messages with variable parts; `en` gets the captured parts, already translated. */
 const PATTERNS = [
+  [/^「([\s\S]+)」（([a-f0-9]{24})）仍有请求在处理，请取消勾选或稍后重试。$/, (label, id) =>
+    `“${label}” (${id}) still has a request in progress. Deselect it or try again later.`],
   [/^连不上联网查询服务（(.*)）。$/, (name) => `Cannot reach the web search service (${name}).`],
   [/^联网查询服务返回 (\d+)：([\s\S]*)$/, (status, m) => `The web search service returned ${status}: ${m}`],
   [/^联网查询服务返回 (\d+)$/, (status) => `The web search service returned ${status}.`],
