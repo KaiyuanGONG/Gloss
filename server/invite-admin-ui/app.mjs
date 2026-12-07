@@ -133,7 +133,7 @@ function money(micros) {
   return "$" + usd.toFixed(2);
 }
 function when(stamp) {
-  const time = stamp ? Date.parse(stamp) : NaN;
+  const time = typeof stamp === "number" ? stamp : stamp ? Date.parse(stamp) : NaN;
   return Number.isFinite(time) ? exact.format(time) : null;
 }
 function toast(message, { tone = "ok", action, timeout } = {}) {
@@ -363,7 +363,8 @@ function renderOverview(data) {
     return row;
   }));
   const retryAt = data?.routeHealth?.geminiRetryAt;
-  el("route-recovery").textContent = retryAt > Date.now() ? `Gemini 端点暂时不可用，将在 ${when(retryAt)} 后重试。` : "";
+  const retryText = retryAt > Date.now() ? when(retryAt) : null;
+  el("route-recovery").textContent = retryText ? `Gemini 端点暂时不可用，将在 ${retryText} 后重试。` : "";
   const grouped = new Map();
   for (const e of errors) {
     const label = [PROVIDERS[e.provider] ?? e.provider, e.model, e.status, e.type, e.code, e.param, e.reason].filter(Boolean).join(" · ");
@@ -372,7 +373,7 @@ function renderOverview(data) {
     grouped.set(label, row);
   }
   el("upstream-error-list").replaceChildren(...Array.from(grouped, ([label, row]) =>
-    node("li", "", `${when(row.latest)} · ${label} · ${row.count} 次`)));
+    node("li", "", `${when(row.latest) ?? "最近"} · ${label} · ${row.count} 次`)));
   el("upstream-errors").hidden = !errors.length && !purposes.length;
 }
 

@@ -783,3 +783,47 @@ test("When the browser refuses the clipboard, the link is selected to copy by ha
     await fixture.close();
   }
 });
+
+test("Recent upstream errors and Gemini recovery time format numeric timestamps instead of null", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const { context, page } = await admin(fixture);
+  t.after(() => context.close());
+
+  await page.route("**/v1/admin/api/overview", async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    const now = Date.now();
+    await route.fulfill({
+      response,
+      json: {
+        ...overview,
+        upstreamErrors: [
+          { at: now, provider: "gemini", model: "gemini-3.5-flash-lite", status: 403, reason: "provider_endpoint_unavailable" },
+        ],
+        routeHealth: {
+          geminiRetryAt: now + 60_000,
+          purposes: {
+            notes: { primaryFailures: 1, skipped: 0, backupSuccesses: 1, failures: 0, truncated: 0, reasons: {} },
+          },
+        },
+      },
+    });
+  });
+
+  await page.locator("#refresh").click();
+  const details = page.locator("#upstream-errors");
+  await details.waitFor({ state: "visible" });
+  await details.locator("summary").click();
+
+  const recovery = await page.locator("#route-recovery").textContent();
+  assert.match(recovery, /^Gemini 端点暂时不可用，将在 \d{4}年\d{1,2}月\d{1,2}日.*\d{1,2}:\d{2} 后重试。$/);
+  assert.doesNotMatch(recovery, /null/);
+
+  const errorItem = await page.locator("#upstream-error-list li").textContent();
+  assert.match(errorItem, /^\d{4}年\d{1,2}月\d{1,2}日.*\d{1,2}:\d{2} · Gemini · gemini-3\.5-flash-lite · 403 · provider_endpoint_unavailable · 1 次$/);
+  assert.doesNotMatch(errorItem, /null/);
+
+  const cells = await page.locator("#route-outcome-list tr td").allTextContents();
+  assert.deepEqual(cells, ["笔记", "1", "0", "1", "0", "0", ""]);
+});
