@@ -80,6 +80,8 @@ const EXACT = new Map([
   ["请先填写密钥。", "Enter the key first."],
   // Model output
   ["模型响应超时，请重试或在模型设置中切换。", "The model took too long to respond. Try again or choose another model in Settings."],
+  ["模型 25 秒内没有开始回答，自动重试一次后仍无响应。请稍后再试，或在模型设置中切换。", "The model did not start answering within 25 seconds, even after one automatic retry. Try again later or choose another model in Settings."],
+  ["模型回答到一半停住了，请重试。", "The model stopped partway through its answer. Please try again."],
   ["模型拒绝生成此内容。", "The model declined to produce this."],
   ["模型输出超过长度限制，已显示的内容可能不完整。", "The model's answer hit its length limit; what is shown may be incomplete."],
   ["模型返回了空内容，请更换模型。", "The model returned nothing. Choose another model."],

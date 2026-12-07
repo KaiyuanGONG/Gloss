@@ -110,6 +110,28 @@ export function summarizeUsage(kind, model, usage) {
 
 // Rate limits and overloaded providers are usually gone a moment later.
 const RETRY = new Set([429, 500, 502, 503, 529]);
+// A call fails when the model stalls, not while a long answer is still
+// arriving. With the fastest effort (no thinking before the first words) the
+// first words must come within FIRST_WORDS_MS; once streaming, no gap may last
+// STALL_MS. The provider's own limit stays the cap on the whole call.
+export const FIRST_WORDS_MS = 25_000, STALL_MS = 30_000, FAST_CAP_MS = 90_000;
+
+function stallWatch(options, local) {
+  const effort = options.effort ?? "none";
+  const controller = new AbortController();
+  let timer;
+  const arm = (ms, stalled) => {
+    clearTimeout(timer);
+    if (ms) timer = setTimeout(() => controller.abort(Object.assign(
+      new DOMException("The model stopped responding.", "TimeoutError"), { stalled })), ms);
+  };
+  arm(options.firstTokenMs ?? (!local && effort === "none" ? FIRST_WORDS_MS : 0), "first");
+  return {
+    signal: controller.signal,
+    delta: () => arm(options.stallMs ?? STALL_MS, "gap"),
+    stop: () => clearTimeout(timer),
+  };
+}
 const STREAMS = { openrouter: chatStream, openai: compatChatStream, anthropic: anthropicStream, local: localStream };
 const activeCloud = new Set();
 
@@ -147,27 +169,44 @@ async function runChat(options, queueMs) {
   const cloud = provider.kind !== "local" ? registerCloudAbort(options.signal) : null;
   const combinedSignal = cloud ? cloud.signal : options.signal;
   let streamed = false;
-  const tracked = {
-    ...options,
-    signal: combinedSignal,
-    provider,
-    model,
-    onDelta: (delta, info) => {
-      streamed = true;
-      return options.onDelta?.(delta, { ...info, firstTokenMs: info.firstTokenMs + queueMs });
-    },
+  let watch;
+  /** One attempt, watched for stalls; a stall fails as a TimeoutError whatever the provider client makes of the abort. */
+  const attempt = async (stream, provider, model) => {
+    const effort = options.effort ?? "none";
+    watch = stallWatch(options, provider.kind === "local");
+    try {
+      return await stream({
+        ...options,
+        signal: combinedSignal ? AbortSignal.any([combinedSignal, watch.signal]) : watch.signal,
+        // The provider's short default for the fastest effort would cut off a long answer still streaming.
+        timeoutMs: options.timeoutMs ?? (effort === "none" && provider.kind !== "local" ? FAST_CAP_MS : undefined),
+        provider,
+        model,
+        onDelta: (delta, info) => {
+          streamed = true;
+          watch.delta();
+          return options.onDelta?.(delta, { ...info, firstTokenMs: info.firstTokenMs + queueMs });
+        },
+      });
+    } catch (error) {
+      throw watch.signal.aborted && !combinedSignal?.aborted ? watch.signal.reason : error;
+    } finally {
+      watch.stop();
+    }
   };
   let result;
   try {
     try {
-      result = await call(tracked);
+      result = await attempt(call, provider, model);
     } catch (error) {
-      const retryable = !/^INVITE_.*QUOTA_EXHAUSTED$/.test(error.code ?? "") && (RETRY.has(error.status) || canRetryOpenRouterBudget(error));
+      // No first words in time: usually a stuck connection or a busy route, worth one fresh try.
+      const silent = error?.name === "TimeoutError" && error.stalled === "first";
+      const retryable = silent || (!/^INVITE_.*QUOTA_EXHAUSTED$/.test(error.code ?? "") && (RETRY.has(error.status) || canRetryOpenRouterBudget(error)));
       if (options.retry === false || streamed || !retryable || combinedSignal?.aborted) throw error;
-      await waitForRetry(error, 1500, combinedSignal);
+      if (!silent) await waitForRetry(error, 1500, combinedSignal);
       combinedSignal?.throwIfAborted();
       const fresh = target(options.model);
-      result = await STREAMS[fresh.provider.kind]({ ...tracked, provider: fresh.provider, model: fresh.model });
+      result = await attempt(STREAMS[fresh.provider.kind], fresh.provider, fresh.model);
     }
   } catch (error) {
     // Whatever a model call fails with and does not explain is the provider's.

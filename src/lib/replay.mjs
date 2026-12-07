@@ -58,7 +58,9 @@ export function timeline(meeting) {
     const row = rows[i],
       prev = rows[i - 1];
     if (row.kind === "speech" && prev.kind === "speech")
-      row.follows = voiceOf(row.u) === voiceOf(prev.u) && row.u.at - prev.u.at < 90_000 && !row.u.isQuestion && !row.u.addressed;
+      // A row sharing the translation of the one before continues its passage.
+      row.follows = (!!row.u.joinedFrom && row.u.joinedFrom === prev.u.id) ||
+        (voiceOf(row.u) === voiceOf(prev.u) && row.u.at - prev.u.at < 90_000 && !row.u.isQuestion && !row.u.addressed);
   }
   return rows;
 }

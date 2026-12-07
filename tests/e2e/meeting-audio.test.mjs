@@ -121,6 +121,20 @@ test("A paused meeting records one file, keeps it only when ticked, and the repl
       return state.time > 0 ? state : null;
     }, "the recording did not start at the line");
     assert.ok(Math.abs(started.time - expected) < 1.5, `started at ${started.time}, expected about ${expected}`);
+    // The line being heard shows a pause icon, which pauses the recording; its play icon then resumes it.
+    const sounding = replay.locator('[data-action="listen-line"][data-sounding]');
+    await sounding.waitFor();
+    assert.equal(await sounding.count(), 1, "only the line being heard shows the pause icon");
+    assert.equal(await sounding.getAttribute("aria-label"), "暂停录音");
+    await sounding.click();
+    await until(async () => (await audio.evaluate((el) => el.paused)) || null, "the line's icon did not pause the recording");
+    await sounding.waitFor({ state: "detached" });
+    const resumeAt = await audio.evaluate((el) => el.currentTime);
+    const current = replay.locator('[data-replay-line][data-playing] [data-action="listen-line"]');
+    assert.equal(await current.getAttribute("aria-label"), "继续播放录音");
+    await current.click();
+    await until(async () => (await audio.evaluate((el, at) => !el.paused && el.currentTime >= at, resumeAt)) || null,
+      "the line's icon did not resume where the recording paused");
     await replay.locator(`[data-replay-line][data-playing]`).first().waitFor();
     await bar.getByRole("radio", { name: "1.5x" }).click();
     assert.equal(await audio.evaluate((el) => el.playbackRate), 1.5);

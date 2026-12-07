@@ -73,10 +73,13 @@ function Captions() {
     );
   return (
     <ol className="flex flex-col gap-1 px-2 py-2">
-      {recent.map((u) => (
-        <li key={u.id} className={cn("rounded-xl px-2.5 py-1.5", u.isQuestion && "bg-warn/[0.07]", u.addressed && "bg-brand/[0.08]")}>
+      {recent.map((u, i) => (
+        // Rows sharing one translation read as one passage: one label, the translation once at the end.
+        <li key={u.id} className={cn("rounded-xl px-2.5", u.translatedWithNext ? "pt-1.5 pb-0" : "py-1.5",
+          u.joinedFrom && u.joinedFrom === recent[i - 1]?.id && "-mt-1 pt-0",
+          u.isQuestion && "bg-warn/[0.07]", u.addressed && "bg-brand/[0.08]")}>
           <p className="caption-source text-[15px] text-muted">
-            {(u.speaker || u.spk) && (
+            {(u.speaker || u.spk) && !(u.joinedFrom && u.joinedFrom === recent[i - 1]?.id) && (
               <span
                 className="mr-1.5 text-[12px] font-semibold"
                 style={{ color: u.speaker === "me" ? "var(--muted)" : voiceColor(u.spk) }}
@@ -86,7 +89,7 @@ function Captions() {
             )}
             <TermText text={u.en} notes={u.notes} />
           </p>
-          {u.zh && <p className="caption-target text-fg">{u.zh}</p>}
+          {u.zh && !u.translatedWithNext && <p className="caption-target text-fg">{u.zh}</p>}
         </li>
       ))}
       {interim && (

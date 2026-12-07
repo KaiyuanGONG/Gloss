@@ -307,11 +307,23 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
   }
 
   async function* chat(role: Role, messages: ChatMessage[], opts: ChatOptions = {}) {
-    const cancel = cloud.signal;
-    const target = selectProvider(await snapshot(), role, opts);
-    const signal = target.provider.kind === "local" ? opts.signal : cloudSignal(cancel, opts.signal);
-    const purpose = target.provider.inviteExpiresAt ? chatPurpose(role, opts, target.provider, target.model) : undefined;
-    yield* chatStream(metered(target), target, target.model, messages, { ...opts, signal }, purpose);
+    let streamed = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cancel = cloud.signal;
+      const target = selectProvider(await snapshot(), role, opts);
+      const signal = target.provider.kind === "local" ? opts.signal : cloudSignal(cancel, opts.signal);
+      const purpose = target.provider.inviteExpiresAt ? chatPurpose(role, opts, target.provider, target.model) : undefined;
+      try {
+        for await (const delta of chatStream(metered(target), target, target.model, messages, { ...opts, signal }, purpose)) {
+          streamed = true;
+          yield delta;
+        }
+        return;
+      } catch (error) {
+        const retryable = error instanceof ProviderError && error.code === "STALL_FIRST";
+        if (attempt > 0 || opts.retry === false || streamed || !retryable || signal?.aborted) throw error;
+      }
+    }
   }
 
   async function transcribe(audio: Blob, opts: SpeechOptions = {}) {

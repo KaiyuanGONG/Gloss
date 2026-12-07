@@ -181,6 +181,7 @@ function Line({
   follows,
   selected,
   playing,
+  sounding,
   speakers,
   onSelect,
   onListen,
@@ -191,6 +192,8 @@ function Line({
   selected: boolean;
   /** The recording is at this line. */
   playing?: boolean;
+  /** …and is playing now. */
+  sounding?: boolean;
   speakers: SavedMeeting["speakers"];
   onSelect: () => void;
   /** Plays the line in the meeting's recording, when one was kept and it was said while recording. */
@@ -198,8 +201,12 @@ function Line({
 }) {
   const { tr: t } = useTr();
   const display = useAppearance((s) => s.display);
-  const showSource = display !== "target" || !u.zh;
-  const showTarget = display !== "source" && (!!u.zh || !!u.draftZh || !!u.translatedWithNext);
+  // Its translation is part of the next line's, shown there once.
+  const joined = !!u.translatedWithNext;
+  const showSource = display !== "target" || (!u.zh && !joined);
+  const showTarget = display !== "source" && !joined && (!!u.zh || !!u.draftZh);
+  const headerOnly = joined && !showSource && !showTarget;
+  if (headerOnly && follows) return null;
   const who = u.speaker === "me" || u.spk || u.speaker === "them" ? voiceLabel(u, speakers) : "";
   return (
     <li
@@ -215,8 +222,8 @@ function Line({
         onSelect();
       }}
       className={cn(
-        "relative -mx-3 cursor-pointer rounded-xl px-3 outline-none transition-colors duration-200 focus-visible:shadow-focus",
-        follows ? "py-1" : "mt-2 pt-2 pb-1.5",
+        "group relative -mx-3 cursor-pointer rounded-xl px-3 outline-none transition-colors duration-200 focus-visible:shadow-focus",
+        follows ? "py-1" : headerOnly ? "mt-2 pt-2 pb-0" : "mt-2 pt-2 pb-1.5",
         follows && onListen && "pr-9",
         u.isQuestion && "bg-warn/[0.05]",
         u.addressed && "bg-brand/[0.06]",
@@ -226,7 +233,7 @@ function Line({
     >
       {follows && onListen && (
         <span className="absolute top-1 right-1.5">
-          <ListenButton compact current={playing} onListen={onListen} />
+          <ListenButton current={playing} sounding={sounding} onListen={onListen} />
         </span>
       )}
       {!follows && (
@@ -242,17 +249,17 @@ function Line({
           </time>
           {u.addressed && <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium text-brand">{t("叫到你", "To you")}</span>}
           {u.isQuestion && <span className="rounded-full bg-warn/12 px-1.5 py-px text-[12px] font-medium text-warn">{t("问题", "Question")}</span>}
-          {onListen && <span className="ml-auto"><ListenButton current={playing} onListen={onListen} /></span>}
+          {onListen && <span className="ml-auto"><ListenButton current={playing} sounding={sounding} onListen={onListen} /></span>}
         </div>
       )}
       {showSource && (
-        <p lang={u.lang && u.lang !== "auto" ? u.lang : undefined} className={showTarget ? "caption-source text-muted" : "caption-solo text-fg"}>
+        <p lang={u.lang && u.lang !== "auto" ? u.lang : undefined} className={showTarget || (joined && display !== "source") ? "caption-source text-muted" : "caption-solo text-fg"}>
           {u.en}
         </p>
       )}
       {showTarget && (
         <p lang={u.tl ?? "zh"} className="caption-target mt-0.5 text-fg">
-          {u.translatedWithNext ? t("译文接在下句", "Translation continues in the next line") : u.zh || t(`临时译文 · ${u.draftZh}`, `Draft translation · ${u.draftZh}`)}
+          {u.zh || t(`临时译文 · ${u.draftZh}`, `Draft translation · ${u.draftZh}`)}
         </p>
       )}
     </li>
@@ -606,9 +613,12 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
                       follows={row.follows}
                       selected={moment?.key === `line-${row.i}`}
                       playing={recording.active === row.i}
+                      sounding={recording.active === row.i && recording.playing}
                       speakers={meeting.speakers}
                       onSelect={() => select(row.at, `line-${row.i}`)}
                       onListen={recording.canListen(row.u) ? () => {
+                        // The line being heard pauses and resumes; another starts from its first words.
+                        if (recording.active === row.i) { recording.toggle(); return; }
                         select(row.at, `line-${row.i}`);
                         recording.listen(row.u);
                       } : undefined}

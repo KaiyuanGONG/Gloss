@@ -115,6 +115,7 @@ export function createAiRoutes({
     try {
       const { text: _reply, ...timing } = await runChat(providers, config, "translate", system, user, {
         purpose: "translate", signal, send, model, lang: ui,
+        ...(body.preview === true ? { retry: false } : {}),
         maxTokens: Math.min(4096, Math.max(96, translationLimit(input, target) * 2)),
         validate(output: string) {
           if (isRunawayTranslation(input, output, target)) {

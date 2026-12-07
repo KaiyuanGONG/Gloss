@@ -131,7 +131,7 @@ function passages(m: BrowserMeeting) {
   for (const u of m.utterances) {
     const name = u.spk && m.speakers[u.spk]?.name;
     const who = u.speaker === "me" ? "ME" : name || (u.spk ? `THEM-${u.spk}` : "THEM");
-    out.push({ kind: "speech", at: u.at, who, name, speaker: u.speaker, spk: u.spk, text: u.en, translation: u.zh });
+    out.push({ kind: "speech", at: u.at, who, name, speaker: u.speaker, spk: u.spk, text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
   }
   for (const s of m.screens) out.push({
     kind: "screen", at: s.at, who: `Screen ${s.n}`, n: s.n, extra: s.ocr,

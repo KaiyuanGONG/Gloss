@@ -341,8 +341,14 @@ test("A narrow window reaches the library from the toolbar; the brief is on the 
 
 test("A meeting with only a question and its answer is saved; one with nothing to keep says so", { skip, timeout: 90_000 }, async () => {
   await withApp({ checkpoints: false }, {}, async ({ gloss, page }) => {
-    await page.getByRole("textbox", { name: "向 Gloss 提问" }).fill("标准 SLA 是多少？");
-    await page.keyboard.press("Enter");
+    await until(
+      () => page.getByRole("button", { name: "开始聆听" }).first().isEnabled().catch(() => false),
+      "the app did not finish loading",
+    );
+    const box = page.getByRole("textbox", { name: "向 Gloss 提问" });
+    await box.fill("标准 SLA 是多少？");
+    assert.equal(await box.inputValue(), "标准 SLA 是多少？");
+    await box.press("Enter");
     await page.locator("[data-answer]").filter({ hasText: "可以这样说" }).first().waitFor({ timeout: 20_000 });
     await page.locator("header").getByRole("button", { name: "结束", exact: true }).click();
     await page.locator('[data-end-meeting] [data-action="save-meeting"]').click();

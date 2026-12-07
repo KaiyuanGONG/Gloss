@@ -184,3 +184,81 @@ test("browser OpenRouter check rejects empty keys and invalid /key responses eve
   assert.deepEqual(valid.lists.chat, ["google/gemini-3.5-flash-lite"]);
   assert.deepEqual(valid.lists.stt, ["nvidia/parakeet-tdt-0.6b-v3"]);
 });
+
+test("browser chat uses stall-based timeouts: retries silent first-token stall, fails mid-stream stalls, and aborts on privacy mode", async () => {
+  const encoder = new TextEncoder();
+  const frame = (packet) => encoder.encode(`data: ${JSON.stringify(packet)}\n\n`);
+  const hang = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  });
+  const makeStream = (pieces, { stall = false } = {}) => (_url, init) => new Response(new ReadableStream({
+    start(controller) {
+      for (const piece of pieces) controller.enqueue(frame({ choices: [{ delta: { content: piece } }] }));
+      if (!stall) {
+        controller.enqueue(frame({ choices: [{ finish_reason: "stop" }] }));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      } else {
+        init.signal?.addEventListener("abort", () => controller.error(init.signal.reason), { once: true });
+      }
+    },
+  }), { headers: { "Content-Type": "text/event-stream" } });
+
+  async function setupRuntime(handler) {
+    const runtime = createProviders(createMemoryStorage(), { gateway, fetch: handler });
+    await route(runtime, "/api/providers", "POST", {
+      kind: "openrouter", baseUrl: "https://openrouter.ai/api/v1", name: "OpenRouter",
+      key: "sk-or-valid-0000", defaults: { chat: "google/gemini-3.5-flash-lite" },
+    });
+    return runtime;
+  }
+
+  // 1) Omitted effort treats request as fastest-effort: retries once when first token stalls.
+  let calls = 0;
+  const r1 = await setupRuntime((url, init) => ++calls === 1 ? hang(url, init) : makeStream(["Bonjour", " !"])(url, init));
+  const out1 = await Array.fromAsync(r1.chat("translate", [{ role: "user", content: "hi" }], { firstTokenMs: 40 }));
+  assert.equal(calls, 2);
+  assert.equal(out1.join(""), "Bonjour !");
+
+  // 2) First-token stall twice fails with STALL_FIRST and bilingual message.
+  calls = 0;
+  const r2 = await setupRuntime((url, init) => { calls++; return hang(url, init); });
+  await assert.rejects(() => Array.fromAsync(r2.chat("answer", [{ role: "user", content: "hi" }], { firstTokenMs: 40, lang: "zh" })),
+    { code: "STALL_FIRST", message: /25 秒内没有开始回答/ });
+  assert.equal(calls, 2);
+  await assert.rejects(() => Array.fromAsync(r2.chat("answer", [{ role: "user", content: "hi" }], { firstTokenMs: 40, lang: "en" })),
+    { code: "STALL_FIRST", message: /did not start answering within 25 seconds/ });
+
+  // 3) Mid-stream stall fails without retry with STALL_GAP and bilingual message.
+  calls = 0;
+  const r3 = await setupRuntime((url, init) => { calls++; return makeStream(["Part one"], { stall: true })(url, init); });
+  await assert.rejects(() => Array.fromAsync(r3.chat("answer", [{ role: "user", content: "hi" }], { firstTokenMs: 40, stallMs: 50, lang: "zh" })),
+    { code: "STALL_GAP", message: /回答到一半停住了/ });
+  assert.equal(calls, 1);
+  await assert.rejects(() => Array.fromAsync(r3.chat("answer", [{ role: "user", content: "hi" }], { firstTokenMs: 40, stallMs: 50, lang: "en" })),
+    { code: "STALL_GAP", message: /stopped partway through/ });
+
+  // 4) Slow steady stream completes within per-chunk stall window.
+  const r4 = await setupRuntime(() => new Response(new ReadableStream({
+    async start(controller) {
+      for (const piece of ["Un", " deux", " trois."]) {
+        await new Promise((r) => setTimeout(r, 25));
+        controller.enqueue(frame({ choices: [{ delta: { content: piece } }] }));
+      }
+      controller.enqueue(frame({ choices: [{ finish_reason: "stop" }] }));
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  }), { headers: { "Content-Type": "text/event-stream" } }));
+  const out4 = await Array.fromAsync(r4.chat("answer", [{ role: "user", content: "hi" }], { firstTokenMs: 60, stallMs: 60 }));
+  assert.equal(out4.join(""), "Un deux trois.");
+
+  // 5) Turning on privacy mode while waiting aborts immediately with no cloud retry.
+  calls = 0;
+  const r5 = await setupRuntime((url, init) => { calls++; return hang(url, init); });
+  const pending = Array.fromAsync(r5.chat("answer", [{ role: "user", content: "hi" }], { firstTokenMs: 5000 }));
+  await new Promise((r) => setTimeout(r, 20));
+  await route(r5, "/api/config", "PUT", { privacy: true });
+  await assert.rejects(() => pending, { name: "AbortError" });
+  assert.equal(calls, 1);
+});

@@ -80,7 +80,11 @@ export function withKind(error, fallback) {
 }
 
 function message(error) {
-  if (error.name === "TimeoutError") return "模型响应超时，请重试或在模型设置中切换。";
+  if (error.name === "TimeoutError") {
+    if (error.stalled === "first") return "模型 25 秒内没有开始回答，自动重试一次后仍无响应。请稍后再试，或在模型设置中切换。";
+    if (error.stalled === "gap") return "模型回答到一半停住了，请重试。";
+    return "模型响应超时，请重试或在模型设置中切换。";
+  }
   if (error.message === "fetch failed") return "无法连接模型服务，请检查网络或代理后重试。";
   return error.message || "请求失败";
 }

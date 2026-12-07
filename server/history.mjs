@@ -634,7 +634,7 @@ export function passages(m) {
   });
   const out = [];
   for (const u of m.utterances)
-    out.push({ kind: "speech", at: u.at, who: who(u), ...voice(u), text: u.en, translation: u.zh });
+    out.push({ kind: "speech", at: u.at, who: who(u), ...voice(u), text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
   for (const s of m.screens)
     out.push({
       kind: "screen",

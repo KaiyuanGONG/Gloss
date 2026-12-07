@@ -52,3 +52,22 @@ test("the playback API receives at most 480 UTF-16 units without clipping the re
   assert.ok(rest.startsWith("🔊"));
   assert.equal(first + rest, unbroken);
 });
+
+test("a passage retranslated with its continuation speaks only what was not yet said", () => {
+  const first = new TranslationSpeechCursor();
+  assert.deepEqual(first.take("我们把结果与基线比较。", true), ["我们把结果与基线比较。"]);
+  // What the interpreter hands over when the next line joins this one.
+  const next = new TranslationSpeechCursor();
+  next.prefix = first.prefix;
+  next.count = first.count;
+  first.finished = true;
+  assert.deepEqual(first.take("我们把结果与基线比较。还有", false), []);
+  assert.deepEqual(next.take("我们把结果与基线比较。然后看"), []);
+  assert.deepEqual(next.take("我们把结果与基线比较。然后看误差。", true), ["然后看误差。"]);
+  // A rephrased passage waits for the final text and resumes after the phrases already heard.
+  const rephrased = new TranslationSpeechCursor();
+  rephrased.prefix = first.prefix;
+  rephrased.count = first.count;
+  assert.deepEqual(rephrased.take("我们将结果与基线作比较。"), []);
+  assert.deepEqual(rephrased.take("我们将结果与基线作比较。然后看误差。", true), ["然后看误差。"]);
+});

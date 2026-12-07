@@ -622,7 +622,8 @@ export function createApp() {
         purpose: "notes",
         priority: "background",
         system: checkpointSystem(config.targetLang, config.scene),
-        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(memoryLine).join("\n")}`.trim(),
+        // After failed notes the next window spans their stretch too: keep its newest part, as the web version does.
+        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(memoryLine).join("\n").slice(-44_000)}`.trim(),
         maxTokens: 450,
         signal,
         onDelta: (delta, info) => send({ type: "delta", delta, ...info }),

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, Merge } from "lucide-react";
+import { useState, type SyntheticEvent } from "react";
+import { Check, Merge, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,6 +29,7 @@ export function voiceLabel(u: Pick<Utterance, "spk" | "speaker">, names: Record<
 export function SpeakerChip({ u }: { u: Utterance }) {
   const { tr: t } = useTr();
   const speakers = useGlossStore((s) => s.speakers);
+  const suggestion = useGlossStore((s) => (u.spk ? s.nameSuggestions[u.spk] : undefined));
   const [open, setOpen] = useState(false);
   if (u.speaker === "me")
     return <span className="text-[13px] font-semibold text-muted">{t("我", "Me")}</span>;
@@ -50,8 +51,43 @@ export function SpeakerChip({ u }: { u: Utterance }) {
         <span className="size-[7px] rounded-full bg-current" />
         {voiceLabel(u, speakers)}
       </button>
+      {suggestion && !speakers[u.spk]?.name && <NameSuggestion voice={u.spk} name={suggestion.name} />}
       {open && <SpeakerDialog u={u} onClose={() => setOpen(false)} />}
     </>
+  );
+}
+
+/** A name heard in a self-introduction: used for the voice only once confirmed. */
+function NameSuggestion({ voice, name }: { voice: string; name: string }) {
+  const { tr: t } = useTr();
+  const stop = (e: SyntheticEvent) => e.stopPropagation();
+  return (
+    <span
+      data-name-suggestion={voice}
+      onClick={stop}
+      onKeyDown={stop}
+      className="inline-flex h-6 items-center gap-0.5 rounded-full bg-surface-2 pr-0.5 pl-2 text-[12px] whitespace-nowrap text-muted"
+    >
+      {t(`是「${name}」吗？`, `"${name}"?`)}
+      <button
+        type="button"
+        onClick={() => useGlossStore.getState().acceptSpeakerName(voice)}
+        aria-label={t(`把说话人 ${voice} 命名为「${name}」`, `Name Speaker ${voice} "${name}"`)}
+        title={t("确认这个名字", "Use this name")}
+        className="inline-flex size-5 items-center justify-center rounded-full hover:bg-brand/12 hover:text-brand focus-visible:shadow-focus [&_svg]:size-3"
+      >
+        <Check />
+      </button>
+      <button
+        type="button"
+        onClick={() => useGlossStore.getState().dismissSpeakerName(voice)}
+        aria-label={t(`说话人 ${voice} 不叫「${name}」`, `Speaker ${voice} is not "${name}"`)}
+        title={t("不是这个名字", "Not this name")}
+        className="inline-flex size-5 items-center justify-center rounded-full hover:bg-surface-3 hover:text-fg focus-visible:shadow-focus [&_svg]:size-3"
+      >
+        <X />
+      </button>
+    </span>
   );
 }
 

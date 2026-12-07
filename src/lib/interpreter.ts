@@ -77,6 +77,29 @@ class Interpreter {
     };
   }
 
+  /**
+   * A row's translation now continues in the next row's, which retranslates
+   * both. Nothing more of the first is spoken, and the second starts after
+   * what was already said (or queued) of the first.
+   */
+  continueIn(fromId: string, toId: string) {
+    const state = useGlossStore.getState();
+    const row = state.utterances.find(u => u.id === toId);
+    const lang = row?.tl ?? state.config?.targetLang ?? "zh";
+    const said = this.cursors.get(`${fromId}/${lang}`);
+    const next = new TranslationSpeechCursor();
+    if (said) {
+      next.prefix = said.prefix;
+      next.count = said.count;
+      said.finished = true;
+    } else {
+      const done = new TranslationSpeechCursor();
+      done.finished = true;
+      this.cursors.set(`${fromId}/${lang}`, done);
+    }
+    this.cursors.set(`${toId}/${lang}`, next);
+  }
+
   translationProgress(id: string, text: string, final = false) {
     const { on, onlyThem } = useInterpreter.getState();
     if (!on || !text.trim()) return;

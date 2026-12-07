@@ -186,3 +186,86 @@ for (const fixture of [
     }
   });
 }
+
+test("An unfinished sentence and its continuation share one translation, shown once where the passage ends", {
+  skip: !browser && "no browser could be started", timeout: 55_000,
+}, async t => {
+  const provider = await fakeProvider();
+  // Computer audio stays silent; the user's own microphone (browser recognition) says both lines.
+  provider.transcribe = () => ({ json: { text: "" } });
+  const gloss = await startGloss(provider, {
+    sttEngine: "browser", meetingLang: "en", targetLang: "zh", translateMode: "full", checkpoints: false, autoMinutes: false,
+  });
+  const context = await browser.newContext({ locale: "zh-CN", permissions: ["microphone"] });
+  t.after(async () => { await context.close(); await gloss.stop(); });
+  await context.addInitScript(() => {
+    localStorage.setItem("gloss-appearance", JSON.stringify({ uiLang: "zh" }));
+    class Recognition {
+      start() {
+        const results = [];
+        window.feedSpeech = (text, final) => {
+          const row = [{ transcript: text }];
+          row.isFinal = final;
+          if (results.length && !results.at(-1).isFinal) results[results.length - 1] = row;
+          else results.push(row);
+          this.onresult?.({ results: [...results] });
+        };
+      }
+      stop() { this.onend?.(); }
+      abort() { this.stop(); }
+    }
+    window.SpeechRecognition = window.webkitSpeechRecognition = Recognition;
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement("canvas");
+      canvas.getContext("2d").fillRect(0, 0, 24, 24);
+      const display = canvas.captureStream(1);
+      const synthetic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      display.addTrack(synthetic.getAudioTracks()[0]);
+      return display;
+    };
+  });
+  const page = await context.newPage();
+  const first = "Then we compare the results with the", rest = "baseline.";
+  const partial = "然后我们把结果与……", whole = "然后我们把结果与基线进行比较。";
+  const joined = Promise.withResolvers(), release = Promise.withResolvers();
+  const packets = text => [{ type: "delta", delta: text }, { type: "done", model: "fixture" }]
+    .map(p => "data: " + JSON.stringify(p) + "\n\n").join("");
+  await page.route("**/api/translate", async route => {
+    const body = route.request().postDataJSON();
+    if (body.text === `${first} ${rest}`) {
+      joined.resolve(body);
+      await release.promise;
+      return route.fulfill({ contentType: "text/event-stream", body: packets(whole) }).catch(() => {});
+    }
+    await route.fulfill({ contentType: "text/event-stream", body: packets(body.text === first ? partial : "") }).catch(() => {});
+  });
+  const shown = text => page.locator("[data-utterance]").getByText(text, { exact: true });
+  try {
+    await page.goto(gloss.url, { waitUntil: "networkidle" });
+    await page.getByRole("radio", { name: "线上会议" }).click();
+    await page.getByRole("switch", { name: "也收我的麦克风" }).check();
+    await page.locator("header").getByRole("button", { name: "开始聆听" }).click();
+    await page.waitForFunction(() => !!window.feedSpeech);
+    await page.evaluate(text => window.feedSpeech(text, true), first);
+    await shown(partial).waitFor();
+    await page.evaluate(text => window.feedSpeech(text, true), rest);
+    const request = await joined.promise;
+    // The model sees the wording already on screen, so the passage grows rather than changes.
+    assert.equal(request.previousTranslation, partial);
+    const second = page.locator("[data-utterance]").filter({ hasText: rest });
+    // While the passage is retranslated, the first line's translation already sits under the second, once.
+    await second.getByText(partial, { exact: true }).waitFor();
+    assert.equal(await shown(partial).count(), 1);
+    // The continuation reads as part of the same passage: no second speaker header.
+    assert.equal(await second.locator("time").count(), 0);
+    release.resolve();
+    await second.getByText(whole, { exact: true }).waitFor();
+    assert.equal(await shown(whole).count(), 1);
+    assert.equal(await shown(partial).count(), 0);
+    assert.equal(await page.getByText("译文接在下句").count(), 0);
+    await page.getByRole("radiogroup", { name: "字幕显示" }).getByRole("radio", { name: "译文", exact: true }).click();
+    assert.equal(await shown(first).count(), 0);
+    assert.equal(await shown(rest).count(), 0);
+    assert.equal(await shown(whole).count(), 1);
+  } finally { release.resolve(); }
+});

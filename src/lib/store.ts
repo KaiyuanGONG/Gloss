@@ -215,6 +215,15 @@ export type Session = {
 type State = Session & {
   loaded: boolean;
   /**
+   * Names heard in a voice's self-introduction ("je m'appelle Marc"), waiting
+   * for the user to confirm them. Only a confirmed name labels the voice, so a
+   * misheard word never reaches notes, answers or minutes. Not kept in the
+   * session: an unanswered suggestion is gone after a reload.
+   */
+  nameSuggestions: Record<string, { name: string; rowId: string }>;
+  /** Names the user turned down, per voice, so they are not suggested again. */
+  dismissedNames: Record<string, string[]>;
+  /**
    * The built-in example meeting is on screen (the first-run guide). It is
    * never saved, and the user's own meeting comes back when it is left.
    */
@@ -294,6 +303,10 @@ type State = Session & {
   updateCheckpoint: (id: string, patch: Partial<Checkpoint>) => void;
   /** Gives a voice a name (empty clears it). */
   nameSpeaker: (id: string, name: string) => void;
+  /** Offers a heard name for an unnamed voice; false when it was turned down or is already offered. */
+  suggestSpeakerName: (id: string, name: string, rowId: string) => boolean;
+  acceptSpeakerName: (id: string) => void;
+  dismissSpeakerName: (id: string) => void;
   /** Every line of `from` becomes `into`'s (one person heard as two voices). */
   mergeSpeaker: (from: string, into: string) => void;
   clearSession: () => void;
@@ -321,6 +334,8 @@ export const useGlossStore = create<State>()((set, get) => ({
   checkpoints: [],
   minutes: null,
   speakers: {},
+  nameSuggestions: {},
+  dismissedNames: {},
   meetingId: uid("mtg"),
   brief: null,
   interim: "",
@@ -443,17 +458,42 @@ export const useGlossStore = create<State>()((set, get) => ({
       checkpoints: s.checkpoints.map((c) => (c.id === id ? { ...c, ...patch } : c)),
     })),
   nameSpeaker: (id, name) =>
-    set((s) => ({
-      speakers: {
-        ...s.speakers,
-        [id]: { ...s.speakers[id], name: name.trim().slice(0, 40) || undefined },
-      },
-    })),
+    set((s) => {
+      const { [id]: _answered, ...nameSuggestions } = s.nameSuggestions;
+      return {
+        nameSuggestions,
+        speakers: {
+          ...s.speakers,
+          [id]: { ...s.speakers[id], name: name.trim().slice(0, 40) || undefined },
+        },
+      };
+    }),
+  suggestSpeakerName: (id, name, rowId) => {
+    const s = get();
+    const key = name.toLocaleLowerCase();
+    if (s.speakers[id]?.name || s.nameSuggestions[id]?.name.toLocaleLowerCase() === key ||
+        s.dismissedNames[id]?.includes(key)) return false;
+    set({ nameSuggestions: { ...s.nameSuggestions, [id]: { name: name.slice(0, 40), rowId } } });
+    return true;
+  },
+  acceptSpeakerName: (id) => {
+    const suggestion = get().nameSuggestions[id];
+    if (suggestion) get().nameSpeaker(id, suggestion.name);
+  },
+  dismissSpeakerName: (id) =>
+    set((s) => {
+      const { [id]: suggestion, ...nameSuggestions } = s.nameSuggestions;
+      if (!suggestion) return {};
+      const turnedDown = [...(s.dismissedNames[id] ?? []), suggestion.name.toLocaleLowerCase()].slice(-20);
+      return { nameSuggestions, dismissedNames: { ...s.dismissedNames, [id]: turnedDown } };
+    }),
   mergeSpeaker: (from, into) =>
     set((s) => {
       const { [from]: gone, ...rest } = s.speakers;
       const target = rest[into] ?? {};
+      const { [from]: _merged, ...nameSuggestions } = s.nameSuggestions;
       return {
+        nameSuggestions,
         utterances: s.utterances.map((u) => (u.spk === from ? { ...u, spk: into } : u)),
         speakers: { ...rest, [into]: { ...target, name: target.name ?? gone?.name } },
       };
@@ -469,6 +509,8 @@ export const useGlossStore = create<State>()((set, get) => ({
       minutes: null,
       minutesTemplate: undefined,
       speakers: {},
+      nameSuggestions: {},
+      dismissedNames: {},
       // A new meeting starts (the brief was for the one that ended).
       meetingId: uid("mtg"),
       source: "mic",
@@ -557,64 +599,71 @@ export async function hydrateGlossStore() {
       }, screenCaptureSupported)
     : undefined;
   hydratedBaseline = session ? sessionOf({ ...useGlossStore.getState(), ...session }) : undefined;
-  useGlossStore.setState({
-    config,
-    aiAvailable: config.available,
-    docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
-    glossary: glossary.entries,
-    loaded: true,
-    qaMode: sceneAutoAnswer,
-    ...(session
-      ? {
-          source: session.source || "mic",
-          speechUsage: normalizeSpeechUsage(session.speechUsage),
-          onlineMic: session.onlineMic ?? session.source !== "tab",
-          minutesTemplate: session.minutesTemplate,
-          qaMode: session.qaMode ?? sceneAutoAnswer,
-          // Resuming a saved meeting keeps its notes and audio source. Reading
-          // a new screen needs a fresh choice for this browser session.
-          screenOn: false,
-          crop: session.crop ?? null,
-          presentation: session.presentation ?? {},
-          utterances: session.utterances.map((u) =>
-            u.status === "translating"
-              ? {
-                  ...u,
-                  status: "error" as const,
-                  error: tr("上次翻译被中断，可重试。", "Translation interrupted; click retry."),
-                }
-              : u,
-          ),
-          answers: session.answers.map((a) =>
-            a.status === "pending" ? { ...a, status: "cancelled" as const } : a,
-          ),
-          screens: (session.screens ?? []).map((c) =>
-            c.status === "pending"
-              ? { ...c, status: "error" as const, error: tr("上次识别被中断。", "Screen recognition interrupted.") }
-              : c,
-          ),
-          // An interrupted note is dropped; the next one covers its stretch.
-          checkpoints: (session.checkpoints ?? []).filter(
-            (c) => c.status !== "pending",
-          ),
-          minutes:
-            session.minutes?.status === "pending"
-              ? {
-                  ...session.minutes,
-                  status: "error" as const,
-                  error: tr("上次整理被中断，可重新生成。", "Minutes interrupted; regenerate anytime."),
-                }
-              : (session.minutes ?? null),
-          speakers: session.speakers ?? {},
-          meetingId: session.meetingId || uid("mtg"),
-          title: session.title,
-          brief:
-            session.brief?.status === "pending"
-              ? { ...session.brief, status: "error" as const, error: tr("上次生成被中断，可重新生成。", "Brief interrupted; generate it again anytime.") }
-              : (session.brief ?? null),
-        }
-      : {}),
-    ...idlePresetSetup,
+  useGlossStore.setState((current) => {
+    const sessionAnswerIds = new Set((session?.answers ?? []).map((a) => a.id));
+    const localAnswers = current.answers.filter((a) => !sessionAnswerIds.has(a.id));
+    return {
+      config,
+      aiAvailable: config.available,
+      docs: session?.meetingId ? ofThisMeeting(docs, session.meetingId) : docs,
+      glossary: glossary.entries,
+      loaded: true,
+      qaMode: sceneAutoAnswer,
+      ...(session
+        ? {
+            source: session.source || "mic",
+            speechUsage: normalizeSpeechUsage(session.speechUsage),
+            onlineMic: session.onlineMic ?? session.source !== "tab",
+            minutesTemplate: session.minutesTemplate,
+            qaMode: session.qaMode ?? sceneAutoAnswer,
+            // Resuming a saved meeting keeps its notes and audio source. Reading
+            // a new screen needs a fresh choice for this browser session.
+            screenOn: false,
+            crop: session.crop ?? null,
+            presentation: session.presentation ?? {},
+            utterances: session.utterances.map((u) =>
+              u.status === "translating"
+                ? {
+                    ...u,
+                    status: "error" as const,
+                    error: tr("上次翻译被中断，可重试。", "Translation interrupted; click retry."),
+                  }
+                : u,
+            ),
+            answers: [
+              ...localAnswers,
+              ...session.answers.map((a) =>
+                a.status === "pending" ? { ...a, status: "cancelled" as const } : a,
+              ),
+            ],
+            screens: (session.screens ?? []).map((c) =>
+              c.status === "pending"
+                ? { ...c, status: "error" as const, error: tr("上次识别被中断。", "Screen recognition interrupted.") }
+                : c,
+            ),
+            // An interrupted note is dropped; the next one covers its stretch.
+            checkpoints: (session.checkpoints ?? []).filter(
+              (c) => c.status !== "pending",
+            ),
+            minutes:
+              session.minutes?.status === "pending"
+                ? {
+                    ...session.minutes,
+                    status: "error" as const,
+                    error: tr("上次整理被中断，可重新生成。", "Minutes interrupted; regenerate anytime."),
+                  }
+                : (session.minutes ?? null),
+            speakers: session.speakers ?? {},
+            meetingId: session.meetingId || uid("mtg"),
+            title: session.title,
+            brief:
+              session.brief?.status === "pending"
+                ? { ...session.brief, status: "error" as const, error: tr("上次生成被中断，可重新生成。", "Brief interrupted; generate it again anytime.") }
+                : (session.brief ?? null),
+          }
+        : {}),
+      ...idlePresetSetup,
+    };
   });
 }
 

@@ -14,7 +14,7 @@ import {
 import { availableSearch, refreshInvitationSearch } from "@/lib/search-client";
 import type { HardWord } from "@/lib/hard-words.mjs";
 import { tr } from "@/lib/i18n";
-import { isLang, sttLanguage } from "@/lib/languages.mjs";
+import { isLang, LANGUAGES, sttLanguage } from "@/lib/languages.mjs";
 import { loadLocalStt, transcribeLocally } from "@/lib/local-stt";
 import {
   describedScreen,
@@ -292,8 +292,8 @@ export function useMeeting() {
       // local model (or the browser's translator) has nothing to translate with.
       const config = state.config;
       const mode = config?.translateMode ?? "full";
-      const { preceding, joinedFrom } = captionContext(state.utterances, id);
-      const inputText = joinedFrom ? preceding + " " + row.en : row.en;
+      const { preceding, joinedFrom, lead } = captionContext(state.utterances, id);
+      const inputText = joinedFrom ? lead + " " + row.en : row.en;
       const startedMode = mode;
       const staleConfig = () => {
         const cur = useGlossStore.getState().config;
@@ -358,6 +358,26 @@ export function useMeeting() {
         firstTokenMs: undefined,
         totalMs: undefined,
       });
+      // Joined to the row before: that row's translation moves under this one
+      // at once and grows into the translation of the whole passage, so the
+      // passage is translated once, in place, and never shown or spoken twice.
+      const ownTranslation = row.zh;
+      let draft = row.zh ?? "";
+      if (joinedFrom) {
+        const prior = state.utterances.find((u) => u.id === joinedFrom);
+        const rejoined = row.joinedFrom === joinedFrom && row.translationLead === lead;
+        if (!rejoined) draft = [prior?.zh, row.zh].filter(Boolean).join(LANGUAGES[target]?.cjk ? "" : " ");
+        state.updateUtterance(joinedFrom, { translatedWithNext: true });
+        state.updateUtterance(id, { joinedFrom, translationLead: lead, zh: draft || undefined });
+        interpreter.continueIn(joinedFrom, id);
+      }
+      /** The request did not finish: the row before shows its own translation again. */
+      const undoJoin = () => {
+        if (!joinedFrom) return;
+        const latest = useGlossStore.getState();
+        latest.updateUtterance(joinedFrom, { translatedWithNext: undefined });
+        latest.updateUtterance(id, { joinedFrom: undefined, translationLead: undefined, zh: ownTranslation });
+      };
       void (async () => {
         try {
           if (state.config?.localTranslate && isLang(source) && !joinedFrom) {
@@ -386,14 +406,16 @@ export function useMeeting() {
               return;
             }
           }
-          let zh = "", visible = row.zh ?? "";
+          let zh = "", visible = draft;
           await streamRequest(
             "/api/translate",
+            // The draft keeps the wording already read (and heard), so the passage grows rather than changes.
             { text: inputText, source, target, preceding: joinedFrom ? undefined : preceding,
-              ...(row.zh && !joinedFrom && { previousTranslation: row.zh }) },
+              ...(draft && { previousTranslation: draft }) },
             (p) => {
               if (controller.signal.aborted || staleConfig()) {
                 controller.abort();
+                undoJoin();
                 settleIfTranslating();
                 return;
               }
@@ -410,29 +432,29 @@ export function useMeeting() {
                 visible = streamedTranslation(visible, zh);
                 state.updateUtterance(id, {
                   zh: visible,
-                  ...(joinedFrom && { translationLead: preceding }),
                   firstTokenMs: p.firstTokenMs,
                   model: p.model,
                 });
               }
               if (p.type === "done") {
                 interpreter.translationProgress(id, zh, true);
+                // Already in the user's language (auto-detected meetings): nothing to join either.
+                const untranslated = sameText(zh, inputText);
+                if (untranslated) undoJoin();
                 state.updateUtterance(id, {
                   status: "final",
                   totalMs: p.totalMs,
                   cached: p.cached,
                   usage: p.usage,
-                  // Already in the user's language (auto-detected meetings).
-                  zh: sameText(zh, inputText) ? undefined : zh || row.zh,
-                  ...(joinedFrom && zh && { joinedFrom, translationLead: preceding }),
+                  zh: untranslated ? undefined : zh || draft || undefined,
                 });
-                if (joinedFrom && zh && !sameText(zh, inputText)) state.updateUtterance(joinedFrom, { translatedWithNext: true });
               }
             },
             controller.signal,
           );
-          if (controller.signal.aborted || staleConfig()) settleIfTranslating();
+          if (controller.signal.aborted || staleConfig()) { undoJoin(); settleIfTranslating(); }
         } catch (error) {
+          undoJoin();
           if (controller.signal.aborted || staleConfig()) settleIfTranslating();
           else
             state.updateUtterance(id, {
@@ -734,16 +756,18 @@ export function useMeeting() {
         autoTimers.current.delete(last.id);
       }
       retryTranslation(row.id);
-      // "Hi, I'm Marc": name the voice, unless the user already did.
+      // "Hi, I'm Marc": offer the name for the voice, unless the user already
+      // named it. Only a confirmed name labels the voice (and reaches notes,
+      // answers and minutes); glossary terms are never taken for names.
       if (voice && !store.speakers[voice]?.name) {
-        const name = introducedName(text);
-        if (name) {
-          store.nameSpeaker(voice, name);
+        const name = introducedName(text, store.glossary.flatMap((g) => [g.term, ...(g.aliases ?? [])]));
+        if (name && store.suggestSpeakerName(voice, name, row.id)) {
           toast.message(
-            tr(
-              `已把说话人 ${voice} 命名为「${name}」，点名字可以修改。`,
-              `Named Speaker ${voice} as "${name}". Click the label to edit.`,
-            ),
+            tr(`说话人 ${voice} 可能叫「${name}」`, `Speaker ${voice} may be "${name}"`),
+            {
+              description: tr("确认后才会用这个名字。", "The name is used only once you confirm it."),
+              action: { label: tr("确认", "Confirm"), onClick: () => useGlossStore.getState().acceptSpeakerName(voice) },
+            },
           );
         }
       }

@@ -126,11 +126,13 @@ export function TranscriptPanel() {
       const row = out[i],
         prev = out[i - 1];
       if (row.kind === "speech" && prev.kind === "speech")
+        // A row sharing the translation of the one before continues its passage.
         row.follows =
-          voiceKey(row.u) === voiceKey(prev.u) &&
-          row.u.at - prev.u.at < 90_000 &&
-          !row.u.isQuestion &&
-          !row.u.addressed;
+          (!!row.u.joinedFrom && row.u.joinedFrom === prev.u.id) ||
+          (voiceKey(row.u) === voiceKey(prev.u) &&
+            row.u.at - prev.u.at < 90_000 &&
+            !row.u.isQuestion &&
+            !row.u.addressed);
     }
     return out;
   }, [utterances, screens, checkpoints]);
@@ -521,15 +523,20 @@ const UtteranceRow = memo(function UtteranceRow({
   const lecture = useGlossStore((s) => normalizeScene(s.config?.scene) === "lecture");
   const focused = useGlossStore((s) => s.focusUtteranceId === u.id);
   const target = u.tl ?? "zh";
+  // Its translation is part of the next row's, shown there once.
+  const joined = !!u.translatedWithNext;
   const invalid =
+    !joined &&
     !!u.zh &&
     (isRunawayTranslation(u.translationLead ? u.translationLead + " " + u.en : u.en, u.zh, target) ||
       (u.status === "error" && !!u.error?.includes("模型输出超过长度限制")));
   const translation = u.zh && !invalid ? u.zh : "";
   // A glossed sentence (a language the user follows) has no translation line.
-  const hasTarget = !!translation || (u.status === "translating" && !u.glossed);
-  const showSource = display !== "target" || !hasTarget;
+  const hasTarget = !joined && (!!translation || (u.status === "translating" && !u.glossed));
+  const showSource = display !== "target" || (!hasTarget && !joined);
   const showTarget = display !== "source" && hasTarget;
+  const headerOnly = joined && !showSource && !showTarget;
+  if (headerOnly && follows) return null;
   const action = (
     <span className="ml-auto flex items-center gap-0.5">
       {u.glossed && !translation && u.status !== "translating" && (
@@ -568,7 +575,7 @@ const UtteranceRow = memo(function UtteranceRow({
       className={cn(
         "group relative -mx-3 rounded-xl px-3 transition-colors duration-200",
         fresh && "arrive",
-        follows ? "py-1" : "mt-2 pt-2 pb-1.5",
+        follows ? "py-1" : headerOnly ? "mt-2 pt-2 pb-0" : "mt-2 pt-2 pb-1.5",
         u.isQuestion && "bg-warn/[0.05]",
         u.addressed && "bg-brand/[0.06]",
         !u.isQuestion && !u.addressed && "hover:bg-surface-2/50",
@@ -602,7 +609,7 @@ const UtteranceRow = memo(function UtteranceRow({
         <p
           lang={u.lang && u.lang !== "auto" ? u.lang : undefined}
           className={cn(
-            showTarget ? "caption-source text-muted" : "caption-solo text-fg",
+            showTarget || (joined && display !== "source") ? "caption-source text-muted" : "caption-solo text-fg",
             !!u.notes?.length && "leading-[2.05]",
             follows && "pr-28",
           )}
@@ -610,8 +617,7 @@ const UtteranceRow = memo(function UtteranceRow({
           <TermText text={u.en} notes={u.notes} />
         </p>
       )}
-      {showTarget && u.translatedWithNext && <p className="text-[12px] text-muted">{t("译文接在下句", "Translation continues below")}</p>}
-      {showTarget && !u.translatedWithNext &&
+      {showTarget &&
         (translation ? (
           <p lang={target} className={cn("caption-target mt-0.5 text-fg", u.status === "translating" && "caret")}>
             {translation}
@@ -619,7 +625,7 @@ const UtteranceRow = memo(function UtteranceRow({
         ) : (
           <p className="shimmer-text mt-0.5 text-[15px]">{t("正在翻译", "Translating")}</p>
         ))}
-      {(u.status === "error" || invalid) && (
+      {!joined && (u.status === "error" || invalid) && (
         <div className="mt-1 flex items-center gap-2">
           <p className="text-[13px] text-danger">
             {invalid ? t(invalidTranslationMessage, "The translation ran away and was discarded. Try again.") : u.error}

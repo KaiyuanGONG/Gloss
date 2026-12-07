@@ -28,6 +28,19 @@ test("only join a self-correction or unfinished clause for the same identified v
   assert.equal(captionContext([{ ...a, en: "The deadline depends on the…" }, { ...b, en: "client meeting." }], "b").joinedFrom, "a");
   assert.equal(captionContext([a, { ...b, at: 20_000 }], "b").preceding, undefined);
   assert.equal(captionContext([a, { ...b, at: 20_000, heardAt: 3800 }], "b").joinedFrom, "a");
+
+});
+
+test("a line joining a passage covers every line whose translation the passage already shares", () => {
+  const a = { id: "a", en: "Then we compare the results with the", at: 100, spk: "B", channel: "system", tl: "zh" };
+  const b = { ...a, id: "b", en: "baseline, together with", at: 2000 };
+  assert.deepEqual(captionContext([a, b], "b"), { preceding: a.en, joinedFrom: "a", lead: a.en });
+  const joinedB = { ...b, joinedFrom: "a", translationLead: a.en };
+  const c = { ...a, id: "c", en: "the error bars.", at: 3500 };
+  assert.deepEqual(captionContext([a, joinedB, c], "c"), { preceding: b.en, joinedFrom: "b", lead: `${a.en} ${b.en}` });
+  // A passage past 320 characters is not extended; its last line is context only.
+  const long = { ...joinedB, translationLead: "x".repeat(300) };
+  assert.deepEqual(captionContext([a, long, c], "c"), { preceding: b.en });
 });
 
 test("an English-French meeting stays multilingual, and cannot use a single-language browser recognizer", () => {

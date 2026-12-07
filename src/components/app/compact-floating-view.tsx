@@ -18,7 +18,8 @@ function CurrentCaption() {
   const interim = useGlossStore((s) => s.cloudDraft || s.interim);
   const interimTranslation = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
   const listening = useGlossStore((s) => s.listening);
-  const source = interim || row?.en;
+  // A row sharing the translation of the rows before it shows their words too, so both sides match.
+  const source = interim || (row?.joinedFrom && row.translationLead ? row.translationLead + " " + row.en : row?.en);
   const mode = config?.translateMode ?? "full";
   const language = interim ? config?.meetingLang : row?.lang ?? config?.meetingLang;
   const translation = interim ? interimTranslation : row?.zh;

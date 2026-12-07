@@ -195,25 +195,33 @@ export function AudioBar({ state }: { state: ReturnType<typeof useReplayAudio> }
   );
 }
 
-/** "Listen" beside a line: plays it from its first words. */
-export function ListenButton({ onListen, compact, current }: { onListen: () => void; compact?: boolean; current?: boolean }) {
+/**
+ * The play/pause icon beside a line. Elsewhere it starts the recording at the
+ * line's first words; on the line being played it pauses and resumes. It shows
+ * on hover or focus, always on the current line, and faintly on touch screens.
+ */
+export function ListenButton({ onListen, current, sounding }: { onListen: () => void; current?: boolean; sounding?: boolean }) {
   const { tr: t } = useTr();
+  const label = sounding
+    ? t("暂停录音", "Pause the recording")
+    : current ? t("继续播放录音", "Resume the recording") : t("从这句开始播放录音", "Play the recording from this line");
   return (
     <button
       type="button"
       data-action="listen-line"
+      data-sounding={sounding || undefined}
       onClick={(e) => { e.stopPropagation(); onListen(); }}
       onKeyDown={(e) => e.stopPropagation()}
-      aria-label={t("听原音", "Play original audio")}
-      title={t("从这句开始播放录音", "Play the recording from this line")}
+      aria-label={label}
+      title={label}
       className={cn(
-        "inline-flex h-6 shrink-0 items-center gap-1 rounded-full text-[12px] font-medium transition-colors hover:bg-brand/10 hover:text-brand focus-visible:shadow-focus [&_svg]:size-3",
-        compact ? "w-6 justify-center" : "px-2",
-        current ? "text-brand" : "text-faint",
+        "inline-flex size-6 shrink-0 items-center justify-center rounded-full transition-[color,background-color,opacity] hover:bg-brand/10 hover:text-brand focus-visible:opacity-100 focus-visible:shadow-focus [&_svg]:size-3",
+        current
+          ? "text-brand"
+          : "text-faint [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
       )}
     >
-      {!compact && <span>{t("听原音", "Listen")}</span>}
-      <Play fill="currentColor" />
+      {sounding ? <Pause fill="currentColor" /> : <Play fill="currentColor" className="translate-x-px" />}
     </button>
   );
 }

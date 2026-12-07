@@ -17,6 +17,10 @@ export type ChatOptions = {
   model?: string;
   expectedRef?: string;
   expectedScreenMode?: AiConfig["screenMode"];
+  firstTokenMs?: number;
+  stallMs?: number;
+  timeoutMs?: number;
+  retry?: boolean;
   onUsage?: (usage: Usage) => void;
 };
 export type SpeechOptions = {
@@ -37,6 +41,36 @@ export type Send = (url: string, init?: RequestInit, lang?: string, timeout?: nu
 const authCode = (status: number) => status === 401 || status === 403;
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 const THINKING_TOKENS = { none: 0, low: 2048, medium: 4096, high: 8192 };
+export const FIRST_WORDS_MS = 25_000, STALL_MS = 30_000, FAST_CAP_MS = 90_000;
+
+function stallWatch(opts: ChatOptions, local: boolean) {
+  const effort = opts.effort ?? "none";
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number, stalled: "first" | "gap") => {
+    clearTimeout(timer);
+    if (ms) timer = setTimeout(() => controller.abort(Object.assign(
+      new DOMException("The model stopped responding.", "TimeoutError"), { stalled })), ms);
+  };
+  arm(opts.firstTokenMs ?? (!local && effort === "none" ? FIRST_WORDS_MS : 0), "first");
+  return {
+    signal: controller.signal,
+    delta: () => arm(opts.stallMs ?? STALL_MS, "gap"),
+    stop: () => clearTimeout(timer),
+  };
+}
+
+function stallError(stalled: "first" | "gap", lang?: string) {
+  return stalled === "first"
+    ? new ProviderError(localize(lang,
+      "模型 25 秒内没有开始回答，自动重试一次后仍无响应。请稍后再试，或在模型设置中切换。",
+      "The model did not start answering within 25 seconds, even after one automatic retry. Try again later or choose another model in Settings."),
+      "provider", 504, "STALL_FIRST")
+    : new ProviderError(localize(lang,
+      "模型回答到一半停住了，请重试。",
+      "The model stopped partway through its answer. Please try again."),
+      "provider", 504, "STALL_GAP");
+}
 
 export function outbound(fetcher: typeof fetch): Send {
   return async (url, init = {}, lang, timeout = 30_000) => {
@@ -211,49 +245,84 @@ function publishUsage(raw: unknown, opts: ChatOptions) {
 export async function* chatStream(send: Send, target: Target, model: string, messages: ChatMessage[], opts: ChatOptions, purpose?: string) {
   const maxTokens = Math.max(1, Math.floor(opts.maxTokens ?? 1024));
   const anthropic = isAnthropic(target);
+  const local = target.provider.kind === "local";
+  const effort = opts.effort ?? "none";
+  const capMs = opts.timeoutMs ?? (!local && effort === "none" ? FAST_CAP_MS : 180_000);
   const payload = anthropic ? anthropicBody(model, messages, opts, maxTokens) : openAIBody(target, model, messages, opts, maxTokens, purpose);
-  const response = await send(apiBase(target) + (anthropic ? "/messages" : "/chat/completions"), jsonPost(payload, opts.signal, auth(target)), opts.lang,
-    opts.purpose === "translate" ? 35_000 : 180_000);
-  if (!response.body) throw new ProviderError(localize(opts.lang, "模型未返回内容。", "The model returned no response body."), "provider", 502);
-  const type = response.headers.get("Content-Type") ?? "";
-  if (type.includes("application/json")) {
-    const packet = await responseData(response, opts.lang);
-    const first = fields(Array.isArray(packet.choices) ? packet.choices[0] : null);
-    const message = fields(first.message);
-    const text = anthropic && Array.isArray(packet.content)
-      ? packet.content.map(fields).map(({ type, text }) => type === "text" && typeof text === "string" ? text : "").join("")
-      : typeof message.content === "string" ? message.content : "";
-    if (text) yield text;
-    publishUsage(packet.usage, opts);
-    ensureFinish(str(first.finish_reason || packet.stop_reason), Boolean(text.trim()), true, opts.lang);
-    return;
-  }
-  let finish = "";
-  let ended = false;
-  let wrote = false;
-  let usage: Record<string, unknown> = {};
-  for await (const data of readSSE(response.body)) {
-    opts.signal?.throwIfAborted();
-    if (data === "[DONE]") { ended = true; break; }
-    let packet: Record<string, unknown>;
-    try { packet = fields(JSON.parse(data)); }
-    catch { throw new ProviderError(localize(opts.lang, "模型返回了无效的流数据。", "The model returned invalid stream data."), "provider", 502); }
-    if (packet.error || packet.type === "error")
-      throw new ProviderError(localize(opts.lang, "模型在生成过程中失败，请重试。", "The model failed while generating. Please try again."), "provider", 502);
-    const choice = fields(Array.isArray(packet.choices) ? packet.choices[0] : undefined);
-    const delta = fields(packet.delta ?? choice.delta);
-    const reason = str(delta.stop_reason ?? choice.finish_reason);
-    if (reason) finish = reason;
-    const text = anthropic && packet.type === "content_block_delta" && delta.type === "text_delta" ? delta.text : delta.content;
-    if (typeof text === "string" && text) {
-      wrote ||= Boolean(text.trim());
-      yield text;
+  const watch = stallWatch(opts, local);
+  const attemptSignal = opts.signal ? AbortSignal.any([opts.signal, watch.signal]) : watch.signal;
+  let sse: AsyncGenerator<string> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    const response = await send(apiBase(target) + (anthropic ? "/messages" : "/chat/completions"), jsonPost(payload, attemptSignal, auth(target)), opts.lang, capMs);
+    if (!response.body) throw new ProviderError(localize(opts.lang, "模型未返回内容。", "The model returned no response body."), "provider", 502);
+    const type = response.headers.get("Content-Type") ?? "";
+    if (type.includes("application/json")) {
+      const packet = await responseData(response, opts.lang);
+      const first = fields(Array.isArray(packet.choices) ? packet.choices[0] : null);
+      const message = fields(first.message);
+      const text = anthropic && Array.isArray(packet.content)
+        ? packet.content.map(fields).map(({ type, text }) => type === "text" && typeof text === "string" ? text : "").join("")
+        : typeof message.content === "string" ? message.content : "";
+      if (text) {
+        watch.delta();
+        yield text;
+      }
+      publishUsage(packet.usage, opts);
+      ensureFinish(str(first.finish_reason || packet.stop_reason), Boolean(text.trim()), true, opts.lang);
+      return;
     }
-    usage = { ...usage, ...fields(fields(packet.message).usage), ...fields(packet.usage) };
-    if (packet.type === "message_stop") { ended = true; break; }
+    let finish = "";
+    let ended = false;
+    let wrote = false;
+    let usage: Record<string, unknown> = {};
+    sse = readSSE(response.body);
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(attemptSignal.reason);
+      if (attemptSignal.aborted) onAbort();
+      else attemptSignal.addEventListener("abort", onAbort, { once: true });
+    });
+    aborted.catch(() => {});
+    while (true) {
+      attemptSignal.throwIfAborted();
+      const { value: data, done } = await Promise.race([sse.next(), aborted]);
+      if (done) break;
+      attemptSignal.throwIfAborted();
+      if (data === "[DONE]") { ended = true; break; }
+      let packet: Record<string, unknown>;
+      try { packet = fields(JSON.parse(data)); }
+      catch { throw new ProviderError(localize(opts.lang, "模型返回了无效的流数据。", "The model returned invalid stream data."), "provider", 502); }
+      if (packet.error || packet.type === "error")
+        throw new ProviderError(localize(opts.lang, "模型在生成过程中失败，请重试。", "The model failed while generating. Please try again."), "provider", 502);
+      const choice = fields(Array.isArray(packet.choices) ? packet.choices[0] : undefined);
+      const delta = fields(packet.delta ?? choice.delta);
+      const reason = str(delta.stop_reason ?? choice.finish_reason);
+      if (reason) finish = reason;
+      const text = anthropic && packet.type === "content_block_delta" && delta.type === "text_delta" ? delta.text : delta.content;
+      if (typeof text === "string" && text) {
+        wrote ||= Boolean(text.trim());
+        watch.delta();
+        yield text;
+      }
+      usage = { ...usage, ...fields(fields(packet.message).usage), ...fields(packet.usage) };
+      if (packet.type === "message_stop") { ended = true; break; }
+    }
+    publishUsage(usage, opts);
+    ensureFinish(finish, wrote, ended, opts.lang);
+  } catch (error) {
+    if (watch.signal.aborted && !opts.signal?.aborted) {
+      const reason = watch.signal.reason as { stalled?: "first" | "gap" } | undefined;
+      throw stallError(reason?.stalled === "gap" ? "gap" : "first", opts.lang);
+    }
+    throw error;
+  } finally {
+    if (onAbort) attemptSignal.removeEventListener("abort", onAbort);
+    watch.stop();
+    if (sse) {
+      if (attemptSignal.aborted) void sse.return(undefined).catch(() => {});
+      else await sse.return(undefined).catch(() => {});
+    }
   }
-  publishUsage(usage, opts);
-  ensureFinish(finish, wrote, ended, opts.lang);
 }
 
 function ensureFinish(reason: string, wrote: boolean, ended: boolean, lang?: string) {

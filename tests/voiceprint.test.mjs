@@ -15,6 +15,18 @@ test("speakers who introduce themselves are named; small talk is not a name", ()
   assert.equal(introducedName("我是说我们可以下周再谈"), null);
 });
 
+test("drugs, places and products after c'est / it's / this is are not taken for names", () => {
+  for (const line of ["C'est Doliprane, deux fois par jour.", "Ici c'est Lyon, la boîte est à côté.", "Après le kit, c'est Estim.",
+    "It's Paris in June.", "This is Ozempic, the weekly dose.", "This is Marc from Acme."])
+    assert.equal(introducedName(line), null, line);
+  assert.equal(introducedName("Moi c'est Julie, je gère le planning."), "Julie");
+  assert.equal(introducedName("Mon prénom est Karim."), "Karim");
+  // A term from the meeting's glossary is never a name, even after a real introduction phrase.
+  assert.equal(introducedName("Je suis Estim, enfin le kit Estim.", ["estim"]), null);
+  assert.equal(introducedName("I'm Ozempic", ["Ozempic (semaglutide)", "Ozempic"]), null);
+  assert.equal(introducedName("我是王总", ["鸿蒙"]), "王总");
+});
+
 test("memory lines tell the voices apart", () => {
   assert.match(memoryLine({ at: 0, kind: "speech", who: "them", spk: "B", text: "Hi" }), /THEM-B: Hi$/);
   assert.match(memoryLine({ at: 0, kind: "speech", spk: "A", text: "Hi" }), /SPEAKER-A: Hi$/);
