@@ -453,14 +453,10 @@ for (const [width, height, deviceScaleFactor] of viewports) {
           await assertTheme(page, theme);
           if (route === "index.html") {
             await assertCtas(page, lang);
-            if (width >= 1280 && height <= 800) {
-              const strip = await page.locator(".lang-strip").boundingBox();
+            if (width >= 1280) {
               assert.equal(await page.locator(".lang-list li:visible").count(), 11);
-              assert.ok(strip && strip.y >= 0 && strip.y + strip.height <= height,
-                `all 11 languages fit in the first viewport (strip ends at ${strip?.y + strip?.height}px)`);
-              const heading = await page.locator("#compare-title").boundingBox();
-              assert.ok(heading && heading.y >= 0 && heading.y + heading.height <= height,
-                `the second section heading fits in the first viewport (ends at ${heading && heading.y + heading.height}px)`);
+              const heroPadTop = await page.locator(".hero").evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+              assert.ok(heroPadTop >= 56, `desktop hero keeps full top spacing regardless of viewport height (got ${heroPadTop}px)`);
             }
             await assertDemo(page);
             await assertScenes(page, width);
