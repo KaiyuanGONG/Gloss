@@ -41,6 +41,7 @@ Gloss uses sherpa-onnx 2.0.3 with ONNX Runtime for optional offline Mandarin spe
 | `express` | Local HTTP server | Yes | https://github.com/expressjs/express |
 | `multer` | File uploads | Yes | https://github.com/expressjs/multer |
 | `onnxruntime-web` | Running the PaddleOCR models that read scanned documents and pictures (WebAssembly, in the local server) | Yes | https://github.com/microsoft/onnxruntime |
+| `undici` | Scoped HTTPS connections for the trial gateway | Yes | https://github.com/nodejs/undici |
 | `paddleocr` | The PaddleOCR detection and recognition steps for scanned documents and pictures | Yes | https://github.com/x3zvawq/paddleocr.js |
 | `@napi-rs/canvas` | Decoding pictures and drawing scanned PDF pages for text recognition. Its prebuilt binaries include Skia (BSD-3-Clause). | Yes | https://github.com/Brooooooklyn/canvas |
 | `jszip` | Reading PowerPoint and Excel files. Dual-licensed MIT OR GPL-3.0-or-later; Gloss uses it under the MIT License. | Yes | https://github.com/Stuk/jszip |

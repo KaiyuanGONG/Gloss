@@ -47,7 +47,8 @@
     "onnxruntime-web": "^1.31.1",
     "paddleocr": "^1.2.1",
     "pdfjs-dist": "^6.5.438",
-    "sherpa-onnx-node": "2.0.3"
+    "sherpa-onnx-node": "2.0.3",
+    "undici": "7.30.5"
   },
   "devDependencies": {
     "@huggingface/transformers": "^4.3.2",

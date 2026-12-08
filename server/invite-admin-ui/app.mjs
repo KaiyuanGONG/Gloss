@@ -1,6 +1,11 @@
 const el = (id) => document.getElementById(id);
 const page = document.body.dataset;
-const options = { profile: page.profile || "default", mainland: page.mainland === "true", applications: page.applications === "true" };
+const options = {
+  profile: page.profile || "default",
+  mainland: page.mainland === "true",
+  applications: page.applications === "true",
+  recoverableLinks: page.recoverableLinks === "true",
+};
 
 const DAY = 86_400_000, HOUR = 3_600_000, REFRESH_MS = 60_000;
 const MAX_REMARK_LENGTH = 80;
@@ -531,6 +536,7 @@ function inviteRow(item) {
   more.setAttribute("aria-expanded", "false");
   const canDelete = item.status === "expired" || item.status === "revoked";
   more.addEventListener("click", () => openMenu(more, [
+    ...(item.canCopyLink ? [{ label: "复制邀请链接", run: () => void copyInviteLink(item, more) }] : []),
     { label: "查看模型配置", run: () => showModels(item, more) },
     { label: "复制编号", run: () => copyText(item.id, "已复制邀请编号。") },
     "-",
@@ -791,6 +797,25 @@ function resendApplication(item, button) {
   return sendApplication(item, "resend", { requestId: request.requestId }, button);
 }
 
+async function copyInviteLink(item, opener) {
+  try {
+    const { invitation } = await api("invitations/" + encodeURIComponent(item.id) + "/link", {});
+    if (dashboard.hidden) return;
+    await copyText(invitation, "邀请链接已复制。", null, () => {
+      const field = el("application-link");
+      if (!field || !applicationLinkDialog) return;
+      field.value = invitation;
+      openDialog(applicationLinkDialog, opener);
+      field.focus();
+      field.select();
+    });
+  } catch (error) {
+    if (expired(error)) return showLogin(errorText(error));
+    toast(errorText(error), { tone: "error" });
+    if (error.status === 404 || error.status === 409) void refresh({ quiet: true });
+  }
+}
+
 async function copyApplicationLink(item, button) {
   button.disabled = true;
   try {
@@ -868,6 +893,13 @@ function selectTab(name, focus = false) {
     if (on && focus) tab.focus();
   }
 }
+if (applicationLinkDialog) {
+  el("copy-application-link").addEventListener("click", () => {
+    const field = el("application-link");
+    void copyText(field.value, "邀请链接已复制。", field);
+  });
+  applicationLinkDialog.addEventListener("close", () => { el("application-link").value = ""; });
+}
 if (options.applications) {
   el("applications-next").addEventListener("click", () => {
     if (applicationNext) void refresh({ applicationStack: [...applicationPages, applicationNext] });
@@ -879,11 +911,6 @@ if (options.applications) {
   el("tab-applications").addEventListener("click", () => selectTab("applications"));
   el("applications-metric").addEventListener("click", () => selectTab("applications", true));
   el("sync-mail-status").addEventListener("click", () => void syncMailStatus());
-  el("copy-application-link").addEventListener("click", () => {
-    const field = el("application-link");
-    void copyText(field.value, "邀请链接已复制。", field);
-  });
-  applicationLinkDialog.addEventListener("close", () => { el("application-link").value = ""; });
   approvalDialog.addEventListener("cancel", (event) => {
     if (el("approval-submit").disabled) event.preventDefault();
   });
@@ -1242,7 +1269,9 @@ async function leaveIssued(next) {
   if (issued && !issued.copied) {
     const sure = await ask({
       title: "还没有复制邀请链接",
-      message: "关闭后就看不到这些链接和邀请码了，只能撤销后重新签发。",
+      message: options.recoverableLinks
+        ? "稍后也可以在邀请列表的「⋯」菜单中重新复制，确定现在关闭吗？"
+        : "关闭后就看不到这些链接和邀请码了，只能撤销后重新签发。",
       ok: "仍要关闭",
       cancel: "返回复制",
     });

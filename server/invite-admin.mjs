@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { publicInviteAddress } from "./invite-admin-applications.mjs";
@@ -37,7 +37,7 @@ function loginAttempts() {
 }
 
 export function attachInviteAdmin(app, {
-  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, openRouterStatus, modelSummary, upstreamErrors, routeHealth, pricing,
+  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, signingKey, openRouterStatus, modelSummary, upstreamErrors, routeHealth, pricing,
 }) {
   const base = new URL(publicAddress);
   const secure = base.protocol === "https:";
@@ -45,6 +45,21 @@ export function attachInviteAdmin(app, {
       base.username || base.password || base.hash || base.search || !/^\/v1\/?$/.test(base.pathname))
     throw new Error("Set a trusted public address for the invitation gateway.");
   const share = linkAddress ? publicInviteAddress(linkAddress) : base;
+  const signingSecret = typeof signingKey === "string" && /^[a-f0-9]{64}$/i.test(signingKey) ? Buffer.from(signingKey, "hex") : null;
+  const adminInviteCode = (id) => "glinv_" + createHmac("sha256", signingSecret).update("gloss-admin-invite:" + id).digest("hex").slice(0, 32);
+  const shareUrl = (code) => {
+    const url = new URL(share);
+    url.hash = "invite=" + code;
+    return url.href;
+  };
+  function resolveInviteLink(item) {
+    if (!signingSecret || !item || (item.status !== "pending" && item.status !== "active") || !item.codeHash) return null;
+    const adminCode = adminInviteCode(item.id);
+    if (createHash("sha256").update(adminCode).digest("hex") === item.codeHash) return shareUrl(adminCode);
+    if (item.applicationId && trialApplications)
+      return trialApplications.invitationLinkForApplication(item.applicationId, item.codeHash);
+    return null;
+  }
   const cookie = secure ? "__Host-GlossInviteAdmin" : "GlossDevInviteAdmin";
   const cookieOptions = { httpOnly: true, secure, sameSite: "strict", path: "/" };
   const api = "/v1/admin/api";
@@ -63,6 +78,7 @@ export function attachInviteAdmin(app, {
     const defaultLimits = store.getAllDefaultLimits();
     res.type("html").send(renderAdminPage({
       mainlandEnabled, issueProfile, allowApplications: !!trialApplications,
+      recoverableLinks: Boolean(signingSecret),
       defaultLimits,
       limits: defaultLimits[issueProfile],
       maxRequests: Math.max(MAX_TRIAL_LIMITS.requests, store.requestLimit),
@@ -130,10 +146,14 @@ export function attachInviteAdmin(app, {
     store.setDefaultLimits(selected, limits);
     res.json({ defaultLimits: store.getAllDefaultLimits() });
   });
-  const describeInvite = ({ policy, ...item }) => ({ ...item, ...modelSummary(item.profile ?? "default", policy) });
+  const describeInvite = ({ policy, codeHash, applicationId, ...item }) => ({
+    ...item,
+    ...modelSummary(item.profile ?? "default", policy),
+    canCopyLink: Boolean(resolveInviteLink({ ...item, codeHash, applicationId })),
+  });
   app.get(api + "/invitations", (req, res) => {
     const { before, q, profile, status } = req.query;
-    const result = store.listInvites({ before, q, profile, status, includeUsage: true });
+    const result = store.listInvites({ before, q, profile, status, includeUsage: true, includeLinkMeta: Boolean(signingSecret) });
     res.json({ ...result, items: result.items.map(describeInvite) });
   });
   app.get(api + "/invitations/revoked-ids", (req, res) => {
@@ -142,9 +162,20 @@ export function attachInviteAdmin(app, {
   });
   app.get(api + "/invitations/:id", (req, res) => {
     if (!invitationIdPattern.test(req.params.id)) throw inviteError(400, "邀请编号无效。");
-    const item = store.getInvite(req.params.id);
+    const item = store.getInvite(req.params.id, { includeLinkMeta: Boolean(signingSecret) });
     if (!item) throw inviteError(404, "找不到这份邀请。");
     res.json(describeInvite(item));
+  });
+  app.post(api + "/invitations/:id/link", (req, res) => {
+    const { id } = req.params;
+    if (!invitationIdPattern.test(id)) throw inviteError(400, "邀请编号无效。");
+    const item = store.getInvite(id, { includeLinkMeta: Boolean(signingSecret) });
+    if (!item) throw inviteError(404, "找不到这份邀请。");
+    if (item.status !== "pending" && item.status !== "active")
+      throw inviteError(409, "这份邀请已撤销或已到期。");
+    const link = resolveInviteLink(item);
+    if (!link) throw inviteError(409, "这份历史邀请签发时未保留可恢复链接。");
+    res.json({ invitation: link });
   });
   app.post(api + "/invitations", (req, res) => {
     const { label = "", requestId, profile, limits, count = 1 } = req.body || {};
@@ -155,16 +186,19 @@ export function attachInviteAdmin(app, {
     if (profile !== undefined && profile !== "mainland") return res.status(400).json({ error: { message: "未知的邀请类型。" } });
     if (profile === "mainland" && !mainlandEnabled) return res.status(503).json({ error: { message: "大陆邀请尚未启用。" } });
     const scope = profile === "mainland" ? "gloss-issue-mainland-v1:" : "gloss-issue-v1:";
-    const codes = Array.from({ length: count }, (_, index) => {
+    const entries = Array.from({ length: count }, (_, index) => {
       const suffix = count === 1 ? "" : `:${count}:${index}`;
+      if (signingSecret) {
+        const id = createHmac("sha256", signingSecret).update(scope + requestId.toLowerCase() + suffix).digest("hex").slice(0, 24);
+        return { id, code: adminInviteCode(id) };
+      }
       return "glinv_" + createHmac("sha256", res.locals.adminToken).update(scope + requestId.toLowerCase() + suffix).digest("hex").slice(0, 32);
     });
     const selected = profile ?? issueProfile;
-    const items = store.issueBatch(label, codes, selected, snapshot(selected, limits)).map(invite => {
-      const url = new URL(share);
-      url.hash = "invite=" + invite.code;
-      return { ...invite, invitation: url.href };
-    });
+    const items = store.issueBatch(label, entries, selected, snapshot(selected, limits)).map(invite => ({
+      ...invite,
+      invitation: shareUrl(invite.code),
+    }));
     res.status(201).json(count === 1 ? items[0] : { items });
   });
   app.post(api + "/invitations/:id/adjust", (req, res) => {

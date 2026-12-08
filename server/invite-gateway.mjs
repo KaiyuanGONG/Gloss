@@ -427,6 +427,7 @@ const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 export function createInviteGateway({
   store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
   mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, xiaohongshuUrl, contactEmail,
+  geminiIpv4Fetch, geminiIpv4InviteIds = [],
   admin, applications, search, mainlandSearch, logUpstreamError, webOrigins = process.env.GLOSS_INVITE_WEB_ORIGINS ?? "",
   realtime, circuitBreaker,
 }) {
@@ -435,6 +436,9 @@ export function createInviteGateway({
   const health = routeHealth();
   const breaker = circuitBreaker ?? createCircuitBreaker();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
+  const ipv4Invites = new Set(geminiIpv4Fetch && pool.gemini?.baseUrl === DEFAULT_BASES.gemini ? geminiIpv4InviteIds : []);
+  // An IPv6 refusal must not cool down the pilot's IPv4 connection, or vice versa.
+  const ipv4Health = ipv4Invites.size ? routeHealth() : health;
   for (const [name, service] of [["GLOSS_INVITE_SEARCH", search], ["GLOSS_INVITE_SEARCH_MAINLAND", mainlandSearch]]) {
     if (!service) continue;
     if (!Object.hasOwn(SEARCH_NAMES, service.kind)) throw new Error(`${name} must be one of: ${Object.keys(SEARCH_NAMES).join(", ")}.`);
@@ -515,6 +519,7 @@ export function createInviteGateway({
   trialApplications?.registerPublic(app);
   if (admin) attachInviteAdmin(app, {
     ...admin, store, issueProfile, mainlandEnabled, snapshot, trialApplications,
+    signingKey: applications?.signingKey,
     upstreamErrors: upstreamErrors.list,
     routeHealth: health.summary,
     openRouterStatus: openRouterKeyStatus(pool.openrouter, upstreamFetch),
@@ -576,6 +581,11 @@ export function createInviteGateway({
     res.once("finish", release);
     next();
   }
+  function reserveQuota(token, cost, options) {
+    const grant = store.reserve(token, cost, options);
+    if (grant.quotaAlerts?.length && trialApplications) void trialApplications.notifyQuotaAlerts(grant.quotaAlerts);
+    return grant;
+  }
   app.get("/v1/models", authorize, (req, res) =>
     res.json({ data: catalog(res.locals.routing.publicModels, req.query.output_modalities === "transcription",
       res.locals.invitation.profile, res.locals.routing.deepChoices) }));
@@ -592,7 +602,7 @@ export function createInviteGateway({
     if (!query || query.length > 300) bad("Invalid search query.");
     const token = res.locals.inviteToken;
     const searchCost = searchCostFor(profile);
-    const grant = store.reserve(token, searchCost, { purpose: "search" });
+    const grant = reserveQuota(token, searchCost, { purpose: "search" });
     const controller = new AbortController();
     res.once("close", () => controller.abort());
     try {
@@ -604,7 +614,7 @@ export function createInviteGateway({
     }
   });
 
-  async function invokeUpstream(target, payload, route, signal, purpose) {
+  async function invokeUpstream(target, payload, route, signal, purpose, useGeminiIpv4) {
     const upstream = pool[target.provider];
     if (target.provider === "openrouter") {
       const body = { ...payload, model: target.model };
@@ -670,7 +680,8 @@ export function createInviteGateway({
       return { response, format: "json" };
     }
     const { body, geminiThinking } = openAICompatChatBody(target, payload);
-    const postChat = (reqBody) => upstreamFetch(upstream.baseUrl + "/chat/completions", {
+    const fetchChat = useGeminiIpv4 && target.provider === "gemini" ? geminiIpv4Fetch : upstreamFetch;
+    const postChat = (reqBody) => fetchChat(upstream.baseUrl + "/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + upstream.key },
       body: JSON.stringify(reqBody),
@@ -709,6 +720,8 @@ export function createInviteGateway({
       const payload = makePayload(req.body, publicModels, chatChains, res.locals.invitation.profile, purpose);
       let chain = speech ? sttChain : chatChains.get(payload.model);
       const token = res.locals.inviteToken;
+      const useGeminiIpv4 = ipv4Invites.has(res.locals.invitation.id);
+      const geminiHealth = useGeminiIpv4 ? ipv4Health : health;
       const mainland = res.locals.invitation.profile === "mainland";
       if (purpose === "translate" && !mainland && publicModels.chat !== payload.model) {
         const extra = chatChains.get(publicModels.chat).filter(t =>
@@ -722,7 +735,7 @@ export function createInviteGateway({
         const wav = Buffer.from(payload.input_audio.data, "base64");
         speechMs = Math.ceil((wav.length - 44) * 500 / wav.readUInt32LE(24));
       }
-      const grant = store.reserve(token, cost, { purpose, speechMs });
+      const grant = reserveQuota(token, cost, { purpose, speechMs });
       const controller = new AbortController();
       const cancel = () => {
         // A successful HTTP close can fire before the response pipeline resolves.
@@ -738,7 +751,7 @@ export function createInviteGateway({
         const timer = deadline && setTimeout(() => deadline.abort(), SPEECH_PRIMARY_HEADERS_MS);
         const attemptSignal = deadline ? AbortSignal.any([signal, deadline.signal]) : signal;
         try {
-          return await invokeUpstream(target, payload, route, attemptSignal, purpose);
+          return await invokeUpstream(target, payload, route, attemptSignal, purpose, useGeminiIpv4);
         } catch (error) {
           if ((error.status === 402 && error.code !== OPENROUTER_IN_FLIGHT_BUDGET) || error.payment) {
             try { store.noteUpstreamPayment(target.provider); } catch { /* Monitoring must not prevent fallback. */ }
@@ -793,13 +806,13 @@ export function createInviteGateway({
             store.authorize(token);
             return await sendUpstream(target, route === "audio/transcriptions" && !isLast);
           };
-          const outcome = target.provider === "openrouter"
+          const outcome = !mainland && isLast && target.provider === "openrouter"
             ? await retryOpenRouterInFlight(attempt, {
                 signal,
                 onRetry: (waitMs) => { queueMs += waitMs; },
               })
             : await attempt();
-          if (target.provider === "gemini") health.geminiResult();
+          if (target.provider === "gemini") geminiHealth.geminiResult();
           return streamOutcome(outcome, target);
         };
         return serialize ? scheduleProvider(speechQueue, "live", signal, execute, { serial: true }) : execute();
@@ -809,7 +822,7 @@ export function createInviteGateway({
         for (let i = 0; i < chain.length; i++) {
           const target = chain[i];
           const isLast = i === chain.length - 1;
-          if (target.provider === "gemini" && health.skipGemini(!isLast)) {
+          if (target.provider === "gemini" && geminiHealth.skipGemini(!isLast)) {
             health.count(purpose, "skipped");
             continue;
           }
@@ -835,7 +848,7 @@ export function createInviteGateway({
             else if (i > 0) health.count(purpose, "backupSuccesses");
             return;
           } catch (error) {
-            if (target.provider === "gemini") health.geminiResult(signal.aborted ? "aborted" : error.upstreamInfo?.reason);
+            if (target.provider === "gemini") geminiHealth.geminiResult(signal.aborted ? "aborted" : error.upstreamInfo?.reason);
             if (signal.aborted) {
               if (gate.probe) breaker.releaseProbe(target.provider);
             } else if (isCircuitFailure(error)) {
