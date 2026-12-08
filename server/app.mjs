@@ -36,6 +36,7 @@ import {
   listSpeechEngines,
   registerSpeechEngine,
 } from "../src/lib/speech/registry.mjs";
+import { attachSpeechRealtimeProxy } from "./speech-realtime-proxy.mjs";
 import {
   askParts,
   askSystem,
@@ -299,6 +300,13 @@ export function createApp() {
     createEngine: createSpeechEngine,
     hasEngine: hasSpeechEngine,
     listEngines: listSpeechEngines,
+    attachRealtimeProxy: (server, options) => attachSpeechRealtimeProxy(server, options),
+  };
+  const listen = app.listen.bind(app);
+  app.listen = (...args) => {
+    const server = listen(...args);
+    attachSpeechRealtimeProxy(server);
+    return server;
   };
   app.use(interfaceLanguage);
   app.use(onlyThisComputer);
