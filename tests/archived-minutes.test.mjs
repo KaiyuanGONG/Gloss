@@ -81,8 +81,8 @@ test("exports resolve speaker references in notes, actions and email, keeping bo
       email:{subject:"THEM-B 的建议",body:"SPEAKER-C 会回复。"} } };
   for (const text of [meetingMarkdown(m), Object.values(meetingFiles(m)).join("\n")]) {
     assert.match(text,/Lin发言/);
-    assert.match(text,/说话人 C/);
+    assert.match(text,/对方 记录/);
     assert.match(text,/no company.*sorry, a nonprofit.*合译后的完整句/s);
-    assert.doesNotMatch(text,/旧译文|THEM-B|SPEAKER-C/);
+    assert.doesNotMatch(text,/旧译文|THEM-B|SPEAKER-C|说话人 [A-H]/);
   }
 });

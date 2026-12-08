@@ -45,11 +45,20 @@ export function cleanMinutes(value) {
   };
 }
 
-/** "ME" / "THEM" from the model, in the user's UI language. */
 /** Render model speaker tokens only in derived text. Verbatim transcripts keep the original words. */
 export function speakerText(text, speakers = {}, ui = "zh") {
-  return String(text ?? "").replace(/(?<![a-z0-9_])(?:THEM|SPEAKER)-([A-H])(?![a-z0-9_])/gi,
-    (_, id) => speakers[id.toUpperCase()]?.name || (ui === "en" ? "Speaker " : "说话人 ") + id.toUpperCase());
+  const fallback = ui === "en" ? "the other speaker" : "对方";
+  const resolve = (rawId) => {
+    const entry = speakers?.[rawId] ?? speakers?.[String(rawId).toUpperCase()];
+    if (typeof entry?.name === "string" && entry.name.trim() && entry.confirmed !== false) {
+      return entry.name.trim();
+    }
+    return fallback;
+  };
+  return String(text ?? "")
+    .replace(/(?<![a-z0-9_])(?:THEM|SPEAKER)-([A-H]|S[1-9]\d*)(?![a-z0-9_])/gi, (_, id) => resolve(id))
+    .replace(/(?<![\p{L}\p{N}_])说话人\s*([A-H])(?![A-Za-z0-9_])/gu, (_, id) => resolve(id))
+    .replace(/(?<![a-z0-9_])Speaker\s+([A-H])(?![A-Za-z0-9_])/g, (_, id) => resolve(id));
 }
 
 export function displayMinutes(minutes, speakers = {}, ui = "zh") {

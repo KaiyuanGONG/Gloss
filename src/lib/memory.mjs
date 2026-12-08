@@ -4,25 +4,81 @@
 
 import { checkpointLine } from "./checkpoints.mjs";
 
+/** @typedef {import("./speech/contracts.ts").SpeakerRef} SpeakerRef */
+
 /**
- * @typedef {{ at: number, kind: "speech" | "screen", who?: "me" | "them", spk?: string, n?: number, text: string }} MemoryEntry
- * `spk` tells apart several voices on the other side (A, B, …): THEM-A.
+ * @typedef {{
+ *   at: number,
+ *   kind: "speech" | "screen",
+ *   who?: "me" | "them",
+ *   spk?: string,
+ *   speakerRef?: SpeakerRef,
+ *   confirmed?: boolean,
+ *   speakerName?: string,
+ *   name?: string,
+ *   n?: number,
+ *   text: string,
+ * }} MemoryEntry
  */
 
 const clock = (at) =>
   new Date(at).toLocaleTimeString("en-GB", { hour12: false });
 
-/** @param {MemoryEntry} e */
-export function memoryLine(e) {
-  const voice = e.spk ? `-${e.spk}` : "";
+function sanitizeSpeakerName(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/:/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+/**
+ * Resolve a speaker name ONLY when explicitly confirmed (`confirmed === true`).
+ * Unconfirmed voiceprint labels or unconfirmed name suggestions never enter model input.
+ * @param {MemoryEntry} e
+ * @param {Record<string, { name?: string, confirmed?: boolean }> | null} speakers
+ */
+function confirmedSpeakerName(e, speakers) {
+  if (e?.speakerRef) {
+    if (e.speakerRef.confirmed !== true) return "";
+    const direct = sanitizeSpeakerName(e.speakerRef.name);
+    if (direct) return direct;
+    const id = e.speakerRef.id;
+    const entry = id && speakers ? speakers[id] : null;
+    if (entry && entry.confirmed !== false) {
+      return sanitizeSpeakerName(entry.name);
+    }
+    return "";
+  }
+  if (e?.confirmed === true) {
+    const direct = sanitizeSpeakerName(e.speakerName ?? e.name);
+    if (direct) return direct;
+    const entry = e.spk && speakers ? speakers[e.spk] : null;
+    if (entry && entry.confirmed !== false) {
+      return sanitizeSpeakerName(entry.name);
+    }
+  }
+  return "";
+}
+
+/**
+ * @param {MemoryEntry} e
+ * @param {Record<string, { name?: string, confirmed?: boolean }> | number} [speakers]
+ */
+export function memoryLine(e, speakers) {
+  const speakerMap =
+    speakers && typeof speakers === "object" && !Array.isArray(speakers) ? speakers : null;
+  const confirmedName = confirmedSpeakerName(e, speakerMap);
+  const isMe =
+    e.who === "me" || (e.speakerRef?.id === "me" && e.speakerRef.confirmed === true);
+  const isThem = Boolean(e.who === "them" || e.spk || e.speakerRef);
   const label =
     e.kind === "screen"
       ? `SCREEN${e.n ? ` #${e.n}` : ""}`
-      : e.who === "me"
+      : isMe
         ? "ME (the user)"
-        : e.who === "them"
-          ? `THEM${voice}`
-          : `SPEAKER${voice}`;
+        : confirmedName
+          ? confirmedName
+          : isThem
+            ? "THEM"
+            : "SPEAKER";
   return `[${clock(e.at)}] ${label}: ${e.text.replace(/\s+/g, " ").trim()}`;
 }
 
@@ -39,10 +95,11 @@ const DROP_STEP = 4;
  * @param {MemoryEntry[]} entries in the order they became known
  * @param {number} budgetChars
  * @param {{ from: number, to: number, title: string, points: string[] }[]} [notes]
+ * @param {Record<string, { name?: string, confirmed?: boolean }>} [speakers]
  * @returns {{ earlier: string, chunks: string[], omitted: number }}
  */
-export function memoryChunks(entries, budgetChars, notes = []) {
-  const lines = entries.map(memoryLine);
+export function memoryChunks(entries, budgetChars, notes = [], speakers) {
+  const lines = entries.map((e) => memoryLine(e, speakers));
   /** @type {string[]} */
   const chunks = [];
   for (let i = 0; i < lines.length; i += CHUNK)
@@ -62,7 +119,7 @@ export function memoryChunks(entries, budgetChars, notes = []) {
           .map((n) => ({ at: n.from, line: checkpointLine(n) })),
         ...left
           .filter((e) => e.kind === "screen")
-          .map((e) => ({ at: e.at, line: memoryLine(e) })),
+          .map((e) => ({ at: e.at, line: memoryLine(e, speakers) })),
       ]
         .sort((a, b) => a.at - b.at)
         .map((x) => x.line)

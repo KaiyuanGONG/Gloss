@@ -28,9 +28,13 @@ test("drugs, places and products after c'est / it's / this is are not taken for 
   assert.equal(introducedName("我是王总", ["鸿蒙"]), "王总");
 });
 
-test("memory lines tell the voices apart", () => {
-  assert.match(memoryLine({ at: 0, kind: "speech", who: "them", spk: "B", text: "Hi" }), /THEM-B: Hi$/);
-  assert.match(memoryLine({ at: 0, kind: "speech", spk: "A", text: "Hi" }), /SPEAKER-A: Hi$/);
+test("memory lines hide unconfirmed voiceprint labels while keeping confirmed names", () => {
+  assert.match(memoryLine({ at: 0, kind: "speech", who: "them", spk: "B", text: "Hi" }), /THEM: Hi$/);
+  assert.match(memoryLine({ at: 0, kind: "speech", spk: "A", text: "Hi" }), /THEM: Hi$/);
+  assert.match(
+    memoryLine({ at: 0, kind: "speech", who: "them", speakerRef: { id: "S1", confirmed: true, name: "Marc", source: "user" }, text: "Hi" }),
+    /Marc: Hi$/,
+  );
 });
 import {
   SpeakerTracker,
