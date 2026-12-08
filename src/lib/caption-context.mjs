@@ -18,11 +18,53 @@ export function captionContext(rows, id) {
   if (gap < 0 || gap > 15_000 || current.tl !== prior.tl) return {};
   const preceding = prior.en.slice(-400);
   const lead = prior.joinedFrom && prior.translationLead ? prior.translationLead + " " + prior.en : prior.en;
-  const sameSpeaker = current.channel === prior.channel && current.speaker === prior.speaker &&
+  const sameSpeaker = !current.speakerUncertain && !prior.speakerUncertain &&
+    current.channel === prior.channel && current.speaker === prior.speaker &&
     (current.spk ? current.spk === prior.spk : current.speaker === "me");
   if (sameSpeaker && gap <= 5000 && lead.length <= 320 &&
       (repair.test(current.en) || unfinished.test(prior.en.trimEnd()))) {
     return { preceding, joinedFrom: prior.id, lead };
   }
   return { preceding };
+}
+
+/**
+ * Compact speaker label for translation context (e.g. [Me], [Speaker A], [Marc], [Speaker ?], [Other]).
+ * Returns empty string when no speaker or channel metadata exists.
+ * @param {{ speaker?: string, channel?: string, spk?: string, speakerUncertain?: boolean } | undefined} row
+ * @param {Record<string, { name?: string }> | undefined} [speakers]
+ * @returns {string}
+ */
+export function speakerTag(row, speakers) {
+  if (!row) return "";
+  if (row.speaker === "me") return "[Me]";
+  if (row.speakerUncertain) return "[Speaker ?]";
+  if (row.spk) {
+    const cleanName = speakers?.[row.spk]?.name?.replace(/[\r\n[\]]+/g, " ").trim().slice(0, 40);
+    return cleanName ? `[${cleanName}]` : `[Speaker ${row.spk}]`;
+  }
+  if (row.speaker === "them") return "[Other]";
+  if (row.channel === "mic") return "[Me]";
+  if (row.channel === "system") return "[Other]";
+  return "";
+}
+
+/**
+ * Formats preceding speech with speaker tags when speaker/channel metadata is present,
+ * staying within 400 characters while preserving the Current speaker marker.
+ * @param {string | undefined} preceding
+ * @param {{ speaker?: string, channel?: string, spk?: string, speakerUncertain?: boolean } | undefined} prior
+ * @param {{ speaker?: string, channel?: string, spk?: string, speakerUncertain?: boolean } | undefined} current
+ * @param {Record<string, { name?: string }> | undefined} [speakers]
+ * @returns {string | undefined}
+ */
+export function formatPreceding(preceding, prior, current, speakers) {
+  if (!preceding) return undefined;
+  const priorTag = speakerTag(prior, speakers);
+  const currentTag = speakerTag(current, speakers);
+  if (!priorTag && !currentTag) return preceding.slice(-400);
+  const prefix = priorTag ? `${priorTag} ` : "";
+  const suffix = currentTag ? `\nCurrent speaker: ${currentTag}` : "";
+  const budget = Math.max(40, 400 - prefix.length - suffix.length);
+  return `${prefix}${preceding.slice(-budget)}${suffix}`;
 }

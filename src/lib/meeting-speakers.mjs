@@ -42,7 +42,7 @@ function validVector(v) {
  * A ticket follows an ASR segment through transcription. It can own multiple
  * transcript rows or none. Pending tickets are mutable so a late ASR result
  * sees the corrected speaker even if the second piece of evidence arrived first.
- * @typedef {{id?: string, vector: number[] | null, seconds: number, rows: string[], fixed?: boolean, shortMatch?: boolean}} SpeakerTicket
+ * @typedef {{id?: string, vector: number[] | null, seconds: number, rows: string[], fixed?: boolean, shortMatch?: boolean, uncertain?: boolean}} SpeakerTicket
  */
 export class MeetingSpeakers {
   constructor({ threshold = SEGMENT_SEPARATION.normal, max = 8 } = {}) {
@@ -89,7 +89,10 @@ export class MeetingSpeakers {
     /** @type {SpeakerTicket} */
     const ticket = { id: prior, vector: null, seconds: print?.seconds ?? 0, rows: [] };
     this.turns.push(ticket);
-    if (!print || !validVector(print.vector)) return ticket;
+    if (!print || !validVector(print.vector)) {
+      ticket.uncertain = true;
+      return ticket;
+    }
     if (print.seconds < MIN_ANALYSIS_SECONDS) {
       // Short interjections cannot create or update an identity. A strong match
       // to an established voice can still identify a returning speaker.
@@ -102,6 +105,7 @@ export class MeetingSpeakers {
           ticket.shortMatch = true;
         }
       }
+      if (!ticket.shortMatch) ticket.uncertain = true;
       return ticket;
     }
     ticket.vector = print.vector;

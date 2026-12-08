@@ -113,6 +113,7 @@ import { glossaryInstructions } from "../src/lib/glossary.mjs";
 import { memoryChunks, memoryLine } from "../src/lib/memory.mjs";
 import { isLang, isMeetingLang, sttLanguage } from "../src/lib/languages.mjs";
 import { languageHints } from "./transcription-languages.mjs";
+import { autoLanguageHints } from "../src/lib/speech-script-guard.mjs";
 import { answerContinuation, answerBudget } from "./answer-continuation.mjs";
 
 const upload = multer({
@@ -784,17 +785,32 @@ export function createApp() {
     const audio = text(req.body.audioBase64, 3_000_000);
     if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio))
       throw new Error("无效的音频数据。");
-    const { meetingLang, sttModel, myNames, privacy } = settings();
+    const { meetingLang, targetLang, understood, sttModel, myNames, privacy } = settings();
     if (privacy)
       throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
     if (!sttModel) throw fail("config", NO_STT_MESSAGE);
-    const languages = languageHints(req.body.languages ?? (meetingLang === "en-fr" ? ["en", "fr"] : undefined));
+    const explicitLanguages = languageHints(req.body.languages);
+    const explicitLanguage = sttLanguage(req.body.language);
+    const languages = explicitLanguages.length
+      ? explicitLanguages
+      : meetingLang === "en-fr"
+        ? ["en", "fr"]
+        : meetingLang === "auto" && !explicitLanguage
+          ? autoLanguageHints({
+              recentLanguages: req.body.recentLanguages,
+              understood,
+              targetLang,
+            })
+          : [];
+    const language = languages.length > 1
+      ? undefined
+      : languages[0] ?? explicitLanguage ?? sttLanguage(meetingLang);
     res.json(
       await transcribeAudio(
         audio,
         sttModel,
         requestSignal(res),
-        languages.length > 1 ? undefined : languages[0] ?? sttLanguage(req.body.language) ?? sttLanguage(meetingLang),
+        language,
         sttHint(myNames),
         meetingLang,
         languages,

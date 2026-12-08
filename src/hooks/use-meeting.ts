@@ -48,7 +48,8 @@ import { buildMemory, participants } from "@/lib/meeting-memory";
 import { saveMeetingAudio, saveMeetingToHistory, waitForMeeting } from "@/lib/history";
 import { screenMemoryText } from "@/lib/screen-format.mjs";
 import { questionScreen } from "@/lib/question-screen.mjs";
-import { captionContext } from "@/lib/caption-context.mjs";
+import { captionContext, formatPreceding } from "@/lib/caption-context.mjs";
+import { recentStableLanguages, shouldDropForeignScriptClip } from "@/lib/speech-script-guard.mjs";
 import { ScreenController } from "@/lib/screen-controller";
 import { CheckpointRunner } from "@/lib/checkpoint-runner";
 import { introducedName } from "@/lib/introductions.mjs";
@@ -293,6 +294,9 @@ export function useMeeting() {
       const config = state.config;
       const mode = config?.translateMode ?? "full";
       const { preceding, joinedFrom, lead } = captionContext(state.utterances, id);
+      const idx = state.utterances.findIndex((u) => u.id === id);
+      const priorRow = idx > 0 ? state.utterances[idx - 1] : undefined;
+      const labeledPreceding = joinedFrom ? undefined : formatPreceding(preceding, priorRow, row, state.speakers);
       const inputText = joinedFrom ? lead + " " + row.en : row.en;
       const startedMode = mode;
       const staleConfig = () => {
@@ -410,7 +414,7 @@ export function useMeeting() {
           await streamRequest(
             "/api/translate",
             // The draft keeps the wording already read (and heard), so the passage grows rather than changes.
-            { text: inputText, source, target, preceding: joinedFrom ? undefined : preceding,
+            { text: inputText, source, target, preceding: labeledPreceding,
               ...(draft && { previousTranslation: draft }) },
             (p) => {
               if (controller.signal.aborted || staleConfig()) {
@@ -699,7 +703,7 @@ export function useMeeting() {
     [runAnswer],
   );
   const ingestFinal = useCallback(
-    (input: string, origin?: Origin, voice?: string, cloudTranslation?: string, heardAt?: number, spokenAt?: number) => {
+    (input: string, origin?: Origin, voice?: string, cloudTranslation?: string, heardAt?: number, spokenAt?: number, speakerUncertain?: boolean) => {
       const text = input.replace(/\s+/g, " ").trim();
       if (!text) return;
       // Our own interpretation in the headphones, heard back through computer audio.
@@ -750,6 +754,7 @@ export function useMeeting() {
         }
       }
       const row = store.addFinal(text, origin, voice, previous, heardAt, spokenAt);
+      if (speakerUncertain) store.updateUtterance(row.id, { speakerUncertain: true });
       const continued = finishesPriorQuestion(last, row);
       if (continued && last) {
         clearTimeout(autoTimers.current.get(last.id));
@@ -759,7 +764,7 @@ export function useMeeting() {
       // "Hi, I'm Marc": offer the name for the voice, unless the user already
       // named it. Only a confirmed name labels the voice (and reaches notes,
       // answers and minutes); glossary terms are never taken for names.
-      if (voice && !store.speakers[voice]?.name) {
+      if (voice && !speakerUncertain && !store.speakers[voice]?.name) {
         const name = introducedName(text, store.glossary.flatMap((g) => [g.term, ...(g.aliases ?? [])]));
         if (name && store.suggestSpeakerName(voice, name, row.id)) {
           toast.message(
@@ -1186,6 +1191,7 @@ export function useMeeting() {
       const capturedAt = new Map<number, number>();
       // When each segment's new speech began, for playing it in the recording.
       const spokenFrom = new Map<number, number>();
+      const clipSeconds = new Map<number, number>();
       // Segments cut inside a word start with the previous one's last words.
       const overlapping = new Set<number>();
       let lastText = "";
@@ -1210,12 +1216,14 @@ export function useMeeting() {
         updateInterim(text, "cloud");
       };
       const recognize = (wav: ArrayBuffer, controller: AbortController): Promise<Recognition> => {
-        const config = useGlossStore.getState().config;
+        const state = useGlossStore.getState();
+        const config = state.config;
         if (config && (engine === "local" || config.privacy))
           return transcribeLocally(wav, config.localStt, sttLanguage(config.meetingLang), config.hfMirror);
+        const recentLanguages = config?.meetingLang === "auto" ? recentStableLanguages(state.utterances) : [];
         return api<{ text: string; cost?: number; seconds?: number; local?: boolean }>("/api/transcribe", {
           method: "POST",
-          body: JSON.stringify({ audioBase64: audioBase64(wav) }),
+          body: JSON.stringify({ audioBase64: audioBase64(wav), ...(recentLanguages.length ? { recentLanguages } : {}) }),
           signal: controller.signal,
         }).then(result => {
           if (!controller.signal.aborted && epoch.current === currentEpoch && !result.local) {
@@ -1274,6 +1282,8 @@ export function useMeeting() {
                 capturedAt.delete(next);
                 const spokenAt = spokenFrom.get(next);
                 spokenFrom.delete(next);
+                const durationSec = clipSeconds.get(next);
+                clipSeconds.delete(next);
                 const ticket = voicesOf.get(next);
                 voicesOf.delete(next);
                 const hadOverlap = overlapping.delete(next);
@@ -1286,11 +1296,22 @@ export function useMeeting() {
                   useGlossStore.setState({ cloudDraft: "", cloudDraftZh: "" });
                 }
                 completed.delete(next++);
+                const live = useGlossStore.getState();
+                if (text && live.config?.meetingLang === "auto" && shouldDropForeignScriptClip({
+                  text,
+                  durationSec,
+                  utterances: live.utterances,
+                  meetingLang: live.config.meetingLang,
+                  targetLang: live.config.targetLang,
+                  understood: live.config.understood,
+                })) {
+                  text = "";
+                }
                 if (text) {
                   lastText = text;
                   const lines = adaptive ? splitConfirmedQuestions(text) : [text];
                   for (const line of lines) {
-                    const rowId = ingestFinal(line, origin, ticket?.id, lines.length === 1 ? draftTranslation : "", heardAt, spokenAt);
+                    const rowId = ingestFinal(line, origin, ticket?.id, lines.length === 1 ? draftTranslation : "", heardAt, spokenAt, ticket?.uncertain);
                     voices.current?.attach(ticket, rowId);
                   }
                 }
@@ -1304,11 +1325,25 @@ export function useMeeting() {
       const tellVoices = origin?.speaker !== "me";
       const stopCapture = await captureAudio(stream, (wav, info) => {
         if (epoch.current !== currentEpoch) return;
+        const rate = wav.byteLength > 44 ? new DataView(wav).getUint32(24, true) : 0;
+        const wavSec = rate ? (wav.byteLength - 44) / (2 * rate) : undefined;
         if (info.draft) {
           if (!active && !closing) drafts.offer(info.version, (controller: AbortController) => {
             audioRequests.current.add(controller);
             return recognize(wav, controller).finally(() => audioRequests.current.delete(controller));
-          }, (text: string) => { if (!info.localDrafts) displayDraft(text); });
+          }, (text: string) => {
+            if (info.localDrafts) return;
+            const live = useGlossStore.getState();
+            if (live.config?.meetingLang === "auto" && shouldDropForeignScriptClip({
+              text,
+              durationSec: wavSec,
+              utterances: live.utterances,
+              meetingLang: live.config.meetingLang,
+              targetLang: live.config.targetLang,
+              understood: live.config.understood,
+            })) return;
+            displayDraft(text);
+          });
           return;
         }
         const reuse = drafts.take(info.version, adaptive);
@@ -1316,13 +1351,15 @@ export function useMeeting() {
         if (tellVoices) {
           const voice = whoIsSpeaking(wav, lastVoice);
           voicesOf.set(serial, voice);
-          if (voice?.id) lastVoice = voice.id;
+          if (voice?.id && !voice.uncertain) lastVoice = voice.id;
         }
         const now = Date.now();
         capturedAt.set(serial, now);
         // The segment ends now; its new speech began its length (less the repeated overlap) earlier.
-        const rate = wav.byteLength > 44 ? new DataView(wav).getUint32(24, true) : 0;
-        if (rate) spokenFrom.set(serial, now - Math.max(0, (wav.byteLength - 44) / (2 * rate) - (info.overlap || 0)) * 1000);
+        if (wavSec !== undefined) {
+          clipSeconds.set(serial, wavSec);
+          spokenFrom.set(serial, now - Math.max(0, wavSec - (info.overlap || 0)) * 1000);
+        }
         pending.push({ seq: serial++, wav, reuse });
         // Backlog is visible and capture stops, rather than silently dropping words.
         if (pending.length >= 12) {
@@ -1798,7 +1835,7 @@ export function useMeeting() {
       /** This sentence was someone else (or nobody known: undefined). */
       setLineVoice: (id: string, voice: string | undefined) => {
         voices.current?.lockRow(id);
-        useGlossStore.getState().updateUtterance(id, { spk: voice });
+        useGlossStore.getState().updateUtterance(id, { spk: voice, speakerUncertain: undefined });
       },
     }),
     [

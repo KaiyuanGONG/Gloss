@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { introducedName } from "../src/lib/introductions.mjs";
 import { memoryLine } from "../src/lib/memory.mjs";
+import { MeetingSpeakers } from "../src/lib/meeting-speakers.mjs";
 
 test("speakers who introduce themselves are named; small talk is not a name", () => {
   assert.equal(introducedName("Hi everyone, I'm Marc from Acme logistics."), "Marc");
@@ -123,4 +124,36 @@ test("a saved meeting's speakers are restored", () => {
   const again = new SpeakerTracker();
   again.restore(first.snapshot());
   assert.equal(again.assign(a.vector).id, "A");
+});
+
+test("MeetingSpeakers marks unconfirmed sub-0.65s segments uncertain while keeping high-confidence shortMatch certain", () => {
+  const mk = (value, seconds) => ({ vector: Array.from({ length: 25 }, () => value), seconds });
+  const voices = new MeetingSpeakers();
+  const a1 = voices.observe(mk(0, 2.4));
+  assert.equal(a1.uncertain, undefined);
+  voices.observe(mk(0, 2.4), "A");
+  voices.observe(mk(8, 2.4), "A");
+  voices.observe(mk(8, 2.4), "A");
+
+  // High-confidence shortMatch (0.40s <= seconds < 0.65s) is NOT uncertain.
+  const matched = voices.observe(mk(0.1, 0.48), "B");
+  assert.equal(matched.id, "A");
+  assert.equal(matched.shortMatch, true);
+  assert.notEqual(matched.uncertain, true);
+
+  // Ambiguous 0.48s midpoint does not hit shortMatch -> inherits prior id and marks uncertain.
+  const ambiguous = voices.observe(mk(4, 0.48), "A");
+  assert.equal(ambiguous.id, "A");
+  assert.notEqual(ambiguous.shortMatch, true);
+  assert.equal(ambiguous.uncertain, true);
+
+  // Too short (< 0.40s) -> inherits prior id and marks uncertain.
+  const tooShort = voices.observe(mk(8, 0.2), "A");
+  assert.equal(tooShort.id, "A");
+  assert.equal(tooShort.uncertain, true);
+
+  // Null / unvoiced print -> inherits prior id and marks uncertain.
+  const unvoiced = voices.observe(null, "B");
+  assert.equal(unvoiced.id, "B");
+  assert.equal(unvoiced.uncertain, true);
 });

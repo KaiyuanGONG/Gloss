@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { questionScreen } from "../src/lib/question-screen.mjs";
-import { captionContext } from "../src/lib/caption-context.mjs";
+import { captionContext, formatPreceding, speakerTag } from "../src/lib/caption-context.mjs";
 import { captionLanguage } from "../src/lib/detect-lang.mjs";
 import { isMeetingLang, isLang } from "../src/lib/languages.mjs";
 import { pickSttEngine } from "../src/lib/providers.mjs";
@@ -29,6 +29,9 @@ test("only join a self-correction or unfinished clause for the same identified v
   assert.equal(captionContext([a, { ...b, at: 20_000 }], "b").preceding, undefined);
   assert.equal(captionContext([a, { ...b, at: 20_000, heardAt: 3800 }], "b").joinedFrom, "a");
 
+  // Uncertain short-clip speaker assignment must block caption joins even if inherited spk matches.
+  assert.equal(captionContext([a, { ...b, speakerUncertain: true }], "b").joinedFrom, undefined);
+  assert.equal(captionContext([{ ...a, speakerUncertain: true }, b], "b").joinedFrom, undefined);
 });
 
 test("a line joining a passage covers every line whose translation the passage already shares", () => {
@@ -49,4 +52,38 @@ test("an English-French meeting stays multilingual, and cannot use a single-lang
   assert.equal(captionLanguage("We can envoyer le devis demain.", "auto"), "auto");
   assert.equal(captionLanguage("We can envoyer le devis demain.", "en-fr"), "en-fr");
   assert.equal(pickSttEngine({ cloud: true, browser: true, lang: "en-fr" }).mic, "cloud");
+});
+
+test("speakerTag and formatPreceding label speakers cleanly and respect the 400-character budget", () => {
+  const speakers = { A: { name: "Marc" }, B: {} };
+  assert.equal(speakerTag({ speaker: "me", channel: "mic" }, speakers), "[Me]");
+  assert.equal(speakerTag({ channel: "mic" }, speakers), "[Me]");
+  assert.equal(speakerTag({ speaker: "them", channel: "system", spk: "A" }, speakers), "[Marc]");
+  assert.equal(speakerTag({ speaker: "them", channel: "system", spk: "B" }, speakers), "[Speaker B]");
+  assert.equal(speakerTag({ speaker: "them", channel: "system", spk: "A", speakerUncertain: true }, speakers), "[Speaker ?]");
+  assert.equal(speakerTag({ speaker: "them", channel: "system" }, speakers), "[Other]");
+  assert.equal(speakerTag({ channel: "system" }, speakers), "[Other]");
+  assert.equal(speakerTag({ en: "Hello" }, speakers), "");
+
+  // When neither row has speaker or channel metadata, preceding stays untagged.
+  assert.equal(formatPreceding("Earlier sentence.", { en: "Earlier sentence." }, { en: "Next." }, speakers), "Earlier sentence.");
+
+  // Tagged preceding formats both prior and current speakers and fits within 400 chars.
+  const tagged = formatPreceding(
+    "We ship Friday.",
+    { speaker: "them", channel: "system", spk: "A" },
+    { speaker: "me", channel: "mic" },
+    speakers,
+  );
+  assert.equal(tagged, "[Marc] We ship Friday.\nCurrent speaker: [Me]");
+
+  const long = formatPreceding(
+    "word ".repeat(120),
+    { speaker: "them", channel: "system", spk: "B" },
+    { speaker: "them", channel: "system", spk: "A", speakerUncertain: true },
+    speakers,
+  );
+  assert.ok(long && long.length <= 400);
+  assert.ok(long.startsWith("[Speaker B] "));
+  assert.ok(long.endsWith("\nCurrent speaker: [Speaker ?]"));
 });

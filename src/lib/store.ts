@@ -106,6 +106,8 @@ export type Utterance = Timing &
     notes?: HardWord[];
     /** Which voice on the other side (A, B, …), told apart by voiceprint. */
     spk?: string;
+    /** Short segment whose voiceprint could not confirm the speaker (inherited only). */
+    speakerUncertain?: boolean;
   };
 /** Prepared before the meeting from earlier meetings and the documents. */
 export type Brief = Timing & {
