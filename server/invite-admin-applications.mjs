@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import express from "express";
 import { clientAddress } from "./invite-admin-auth.mjs";
-import { inviteError } from "./invite-store.mjs";
+import { MAX_APPLICATION_NOTE_LENGTH, inviteError } from "./invite-store.mjs";
 
 const regions = { mainland: "中国大陆", other: "其他地区" };
 const mailbox = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
@@ -72,10 +72,7 @@ function approvalSettings(body, profile, snapshot) {
     throw inviteError(400, "受邀者备注最多 80 个字符。");
   if (limits !== undefined && (!limits || typeof limits !== "object" || Array.isArray(limits)))
     throw inviteError(400, "请填写有效的初始额度。");
-  const { budgetCents, ...quotas } = limits ?? {};
-  if (budgetCents !== undefined && (profile !== "mainland" || !Number.isSafeInteger(budgetCents) || budgetCents < 1 || budgetCents > 100))
-    throw inviteError(400, "大陆预算须在 1 到 100 美分之间。");
-  return { label, policy: snapshot(profile, quotas), limits: { budgetCents } };
+  return { label, policy: snapshot(profile, limits) };
 }
 
 export function readEmail(value) {
@@ -233,18 +230,28 @@ export function createInviteApplications({
         if (!origins.has(req.get("Origin")) || !req.is("application/json"))
           return res.status(403).json({ error: { message: "请通过 Gloss 试用页面提交申请。" } });
         next();
-      }, express.json({ limit: "1kb", inflate: false }), async (req, res) => {
+      }, express.json({ limit: "4kb", inflate: false }), async (req, res) => {
         const { region } = req.body ?? {};
         const email = readEmail(req.body?.email);
         if (!email || typeof region !== "string" || !Object.hasOwn(regions, region))
           throw inviteError(400, "请填写有效的邮箱并选择使用地区。");
+        const rawNote = req.body?.note;
+        if (rawNote !== undefined && typeof rawNote !== "string")
+          throw inviteError(400, "申请备注格式无效。");
+        const note = (rawNote ?? "").trim();
+        if (Array.from(note).length > MAX_APPLICATION_NOTE_LENGTH)
+          throw inviteError(400, `申请备注最多 ${MAX_APPLICATION_NOTE_LENGTH} 个字符。`);
         const sourceHash = createHmac("sha256", secret).update("gloss-apply-source:" + clientAddress(req)).digest("hex");
-        const id = store.applyForTrial(email, region, { sourceHash, language: req.body.language === "en" ? "en" : "zh" });
+        const id = store.applyForTrial(email, region, { sourceHash, language: req.body.language === "en" ? "en" : "zh", note });
         res.status(202).json({ ok: true });
         if (id) {
           try {
-            const text = `${email}（${regions[region]}）申请试用。请打开 Gloss 邀请管理查看。`;
-            await send(sender, { subject: "Gloss 收到新的试用申请", text, html: `<p>${htmlEscape(text)}</p>` }, "invite-notice/" + id);
+            const intro = `${email}（${regions[region]}）申请试用。请打开 Gloss 邀请管理查看。`;
+            const text = note ? `${intro}\n\n申请备注：\n${note}` : intro;
+            const html = note
+              ? `<p>${htmlEscape(intro)}</p><p><strong>申请备注：</strong><br>${htmlEscape(note).replace(/\r?\n/g, "<br>")}</p>`
+              : `<p>${htmlEscape(intro)}</p>`;
+            await send(sender, { subject: "Gloss 收到新的试用申请", text, html }, "invite-notice/" + id);
           } catch {
             console.warn("The trial application was saved, but its notification email was not accepted.");
           }

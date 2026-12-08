@@ -804,7 +804,7 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
         routeHealth: {
           geminiRetryAt: now + 60_000,
           purposes: {
-            notes: { primaryFailures: 1, skipped: 0, backupSuccesses: 1, failures: 0, truncated: 0, reasons: {} },
+            notes: { primaryFailures: 1, skipped: 0, backupSuccesses: 1, failures: 0, clientAborted: 2, truncated: 0, reasons: {} },
           },
         },
       },
@@ -825,5 +825,82 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
   assert.doesNotMatch(errorItem, /null/);
 
   const cells = await page.locator("#route-outcome-list tr td").allTextContents();
-  assert.deepEqual(cells, ["笔记", "1", "0", "1", "0", "0", ""]);
+  assert.deepEqual(cells, ["笔记", "1", "0", "1", "0", "2", "0", ""]);
+});
+
+test("Default quotas persist per profile, live list-price cost estimates include historical averages, and application notes render safely", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const [histInvite] = await fixture.issue({ label: "历史样本" });
+  await fixture.activate(histInvite);
+  fixture.use(histInvite, { minutes: 30, requests: 60, estimated: 60_000, priced: 60 });
+
+  const noteText = '外语技术面试 <script>alert("xss")</script> & 需要 500 额度';
+  const applyRes = await fetch(fixture.origin + "/v1/invites/apply", {
+    method: "POST",
+    headers: { Origin: "https://try.meetgloss.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "noted@example.test", region: "mainland", note: noteText }),
+  });
+  assert.equal(applyRes.status, 202);
+
+  const { context, page, csp } = await admin(fixture);
+  t.after(() => context.close());
+
+  await page.getByRole("button", { name: "签发邀请" }).click();
+  const issue = page.locator("#issue-dialog");
+  const estimate = page.locator("#issue-cost-estimate");
+  await estimate.waitFor({ state: "visible" });
+  const initialEstimate = await estimate.textContent();
+  assert.match(initialEstimate, /按官方牌价估算的全部额度成本：约 \$/);
+  assert.match(initialEstimate, /历史实际均价参考：每次已计价请求均价 \$0\.001（基于 1 份邀请、60 次请求），折合听写约 \$0\.002\/分钟/);
+
+  await issue.locator("summary", { hasText: "试用额度" }).click();
+  await issue.getByLabel("听写（分钟）").fill("240");
+  const updatedEstimate = await estimate.textContent();
+  assert.notEqual(updatedEstimate, initialEstimate);
+  await issue.getByLabel("总请求（次）").fill("100000");
+  await issue.locator("#issue-save-defaults").click();
+  await page.getByText("已保存「直连优先」默认额度。").waitFor();
+
+  await issue.locator("#issue-profile").selectOption("mainland");
+  await issue.getByLabel("总请求（次）").fill("50000");
+  await issue.getByLabel("大陆预算（美分）").fill("1000");
+  assert.match(await estimate.textContent(), /大陆预算硬上限 \$10\.00/);
+  await issue.locator("#issue-save-defaults").click();
+  await page.getByText("已保存「大陆」默认额度。").waitFor();
+  await issue.getByRole("button", { name: "取消" }).click();
+  await issue.waitFor({ state: "hidden" });
+
+  await page.reload();
+  await page.locator("#dashboard").waitFor();
+
+  await page.getByRole("button", { name: "签发邀请" }).click();
+  await issue.locator("summary", { hasText: "试用额度" }).click();
+  assert.equal(await issue.getByLabel("听写（分钟）").inputValue(), "240");
+  assert.equal(await issue.getByLabel("总请求（次）").inputValue(), "100000");
+  await issue.getByRole("button", { name: "生成邀请" }).click();
+  await issue.locator("#issued").waitFor();
+  await issue.getByRole("button", { name: "复制链接" }).click();
+  await issue.getByRole("button", { name: "完成" }).click();
+  await issue.waitFor({ state: "hidden" });
+  assert.equal(fixture.store.listInvites({ includeUsage: true }).items[0].limits.requests, 100_000);
+
+  await page.getByRole("tab", { name: "试用申请" }).click();
+  const appRow = applicationOf(page, "noted@example.test");
+  await appRow.getByText("申请备注：" + noteText, { exact: true }).waitFor();
+  await appRow.getByRole("button", { name: "定制…" }).click();
+  const approval = page.locator("#approval-dialog");
+  await approval.locator("#approval-note").getByText("申请备注：" + noteText, { exact: true }).waitFor();
+  assert.equal(await approval.getByLabel("总请求（次）").inputValue(), "50000");
+  assert.equal(await approval.getByLabel("大陆预算（美分）").inputValue(), "1000");
+  assert.match(await approval.locator("#approval-cost-estimate").textContent(), /按官方牌价估算的全部额度成本/);
+  await approval.getByRole("button", { name: "通过并发送" }).click();
+  await approval.waitFor({ state: "hidden" });
+
+  const approved = fixture.store.listApplications().find((item) => item.email === "noted@example.test");
+  const linkedInvite = fixture.store.getInvite(approved.inviteId);
+  assert.equal(linkedInvite.limits.requests, 50_000);
+  assert.equal(linkedInvite.budgetMicros, 10_000_000);
+  assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth), 0);
+  assert.deepEqual(csp, []);
 });

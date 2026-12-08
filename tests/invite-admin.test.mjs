@@ -175,3 +175,58 @@ test("Bulk deletion is session-protected and uses explicit revoked IDs across al
   assert.deepEqual(await (await post(removePath, { ids }, cookie)).json(), { deleted: 0 });
   assert.deepEqual(store.listInvites().items.map(({ id }) => id), [pending.id, otherLabel.id, otherProfile.id]);
 });
+
+test("Admins can save per-profile default limits, issue up to 100,000 requests and $10 mainland budgets, and inspect list pricing", async (t) => {
+  const auth = openAdminAuth(":memory:"), store = openInviteStore(":memory:");
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); auth.close(); store.close(); });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  server.on("request", createInviteGateway({
+    store, upstreamKey: "test", mainlandEnabled: true,
+    admin: { auth, publicAddress: origin + "/v1" },
+  }));
+  const api = origin + "/v1/admin/api";
+  const post = (url, body, cookie = "", from = origin) => fetch(api + url, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: from, Cookie: cookie }, body: JSON.stringify(body) });
+  assert.equal((await post("/default-limits", { profile: "default", limits: {} })).status, 401);
+  const login = await post("/login", { password: auth.issueLogin().code });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  assert.equal((await post("/default-limits", { profile: "default", limits: {} }, cookie, "https://elsewhere.test")).status, 403);
+
+  const overview = await (await fetch(api + "/overview", { headers: { Cookie: cookie } })).json();
+  assert.equal(overview.defaultLimits.default.requests, 6000);
+  assert.equal(overview.defaultLimits.mainland.budgetCents, 8);
+  assert.ok(overview.pricing.profiles.default.translatePerMinUsd > 0);
+  assert.ok(overview.pricing.profiles.mainland.answerPerCallUsd > 0);
+
+  const nextDefaults = { speechMinutes: 180, answers: 90, deepAnswers: 15, webSearches: 30, requests: 20_000, budgetCents: 25 };
+  assert.equal((await post("/default-limits", { profile: "unknown", limits: nextDefaults }, cookie)).status, 400);
+  assert.equal((await post("/default-limits", { profile: "mainland", limits: { ...nextDefaults, budgetCents: 1001 } }, cookie)).status, 400);
+  const saved = await post("/default-limits", { profile: "mainland", limits: nextDefaults }, cookie);
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).defaultLimits.mainland, nextDefaults);
+
+  const issuedDefaultMainland = await (await post("/invitations", {
+    label: "默认大陆", profile: "mainland", requestId: randomUUID(),
+  }, cookie)).json();
+  const storedDefault = store.getInvite(issuedDefaultMainland.id);
+  assert.equal(storedDefault.limits.speechMinutes, 180);
+  assert.equal(storedDefault.limits.requests, 20_000);
+  assert.equal(storedDefault.budgetMicros, 250_000);
+
+  const maxLimits = { speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, webSearches: 10_000, requests: 100_000, budgetCents: 1_000 };
+  assert.equal((await post("/invitations", { label: "超上限", profile: "mainland", limits: { requests: 100_001 }, requestId: randomUUID() }, cookie)).status, 400);
+  assert.equal((await post("/invitations", { label: "超预算", profile: "mainland", limits: { budgetCents: 1_001 }, requestId: randomUUID() }, cookie)).status, 400);
+  const maxIssued = await post("/invitations", { label: "最高上限", profile: "mainland", limits: maxLimits, requestId: randomUUID() }, cookie);
+  assert.equal(maxIssued.status, 201);
+  const maxInvite = await maxIssued.json();
+  assert.equal(store.getInvite(maxInvite.id).limits.requests, 100_000);
+  assert.equal(store.getInvite(maxInvite.id).budgetMicros, 10_000_000);
+
+  assert.equal((await post(`/invitations/${maxInvite.id}/adjust`, { requestId: randomUUID(), requests: 100_001 }, cookie)).status, 400);
+  assert.equal((await post(`/invitations/${maxInvite.id}/adjust`, { requestId: randomUUID(), budgetCents: 1_001 }, cookie)).status, 400);
+  assert.equal((await post(`/invitations/${maxInvite.id}/adjust`, { requestId: randomUUID(), requests: 100_000, budgetCents: 1_000 }, cookie)).status, 200);
+  assert.equal(store.getInvite(maxInvite.id).limits.requests, 200_000);
+  assert.equal(store.getInvite(maxInvite.id).budgetMicros, 20_000_000);
+});

@@ -20,9 +20,16 @@ test("The admin page has no inline script, style or handler, and offers only the
   assert.match(full, /7 天试用 · 大陆/);
   assert.match(full, /role="tablist"/);
   assert.match(full, /试用申请/);
+  assert.match(full, /<th>客户端取消<\/th>/);
+  assert.match(full, /id="issue-save-defaults"[^>]*>保存为默认<\/button>/);
+  assert.match(full, /id="approval-save-defaults"[^>]*>保存为默认<\/button>/);
+  assert.match(full, /id="issue-cost-estimate"/);
+  assert.match(full, /id="approval-cost-estimate"/);
+  assert.match(full, /id="approval-note"/);
+  assert.match(full, /name="budgetCents"[^>]*max="1000"/);
   assert.match(bare, /7 天试用 · 默认/);
   assert.doesNotMatch(bare, /7 天试用 · 大陆|role="tablist"|applications-metric/);
-  assert.match(bare, /max="500" value="500"/, "the request limit follows the gateway");
+  assert.match(bare, /max="100000" value="500"/, "the request default follows the gateway while keeping the 100,000 cap");
 });
 
 test("The admin page's policy allows its own icon, and its files are served with their types", async (t) => {

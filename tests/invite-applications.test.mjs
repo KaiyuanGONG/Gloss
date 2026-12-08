@@ -64,7 +64,7 @@ async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publi
   const api = "/v1/admin/api";
   return {
     origin, request, outbox, statusLookups, store,
-    apply: (email = applicant, region = "mainland") => request("/v1/invites/apply", { email, region }, { from: publicOrigin }),
+    apply: (email = applicant, region = "mainland", note) => request("/v1/invites/apply", { email, region, ...(note !== undefined ? { note } : {}) }, { from: publicOrigin }),
     async login() {
       const response = await request(api + "/login", { password: auth.issueLogin().code });
       assert.equal(response.status, 200);
@@ -266,9 +266,10 @@ test("First approval customizes the recorded invitation and retries preserve its
   const limits = { speechMinutes: 45, answers: 25, deepAnswers: 0, webSearches: 3, requests: 90, budgetCents: 21 };
   for (const body of [
     { profile: "mainland", label: "a".repeat(81) },
-    { profile: "mainland", limits: { budgetCents: 101 } },
+    { profile: "mainland", limits: { budgetCents: 1001 } },
     { profile: "default", limits: { budgetCents: 8 } },
     { profile: "mainland", limits: { requests: 0 } },
+    { profile: "mainland", limits: { requests: 100_001 } },
   ]) assert.equal((await app.action(id, "approve", body)).status, 400);
   assert.equal((await app.action(id, "link")).status, 409);
   assert.equal((await app.action(id, "resend", { requestId: randomUUID() })).status, 409);
@@ -408,8 +409,8 @@ test("Migration keeps an existing application, its original link and sent date r
         const app = await fixture(child, { file });
         await app.login();
         const [item] = await app.applications();
-        assert.deepEqual([item.id, item.inviteId, item.inviteLabel, item.status, item.inviteStatus, item.mailId, item.mailStatus, item.sentAt],
-          [id, inviteId, "旧备注", "sent", "pending", null, null, new Date(time).toISOString()]);
+        assert.deepEqual([item.id, item.inviteId, item.inviteLabel, item.status, item.inviteStatus, item.mailId, item.mailStatus, item.sentAt, item.note],
+          [id, inviteId, "旧备注", "sent", "pending", null, null, new Date(time).toISOString(), ""]);
         assert.deepEqual(await (await app.action(id, "link")).json(), { invitation: `${publicAddress}/#invite=${code}` });
         assert.equal((await app.action(id, "resend", { requestId: randomUUID() })).status, 200);
         assert.equal((await app.applications())[0].mailId, "message-1");
@@ -458,4 +459,33 @@ test("The product site posts applications across origins; other sites still cann
       }), /GLOSS_INVITE_APPLY_ORIGINS/, bad);
     } finally { auth.close(); store.close(); }
   }
+});
+
+test("Applications accept optional UTF-8 notes up to 500 chars, escape HTML in notifications, and approve up to 100,000 requests / $10", async t => {
+  const app = await fixture(t);
+  assert.equal((await app.apply("too-long@example.test", "other", "测".repeat(501))).status, 400);
+  assert.equal((await app.apply("bad-type@example.test", "other", 123)).status, 400);
+  const longNote = "测".repeat(500);
+  assert.equal((await app.apply("full-cjk@example.test", "mainland", `  ${longNote}  `)).status, 202);
+  const htmlNote = '用于面试 <script>alert("xss")</script> & 汇报';
+  assert.equal((await app.apply("html-note@example.test", "mainland", htmlNote)).status, 202);
+
+  assert.equal(app.outbox.length, 2);
+  assert.match(app.outbox[1].text, /用于面试 <script>alert\("xss"\)<\/script> & 汇报/);
+  assert.doesNotMatch(app.outbox[1].html, /<script>/i);
+  assert.match(app.outbox[1].html, /&lt;script&gt;alert\(&quot;xss&quot;\)&lt;\/script&gt; &amp; 汇报/);
+
+  await app.login();
+  const list = await app.applications();
+  const longApp = list.find(item => item.email === "full-cjk@example.test");
+  const htmlApp = list.find(item => item.email === "html-note@example.test");
+  assert.equal(longApp.note, longNote);
+  assert.equal(htmlApp.note, htmlNote);
+
+  const highLimits = { speechMinutes: 1000, answers: 500, deepAnswers: 50, webSearches: 100, requests: 100_000, budgetCents: 1_000 };
+  assert.equal((await app.action(longApp.id, "approve", { profile: "mainland", limits: highLimits })).status, 200);
+  const [approved] = (await app.applications()).filter(item => item.id === longApp.id);
+  const invite = await (await app.request("/v1/admin/api/invitations/" + approved.inviteId)).json();
+  assert.equal(invite.limits.requests, 100_000);
+  assert.equal(invite.budgetMicros, 10_000_000);
 });

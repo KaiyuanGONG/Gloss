@@ -42,6 +42,8 @@ let applicationSyncVersion = 0;
 let applicationPages = [undefined], applicationNext = null;
 const selectedRoutes = new Map();
 let pendingIssue = null, issued = null, editing = null, approving = null;
+let defaultLimits = null, pricingData = null;
+const MIN_HISTORY_PRICED_REQUESTS = 50;
 const openers = new Map();
 const applicationSends = new Set(), resendRequests = new Map();
 
@@ -129,6 +131,7 @@ function node(tag, className, text) {
 function money(micros) {
   const usd = micros / 1e6;
   if (!Number.isFinite(usd) || usd === 0) return "$0";
+  if (Math.abs(usd) < 0.0001) return usd > 0 ? "<$0.0001" : "$0";
   if (Math.abs(usd) < 0.01) return "$" + usd.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
   return "$" + usd.toFixed(2);
 }
@@ -325,6 +328,10 @@ function costLine(usage, className) {
 }
 
 function renderOverview(data) {
+  if (data?.defaultLimits) defaultLimits = data.defaultLimits;
+  if (data?.pricing) pricingData = data.pricing;
+  if (issueDialog.open) renderCostEstimate(el("issue-form"), el("issue-profile").value || options.profile, el("issue-cost-estimate"), Math.max(1, el("issue-count").valueAsNumber || 1));
+  if (approvalDialog?.open && approving) renderCostEstimate(el("approval-form"), el("approval-profile").value, el("approval-cost-estimate"), 1);
   el("active-count").textContent = data ? String(data.active) : "—";
   el("issued-count").textContent = data ? `累计签发 ${data.total} 份` : "暂时读不到总览";
   const usage = data?.usage;
@@ -356,7 +363,7 @@ function renderOverview(data) {
   el("route-outcomes").hidden = !purposes.length;
   el("route-outcome-list").replaceChildren(...purposes.map(([purpose, counts]) => {
     const row = node("tr");
-    for (const cell of [labels[purpose] ?? purpose, counts.primaryFailures, counts.skipped, counts.backupSuccesses, counts.failures, counts.truncated])
+    for (const cell of [labels[purpose] ?? purpose, counts.primaryFailures, counts.skipped, counts.backupSuccesses, counts.failures, counts.clientAborted ?? 0, counts.truncated])
       row.append(node("td", "", String(cell)));
     row.append(node("td", "", Object.entries(counts.reasons ?? {}).map(([reason, n]) => `${reasonNames[reason] ?? reason} ${n}`).join("、")));
     [...row.cells].forEach((cell, index) => { cell.dataset.caption = headings[index]; });
@@ -648,6 +655,8 @@ function applicationRow(item) {
   who.append(node("span", "email", item.email));
   if (item.inviteId && item.inviteLabel !== item.email)
     who.append(node("span", "hint application-remark", `备注：${item.inviteLabel || "未备注"}`));
+  if (item.note)
+    who.append(node("p", "application-note", `申请备注：${item.note}`));
   cell(row, "邮箱", who, "cell-who");
   cell(row, "地区", mainland ? "中国大陆" : "其他地区", "nowrap");
   const asked = Date.parse(item.requestedAt);
@@ -731,18 +740,17 @@ function openApproval(item, profile, opener) {
   approving = item;
   el("approval-form").reset();
   el("approval-email").textContent = item.email;
+  const noteEl = el("approval-note");
+  noteEl.textContent = item.note ? `申请备注：${item.note}` : "";
+  noteEl.hidden = !item.note;
   el("approval-error").textContent = "";
   const remark = el("approval-label");
   remark.value = item.email.slice(0, MAX_REMARK_LENGTH);
   approvalRoutes(el("approval-profile"), profile);
-  showApprovalBudget();
+  applyDefaultsToForm(el("approval-form"), profile, "approval-budget-field");
+  renderCostEstimate(el("approval-form"), profile, el("approval-cost-estimate"), 1);
   openDialog(approvalDialog, opener);
   remark.focus();
-}
-
-function showApprovalBudget() {
-  const field = el("approval-budget-field");
-  field.hidden = field.querySelector("input").disabled = el("approval-profile").value !== "mainland";
 }
 
 async function sendApplication(item, action, settings, button, errorField) {
@@ -880,7 +888,20 @@ if (options.applications) {
     if (el("approval-submit").disabled) event.preventDefault();
   });
   approvalDialog.addEventListener("close", () => { approving = null; });
-  el("approval-profile").addEventListener("change", showApprovalBudget);
+  el("approval-profile").addEventListener("change", () => {
+    const profile = el("approval-profile").value;
+    applyDefaultsToForm(el("approval-form"), profile, "approval-budget-field");
+    renderCostEstimate(el("approval-form"), profile, el("approval-cost-estimate"), 1);
+  });
+  for (const eventName of ["input", "change"]) {
+    el("approval-form").addEventListener(eventName, (event) => {
+      if (event.target.closest(".limit-fields"))
+        renderCostEstimate(el("approval-form"), el("approval-profile").value, el("approval-cost-estimate"), 1);
+    });
+  }
+  el("approval-save-defaults").addEventListener("click", (event) => {
+    void saveDefaultLimits(el("approval-form"), el("approval-profile").value, event.currentTarget, el("approval-error"));
+  });
   el("approval-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (!approving) return;
@@ -1009,19 +1030,135 @@ async function start() {
 
 // ---- Issuing ---------------------------------------------------------------
 
+function applyDefaultsToForm(form, profile, budgetFieldId) {
+  const budgetField = el(budgetFieldId);
+  if (budgetField) {
+    const hide = profile !== "mainland";
+    budgetField.hidden = hide;
+    const budgetInput = budgetField.querySelector("input");
+    if (budgetInput) budgetInput.disabled = hide;
+  }
+  const defaults = defaultLimits?.[profile];
+  if (!defaults) return;
+  for (const input of form.querySelectorAll(".limit-fields input")) {
+    if (Object.hasOwn(defaults, input.name) && defaults[input.name] !== undefined)
+      input.value = String(defaults[input.name]);
+  }
+}
+
+function readNumberInput(form, name) {
+  const input = form.querySelector(`.limit-fields input[name="${name}"]`);
+  if (!input || input.disabled) return 0;
+  const value = input.valueAsNumber;
+  return Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function renderCostEstimate(form, profile, targetEl, count = 1) {
+  if (!targetEl) return;
+  const rate = pricingData?.profiles?.[profile];
+  if (!rate) {
+    targetEl.hidden = true;
+    targetEl.replaceChildren();
+    return;
+  }
+  const speechMinutes = readNumberInput(form, "speechMinutes");
+  const answers = readNumberInput(form, "answers");
+  const deepAnswers = readNumberInput(form, "deepAnswers");
+  const webSearches = readNumberInput(form, "webSearches");
+  const budgetCents = readNumberInput(form, "budgetCents");
+
+  const speechUsd = speechMinutes * (rate.speechPerMinUsd ?? 0);
+  const translateUsd = speechMinutes * (rate.translatePerMinUsd ?? 0);
+  const answerUsd = answers * (rate.answerPerCallUsd ?? 0);
+  const deepUsd = deepAnswers * (rate.deepPerCallUsd ?? 0);
+  const searchUsd = webSearches * (rate.searchPerCallUsd ?? 0);
+  const totalUsd = speechUsd + translateUsd + answerUsd + deepUsd + searchUsd;
+  const copies = Number.isSafeInteger(count) && count > 1 ? count : 1;
+
+  const summary = node("p", "cost-estimate-title");
+  let headline = `按官方牌价估算的全部额度成本：约 ${money(totalUsd * 1e6)} / 份`;
+  if (copies > 1) headline += `（${copies} 份共约 ${money(totalUsd * copies * 1e6)}）`;
+  if (profile === "mainland" && budgetCents > 0) headline += ` · 大陆预算硬上限 ${money(budgetCents * 10_000)}`;
+  summary.textContent = headline;
+
+  const breakdown = node("p", "cost-estimate-breakdown",
+    `听写 ${money(speechUsd * 1e6)} + 实时翻译 ${money(translateUsd * 1e6)} + 普通问答 ${money(answerUsd * 1e6)} + 深答 ${money(deepUsd * 1e6)} + 联网 ${money(searchUsd * 1e6)}` +
+    (rate.unpriced?.length ? `（${rate.unpriced.join("、")}暂无官方牌价，按 $0 计）` : ""));
+
+  const a = pricingData.assumptions ?? {};
+  const assumptions = node("p", "cost-estimate-assumptions",
+    `假设：按「${PROFILES[profile] ?? profile}」主路由官方牌价估算（听写含约 ${a.segmentsPerMin ?? 12} 句/分钟实时翻译，每次约 ${a.translateInputTokens ?? 350} 入/${a.translateOutputTokens ?? 60} 出 token；普通问答 ${a.answerInputTokens ?? 3000} 入/${a.answerOutputTokens ?? 400} 出；深答 ${a.deepInputTokens ?? 6000} 入/${a.deepOutputTokens ?? 1200} 出；未计缓存折扣与重试）。`);
+
+  const children = [summary, breakdown, assumptions];
+  const hist = pricingData.history?.[profile];
+  if (hist && hist.pricedRequests >= MIN_HISTORY_PRICED_REQUESTS && hist.totalMicros > 0) {
+    const avgPerReq = hist.totalMicros / hist.pricedRequests;
+    const avgPerMin = hist.speechMs >= 60_000 ? hist.totalMicros / (hist.speechMs / 60_000) : null;
+    children.push(node("p", "cost-estimate-history",
+      `历史实际均价参考：每次已计价请求均价 ${money(avgPerReq)}（基于 ${hist.invites} 份邀请、${hist.pricedRequests} 次请求）${avgPerMin ? `，折合听写约 ${money(avgPerMin)}/分钟` : ""}。`));
+  }
+  targetEl.replaceChildren(...children);
+  targetEl.hidden = false;
+}
+
+async function saveDefaultLimits(form, profile, button, errorEl) {
+  if (button.disabled) return;
+  const inputs = quotaInputs(form);
+  const invalid = inputs.find((input) => !input.checkValidity());
+  if (invalid) {
+    const details = form.querySelector(".trial-limits");
+    if (details) details.open = true;
+    errorEl.textContent = quotaErrorText(invalid);
+    invalid.focus();
+    return;
+  }
+  errorEl.textContent = "";
+  const limits = Object.fromEntries(inputs.map((input) => [input.name, input.valueAsNumber]));
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "正在保存…";
+  try {
+    const result = await api("default-limits", { profile, limits });
+    if (result?.defaultLimits) defaultLimits = result.defaultLimits;
+    toast(`已保存「${PROFILES[profile] ?? profile}」默认额度。`);
+  } catch (error) {
+    if (expired(error)) return showLogin(errorText(error));
+    errorEl.textContent = errorText(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
 function forgetIssued() {
   issued = null;
   el("invite-link").value = el("invite-code").value = el("batch-links").value = "";
   el("issued").hidden = true;
   el("issue-form").hidden = false;
 }
+function syncIssueForm() {
+  const profile = el("issue-profile").value || options.profile;
+  applyDefaultsToForm(el("issue-form"), profile, "issue-budget-field");
+  renderCostEstimate(el("issue-form"), profile, el("issue-cost-estimate"), Math.max(1, el("issue-count").valueAsNumber || 1));
+}
 function openIssue(opener) {
   forgetIssued();
   el("issue-error").textContent = "";
+  syncIssueForm();
   openDialog(issueDialog, opener);
   el("label").focus();
 }
 el("open-issue").addEventListener("click", (event) => openIssue(event.currentTarget));
+el("issue-profile").addEventListener("change", syncIssueForm);
+for (const eventName of ["input", "change"]) {
+  el("issue-form").addEventListener(eventName, (event) => {
+    if (event.target.id === "issue-count" || event.target.closest(".limit-fields"))
+      renderCostEstimate(el("issue-form"), el("issue-profile").value || options.profile, el("issue-cost-estimate"), Math.max(1, el("issue-count").valueAsNumber || 1));
+  });
+}
+el("issue-save-defaults").addEventListener("click", (event) => {
+  void saveDefaultLimits(el("issue-form"), el("issue-profile").value || options.profile, event.currentTarget, el("issue-error"));
+});
 
 function quotaInputs(form) {
   return [...form.querySelectorAll(".limit-fields input:not(:disabled)")];
@@ -1115,7 +1252,7 @@ async function leaveIssued(next) {
   next();
 }
 el("issued-done").addEventListener("click", () => void leaveIssued(() => issueDialog.close()));
-el("issue-another").addEventListener("click", () => void leaveIssued(() => el("label").focus()));
+el("issue-another").addEventListener("click", () => void leaveIssued(() => { syncIssueForm(); el("label").focus(); }));
 issueDialog.addEventListener("cancel", (event) => {
   if (el("issue-submit").disabled) return event.preventDefault();
   if (issued) {
@@ -1165,8 +1302,8 @@ function showAdjustment(item, opener) {
   if (item.limits.answers !== undefined) available.push(["answers", "追加问答（次）", 10000]);
   if (item.limits.deepAnswers !== undefined) available.push(["deepAnswers", "追加深答（次）", 10000]);
   available.push(["webSearches", "追加联网查询（次）", 10000]);
-  available.push(["requests", "追加总请求（次）", 10000]);
-  if (item.budgetMicros !== undefined) available.push(["budgetCents", "追加大陆预算（美分）", 100]);
+  available.push(["requests", "追加总请求（次）", 100000]);
+  if (item.budgetMicros !== undefined) available.push(["budgetCents", "追加大陆预算（美分）", 1000]);
   for (const [name, title, max] of available) {
     const caption = node("label", "", title), input = document.createElement("input");
     Object.assign(input, { name, type: "number", min: "0", max: String(max), step: "1", placeholder: "0", inputMode: "numeric" });

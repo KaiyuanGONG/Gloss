@@ -216,6 +216,8 @@ tr.attention:hover { background: color-mix(in srgb, var(--warn) 10%, transparent
 .application-status .hint { flex-basis: 100%; font-size: 12px; }
 .application-status .external-link { font-size: 12px; white-space: nowrap; }
 .application-remark { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.application-note { margin-top: 4px; font-size: 12px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.application-dialog-note { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; }
 .approve-controls { display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap; }
 .approve-controls select { width: auto; min-height: 30px; font-size: 13px; padding: 0 26px 0 8px; }
 .approve-controls button { min-height: 30px; font-size: 13px; padding: 0 10px; white-space: nowrap; }
@@ -249,6 +251,12 @@ dialog.confirm p { color: var(--muted); margin: 8px 0 4px; overflow-wrap: anywhe
 .trial-limits summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); min-height: 36px; display: flex; align-items: center; }
 .trial-limits[open] { padding-bottom: 12px; }
 .limit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.limits-footer { display: flex; justify-content: flex-end; margin-top: 10px; }
+.limits-footer .secondary { min-height: 30px; padding: 0 12px; font-size: 13px; }
+.cost-estimate { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-2); font-size: 12px; line-height: 1.5; color: var(--muted); }
+.cost-estimate-title { font-weight: 600; color: var(--fg); }
+.cost-estimate-breakdown, .cost-estimate-assumptions { color: var(--faint); overflow-wrap: anywhere; }
+.cost-estimate-history { color: var(--brand); font-weight: 550; overflow-wrap: anywhere; }
 .inline-error { font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
 .inline-error:empty { display: none; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; flex-wrap: wrap; }

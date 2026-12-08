@@ -1,11 +1,14 @@
+export const GEMINI_BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000];
+
 // Only the identified Google front-door refusal opens this circuit. Per-grant
 // denials and model policy errors do not affect other calls.
-export function routeHealth(now = Date.now, cooldownMs = 60_000) {
-  let blockedUntil = 0, probing = false;
+export function routeHealth(now = Date.now, backoffMs = GEMINI_BACKOFF_MS) {
+  const schedule = Array.isArray(backoffMs) ? backoffMs : [backoffMs];
+  let blockedUntil = 0, probing = false, streak = 0;
   const counts = new Map();
   function count(purpose, event, reason) {
     const key = purpose ?? "legacy";
-    if (!counts.has(key)) counts.set(key, { primaryFailures: 0, skipped: 0, backupSuccesses: 0, failures: 0, truncated: 0, reasons: {} });
+    if (!counts.has(key)) counts.set(key, { primaryFailures: 0, skipped: 0, backupSuccesses: 0, failures: 0, clientAborted: 0, truncated: 0, reasons: {} });
     const row = counts.get(key);
     row[event]++;
     if (reason) row.reasons[reason] = (row.reasons[reason] ?? 0) + 1;
@@ -15,12 +18,21 @@ export function routeHealth(now = Date.now, cooldownMs = 60_000) {
     skipGemini(hasBackup) {
       if (!blockedUntil) return false;
       if ((now() < blockedUntil || probing) && hasBackup) return true;
-      probing = true;
+      if (now() >= blockedUntil) probing = true;
       return false;
     },
     geminiResult(reason) {
+      const at = now();
+      const wasProbing = probing;
       probing = false;
-      blockedUntil = reason === "provider_endpoint_unavailable" ? now() + cooldownMs : 0;
+      if (reason === "provider_endpoint_unavailable") {
+        if (!streak) streak = 1;
+        else if (wasProbing || at >= blockedUntil) streak = Math.min(streak + 1, schedule.length);
+        blockedUntil = Math.max(blockedUntil, at + schedule[streak - 1]);
+      } else if (reason !== "aborted") {
+        streak = 0;
+        blockedUntil = 0;
+      }
     },
     summary() {
       return { geminiRetryAt: blockedUntil || null, purposes: Object.fromEntries(counts) };

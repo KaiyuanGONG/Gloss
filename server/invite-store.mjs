@@ -6,8 +6,49 @@ import { DatabaseSync } from "node:sqlite";
 
 export const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAINLAND_INVITE_BUDGET_MICROS = 80_000;
+export const DEFAULT_MAINLAND_BUDGET_CENTS = 8;
 export const DEFAULT_TRIAL_LIMITS = { speechMinutes: 120, answers: 60, deepAnswers: 10, webSearches: 20 };
+export const MAX_TRIAL_LIMITS = {
+  speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, webSearches: 10_000, requests: 100_000, budgetCents: 1_000,
+};
+export const MAX_APPLICATION_NOTE_LENGTH = 500;
 export const inviteError = (status, message) => Object.assign(new Error(message), { status });
+
+const VALID_PROFILES = new Set(["default", "direct", "mainland"]);
+const QUOTA_MIN = { speechMinutes: 1, answers: 1, deepAnswers: 0, webSearches: 0, requests: 1 };
+
+export function validateTrialLimits(profile, input, { maxRequests = MAX_TRIAL_LIMITS.requests, allowPartial = true } = {}) {
+  if (!VALID_PROFILES.has(profile)) throw inviteError(400, "Unknown invitation profile.");
+  if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input)))
+    throw inviteError(400, "请填写有效的初始额度。");
+  const quotaMax = {
+    speechMinutes: MAX_TRIAL_LIMITS.speechMinutes,
+    answers: MAX_TRIAL_LIMITS.answers,
+    deepAnswers: MAX_TRIAL_LIMITS.deepAnswers,
+    webSearches: MAX_TRIAL_LIMITS.webSearches,
+    requests: Math.max(MAX_TRIAL_LIMITS.requests, maxRequests),
+  };
+  const out = {};
+  for (const [key, max] of Object.entries(quotaMax)) {
+    const value = input?.[key];
+    if (value === undefined) {
+      if (!allowPartial) throw inviteError(400, "请填写有效的初始额度。");
+      continue;
+    }
+    if (!Number.isSafeInteger(value) || value < QUOTA_MIN[key] || value > max)
+      throw inviteError(400, "请填写有效的初始额度。");
+    out[key] = value;
+  }
+  const budgetCents = input?.budgetCents;
+  if (profile !== "mainland" && budgetCents !== undefined)
+    throw inviteError(400, "大陆预算仅适用于大陆档位。");
+  if (profile === "mainland" && (budgetCents !== undefined || !allowPartial)) {
+    if (!Number.isSafeInteger(budgetCents) || budgetCents < 1 || budgetCents > MAX_TRIAL_LIMITS.budgetCents)
+      throw inviteError(400, `大陆预算须在 1 到 ${MAX_TRIAL_LIMITS.budgetCents} 美分之间。`);
+    out.budgetCents = budgetCents;
+  }
+  return out;
+}
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const inactive = () => inviteError(403, "This invitation has expired or was revoked.");
 const quotaError = (code = "INVITE_QUOTA_EXHAUSTED") => Object.assign(inviteError(429, "Invitation request limit reached."), { code });
@@ -77,6 +118,9 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     );
     CREATE INDEX IF NOT EXISTS adjustments_by_invite ON invite_adjustments(invite_id);
     CREATE TABLE IF NOT EXISTS invite_payment_alerts (provider TEXT PRIMARY KEY, last_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS invite_settings (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
+    );
     CREATE TEMP TABLE prunable_invitations (id TEXT PRIMARY KEY);
   `);
   // Both the operator CLI and the serving process may open an older file.
@@ -107,6 +151,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       db.exec("ALTER TABLE invite_applications ADD COLUMN mail_status_checked_at INTEGER");
     if (!applicationColumns.includes("language"))
       db.exec("ALTER TABLE invite_applications ADD COLUMN language TEXT NOT NULL DEFAULT 'zh'");
+    if (!applicationColumns.includes("note"))
+      db.exec("ALTER TABLE invite_applications ADD COLUMN note TEXT NOT NULL DEFAULT ''");
     db.exec(`CREATE TABLE IF NOT EXISTS invite_application_intake (
       source_hash TEXT NOT NULL, requested_at INTEGER NOT NULL
     )`);
@@ -151,6 +197,16 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const recordPaymentAlert = db.prepare(`INSERT INTO invite_payment_alerts(provider,last_at) VALUES(?,?)
     ON CONFLICT(provider) DO UPDATE SET last_at=excluded.last_at`);
   const recentPaymentAlerts = db.prepare("SELECT provider,last_at FROM invite_payment_alerts WHERE last_at>? ORDER BY last_at DESC");
+  const getSettingRow = db.prepare("SELECT value FROM invite_settings WHERE key=?");
+  const setSettingRow = db.prepare(`INSERT INTO invite_settings(key,value,updated_at) VALUES(?,?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`);
+  const historicalPricingRows = db.prepare(`SELECT profile,
+    count(*) AS invites,
+    coalesce(sum(priced_requests),0) AS priced_requests,
+    coalesce(sum(requests),0) AS requests,
+    coalesce(sum(speech_ms),0) AS speech_ms,
+    coalesce(sum(reported_micros + estimated_micros),0) AS total_micros
+    FROM invitations WHERE priced_requests>0 GROUP BY profile`);
   const adjustmentById = db.prepare("SELECT invite_id,changes FROM invite_adjustments WHERE request_id=?");
   const saveAdjustment = db.prepare("INSERT INTO invite_adjustments(request_id,invite_id,changes) VALUES(?,?,?)");
   const adjustmentTarget = db.prepare("SELECT label,expires_at,revoked,profile,policy FROM invitations WHERE id=?");
@@ -185,7 +241,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   const forgetIntake = db.prepare("DELETE FROM invite_application_intake WHERE requested_at<=?");
   const intakeCounts = db.prepare("SELECT count(*) AS total, count(*) FILTER (WHERE source_hash=?) AS source FROM invite_application_intake");
   const recordIntake = db.prepare("INSERT INTO invite_application_intake VALUES(?,?)");
-  const insertApplication = db.prepare("INSERT INTO invite_applications(id,email,region,requested_at,language) VALUES(?,?,?,?,?)");
+  const insertApplication = db.prepare("INSERT INTO invite_applications(id,email,region,requested_at,language,note) VALUES(?,?,?,?,?,?)");
   const pendingMailOrApproval = "(a.sent_at IS NULL AND (i.revoked IS NULL OR i.revoked=0) AND (i.expires_at IS NULL OR i.expires_at>$at))";
   const applicationJoin = "FROM invite_applications a LEFT JOIN invitations i ON i.id=a.invite_id";
   const applicationRows = db.prepare(`
@@ -374,12 +430,58 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         sentAt: row.sent_at === null ? null : new Date(row.sent_at).toISOString(),
         inviteId: row.invite_id, inviteLabel: row.label, inviteStatus,
         mailId: row.mail_id, mailStatus: row.mail_status,
+        note: row.note ?? "",
       };
     });
     return { items, ...applicationTotals.get({ $at: at }), nextCursor };
   }
+  function defaultLimitsFor(profile) {
+    if (!VALID_PROFILES.has(profile)) throw inviteError(400, "Unknown invitation profile.");
+    const base = {
+      ...DEFAULT_TRIAL_LIMITS,
+      requests: totalRequests,
+      ...(profile === "mainland" ? { budgetCents: DEFAULT_MAINLAND_BUDGET_CENTS } : {}),
+    };
+    const row = getSettingRow.get("default_limits:" + profile);
+    if (!row) return base;
+    try {
+      const parsed = JSON.parse(row.value);
+      return { ...base, ...validateTrialLimits(profile, parsed, { maxRequests: Math.max(MAX_TRIAL_LIMITS.requests, totalRequests), allowPartial: true }) };
+    } catch {
+      return base;
+    }
+  }
   return {
     requestLimit: totalRequests,
+    getDefaultLimits: defaultLimitsFor,
+    getAllDefaultLimits() {
+      return {
+        default: defaultLimitsFor("default"),
+        direct: defaultLimitsFor("direct"),
+        mainland: defaultLimitsFor("mainland"),
+      };
+    },
+    setDefaultLimits(profile, limits) {
+      const validated = validateTrialLimits(profile, limits, {
+        maxRequests: Math.max(MAX_TRIAL_LIMITS.requests, totalRequests),
+        allowPartial: false,
+      });
+      setSettingRow.run("default_limits:" + profile, JSON.stringify(validated), now());
+      return validated;
+    },
+    historicalPricing() {
+      const result = {};
+      for (const row of historicalPricingRows.all()) {
+        result[row.profile] = {
+          invites: row.invites,
+          pricedRequests: row.priced_requests,
+          requests: row.requests,
+          speechMs: row.speech_ms,
+          totalMicros: row.total_micros,
+        };
+      }
+      return result;
+    },
     pruneExpired,
     startPruning() {
       if (pruneTimer) return;
@@ -404,7 +506,11 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         throw error;
       }
     },
-    applyForTrial(email, region, { sourceHash, language = "zh" } = {}) {
+    applyForTrial(email, region, { sourceHash, language = "zh", note = "" } = {}) {
+      if (typeof note !== "string") throw inviteError(400, "申请备注格式无效。");
+      const trimmedNote = note.trim();
+      if (Array.from(trimmedNote).length > MAX_APPLICATION_NOTE_LENGTH)
+        throw inviteError(400, `申请备注最多 ${MAX_APPLICATION_NOTE_LENGTH} 个字符。`);
       const at = now();
       db.exec("BEGIN IMMEDIATE");
       try {
@@ -422,7 +528,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         if (counts.total >= 40 || countRecentApplications.get(at - DAY_MS).n >= 40)
           throw inviteError(429, "试用申请较多，请明天再试。");
         const id = randomBytes(12).toString("hex");
-        insertApplication.run(id, email, region, at, language);
+        insertApplication.run(id, email, region, at, language, trimmedNote);
         if (sourceHash) recordIntake.run(sourceHash, at);
         db.exec("COMMIT");
         return id;
@@ -448,7 +554,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
           const { budgetCents, ...quotas } = limits ?? {};
           if (budgetCents !== undefined) {
             if (profile !== "mainland" || !Number.isSafeInteger(budgetCents) ||
-                budgetCents <= 0 || !Number.isSafeInteger(budgetCents * 10_000))
+                budgetCents <= 0 || budgetCents > MAX_TRIAL_LIMITS.budgetCents || !Number.isSafeInteger(budgetCents * 10_000))
               throw inviteError(400, "大陆邀请的美元预算不在允许范围内。");
             policy = { ...policy, mainlandBudgetMicros: budgetCents * 10_000 };
           }

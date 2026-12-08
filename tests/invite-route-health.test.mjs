@@ -137,7 +137,7 @@ test("Direct deep answers, SSE close outcomes, Gemini cooldown, and mixed-langua
   const overview = await snapshot();
   assert.equal(overview.routeHealth.purposes.deep?.failures ?? 0, 0);
   assert.equal(overview.routeHealth.purposes.minutes?.failures ?? 0, 0);
-  assert.deepEqual(overview.routeHealth.purposes.answer, { primaryFailures: 1, skipped: 3, backupSuccesses: 2, failures: 1, truncated: 1,
+  assert.deepEqual(overview.routeHealth.purposes.answer, { primaryFailures: 1, skipped: 3, backupSuccesses: 2, failures: 1, clientAborted: 0, truncated: 1,
     reasons: { length: 1, refusal: 1 } });
   assert.doesNotMatch(JSON.stringify(overview.routeHealth), /confidential|Bearer|fixture|gls_/);
   // An upstream stopping after a text delta must still count as incomplete.
@@ -152,5 +152,31 @@ test("Direct deep answers, SSE close outcomes, Gemini cooldown, and mixed-langua
   assert.match(new TextDecoder().decode((await active.body.getReader().read()).value), /"content":"ok"/);
   cancel.abort();
   await cancelledUpstream.promise;
-  assert.equal((await snapshot()).routeHealth.purposes.deep?.failures ?? 0, 0);
+  const afterAbort = await snapshot();
+  assert.equal(afterAbort.routeHealth.purposes.deep?.failures ?? 0, 0);
+  assert.equal(afterAbort.routeHealth.purposes.deep?.clientAborted, 1);
+});
+
+test("Gemini front-door refusals back off exponentially (60s -> 5m -> 15m -> 60m) and reset on success", () => {
+  let time = 1_000_000;
+  const health = routeHealth(() => time);
+  const expectedDelays = [60_000, 300_000, 900_000, 3_600_000, 3_600_000];
+  for (const [index, delay] of expectedDelays.entries()) {
+    if (index > 0) {
+      assert.equal(health.skipGemini(true), true);
+      time = health.summary().geminiRetryAt;
+      assert.equal(health.skipGemini(true), false, `probe ${index + 1} allowed`);
+    }
+    health.geminiResult("provider_endpoint_unavailable");
+    assert.equal(health.summary().geminiRetryAt, time + delay);
+  }
+  time = health.summary().geminiRetryAt;
+  assert.equal(health.skipGemini(true), false);
+  health.geminiResult("aborted");
+  assert.equal(health.summary().geminiRetryAt, time);
+  assert.equal(health.skipGemini(true), false);
+  health.geminiResult();
+  assert.equal(health.summary().geminiRetryAt, null);
+  health.geminiResult("provider_endpoint_unavailable");
+  assert.equal(health.summary().geminiRetryAt, time + 60_000);
 });

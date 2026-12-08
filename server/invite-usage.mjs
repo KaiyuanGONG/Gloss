@@ -1,17 +1,109 @@
 // Standard USD rates from the providers' model pages (2026-12-02).
 // Providers can apply free usage, account discounts and different rates.
-const chatRates = new Map([
+export const chatRates = new Map([
   ["gemini::gemini-3.5-flash-lite", { input: 0.30, cached: 0.03, output: 2.50 }],
   ["openai::gpt-5.4-mini", { input: 0.75, cached: 0.075, output: 4.50 }],
   ["openai::gpt-5.4-mini-2026-03-17", { input: 0.75, cached: 0.075, output: 4.50 }],
   ["anthropic::claude-sonnet-5-5", { input: 2, cached: 0.10, output: 10 }],
   ["anthropic::claude-haiku-5-5", { input: 0.10, cached: 0.01, output: 0.50 }],
 ]);
-const speechRates = new Map([["gpt-transcribe", 0.0045], ["gpt-4o-mini-transcribe", 0.003], ["gpt-4o-transcribe", 0.006]]);
+export const speechRates = new Map([["gpt-transcribe", 0.0045], ["gpt-4o-mini-transcribe", 0.003], ["gpt-4o-transcribe", 0.006]]);
+const openRouterChatRates = new Map([
+  ["google/gemini-3.5-flash-lite", { input: 0.30, cached: 0.03, output: 2.50 }],
+  ["google/gemini-3.1-flash-lite", { input: 0.25, cached: 0.025, output: 1.50 }],
+  ["google/gemini-2.5-flash-lite", { input: 0.10, cached: 0.01, output: 0.40 }],
+  ["openai/gpt-5.4-mini", { input: 0.75, cached: 0.075, output: 4.50 }],
+  ["anthropic/claude-sonnet-5.5", { input: 2, cached: 0.10, output: 10 }],
+  ["anthropic/claude-haiku-5.5", { input: 0.10, cached: 0.01, output: 0.50 }],
+  ["qwen/qwen3.6-flash", { input: 0.325, cached: 0.0325, output: 1.95 }],
+  ["qwen/qwen3.6-plus", { input: 0.40, cached: 0.04, output: 2.40 }],
+]);
+const openRouterSpeechRates = new Map([
+  ["qwen/qwen3-asr-0.6b", 0.0002],
+  ["nvidia/parakeet-tdt-0.6b-v3", 0.0002],
+]);
+export const searchRates = new Map([
+  ["tavily", 0.008],
+  ["brave", 0.005],
+  ["bocha", 0.005],
+  ["deepseek", 0.00075],
+  ["searxng", 0],
+]);
+export const QUOTA_COST_ASSUMPTIONS = {
+  segmentsPerMin: 12,
+  translateInputTokens: 350,
+  translateOutputTokens: 60,
+  answerInputTokens: 3000,
+  answerOutputTokens: 400,
+  deepInputTokens: 6000,
+  deepOutputTokens: 1200,
+};
 const maxMetadataBytes = 64 * 1024;
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const dollars = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const ratesFor = target => chatRates.get(target.provider + "::" + target.model);
+
+export function listChatRate(target) {
+  if (!target) return undefined;
+  const direct = ratesFor(target);
+  if (direct) return direct;
+  if (target.provider === "openrouter") return openRouterChatRates.get(target.model.replace(/:.*$/, ""));
+  return undefined;
+}
+
+export function listSpeechRate(target) {
+  if (!target) return undefined;
+  if (target.provider === "openai") return speechRates.get(target.model);
+  if (target.provider === "openrouter") {
+    const bare = target.model.replace(/:.*$/, "");
+    return openRouterSpeechRates.get(bare) ?? speechRates.get(bare);
+  }
+  return speechRates.get(target.model);
+}
+
+export function describeProfilePricing(routing, searchKind = null) {
+  const { publicModels, chatChains, sttChain } = routing;
+  const sttTarget = sttChain?.[0];
+  const translateTarget = chatChains?.get(publicModels?.translate ?? publicModels?.chat)?.[0];
+  const chatTarget = chatChains?.get(publicModels?.chat)?.[0];
+  const deepTarget = chatChains?.get(publicModels?.deep ?? publicModels?.chat)?.[0];
+  const speechPerMinUsd = listSpeechRate(sttTarget) ?? null;
+  const translateRate = listChatRate(translateTarget);
+  const chatRate = listChatRate(chatTarget);
+  const deepRate = listChatRate(deepTarget);
+  const { segmentsPerMin, translateInputTokens, translateOutputTokens, answerInputTokens, answerOutputTokens, deepInputTokens, deepOutputTokens } = QUOTA_COST_ASSUMPTIONS;
+  const translatePerMinUsd = translateRate
+    ? (segmentsPerMin * (translateInputTokens * translateRate.input + translateOutputTokens * translateRate.output)) / 1e6
+    : null;
+  const answerPerCallUsd = chatRate
+    ? (answerInputTokens * chatRate.input + answerOutputTokens * chatRate.output) / 1e6
+    : null;
+  const deepPerCallUsd = deepRate
+    ? (deepInputTokens * deepRate.input + deepOutputTokens * deepRate.output) / 1e6
+    : null;
+  const searchPerCallUsd = searchKind ? (searchRates.get(searchKind) ?? null) : 0;
+  const unpriced = [];
+  if (speechPerMinUsd === null) unpriced.push("听写");
+  if (translatePerMinUsd === null) unpriced.push("实时翻译");
+  if (answerPerCallUsd === null) unpriced.push("普通问答");
+  if (deepPerCallUsd === null) unpriced.push("深度问答");
+  if (searchKind && searchPerCallUsd === null) unpriced.push("联网查询");
+  return {
+    speechPerMinUsd,
+    translatePerMinUsd,
+    answerPerCallUsd,
+    deepPerCallUsd,
+    searchPerCallUsd,
+    searchKind: searchKind ?? null,
+    models: {
+      stt: sttTarget?.model ?? null,
+      translate: translateTarget?.model ?? null,
+      chat: chatTarget?.model ?? null,
+      deep: deepTarget?.model ?? null,
+    },
+    unpriced,
+  };
+}
 
 export function includeInviteUsage(target) { return !!ratesFor(target); }
 

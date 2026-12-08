@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { INVITE_MS, openInviteStore } from "../server/invite-store.mjs";
+import { DEFAULT_MAINLAND_BUDGET_CENTS, DEFAULT_TRIAL_LIMITS, INVITE_MS, openInviteStore } from "../server/invite-store.mjs";
 
 const iso = ms => new Date(ms).toISOString();
 const hash = str => createHash("sha256").update(str).digest("hex");
@@ -127,4 +127,46 @@ test("Deleting revoked invitations rolls back the full selection and cleans up l
   assert.deepEqual(store.listApplications(), []);
   assert.equal(store.overview().usage.answers, 0);
   assert.throws(() => store.issueOnce("Linked invitation", code), { status: 409, code: "INVITE_ISSUE_DELETED" });
+});
+
+test("Legacy databases auto-create invite_settings, persist per-profile default limits, and aggregate historical pricing", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gloss-settings-migration-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "store.sqlite");
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`CREATE TABLE invitations (
+    id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, token_hash TEXT UNIQUE,
+    expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0,
+    requests INTEGER NOT NULL DEFAULT 0, minute INTEGER, minute_requests INTEGER NOT NULL DEFAULT 0
+  )`);
+  legacy.close();
+  const at = Date.UTC(2026, 11, 2);
+  const store = openInviteStore(file, { now: () => at });
+  try {
+    assert.deepEqual(store.getAllDefaultLimits(), {
+      default: { ...DEFAULT_TRIAL_LIMITS, requests: 6000 },
+      direct: { ...DEFAULT_TRIAL_LIMITS, requests: 6000 },
+      mainland: { ...DEFAULT_TRIAL_LIMITS, requests: 6000, budgetCents: DEFAULT_MAINLAND_BUDGET_CENTS },
+    });
+    const customMainland = { speechMinutes: 200, answers: 80, deepAnswers: 5, webSearches: 10, requests: 100_000, budgetCents: 1_000 };
+    store.setDefaultLimits("mainland", customMainland);
+    assert.throws(() => store.setDefaultLimits("mainland", { ...customMainland, budgetCents: 1_001 }), { status: 400 });
+    assert.throws(() => store.setDefaultLimits("default", { ...DEFAULT_TRIAL_LIMITS, requests: 100_001 }), { status: 400 });
+    assert.throws(() => store.setDefaultLimits("default", { ...DEFAULT_TRIAL_LIMITS, requests: 6000, budgetCents: 8 }), { status: 400 });
+    assert.deepEqual(store.getDefaultLimits("mainland"), customMainland);
+    store.close();
+    const reopened = openInviteStore(file, { now: () => at });
+    try {
+      assert.deepEqual(reopened.getDefaultLimits("mainland"), customMainland);
+      const invite = reopened.issue("priced", "direct");
+      const token = newToken();
+      reopened.redeem(invite.code, token, { directEnabled: true });
+      const lease = reopened.reserve(token, 0, { purpose: "stt", speechMs: 30_000 });
+      lease.recordCost("estimated", 4_500);
+      lease.release();
+      assert.deepEqual(reopened.historicalPricing(), {
+        direct: { invites: 1, pricedRequests: 1, requests: 1, speechMs: 30_000, totalMicros: 4_500 },
+      });
+    } finally { reopened.close(); }
+  } finally { try { store.close(); } catch { /* already closed */ } }
 });

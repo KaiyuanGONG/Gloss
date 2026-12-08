@@ -52,13 +52,13 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/styles.css?v=3">
+  <link rel="stylesheet" href="/styles.css?v=4">
   <link rel="stylesheet" href="/fx.css?v=2">
   <link rel="modulepreload" href="/config.js?v=3">
   <link rel="modulepreload" href="/demo.js?v=2">
   <link rel="modulepreload" href="/scenes.js?v=2">
   <link rel="modulepreload" href="/fx.js?v=2">
-  <script type="module" src="/main.js?v=4"></script>
+  <script type="module" src="/main.js?v=5"></script>
 </head>
 <body>
   <canvas class="aura" data-aura aria-hidden="true"></canvas>
@@ -1304,6 +1304,16 @@
             <option value="mainland" data-zh="中国大陆" data-en="Mainland China">中国大陆</option>
             <option value="other" data-zh="其他地区" data-en="Elsewhere">其他地区</option>
           </select>
+          <label for="apply-note">
+            <span lang="zh-CN">使用场景或备注<span class="label-optional">（选填）</span></span>
+            <span lang="en">Use case or note<span class="label-optional"> (optional)</span></span>
+          </label>
+          <textarea id="apply-note" name="note" rows="3" maxlength="500"
+            placeholder="如：外语上课、技术面试或客户会议；也可留期望额度或体验需求"
+            data-placeholder-zh="如：外语上课、技术面试或客户会议；也可留期望额度或体验需求"
+            data-placeholder-en="e.g., lectures, interviews, or client calls — or any specific trial needs"
+            aria-describedby="apply-note-count apply-status"></textarea>
+          <span id="apply-note-count" class="apply-note-count" aria-live="off">0 / 500</span>
           <label class="consent">
             <input id="apply-consent" name="consent" type="checkbox" required>
             <span lang="zh-CN">我同意 Gloss 把邀请链接发到这个邮箱，并已阅读<a href="/privacy">隐私说明</a>。</span>

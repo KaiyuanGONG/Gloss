@@ -3,11 +3,11 @@
 import express from "express";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { DEFAULT_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
+import { DEFAULT_MAINLAND_BUDGET_CENTS, MAX_TRIAL_LIMITS, inviteError, validateTrialLimits } from "./invite-store.mjs";
 import { attachInviteLanding } from "./invite-landing.mjs";
 import { attachInviteAdmin } from "./invite-admin.mjs";
 import { createInviteApplications } from "./invite-admin-applications.mjs";
-import { includeInviteUsage, observeInviteSpend, openRouterKeyStatus } from "./invite-usage.mjs";
+import { QUOTA_COST_ASSUMPTIONS, describeProfilePricing, includeInviteUsage, observeInviteSpend, openRouterKeyStatus } from "./invite-usage.mjs";
 import { createMainlandQuote, mainlandInviteModels } from "./invite-mainland.mjs";
 import { scheduleProvider, waitForRetry, withRetryAfter } from "./provider-queue.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
@@ -460,15 +460,20 @@ export function createInviteGateway({
   }) : [];
   if (directModels) buildRouting(directModels, pool, deepOptions);
   function snapshot(profile, requested) {
-    const limits = { ...DEFAULT_TRIAL_LIMITS, requests: store.requestLimit };
-    for (const key of Object.keys(limits)) {
-      if (requested?.[key] === undefined) continue;
-      const value = requested[key];
-      if (!Number.isSafeInteger(value) || value < (key === "deepAnswers" || key === "webSearches" ? 0 : 1) || value > (key === "requests" ? store.requestLimit : 10_000))
-        bad("Invalid invitation quota.");
-      limits[key] = value;
+    const defaults = store.getDefaultLimits(profile);
+    const { budgetCents: defaultBudgetCents, ...baseLimits } = defaults;
+    const validated = validateTrialLimits(profile, requested, {
+      maxRequests: Math.max(MAX_TRIAL_LIMITS.requests, store.requestLimit),
+      allowPartial: true,
+    });
+    const { budgetCents, ...quotas } = validated;
+    const limits = { ...baseLimits, ...quotas };
+    const policy = { models: templates[profile], limits, deepChoices: profile === "direct" ? deepOptions : [] };
+    if (profile === "mainland") {
+      const cents = budgetCents ?? defaultBudgetCents ?? DEFAULT_MAINLAND_BUDGET_CENTS;
+      policy.mainlandBudgetMicros = cents * 10_000;
     }
-    return { models: templates[profile], limits, deepChoices: profile === "direct" ? deepOptions : [] };
+    return policy;
   }
   const app = express();
   const speechQueue = Symbol("invite speech");
@@ -509,6 +514,15 @@ export function createInviteGateway({
     upstreamErrors: upstreamErrors.list,
     routeHealth: health.summary,
     openRouterStatus: openRouterKeyStatus(pool.openrouter, upstreamFetch),
+    pricing: () => ({
+      assumptions: QUOTA_COST_ASSUMPTIONS,
+      profiles: Object.fromEntries(
+        Object.entries(routes)
+          .filter(([, routing]) => Boolean(routing))
+          .map(([profile, routing]) => [profile, describeProfilePricing(routing, searchFor(profile)?.kind ?? null)]),
+      ),
+      history: store.historicalPricing(),
+    }),
     modelSummary: (profile, policy) => {
       try {
         const { publicModels, sources } = routingFor({ profile, policy });
@@ -809,7 +823,7 @@ export function createInviteGateway({
             else if (i > 0) health.count(purpose, "backupSuccesses");
             return;
           } catch (error) {
-            if (target.provider === "gemini") health.geminiResult(error.upstreamInfo?.reason);
+            if (target.provider === "gemini") health.geminiResult(signal.aborted ? "aborted" : error.upstreamInfo?.reason);
             if (!i && !res.headersSent && !signal.aborted) health.count(purpose, "primaryFailures");
             if (signal.aborted || res.headersSent) throw error;
             if (!isLast && (RETRYABLE_UPSTREAM.has(error.status) || !error.status || (!speech && error.upstreamInfo?.reason))) continue;
@@ -823,6 +837,8 @@ export function createInviteGateway({
       } catch (error) {
         if (!res.destroyed || res.writableFinished || signal.reason?.name === "TimeoutError")
           health.count(purpose, "failures", signal.reason?.name === "TimeoutError" ? "timeout" : res.headersSent ? "incomplete" : "request_error");
+        else if (controller.signal.aborted)
+          health.count(purpose, "clientAborted");
         throw error;
       } finally {
         controller.abort();

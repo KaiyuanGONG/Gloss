@@ -2253,7 +2253,8 @@ html[data-lang="zh"] .demo-ctrl[data-demo-toggle] { min-width: 3.4rem; }
 }
 .apply label { font-weight: 600; font-size: .93rem; }
 .apply label:not(:first-child) { margin-top: .55rem; }
-.apply input[type="email"], .apply select {
+.apply .label-optional { font-weight: 400; color: var(--faint); font-size: .86rem; }
+.apply input[type="email"], .apply select, .apply textarea {
   width: 100%;
   min-height: 2.9rem;
   padding: 0 .85rem;
@@ -2264,9 +2265,21 @@ html[data-lang="zh"] .demo-ctrl[data-demo-toggle] { min-width: 3.4rem; }
   font: inherit;
   transition: border-color .16s var(--ease-out);
 }
-.apply input[type="email"]:hover, .apply select:hover { border-color: var(--accent-rim); }
-.apply input[type="email"]::placeholder { color: var(--faint); }
-.apply input[aria-invalid="true"], .apply select[aria-invalid="true"] { border-color: var(--red); }
+.apply textarea {
+  min-height: 4.8rem;
+  padding: .65rem .85rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+.apply input[type="email"]:hover, .apply select:hover, .apply textarea:hover { border-color: var(--accent-rim); }
+.apply input[type="email"]::placeholder, .apply textarea::placeholder { color: var(--faint); }
+.apply input[aria-invalid="true"], .apply select[aria-invalid="true"], .apply textarea[aria-invalid="true"] { border-color: var(--red); }
+.apply-note-count {
+  text-align: right;
+  font-size: .78rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
 .apply .consent {
   display: flex;
   gap: .6rem;

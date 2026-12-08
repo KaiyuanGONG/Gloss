@@ -4,11 +4,19 @@ import express from "express";
 import { publicInviteAddress } from "./invite-admin-applications.mjs";
 import { ADMIN_SESSION_MS, clientAddress } from "./invite-admin-auth.mjs";
 import { renderAdminPage } from "./invite-admin-ui/page.mjs";
-import { DEFAULT_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
+import { MAX_TRIAL_LIMITS, inviteError } from "./invite-store.mjs";
 
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const invitationIdPattern = /^[a-f0-9]{24}$/;
-const maxAddition = { days: 30, speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, webSearches: 10_000, requests: 10_000, budgetCents: 100 };
+const maxAddition = {
+  days: 30,
+  speechMinutes: MAX_TRIAL_LIMITS.speechMinutes,
+  answers: MAX_TRIAL_LIMITS.answers,
+  deepAnswers: MAX_TRIAL_LIMITS.deepAnswers,
+  webSearches: MAX_TRIAL_LIMITS.webSearches,
+  requests: MAX_TRIAL_LIMITS.requests,
+  budgetCents: MAX_TRIAL_LIMITS.budgetCents,
+};
 
 function loginAttempts() {
   const failures = new Map();
@@ -29,7 +37,7 @@ function loginAttempts() {
 }
 
 export function attachInviteAdmin(app, {
-  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, openRouterStatus, modelSummary, upstreamErrors, routeHealth,
+  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, openRouterStatus, modelSummary, upstreamErrors, routeHealth, pricing,
 }) {
   const base = new URL(publicAddress);
   const secure = base.protocol === "https:";
@@ -51,9 +59,15 @@ export function attachInviteAdmin(app, {
       "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" });
     next();
   });
-  app.get("/v1/admin", (_req, res) => res.type("html").send(renderAdminPage({
-    mainlandEnabled, issueProfile, allowApplications: !!trialApplications, limits: { ...DEFAULT_TRIAL_LIMITS, requests: store.requestLimit },
-  })));
+  app.get("/v1/admin", (_req, res) => {
+    const defaultLimits = store.getAllDefaultLimits();
+    res.type("html").send(renderAdminPage({
+      mainlandEnabled, issueProfile, allowApplications: !!trialApplications,
+      defaultLimits,
+      limits: defaultLimits[issueProfile],
+      maxRequests: Math.max(MAX_TRIAL_LIMITS.requests, store.requestLimit),
+    }));
+  });
   // Each file is named relative to its folder: a folder above it whose name
   // starts with a dot (an install under ~/.local, say) is then not refused.
   const assets = { "app.mjs": "./invite-admin-ui/", "styles.css": "./invite-admin-ui/", "favicon.svg": "../public/" };
@@ -98,8 +112,24 @@ export function attachInviteAdmin(app, {
     auth.logout(res.locals.adminToken);
     res.clearCookie(cookie, cookieOptions).json({ ok: true });
   });
-  app.get(api + "/overview", async (_req, res) => res.json({ ...store.overview(), openrouter: await openRouterStatus(),
-    upstreamErrors: upstreamErrors?.() ?? [], routeHealth: routeHealth?.() }));
+  app.get(api + "/overview", async (_req, res) => res.json({
+    ...store.overview(),
+    openrouter: await openRouterStatus(),
+    upstreamErrors: upstreamErrors?.() ?? [],
+    routeHealth: routeHealth?.(),
+    defaultLimits: store.getAllDefaultLimits(),
+    pricing: pricing?.() ?? null,
+  }));
+  app.post(api + "/default-limits", (req, res) => {
+    const { profile, limits } = req.body ?? {};
+    if (profile !== undefined && profile !== "" && profile !== issueProfile && profile !== "mainland")
+      return res.status(400).json({ error: { message: "未知的邀请类型。" } });
+    const selected = profile === "mainland" ? "mainland" : issueProfile;
+    if (selected === "mainland" && !mainlandEnabled)
+      return res.status(503).json({ error: { message: "大陆邀请尚未启用。" } });
+    store.setDefaultLimits(selected, limits);
+    res.json({ defaultLimits: store.getAllDefaultLimits() });
+  });
   const describeInvite = ({ policy, ...item }) => ({ ...item, ...modelSummary(item.profile ?? "default", policy) });
   app.get(api + "/invitations", (req, res) => {
     const { before, q, profile, status } = req.query;

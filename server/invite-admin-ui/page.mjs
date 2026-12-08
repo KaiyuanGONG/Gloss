@@ -1,3 +1,5 @@
+import { DEFAULT_MAINLAND_BUDGET_CENTS, DEFAULT_TRIAL_LIMITS, MAX_TRIAL_LIMITS } from "../invite-store.mjs";
+
 // The owl of the main app (src/components/app/gloss-mark.tsx), coloured by the stylesheet.
 const owl = `<svg class="owl" viewBox="0 0 200 120" aria-hidden="true">
   <g fill="none" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
@@ -40,25 +42,29 @@ function applicationsPanel() {
       </section>`;
 }
 
-function limitFields(limits) {
-  return `<label>听写（分钟）<input name="speechMinutes" type="number" inputmode="numeric" min="1" max="10000" value="${limits.speechMinutes ?? 120}" required></label>
-              <label>普通问答（次）<input name="answers" type="number" inputmode="numeric" min="1" max="10000" value="${limits.answers ?? 60}" required></label>
-              <label>深度问答（次）<input name="deepAnswers" type="number" inputmode="numeric" min="0" max="10000" value="${limits.deepAnswers ?? 10}" required></label>
-              <label>联网查询（次）<input name="webSearches" type="number" inputmode="numeric" min="0" max="10000" value="${limits.webSearches ?? 20}" required></label>
-              <label>总请求（次）<input name="requests" type="number" inputmode="numeric" min="1" max="${limits.requests ?? 6000}" value="${limits.requests ?? 6000}" required></label>`;
+function limitFields(limits, maxRequests = MAX_TRIAL_LIMITS.requests) {
+  const requestMax = Math.max(MAX_TRIAL_LIMITS.requests, maxRequests);
+  return `<label>听写（分钟）<input name="speechMinutes" type="number" inputmode="numeric" min="1" max="${MAX_TRIAL_LIMITS.speechMinutes}" value="${limits.speechMinutes ?? DEFAULT_TRIAL_LIMITS.speechMinutes}" required></label>
+              <label>普通问答（次）<input name="answers" type="number" inputmode="numeric" min="1" max="${MAX_TRIAL_LIMITS.answers}" value="${limits.answers ?? DEFAULT_TRIAL_LIMITS.answers}" required></label>
+              <label>深度问答（次）<input name="deepAnswers" type="number" inputmode="numeric" min="0" max="${MAX_TRIAL_LIMITS.deepAnswers}" value="${limits.deepAnswers ?? DEFAULT_TRIAL_LIMITS.deepAnswers}" required></label>
+              <label>联网查询（次）<input name="webSearches" type="number" inputmode="numeric" min="0" max="${MAX_TRIAL_LIMITS.webSearches}" value="${limits.webSearches ?? DEFAULT_TRIAL_LIMITS.webSearches}" required></label>
+              <label>总请求（次）<input name="requests" type="number" inputmode="numeric" min="1" max="${requestMax}" value="${limits.requests ?? 6000}" required></label>`;
 }
 
-function applicationDialogs(limits) {
+function applicationDialogs(limits, mainlandDefaults, maxRequests) {
   return `<dialog id="approval-dialog" aria-labelledby="approval-title">
     <form id="approval-form" method="dialog" novalidate>
       <h2 id="approval-title">定制试用邀请</h2>
       <p class="hint" id="approval-email"></p>
+      <p class="hint application-dialog-note" id="approval-note" hidden></p>
       <label>受邀者备注<input id="approval-label" type="text" autocomplete="off"></label>
       <label>试用路线<select id="approval-profile"></select></label>
       <div class="limit-fields">
-        ${limitFields(limits)}
-        <label id="approval-budget-field" hidden>大陆预算（美分）<input name="budgetCents" type="number" inputmode="numeric" min="1" max="100" value="8" required disabled></label>
+        ${limitFields(limits, maxRequests)}
+        <label id="approval-budget-field" hidden>大陆预算（美分）<input name="budgetCents" type="number" inputmode="numeric" min="1" max="${MAX_TRIAL_LIMITS.budgetCents}" value="${mainlandDefaults.budgetCents ?? DEFAULT_MAINLAND_BUDGET_CENTS}" required disabled></label>
       </div>
+      <div class="limits-footer"><button type="button" class="secondary" id="approval-save-defaults">保存为默认</button></div>
+      <div id="approval-cost-estimate" class="cost-estimate" aria-live="polite" hidden></div>
       <p id="approval-error" class="inline-error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" class="secondary" data-close>取消</button>
@@ -77,8 +83,10 @@ function applicationDialogs(limits) {
   </dialog>`;
 }
 
-export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits = {}, allowApplications = false } = {}) {
+export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits = {}, defaultLimits, maxRequests = MAX_TRIAL_LIMITS.requests, allowApplications = false } = {}) {
   const defaultProfile = issueProfile === "direct" ? "direct" : "default";
+  const activeLimits = defaultLimits?.[defaultProfile] ?? { ...DEFAULT_TRIAL_LIMITS, requests: 6000, ...limits };
+  const mainlandDefaults = defaultLimits?.mainland ?? { ...DEFAULT_TRIAL_LIMITS, requests: activeLimits.requests ?? 6000, ...limits, budgetCents: DEFAULT_MAINLAND_BUDGET_CENTS };
   return `<!doctype html>
 <html lang="${adminLanguage}">
 <head>
@@ -155,7 +163,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
         <summary>最近的上游错误</summary>
         <p id="route-recovery" class="hint"></p>
         <div class="route-table-scroll"><table id="route-outcomes"><caption>本次网关启动以来</caption>
-          <thead><tr><th>用途</th><th>首选失败</th><th>暂跳首选</th><th>备用成功</th><th>最终失败</th><th>输出截断</th><th>结束原因</th></tr></thead>
+          <thead><tr><th>用途</th><th>首选失败</th><th>暂跳首选</th><th>备用成功</th><th>最终失败</th><th>客户端取消</th><th>输出截断</th><th>结束原因</th></tr></thead>
           <tbody id="route-outcome-list"></tbody>
         </table></div>
         <ol id="upstream-error-list" class="hint"></ol>
@@ -225,9 +233,12 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       <details class="trial-limits">
         <summary>试用额度</summary>
         <div class="limit-fields">
-          ${limitFields(limits)}
+          ${limitFields(activeLimits, maxRequests)}
+          <label id="issue-budget-field" hidden>大陆预算（美分）<input name="budgetCents" type="number" inputmode="numeric" min="1" max="${MAX_TRIAL_LIMITS.budgetCents}" value="${mainlandDefaults.budgetCents ?? DEFAULT_MAINLAND_BUDGET_CENTS}" required disabled></label>
         </div>
+        <div class="limits-footer"><button type="button" class="secondary" id="issue-save-defaults">保存为默认</button></div>
       </details>
+      <div id="issue-cost-estimate" class="cost-estimate" aria-live="polite" hidden></div>
       <p id="issue-error" class="inline-error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" class="secondary" data-close>取消</button>
@@ -270,7 +281,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
     </form>
   </dialog>
 
-  ${allowApplications ? applicationDialogs(limits) : ""}
+  ${allowApplications ? applicationDialogs(activeLimits, mainlandDefaults, maxRequests) : ""}
 
   <dialog id="models-dialog" aria-labelledby="models-title">
     <h2 id="models-title">模型配置</h2>
