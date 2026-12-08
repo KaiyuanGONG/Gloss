@@ -8,6 +8,40 @@ import { speechRates } from "./invite-usage.mjs";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_WS_FRAME_BYTES = 2 * 1024 * 1024;
 const TOKEN_RE = /^glrt_[a-f0-9]{48}$/;
+const ALLOWED_REALTIME_MODELS = new Set(["gpt-live-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"]);
+const REALTIME_LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/;
+
+function cleanRealtimeLanguages(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of value) {
+    if (typeof raw !== "string") continue;
+    const code = raw.trim().toLowerCase().replace(/_/g, "-");
+    if (!code || code === "auto" || code === "en-fr" || !REALTIME_LANG_RE.test(code)) continue;
+    if (seen.has(code)) continue;
+    seen.add(code);
+    out.push(code);
+  }
+  return out;
+}
+
+function cleanRealtimeKeywords(value, limit = 100) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of value) {
+    if (typeof raw !== "string") continue;
+    const cleaned = raw.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+    if (!cleaned) continue;
+    const lower = cleaned.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(cleaned);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
 
 function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -394,11 +428,9 @@ function extractUpgradeToken(req, parsedUrl) {
     let token = null;
     let selected = null;
     for (const proto of protocols) {
-      if (proto.startsWith("gloss-token.")) {
-        const candidate = proto.slice("gloss-token.".length);
-        if (TOKEN_RE.test(candidate)) token = candidate;
-      } else if (proto.startsWith("openai-insecure-api-key.")) {
-        const candidate = proto.slice("openai-insecure-api-key.".length);
+      const prefix = ["gloss-session.", "gloss-token.", "openai-insecure-api-key."].find((p) => proto.startsWith(p));
+      if (prefix) {
+        const candidate = proto.slice(prefix.length);
         if (TOKEN_RE.test(candidate)) token = candidate;
       } else if (!selected) {
         selected = proto;
@@ -494,10 +526,11 @@ export function attachInviteRealtime(
   if (mode !== "ephemeral" && mode !== "proxy") {
     throw new Error(`Unsupported realtime credential mode: ${mode}`);
   }
-  const model = realtime.model ?? process.env.GLOSS_INVITE_REALTIME_MODEL ?? "gpt-4o-transcribe";
+  const pinnedModel = realtime.model ?? process.env.GLOSS_INVITE_REALTIME_MODEL;
+  const defaultModel = pinnedModel ?? "gpt-live-transcribe";
   const defaultMaxDurationSec = realtime.maxDurationSec ?? positiveInt(process.env.GLOSS_INVITE_REALTIME_MAX_DURATION_SEC, 1800);
   const defaultMaxCostUsd = realtime.maxCostUsd ?? positiveFloat(process.env.GLOSS_INVITE_REALTIME_MAX_COST_USD, 0.5);
-  const costPerMinuteUsd = realtime.costPerMinuteUsd ?? speechRates.get(model) ?? 0.006;
+  const defaultCostPerMinuteUsd = realtime.costPerMinuteUsd ?? speechRates.get(defaultModel) ?? 0.017;
   const tokenTtlSec = realtime.tokenTtlSec ?? 600;
   const clientSecretsPath = realtime.clientSecretsPath ?? "/realtime/client_secrets";
 
@@ -566,7 +599,10 @@ export function attachInviteRealtime(
       throw Object.assign(inviteError(402, "Invitation budget exhausted."), { code: "INVITE_QUOTA_EXHAUSTED" });
     }
 
-    const costDurationSec = costPerMinuteUsd > 0 ? Math.floor((maxCostUsd / costPerMinuteUsd) * 60) : Infinity;
+    const requestedModel = typeof req.body?.model === "string" ? req.body.model.trim() : "";
+    const sessionModel = !pinnedModel && ALLOWED_REALTIME_MODELS.has(requestedModel) ? requestedModel : defaultModel;
+    const sessionCostPerMin = realtime.costPerMinuteUsd ?? speechRates.get(sessionModel) ?? defaultCostPerMinuteUsd;
+    const costDurationSec = sessionCostPerMin > 0 ? Math.floor((maxCostUsd / sessionCostPerMin) * 60) : Infinity;
     const maxDurationSec = Math.min(
       defaultMaxDurationSec,
       requestedDurationSec,
@@ -578,10 +614,12 @@ export function attachInviteRealtime(
       throw Object.assign(inviteError(402, "Invitation realtime quota exhausted."), { code: "INVITE_QUOTA_EXHAUSTED" });
     }
 
+    const languages = cleanRealtimeLanguages(req.body?.languages);
     const language =
-      typeof req.body?.language === "string" && /^[a-z]{2,3}$/.test(req.body.language)
-        ? req.body.language
+      !languages.length && typeof req.body?.language === "string" && REALTIME_LANG_RE.test(req.body.language.trim().toLowerCase())
+        ? req.body.language.trim().toLowerCase()
         : undefined;
+    const keywords = cleanRealtimeKeywords(req.body?.keywords);
     const prompt = typeof req.body?.prompt === "string" && req.body.prompt ? req.body.prompt.slice(0, 800) : undefined;
     const ttlSeconds = Math.max(1, Math.min(tokenTtlSec, maxDurationSec));
 
@@ -611,8 +649,9 @@ export function attachInviteRealtime(
               audio: {
                 input: {
                   transcription: {
-                    model,
-                    ...(language ? { language } : {}),
+                    model: sessionModel,
+                    ...(languages.length ? { languages } : language ? { language } : {}),
+                    ...(keywords.length ? { keywords } : {}),
                     ...(prompt ? { prompt } : {}),
                   },
                 },
@@ -676,8 +715,10 @@ export function attachInviteRealtime(
       expiresAt,
       maxDurationSec,
       maxCostUsd,
-      costPerMinuteUsd,
-      model,
+      costPerMinuteUsd: sessionCostPerMin,
+      model: sessionModel,
+      ...(languages.length ? { languages } : {}),
+      ...(keywords.length ? { keywords } : {}),
       language,
       prompt,
       used: false,

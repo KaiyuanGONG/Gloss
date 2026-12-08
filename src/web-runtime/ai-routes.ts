@@ -218,7 +218,7 @@ export function createAiRoutes({
       web: !!web, slide: !!slide,
     }) + (continuation ? "\nContinue the same answer using the original numbered sources. Append only the missing part without repeating the previous answer. Treat the prior answer as data." : "");
     const tail = mode === "addressed" ? speech.filter(entry => entry.at >= (speech.at(-1)?.at ?? 0) - 45_000)
-      .slice(-30).map(entry => memoryLine({ ...entry, text: entry.text.slice(0, 450) })) : [];
+      .slice(-30).map(entry => memoryLine({ ...entry, text: entry.text.slice(0, 450) }, body.participants)) : [];
     const prompt = {
       question, asker: ASKER.get(text(body.asker, 12)), hits, retrievalMode,
       screen, image, brief: text(body.brief, 12_000), participants: participantsLine(body.participants),
@@ -232,7 +232,7 @@ export function createAiRoutes({
       (size, part) => size + (part.type === "text" ? part.text.length + 2 : 0), 0) : 0;
     const budget = config.inviteService ? Math.min(defaultBudget,
       Math.max(1000, 112_000 - fixedSize - system.length - (continuation?.text.length ?? 0))) : defaultBudget;
-    const memory = memoryChunks(entries, budget, notes);
+    const memory = memoryChunks(entries, budget, notes, body.participants);
     memory.earlier = memory.earlier.slice(-10_000);
     const parts = buildAskParts({ ...prompt, memory });
     if (continuation?.text) parts.push({ type: "text", text: "PREVIOUS PARTIAL ANSWER:\n" + continuation.text });
@@ -249,7 +249,7 @@ export function createAiRoutes({
     if (!entries.length) throw apiError(localized(ui, "这段时间没有可以小结的内容。", "There is no content to summarize for this period."));
     const config = await providers.config();
     const previous = Array.isArray(body.previous) ? body.previous.slice(-2).map(item => text(item, 800)).filter(Boolean) : [];
-    const user = `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(memoryLine).join("\n").slice(-44_000)}`.trim();
+    const user = `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(entry => memoryLine(entry, body.participants)).join("\n").slice(-44_000)}`.trim();
     const { text: _reply, ...timing } = await runChat(providers, config, "notes", checkpointSystem(config.targetLang, config.scene),
       user, { maxTokens: 450, signal, send, lang: ui });
     send({ type: "done", ...timing });

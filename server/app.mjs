@@ -120,6 +120,7 @@ import {
 } from "./glossary.mjs";
 import { activeGlossaryEntries, glossaryInstructions, termKey } from "../src/lib/glossary.mjs";
 import { memoryChunks, memoryLine } from "../src/lib/memory.mjs";
+import { cleanSpeakerRef } from "../src/lib/meeting-format.mjs";
 import { isLang, isMeetingLang, sttLanguage } from "../src/lib/languages.mjs";
 import { languageHints } from "./transcription-languages.mjs";
 import { autoLanguageHints } from "../src/lib/speech-script-guard.mjs";
@@ -234,28 +235,28 @@ function parseMemory(value) {
   return value.slice(-6000).flatMap((e) => {
     const body = text(e?.text, 4000);
     if (!body || !Number.isFinite(e.at)) return [];
+    const speakerRef = cleanSpeakerRef(e.speakerRef);
     return [
       {
         at: e.at,
         kind: e.kind === "screen" ? "screen" : "speech",
         ...(e.who === "me" || e.who === "them" ? { who: e.who } : {}),
-        ...(typeof e.spk === "string" && /^[A-H]$/.test(e.spk) ? { spk: e.spk } : {}),
+        ...(typeof e.spk === "string" && /^(?:[A-H]|S[1-9]\d*)$/.test(e.spk) ? { spk: e.spk } : {}),
+        ...(speakerRef ? { speakerRef } : {}),
         ...(Number.isInteger(e.n) && e.n > 0 ? { n: e.n } : {}),
         text: body,
       },
     ];
   });
 }
-/** Names the user gave to voices: "A = Marc; B = Sophie", or "". */
+/** Names the user gave to confirmed voices: "A = Marc; B = Sophie", or "". */
 function participantsLine(value) {
   if (!Array.isArray(value)) return "";
   const named = value
-    .filter((p) => /^[A-H]$/.test(p?.id) && text(p?.name, 40))
+    .filter((p) => /^(?:[A-H]|S[1-9]\d*)$/.test(p?.id) && text(p?.name, 40) && p?.confirmed !== false)
     .slice(0, 8)
     .map((p) => `${p.id} = ${text(p.name, 40)}`);
-  return named.length
-    ? `PARTICIPANTS (voices in the memory, THEM-A or SPEAKER-A is voice A): ${named.join("; ")}`
-    : "";
+  return named.length ? `PARTICIPANTS: ${named.join("; ")}` : "";
 }
 
 /** Running notes from the browser: [{ from, to, title, points }]. */
@@ -285,10 +286,10 @@ const ASKER = {
 // With running notes covering the older part, quick answers read less.
 const MEMORY_BUDGET = { quick: 48_000, quickWithNotes: 24_000, deep: 160_000 };
 /** What was said in the last `ms` before the latest speech, as memory lines. */
-function recentLines(entries, ms) {
+function recentLines(entries, ms, participants) {
   const speech = entries.filter((e) => e.kind === "speech");
   const last = speech.at(-1)?.at ?? 0;
-  return speech.filter((e) => e.at >= last - ms).slice(-30).map(memoryLine);
+  return speech.filter((e) => e.at >= last - ms).slice(-30).map((e) => memoryLine(e, participants));
 }
 
 export function createApp() {
@@ -490,6 +491,7 @@ export function createApp() {
           ? MEMORY_BUDGET.quickWithNotes
           : MEMORY_BUDGET.quick,
       notes,
+      body.participants,
     );
     const recent = entries
       .filter((e) => e.kind === "speech")
@@ -590,7 +592,7 @@ export function createApp() {
         memory,
         screen,
         image,
-        recent: mode === "addressed" ? recentLines(entries, 45_000) : [],
+        recent: mode === "addressed" ? recentLines(entries, 45_000, body.participants) : [],
         participants: participantsLine(body.participants),
         brief: text(body.brief, 12_000),
         context: sceneContext(config.sceneNote, { replyPreferences: true }),
@@ -654,7 +656,7 @@ export function createApp() {
         priority: "background",
         system: checkpointSystem(config.targetLang, config.scene),
         // After failed notes the next window spans their stretch too: keep its newest part, as the web version does.
-        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map(memoryLine).join("\n").slice(-44_000)}`.trim(),
+        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map((e) => memoryLine(e, body.participants)).join("\n").slice(-44_000)}`.trim(),
         maxTokens: 450,
         signal,
         onDelta: (delta, info) => send({ type: "delta", delta, ...info }),

@@ -30,6 +30,30 @@ function sanitizeSpeakerName(raw) {
 }
 
 /**
+ * Normalize either a speakers map `{ A: { name, confirmed } }` or a UI
+ * participants array `[{ id, name }]` into a lookup map. Items from a
+ * participants array represent user-confirmed labels unless `confirmed === false`.
+ * @param {unknown} value
+ * @returns {Record<string, { name?: string, confirmed?: boolean }> | null}
+ */
+export function speakerMapFromParticipants(value) {
+  if (!value || typeof value !== "object") return null;
+  if (!Array.isArray(value)) return /** @type {Record<string, { name?: string, confirmed?: boolean }>} */ (value);
+  /** @type {Record<string, { name?: string, confirmed?: boolean }>} */
+  const map = {};
+  let count = 0;
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const name = sanitizeSpeakerName(item.name);
+    if (!id || !name || item.confirmed === false) continue;
+    map[id] = { name, confirmed: true };
+    count++;
+  }
+  return count > 0 ? map : null;
+}
+
+/**
  * Resolve a speaker name ONLY when explicitly confirmed (`confirmed === true`).
  * Unconfirmed voiceprint labels or unconfirmed name suggestions never enter model input.
  * @param {MemoryEntry} e
@@ -55,16 +79,19 @@ function confirmedSpeakerName(e, speakers) {
       return sanitizeSpeakerName(entry.name);
     }
   }
+  const entry = e?.spk && speakers ? speakers[e.spk] : null;
+  if (entry && entry.confirmed === true) {
+    return sanitizeSpeakerName(entry.name);
+  }
   return "";
 }
 
 /**
  * @param {MemoryEntry} e
- * @param {Record<string, { name?: string, confirmed?: boolean }> | number} [speakers]
+ * @param {unknown} [speakers]
  */
 export function memoryLine(e, speakers) {
-  const speakerMap =
-    speakers && typeof speakers === "object" && !Array.isArray(speakers) ? speakers : null;
+  const speakerMap = speakerMapFromParticipants(speakers);
   const confirmedName = confirmedSpeakerName(e, speakerMap);
   const isMe =
     e.who === "me" || (e.speakerRef?.id === "me" && e.speakerRef.confirmed === true);
@@ -95,7 +122,7 @@ const DROP_STEP = 4;
  * @param {MemoryEntry[]} entries in the order they became known
  * @param {number} budgetChars
  * @param {{ from: number, to: number, title: string, points: string[] }[]} [notes]
- * @param {Record<string, { name?: string, confirmed?: boolean }>} [speakers]
+ * @param {unknown} [speakers]
  * @returns {{ earlier: string, chunks: string[], omitted: number }}
  */
 export function memoryChunks(entries, budgetChars, notes = [], speakers) {

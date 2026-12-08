@@ -7,7 +7,12 @@ export const chatRates = new Map([
   ["anthropic::claude-sonnet-5-5", { input: 2, cached: 0.10, output: 10 }],
   ["anthropic::claude-haiku-5-5", { input: 0.10, cached: 0.01, output: 0.50 }],
 ]);
-export const speechRates = new Map([["gpt-transcribe", 0.0045], ["gpt-4o-mini-transcribe", 0.003], ["gpt-4o-transcribe", 0.006]]);
+export const speechRates = new Map([
+  ["gpt-live-transcribe", 0.017],
+  ["gpt-transcribe", 0.0045],
+  ["gpt-4o-mini-transcribe", 0.003],
+  ["gpt-4o-transcribe", 0.006],
+]);
 const openRouterChatRates = new Map([
   ["google/gemini-3.5-flash-lite", { input: 0.30, cached: 0.03, output: 2.50 }],
   ["google/gemini-3.1-flash-lite", { input: 0.25, cached: 0.025, output: 1.50 }],
@@ -19,6 +24,7 @@ const openRouterChatRates = new Map([
   ["qwen/qwen3.6-plus", { input: 0.40, cached: 0.04, output: 2.40 }],
 ]);
 const openRouterSpeechRates = new Map([
+  ["microsoft/mai-transcribe-2.5", 0.00167],
   ["qwen/qwen3-asr-0.6b", 0.0002],
   ["nvidia/parakeet-tdt-0.6b-v3", 0.0002],
 ]);

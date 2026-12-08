@@ -47,7 +47,7 @@ test("archive precedes minutes, failed background work is retryable from replay,
     const folder = path.join(local.library,saved.folder);
     const transcript = readFileSync(path.join(folder,"transcript.md"),"utf8");
     assert.match(transcript,/Lin 开工/);
-    assert.match(transcript,/说话人 C 跟进/);
+    assert.match(transcript,/对方 跟进/);
     assert.equal((await local.api("/api/meetings/"+id)).minutes,null);
     assert.equal((await local.api("/api/meetings/"+id+"/minutes")).state,"pending");
     gate.resolve(false);

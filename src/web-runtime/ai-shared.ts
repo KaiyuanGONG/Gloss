@@ -1,4 +1,5 @@
 import type { AiConfig, Role, StreamPacket, Usage } from "../lib/ai.ts";
+import { cleanSpeakerRef } from "../lib/meeting-format.mjs";
 import type { MemoryEntry } from "../lib/memory.mjs";
 import { makeRef } from "../lib/providers.mjs";
 import { apiError } from "./http.ts";
@@ -36,11 +37,13 @@ export function parseMemory(value: unknown): MemoryEntry[] {
   return value.slice(-6000).flatMap(entry => {
     const body = text(entry?.text, 4000);
     if (!body || !Number.isFinite(entry?.at)) return [];
+    const speakerRef = cleanSpeakerRef(entry?.speakerRef);
     return [{
       at: entry.at,
       kind: entry.kind === "screen" ? "screen" : "speech",
       ...(entry.who === "me" || entry.who === "them" ? { who: entry.who } : {}),
-      ...(typeof entry.spk === "string" && /^[A-H]$/.test(entry.spk) ? { spk: entry.spk } : {}),
+      ...(typeof entry.spk === "string" && /^(?:[A-H]|S[1-9]\d*)$/.test(entry.spk) ? { spk: entry.spk } : {}),
+      ...(speakerRef ? { speakerRef } : {}),
       ...(Number.isInteger(entry.n) && entry.n > 0 ? { n: entry.n } : {}),
       text: body,
     }];
@@ -62,11 +65,9 @@ export function parseNotes(value: unknown): Note[] {
 
 export function participantsLine(value: unknown): string {
   if (!Array.isArray(value)) return "";
-  const named = value.filter(p => /^[A-H]$/.test(p?.id) && text(p?.name, 40))
+  const named = value.filter(p => /^(?:[A-H]|S[1-9]\d*)$/.test(p?.id) && text(p?.name, 40) && p?.confirmed !== false)
     .slice(0, 8).map(p => `${p.id} = ${text(p.name, 40)}`);
-  return named.length
-    ? `PARTICIPANTS (THEM-A or SPEAKER-A is voice A): ${named.join("; ")}`
-    : "";
+  return named.length ? `PARTICIPANTS: ${named.join("; ")}` : "";
 }
 
 export function imageContent(data: string, mime = "image/jpeg"): Extract<Exclude<ChatContent, string>[number], { type: "image_url" }> {
