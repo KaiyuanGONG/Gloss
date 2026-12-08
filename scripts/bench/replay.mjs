@@ -8,7 +8,9 @@ import { pathToFileURL } from "node:url";
 import { AudioSegmenter, encodeWav, trimSeamRepeat } from "../../src/lib/audio-segmenter.mjs";
 import { MEETING_FORMAT_VERSION } from "../../src/lib/meeting-format.mjs";
 import { DEFAULT_GATE_POLICY } from "../../src/lib/speech/defaults.mjs";
+import { createSpeechGate } from "../../src/lib/speech/gate-policy.mjs";
 import { createSpeechEngine, hasSpeechEngine } from "../../src/lib/speech/registry.mjs";
+import { createVadGate } from "../../src/lib/speech/silero-vad.mjs";
 import { to16k, wavSamples } from "../../src/lib/voiceprint.mjs";
 
 const RATE = 16_000;
@@ -126,7 +128,7 @@ class TracedSegmenter extends AudioSegmenter {
   }
 }
 
-function floatToInt16(floatSamples) {
+export function floatToInt16(floatSamples) {
   const out = new Int16Array(floatSamples.length);
   for (let i = 0; i < floatSamples.length; i++) {
     const clamped = Math.max(-1, Math.min(1, floatSamples[i]));
@@ -144,51 +146,214 @@ function simpleEnergy(frame) {
   return Math.sqrt(sum / Math.max(1, frame.length));
 }
 
-async function runRegisteredEngine({
-  samples,
-  engineId,
-  channel,
-  languages,
-  keywords,
-  speed,
-  startedAt,
-  meetingId,
-  lang,
-  targetLang,
-  gatePolicy,
-  gateEvents,
-}) {
-  if (!hasSpeechEngine(engineId)) {
-    throw new Error(`Speech engine not registered: ${engineId}`);
+function pairGateSegments(gateEvents) {
+  const segments = [];
+  let openStart = null;
+  for (const ev of gateEvents) {
+    if (ev.type === "speech-start") {
+      if (openStart === null) openStart = ev.at;
+    } else if (ev.type === "speech-end" && openStart !== null) {
+      const endAt = Math.max(openStart, ev.at);
+      segments.push({
+        index: segments.length,
+        startAt: openStart,
+        endAt,
+        durationMs: endAt - openStart,
+        reason: ev.reason ?? "pause",
+      });
+      openStart = null;
+    }
   }
-  const engine = createSpeechEngine(engineId);
-  /** @type {Map<string, any>} */
-  const finals = new Map();
-  const errors = [];
-  let partials = 0;
-  let usageRequests = 0;
-  let usageAudioMs = 0;
+  const gatedSpeechMs = segments.reduce((sum, s) => sum + s.durationMs, 0);
+  return { segments, gatedSpeechMs };
+}
 
-  await engine.start(
-    {
-      meetingId,
-      channel,
-      languages,
-      keywords,
-      credentials: { mode: "server-proxy" },
+/**
+ * Generate speech-gate events from 16 kHz audio via `createVadGate` (Silero VAD v5 +
+ * energy fallback) or directly from precomputed VAD probabilities via `createSpeechGate`.
+ * @param {{
+ *   samples: Float32Array | Int16Array,
+ *   sampleRate?: number,
+ *   channel?: "mic" | "system",
+ *   gatePolicy?: Partial<import("../../src/lib/speech/contracts.ts").GatePolicy>,
+ *   vadProbs?: readonly (number | { at?: number, prob: number, durationMs?: number })[],
+ *   vadOptions?: Record<string, any>,
+ * }} options
+ */
+export async function generateGateEvents(options) {
+  const {
+    samples,
+    sampleRate = RATE,
+    channel = "system",
+    gatePolicy,
+    vadProbs,
+    vadOptions = {},
+  } = options;
+
+  if (Array.isArray(vadProbs)) {
+    const gate = createSpeechGate(gatePolicy ?? DEFAULT_GATE_POLICY);
+    const gateEvents = [];
+    let lastAt = 0;
+    for (let i = 0; i < vadProbs.length; i++) {
+      const item = vadProbs[i];
+      const prob = typeof item === "number" ? item : item.prob;
+      const dur = typeof item === "object" && item?.durationMs ? item.durationMs : 32;
+      const at = typeof item === "object" && Number.isFinite(item?.at) ? item.at : i * dur;
+      lastAt = at + dur;
+      gateEvents.push(...gate.push(channel, at, prob, dur));
+    }
+    gateEvents.push(...gate.flush(lastAt, channel));
+    const { segments, gatedSpeechMs } = pairGateSegments(gateEvents);
+    return {
+      gateEvents,
+      healthEvents: [],
+      segments,
+      vadMode: "probs",
+      fallbackReason: null,
+      gatedSpeechMs,
+      durationMs: lastAt,
+    };
+  }
+
+  const floatSamples =
+    samples instanceof Float32Array
+      ? (sampleRate === RATE ? samples : to16k(samples, sampleRate))
+      : null;
+  const int16 = samples instanceof Int16Array ? samples : floatToInt16(floatSamples ?? new Float32Array(0));
+  const durationMs = (int16.length / RATE) * 1000;
+
+  const gateEvents = [];
+  const healthEvents = [];
+  const vadGate = createVadGate({
+    channel,
+    policy: gatePolicy,
+    privacy: vadOptions.privacy ?? true,
+    bus: null,
+    ...vadOptions,
+    onEvent: (event) => {
+      vadOptions.onEvent?.(event);
+      if (event.type === "gate-health") healthEvents.push(event);
+      else gateEvents.push(event);
     },
-    (event) => {
-      if (event.type === "partial") partials++;
-      else if (event.type === "final") {
-        const prev = finals.get(event.segmentId);
-        if (!prev || event.rev >= prev.rev) finals.set(event.segmentId, event);
-      } else if (event.type === "engine-error") {
-        errors.push(event.error);
-      } else if (event.type === "usage") {
-        usageRequests += event.requests;
-        usageAudioMs += event.audioMsSent;
+  });
+
+  try {
+    const initStatus = await vadGate.init();
+    for (let offset = 0; offset < int16.length; offset += FRAME_SAMPLES) {
+      const end = Math.min(int16.length, offset + FRAME_SAMPLES);
+      const slice = int16.subarray(offset, end);
+      const frame = slice.length === FRAME_SAMPLES ? slice : new Int16Array(slice);
+      const monoMs = (offset / RATE) * 1000;
+      await vadGate.pushFrame({ channel, at: monoMs, samples: frame });
+    }
+    await vadGate.flush(durationMs);
+    const { segments, gatedSpeechMs } = pairGateSegments(gateEvents);
+    return {
+      gateEvents,
+      healthEvents,
+      segments,
+      vadMode: initStatus.vad,
+      fallbackReason: initStatus.fallbackReason,
+      gatedSpeechMs,
+      durationMs,
+    };
+  } finally {
+    await vadGate.dispose();
+  }
+}
+
+/**
+ * Pump 16 kHz mono PCM frames and gate events through one or more SpeechEngines simultaneously.
+ * @param {{
+ *   samples: Float32Array,
+ *   engines: readonly (string | import("../../src/lib/speech/contracts.ts").SpeechEngine)[],
+ *   channel?: "mic" | "system",
+ *   languages?: string[],
+ *   keywords?: string[],
+ *   context?: string,
+ *   credentials?: import("../../src/lib/speech/contracts.ts").EngineCredentials,
+ *   speed?: number,
+ *   meetingId?: string,
+ *   gatePolicy?: Partial<import("../../src/lib/speech/contracts.ts").GatePolicy>,
+ *   gateEvents?: import("../../src/lib/speech/contracts.ts").GateEvent[],
+ *   onEvent?: (event: import("../../src/lib/speech/contracts.ts").EngineEvent, meta: { engineIndex: number, engineId: string, monoMs: number, wallMs: number }) => void,
+ *   onGate?: (event: import("../../src/lib/speech/contracts.ts").GateEvent, meta: { monoMs: number, wallMs: number }) => void,
+ *   onFrame?: (frame: import("../../src/lib/speech/contracts.ts").PcmFrame) => void,
+ * }} options
+ */
+export async function pumpFramesToEngines(options) {
+  const {
+    samples,
+    engines: engineSpecs,
+    channel = "system",
+    languages = ["en"],
+    keywords = [],
+    context,
+    credentials = { mode: "server-proxy" },
+    speed = 0,
+    meetingId = "mtg_bench_replay",
+    gatePolicy,
+    gateEvents,
+    onEvent,
+    onGate,
+    onFrame,
+  } = options;
+
+  const instances = engineSpecs.map((spec) => {
+    if (typeof spec === "string") {
+      if (!hasSpeechEngine(spec)) {
+        throw new Error(`Speech engine not registered: ${spec}`);
       }
-    },
+      return createSpeechEngine(spec);
+    }
+    return spec;
+  });
+
+  const states = instances.map((engine) => ({
+    engine,
+    finals: new Map(),
+    errors: [],
+    partials: 0,
+    usageRequests: 0,
+    usageAudioMs: 0,
+    usageCostUsd: 0,
+    events: [],
+  }));
+
+  let cursorMonoMs = 0;
+
+  await Promise.all(
+    states.map((st, engineIndex) =>
+      st.engine.start(
+        {
+          meetingId,
+          channel,
+          languages,
+          keywords,
+          ...(context ? { context } : {}),
+          credentials,
+        },
+        (event) => {
+          const wallMs = performance.now();
+          st.events.push({ ...event, meta: { monoMs: cursorMonoMs, wallMs } });
+          if (event.type === "partial") {
+            st.partials++;
+          } else if (event.type === "final") {
+            const prev = st.finals.get(event.segmentId);
+            if (!prev || event.rev >= prev.rev) st.finals.set(event.segmentId, event);
+          } else if (event.type === "engine-error") {
+            st.errors.push(event.error);
+          } else if (event.type === "usage") {
+            st.usageRequests += event.requests;
+            st.usageAudioMs += event.audioMsSent;
+            if (typeof event.costUsd === "number" && Number.isFinite(event.costUsd)) {
+              st.usageCostUsd += event.costUsd;
+            }
+          }
+          onEvent?.(event, { engineIndex, engineId: st.engine.id, monoMs: cursorMonoMs, wallMs });
+        },
+      ),
+    ),
   );
 
   const int16 = floatToInt16(samples);
@@ -197,6 +362,16 @@ async function runRegisteredEngine({
   let inSpeech = false;
   let quietMs = 0;
   let speechStartAt = 0;
+  const dispatchedGates = [];
+
+  const dispatchGate = (ev, monoMs) => {
+    dispatchedGates.push(ev);
+    const wallMs = performance.now();
+    onGate?.(ev, { monoMs, wallMs });
+    for (const st of states) {
+      st.engine.gate(ev);
+    }
+  };
 
   try {
     for (let offset = 0; offset < int16.length; offset += FRAME_SAMPLES) {
@@ -205,10 +380,11 @@ async function runRegisteredEngine({
       const frame = slice.length === FRAME_SAMPLES ? slice : new Int16Array(slice);
       const monoMs = (offset / RATE) * 1000;
       const frameMs = (frame.length / RATE) * 1000;
+      cursorMonoMs = monoMs;
 
       if (Array.isArray(gateEvents)) {
         while (gateCursor < gateEvents.length && gateEvents[gateCursor].at <= monoMs) {
-          engine.gate(gateEvents[gateCursor++]);
+          dispatchGate(gateEvents[gateCursor++], monoMs);
         }
       } else {
         const rms = simpleEnergy(frame);
@@ -217,35 +393,92 @@ async function runRegisteredEngine({
           inSpeech = true;
           quietMs = 0;
           speechStartAt = monoMs;
-          engine.gate({ type: "speech-start", channel, at: monoMs, prob: Math.min(1, rms * 10) });
+          dispatchGate({ type: "speech-start", channel, at: monoMs, prob: Math.min(1, rms * 10) }, monoMs);
         } else if (inSpeech) {
           quietMs = active ? 0 : quietMs + frameMs;
           const durMs = monoMs + frameMs - speechStartAt;
           if (durMs >= policy.hardMaxMs || quietMs >= policy.minSilenceMs || (durMs >= policy.softMaxMs && quietMs >= policy.softPauseMs)) {
             inSpeech = false;
             const reason = durMs >= policy.hardMaxMs ? "hard-max" : durMs >= policy.softMaxMs ? "soft-max" : "pause";
-            engine.gate({ type: "speech-end", channel, at: monoMs + frameMs, reason });
+            dispatchGate({ type: "speech-end", channel, at: monoMs + frameMs, reason }, monoMs + frameMs);
           }
         }
       }
 
-      engine.push({ channel, at: monoMs, sampleRate: RATE, samples: frame });
+      const pcmFrame = { channel, at: monoMs, sampleRate: RATE, samples: frame };
+      onFrame?.(pcmFrame);
+      for (const st of states) {
+        st.engine.push(pcmFrame);
+      }
       if (speed > 0) await sleep(frameMs / speed);
     }
 
     const tailMs = (int16.length / RATE) * 1000;
+    cursorMonoMs = tailMs;
     if (Array.isArray(gateEvents)) {
       while (gateCursor < gateEvents.length) {
-        engine.gate(gateEvents[gateCursor++]);
+        dispatchGate(gateEvents[gateCursor++], tailMs);
       }
     } else if (inSpeech) {
-      engine.gate({ type: "speech-end", channel, at: tailMs, reason: "flush" });
+      dispatchGate({ type: "speech-end", channel, at: tailMs, reason: "flush" }, tailMs);
     }
   } finally {
-    await engine.stop("user");
+    await Promise.all(states.map((st) => st.engine.stop("user")));
   }
 
-  const utterances = [...finals.values()]
+  return { states, gateEvents: dispatchedGates };
+}
+
+async function runRegisteredEngine({
+  samples,
+  engineId,
+  channel,
+  languages,
+  keywords,
+  context,
+  credentials,
+  speed,
+  startedAt,
+  meetingId,
+  lang,
+  targetLang,
+  gatePolicy,
+  gateEvents,
+  useVadGate,
+  vadOptions,
+  onEvent,
+  onGate,
+}) {
+  let activeGateEvents = gateEvents;
+  let vadInfo = null;
+  if (!Array.isArray(activeGateEvents) && useVadGate) {
+    vadInfo = await generateGateEvents({
+      samples,
+      channel,
+      gatePolicy,
+      vadOptions,
+    });
+    activeGateEvents = vadInfo.gateEvents;
+  }
+
+  const { states, gateEvents: dispatchedGates } = await pumpFramesToEngines({
+    samples,
+    engines: [engineId],
+    channel,
+    languages,
+    keywords,
+    context,
+    credentials,
+    speed,
+    meetingId,
+    gatePolicy,
+    gateEvents: activeGateEvents,
+    onEvent,
+    onGate,
+  });
+
+  const st = states[0];
+  const utterances = [...st.finals.values()]
     .sort((a, b) => a.span.start - b.span.start)
     .filter((f) => typeof f.text === "string" && f.text.trim())
     .map((f, index) => ({
@@ -265,12 +498,16 @@ async function runRegisteredEngine({
 
   return {
     utterances,
+    events: st.events,
+    gateEvents: dispatchedGates,
+    vadInfo,
     stats: {
-      drafts: partials,
+      drafts: st.partials,
       finals: utterances.length,
-      errors: errors.length,
-      usageRequests,
-      usageAudioMs,
+      errors: st.errors.length,
+      usageRequests: st.usageRequests,
+      usageAudioMs: st.usageAudioMs,
+      usageCostUsd: st.usageCostUsd,
     },
   };
 }
@@ -290,10 +527,17 @@ async function runRegisteredEngine({
  *   targetLang?: string,
  *   languages?: string[],
  *   keywords?: string[],
+ *   context?: string,
+ *   credentials?: import("../../src/lib/speech/contracts.ts").EngineCredentials,
  *   transcripts?: string | any[],
  *   transcribe?: (seg: any) => Promise<any> | any,
  *   gatePolicy?: Partial<import("../../src/lib/speech/contracts.ts").GatePolicy>,
  *   gateEvents?: import("../../src/lib/speech/contracts.ts").GateEvent[],
+ *   useVadGate?: boolean,
+ *   vadOptions?: Record<string, any>,
+ *   onEvent?: (event: import("../../src/lib/speech/contracts.ts").EngineEvent, meta: { engineIndex: number, engineId: string, monoMs: number, wallMs: number }) => void,
+ *   onGate?: (event: import("../../src/lib/speech/contracts.ts").GateEvent, meta: { monoMs: number, wallMs: number }) => void,
+ *   includeEvents?: boolean,
  *   meetingId?: string,
  *   title?: string,
  *   startedAt?: number,
@@ -312,10 +556,17 @@ export async function replayAudio(options = {}) {
     targetLang = "zh",
     languages = [lang],
     keywords = [],
+    context,
+    credentials,
     transcripts,
     transcribe,
     gatePolicy,
     gateEvents,
+    useVadGate = false,
+    vadOptions,
+    onEvent,
+    onGate,
+    includeEvents = false,
     meetingId = "mtg_bench_replay",
     title = "Bench Replay",
     startedAt = Date.now(),
@@ -334,6 +585,9 @@ export async function replayAudio(options = {}) {
   const endedAt = startedAt + Math.round(durationSec * 1000);
   let utterances = [];
   let stats;
+  let runEvents;
+  let runGateEvents;
+  let vadInfo;
 
   if (engine === "v1-segmenter") {
     const recorded = [];
@@ -394,6 +648,8 @@ export async function replayAudio(options = {}) {
       channel,
       languages,
       keywords,
+      context,
+      credentials,
       speed,
       startedAt,
       meetingId,
@@ -401,9 +657,16 @@ export async function replayAudio(options = {}) {
       targetLang,
       gatePolicy,
       gateEvents,
+      useVadGate,
+      vadOptions,
+      onEvent,
+      onGate,
     });
     utterances = run.utterances;
     stats = run.stats;
+    runEvents = run.events;
+    runGateEvents = run.gateEvents;
+    vadInfo = run.vadInfo;
   }
 
   const meeting = {
@@ -436,6 +699,7 @@ export async function replayAudio(options = {}) {
       utterances: utterances.length,
       ...stats,
     },
+    ...(includeEvents ? { events: runEvents ?? [], gateEvents: runGateEvents ?? [], vadInfo } : {}),
   };
 }
 
