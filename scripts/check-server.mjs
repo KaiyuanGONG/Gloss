@@ -29,7 +29,7 @@ export function projectFiles() {
   return [
     ...scripts("server", true),
     ...scripts("electron", true),
-    ...scripts(path.join("src", "lib"), false),
+    ...scripts(path.join("src", "lib"), true),
     ...scripts("scripts", true),
   ];
 }

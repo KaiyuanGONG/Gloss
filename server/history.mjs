@@ -27,6 +27,14 @@ import { screensToKeep } from "../src/lib/screen-keep.mjs";
 import { normalizeSpeechUsage } from "../src/lib/speech-usage.mjs";
 import { parseCheckpoint } from "../src/lib/checkpoints.mjs";
 import { AUDIO_FILE, audioFileName, cleanAudio } from "../src/lib/audio-timeline.mjs";
+import {
+  MEETING_FORMAT_VERSION,
+  cleanSegmentIds,
+  cleanSpeakerRef,
+  cleanTranslationStatus,
+  hasFormat3Fields,
+  normalizeSavedLine,
+} from "../src/lib/meeting-format.mjs";
 
 /** Where meetings were kept before they had folders: one JSON file each. */
 export const oldMeetingsDir = path.join(dataDir, "meetings");
@@ -48,23 +56,33 @@ const inside = (file, root) => {
 export function compactMeeting(session, id, ui = "zh") {
   const utterances = (session.utterances ?? [])
     .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
-    .map((u) => ({
-      at: u.at,
-      en: u.en,
-      ...(u.id ? { id: str(u.id, 100) } : {}),
-      // Where the line starts in the meeting's recording, if one is kept.
-      ...(Number.isFinite(u.spokenAt) ? { spokenAt: u.spokenAt } : {}),
-      ...(u.joinedFrom ? { joinedFrom: str(u.joinedFrom, 100) } : {}),
-      ...(u.translationLead ? { translationLead: str(u.translationLead, 400) } : {}),
-      ...(u.translatedWithNext === true ? { translatedWithNext: true } : {}),
-      ...(u.zh ? (u.status === "translating" ? { draftZh: str(u.zh) } : { zh: str(u.zh) }) : {}),
-      ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
-      ...(typeof u.spk === "string" && /^[A-H]$/.test(u.spk) ? { spk: u.spk } : {}),
-      ...(u.lang ? { lang: str(u.lang, 8) } : {}),
-      ...(u.tl ? { tl: str(u.tl, 8) } : {}),
-      ...(u.isQuestion ? { isQuestion: true } : {}),
-      ...(u.addressed ? { addressed: true } : {}),
-    }));
+    .map((u) => {
+      const segmentIds = cleanSegmentIds(u.segmentIds);
+      const speakerRef = cleanSpeakerRef(u.speakerRef);
+      const translationStatus = cleanTranslationStatus(
+        u.translationStatus ?? (u.status === "incomplete" ? "incomplete" : undefined),
+      );
+      return {
+        at: u.at,
+        en: u.en,
+        ...(u.id ? { id: str(u.id, 100) } : {}),
+        // Where the line starts in the meeting's recording, if one is kept.
+        ...(Number.isFinite(u.spokenAt) ? { spokenAt: u.spokenAt } : {}),
+        ...(u.joinedFrom ? { joinedFrom: str(u.joinedFrom, 100) } : {}),
+        ...(u.translationLead ? { translationLead: str(u.translationLead, 400) } : {}),
+        ...(u.translatedWithNext === true ? { translatedWithNext: true } : {}),
+        ...(u.zh ? (u.status === "translating" ? { draftZh: str(u.zh) } : { zh: str(u.zh) }) : {}),
+        ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
+        ...(typeof u.spk === "string" && /^[A-H]$/.test(u.spk) ? { spk: u.spk } : {}),
+        ...(u.lang ? { lang: str(u.lang, 8) } : {}),
+        ...(u.tl ? { tl: str(u.tl, 8) } : {}),
+        ...(u.isQuestion ? { isQuestion: true } : {}),
+        ...(u.addressed ? { addressed: true } : {}),
+        ...(segmentIds ? { segmentIds } : {}),
+        ...(speakerRef ? { speakerRef } : {}),
+        ...(translationStatus ? { translationStatus } : {}),
+      };
+    });
   const screens = (session.screens ?? [])
     .filter((s) => s?.status === "ready" && !s.repeatOf && validNumber(s.n))
     .map((s) => ({
@@ -214,15 +232,17 @@ const cache = new Map();
 /** A meeting.json someone edited or wrote by hand still has every list. */
 function complete(meeting) {
   if (!meeting || !validId(meeting.id) || !Array.isArray(meeting.utterances)) return null;
+  const speakers = meeting.speakers && typeof meeting.speakers === "object" ? meeting.speakers : {};
   return {
     ...meeting,
     title: str(meeting.title, 200) || "会议",
     startedAt: Number.isFinite(meeting.startedAt) ? meeting.startedAt : 0,
     endedAt: Number.isFinite(meeting.endedAt) ? meeting.endedAt : (meeting.startedAt ?? 0),
+    utterances: meeting.utterances.map((line) => normalizeSavedLine(line, speakers)),
     screens: Array.isArray(meeting.screens) ? meeting.screens : [],
     checkpoints: Array.isArray(meeting.checkpoints) ? meeting.checkpoints : [],
     answers: Array.isArray(meeting.answers) ? meeting.answers : [],
-    speakers: meeting.speakers && typeof meeting.speakers === "object" ? meeting.speakers : {},
+    speakers,
     minutes: meeting.minutes && typeof meeting.minutes === "object" ? meeting.minutes : null,
     // Older meetings have no recording; a broken description is left out.
     audio: cleanAudio(meeting.audio),
@@ -283,7 +303,11 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
   const existing = scan().find((found) => found.entry.meeting.id === id);
   const previous = existing?.entry.meeting;
   session = numberArchivedScreens(session, previous?.screens);
-  const meeting = { format: 2, ...compactMeeting(session, id, ui) };
+  const compacted = compactMeeting(session, id, ui);
+  const format = hasFormat3Fields(session, compacted.utterances) || previous?.format === MEETING_FORMAT_VERSION
+    ? MEETING_FORMAT_VERSION
+    : 2;
+  const meeting = { format, ...compacted };
   // A meeting where only questions were asked and answered is worth keeping too.
   if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes)
     throw new Error("这场会议没有内容，不用保存。");

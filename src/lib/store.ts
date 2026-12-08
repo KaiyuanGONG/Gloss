@@ -12,6 +12,7 @@ import type { SlideCue, SlideNotice } from "./slide-cues.mjs";
 import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
+import type { SpeakerRef, TranslationState } from "./speech/contracts.ts";
 import { isWebOnly, screenCaptureSupported } from "./platform";
 import { presetSessionOptions } from "./meeting-preset-client";
 import { mergeSession, sessionChanges } from "./session-merge.mjs";
@@ -107,7 +108,7 @@ export type Utterance = Timing &
     lang?: string;
     /** Language of the translation. */
     tl?: string;
-    status: "final" | "translating" | "error";
+    status: "final" | "translating" | "incomplete" | "error";
     error?: string;
     at: number;
     isQuestion: boolean;
@@ -124,6 +125,12 @@ export type Utterance = Timing &
     spk?: string;
     /** Short segment whose voiceprint could not confirm the speaker (inherited only). */
     speakerUncertain?: boolean;
+    /** v1.2.0 segment IDs contributing to this utterance row. */
+    segmentIds?: string[];
+    /** v1.2.0 speaker reference metadata. */
+    speakerRef?: SpeakerRef;
+    /** v1.2.0 per-utterance translation status. */
+    translationStatus?: TranslationState["status"];
   };
 /** Prepared before the meeting from earlier meetings and the documents. */
 export type Brief = Timing & {

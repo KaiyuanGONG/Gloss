@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
 import { cleanNames } from "../src/lib/addressed.mjs";
+import { SPEECH_PIPELINES, STT_PLANS } from "../src/lib/speech/defaults.mjs";
 import { DEFAULT_REPLY_STYLE, patchMeetingPresetSettings, readMeetingPresetSettings } from "../src/lib/meeting-presets.mjs";
 import {
   PRESETS,
@@ -46,6 +47,12 @@ export const defaults = {
   roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto" },
   /** How speech is recognized: "auto", "cloud", "browser" or "local" (Whisper in the browser). */
   sttEngine: "auto",
+  /** Speech pipeline generation: "v1" (legacy) or "v2" (v1.2.0 staged pipeline). */
+  speechPipeline: "v1",
+  /** STT routing plan for v2 pipeline ("auto", "mai-hybrid", "openai-only", "chunked"). */
+  sttPlan: "auto",
+  /** Optimize capture/STT plan for far-field room audio. */
+  farField: false,
   /** The first-run guide was finished or skipped. */
   onboarded: false,
   /** Where saved meetings go (an absolute path); "" is the default place (server/library.mjs). */
@@ -421,6 +428,9 @@ export function updateSettings(body, lang = "zh") {
     next.roles = { ...defaults.roles, ...roles };
   }
   if (STT_ENGINES.includes(body.sttEngine)) next.sttEngine = body.sttEngine;
+  if (SPEECH_PIPELINES.includes(body.speechPipeline)) next.speechPipeline = body.speechPipeline;
+  if (STT_PLANS.includes(body.sttPlan)) next.sttPlan = body.sttPlan;
+  if (typeof body.farField === "boolean") next.farField = body.farField;
   for (const key of ["qaEffort", "deepEffort"])
     if (EFFORTS.includes(body[key])) next[key] = body[key];
   if (isMeetingLang(body.meetingLang)) next.meetingLang = body.meetingLang;

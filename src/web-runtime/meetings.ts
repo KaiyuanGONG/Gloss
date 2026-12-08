@@ -6,6 +6,14 @@ import { displayMinutes, ownerLabel, speakerText } from "../lib/minutes.mjs";
 import { screensToKeep } from "../lib/screen-keep.mjs";
 import { AUDIO_FILE, MAX_AUDIO_FILES, audioBaseType, audioFileName, cleanAudio } from "../lib/audio-timeline.mjs";
 import { normalizeSpeechUsage } from "../lib/speech-usage.mjs";
+import {
+  MEETING_FORMAT_VERSION,
+  cleanSegmentIds,
+  cleanSpeakerRef,
+  cleanTranslationStatus,
+  hasFormat3Fields,
+  normalizeSavedLine,
+} from "../lib/meeting-format.mjs";
 import type { Session } from "../lib/store.ts";
 import { liveScreenKey, savedAudioKey, savedScreenKey } from "./assets.ts";
 import type { WebDocuments } from "./documents.ts";
@@ -14,7 +22,7 @@ import type { WebStorage } from "./storage.ts";
 import type { createAiRoutes } from "./ai-routes.ts";
 
 type Ui = "zh" | "en";
-type Snapshot = Partial<Session> & { scene?: string; targetLang?: string; meetingLang?: string };
+type Snapshot = Partial<Session> & { scene?: string; targetLang?: string; meetingLang?: string; format?: number; speechPipeline?: string };
 type ArchiveBody = { id?: string; session?: Snapshot; draftWrite?: unknown; saveScreens?: boolean; checkpointOnly?: boolean; allowEmpty?: boolean };
 export type BrowserMeeting = SavedMeeting & {
   archiveLang: Ui;
@@ -39,8 +47,17 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
   const utterances = list(s.utterances)
     .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
     .map((u): SavedLine => {
-      const { status, zh, ...rest } = u;
-      return { ...rest, ...(status === "translating" ? { draftZh: zh } : { zh }) };
+      const { status, zh, segmentIds: rawSegs, speakerRef: rawSpeakerRef, translationStatus: rawTrStatus, ...rest } = u;
+      const segmentIds = cleanSegmentIds(rawSegs);
+      const speakerRef = cleanSpeakerRef(rawSpeakerRef);
+      const translationStatus = cleanTranslationStatus(rawTrStatus ?? (status === "incomplete" ? "incomplete" : undefined));
+      return {
+        ...rest,
+        ...(status === "translating" ? { draftZh: zh } : { zh }),
+        ...(segmentIds ? { segmentIds } : {}),
+        ...(speakerRef ? { speakerRef } : {}),
+        ...(translationStatus ? { translationStatus } : {}),
+      };
     });
   const cards = list(s.screens).filter((card) =>
     card?.status === "ready" && Number.isInteger(card.n) && card.n > 0 && card.n < 10000);
@@ -68,7 +85,7 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
     ...checkpoints.flatMap((c) => [c.from, c.to])].filter(Number.isFinite);
   const minutes = s.minutes?.data ?? null;
   return {
-    id, scene: trim(s.scene, 24) || undefined, archiveLang: ui,
+    id, format: hasFormat3Fields(s, utterances) ? MEETING_FORMAT_VERSION : 2, scene: trim(s.scene, 24) || undefined, archiveLang: ui,
     title: trim(s.title, 200) || minutes?.title || checkpoints[0]?.title || screens[0]?.title ||
       utterances[0]?.zh?.slice(0, 40) || utterances[0]?.en.slice(0, 60) || answers[0]?.question.slice(0, 60) || (ui === "en" ? "Meeting" : "会议"),
     startedAt: times.length ? Math.min(...times) : Date.now(),
@@ -91,6 +108,9 @@ function mergeRows<T>(
 function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
   next.utterances = mergeRows(previous.utterances, next.utterances, rowKey.utterances,
     (old, row) => old.zh && !row.zh && old.en === row.en ? { ...row, zh: old.zh, draftZh: undefined } : row).sort((a, b) => a.at - b.at);
+  next.format = hasFormat3Fields(next, next.utterances) || previous.format === MEETING_FORMAT_VERSION
+    ? MEETING_FORMAT_VERSION
+    : Math.max(previous.format ?? 2, next.format ?? 2);
   next.screens = mergeRows(previous.screens, next.screens, rowKey.screens,
     (old, row) => ({ ...row, image: old.image, imageOf: old.imageOf })).sort((a, b) => a.n - b.n);
   next.answers = mergeRows(previous.answers, next.answers, rowKey.answers,
@@ -190,7 +210,11 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
   async function requireMeeting(id: string) {
     const meeting = await get(id);
     if (!meeting) throw missing();
-    return meeting;
+    if (!Array.isArray(meeting.utterances)) return meeting;
+    return {
+      ...meeting,
+      utterances: meeting.utterances.map((line) => normalizeSavedLine(line, meeting.speakers)),
+    };
   }
 
   async function historyHits(query: string, { limit = 20, meetingId, includeCurrent = false, ui = "zh" }: HitOptions = {}): Promise<HistoryHit[]> {

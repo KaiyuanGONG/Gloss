@@ -29,6 +29,13 @@ import { checkProvider, createProvider, deleteProvider, updateProvider } from ".
 import { inviteUsage, redeemInvite } from "./redeem-invite.mjs";
 import { archiveInput, hasArchiveContent, openSession, writeSession } from "../src/lib/session-merge.mjs";
 import { roleDefault } from "../src/lib/providers.mjs";
+import { speechBus } from "../src/lib/speech/bus.mjs";
+import {
+  createSpeechEngine,
+  hasSpeechEngine,
+  listSpeechEngines,
+  registerSpeechEngine,
+} from "../src/lib/speech/registry.mjs";
 import {
   askParts,
   askSystem,
@@ -286,6 +293,13 @@ function recentLines(entries, ms) {
 
 export function createApp() {
   const app = express();
+  app.locals.speech = {
+    bus: speechBus,
+    registerEngine: registerSpeechEngine,
+    createEngine: createSpeechEngine,
+    hasEngine: hasSpeechEngine,
+    listEngines: listSpeechEngines,
+  };
   app.use(interfaceLanguage);
   app.use(onlyThisComputer);
   // The local Whisper worker can share WASM memory only on an isolated page.

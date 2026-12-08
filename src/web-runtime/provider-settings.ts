@@ -4,7 +4,8 @@ import {
   capsOf, isLocalUrl, isRef, KINDS, namedVision, parseRef, presetOf, REQUIRED_ROLES, ROLES, STT_ENGINES,
 } from "../lib/providers.mjs";
 import { DEFAULT_REPLY_STYLE, patchMeetingPresetSettings, readMeetingPresetSettings } from "../lib/meeting-presets.mjs";
-import type { AiConfig, ErrorKind, InviteUsage, Provider, ProviderCaps, ProviderKind, Role, SearchService } from "../lib/ai.ts";
+import { SPEECH_PIPELINES, STT_PLANS } from "../lib/speech/defaults.mjs";
+import type { AiConfig, ErrorKind, InviteUsage, Provider, ProviderCaps, ProviderKind, Role, SearchService, SpeechPipeline, SttPlan } from "../lib/ai.ts";
 import type { WebStorage } from "./storage.ts";
 
 type Invite = NonNullable<Provider["invite"]> & {
@@ -34,7 +35,7 @@ const STT_MODELS = ["tiny", "base", "small"].map((size) => "onnx-community/whisp
 const defaults: Settings = {
   providers: [], roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto" },
   inviteService: null, inviteDeepModel: "",
-  sttEngine: "auto", onboarded: false, saveScreens: false, saveAudio: false,
+  sttEngine: "auto", speechPipeline: "v1", sttPlan: "auto", farField: false, onboarded: false, saveScreens: false, saveAudio: false,
   qaEffort: "none", deepEffort: "medium", meetingLang: "en", targetLang: "zh",
   translateMode: "full", localTranslate: false, screenSensitivity: "normal", screenMode: "image",
   myNames: [], alertOn: true, alertScope: "view", alertSound: false,
@@ -176,6 +177,9 @@ export function patchSettings(next: Settings, body: Record<string, unknown>, lan
     if (options.includes(body[key] as Settings[K])) next[key] = body[key] as Settings[K];
   }
   option("sttEngine", STT_ENGINES as AiConfig["sttEngine"][]);
+  option("speechPipeline", SPEECH_PIPELINES as readonly SpeechPipeline[]);
+  option("sttPlan", STT_PLANS as readonly SttPlan[]);
+  if (typeof body.farField === "boolean") next.farField = body.farField;
   option("qaEffort", ["none", "low", "medium", "high"]);
   option("deepEffort", ["none", "low", "medium", "high"]);
   option("translateMode", ["full", "gloss", "off"]);

@@ -1,4 +1,6 @@
 import { readSSE } from "./stream-events.mjs";
+import type { SpeechPipeline, SttPlan } from "./speech/contracts.ts";
+export type { SpeechPipeline, SttPlan };
 
 function uiLang(): "zh" | "en" {
   if (typeof document === "undefined") return "zh";
@@ -92,6 +94,12 @@ export type AiConfig = {
   search?: SearchService | null;
   /** How speech is recognized; "auto" picks from what is connected. */
   sttEngine: SttEngine;
+  /** Speech pipeline generation: "v1" (legacy) or "v2" (v1.2.0 staged pipeline). */
+  speechPipeline?: SpeechPipeline;
+  /** STT routing plan for v2 pipeline. */
+  sttPlan?: SttPlan;
+  /** Optimize capture/STT plan for far-field room audio. */
+  farField?: boolean;
   /** The first-run guide was finished or skipped. */
   onboarded: boolean;
   /** Keep the screenshots of a meeting when it is saved. */

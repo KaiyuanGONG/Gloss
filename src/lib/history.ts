@@ -6,6 +6,7 @@ import type { normalizeSpeechUsage } from "./speech-usage.mjs";
 import { archiveDraftWrite, useGlossStore, type Session } from "./store";
 import { rowKey, sessionLimits, withEarlierRows } from "./session-merge.mjs";
 import type { Recording } from "./meeting-recorder";
+import type { SpeakerRef, TranslationState } from "./speech/contracts.ts";
 
 export type MeetingSummary = {
   id: string;
@@ -50,10 +51,11 @@ export type SavedAudio = {
   segments: { fromAt: number; toAt: number; offsetSec: number }[];
   files: { name: string; startSec: number; durationSec: number; bytes: number }[];
 };
-export type SavedLine = { id?: string; at: number; spokenAt?: number; heardAt?: number; en: string; zh?: string; draftZh?: string; joinedFrom?: string; translationLead?: string; translatedWithNext?: boolean; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean };
+export type SavedLine = { id?: string; at: number; spokenAt?: number; heardAt?: number; en: string; zh?: string; draftZh?: string; joinedFrom?: string; translationLead?: string; translatedWithNext?: boolean; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean; segmentIds?: string[]; speakerRef?: SpeakerRef; translationStatus?: TranslationState["status"] };
 export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number; incomplete?: boolean; truncated?: boolean; screenLabel?: string };
 /** A meeting as it is kept in the library (server/history.mjs). */
 export type SavedMeeting = {
+  format?: number;
   id: string;
   title: string;
   startedAt: number;

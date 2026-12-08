@@ -8,7 +8,7 @@ release/
 !.env.example
 data/
 output/
-bench/
+/bench/
 .playwright-cli/
 *.zip
 

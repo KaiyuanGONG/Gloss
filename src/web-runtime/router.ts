@@ -10,6 +10,13 @@ import { createMeetings } from "./meetings.ts";
 import { createProviders } from "./providers.ts";
 import { createIndexedStorage, type WebStorage } from "./storage.ts";
 import { screensToKeep } from "../lib/screen-keep.mjs";
+import { speechBus } from "../lib/speech/bus.mjs";
+import {
+  createSpeechEngine,
+  hasSpeechEngine,
+  listSpeechEngines,
+  registerSpeechEngine,
+} from "../lib/speech/registry.mjs";
 
 type RuntimeOptions = {
   db?: WebStorage;
@@ -182,7 +189,17 @@ export function createWebRuntime({
     }
   }
 
-  return { request, initialize };
+  return {
+    request,
+    initialize,
+    speech: {
+      bus: speechBus,
+      registerEngine: registerSpeechEngine,
+      createEngine: createSpeechEngine,
+      hasEngine: hasSpeechEngine,
+      listEngines: listSpeechEngines,
+    },
+  };
 }
 
 async function registerAssetWorker() {

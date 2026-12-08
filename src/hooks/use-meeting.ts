@@ -63,6 +63,13 @@ import { MeetingSpeakers, SEGMENT_SEPARATION } from "@/lib/meeting-speakers.mjs"
 import { isElectron, isWebOnly } from "@/lib/platform";
 import { slideForQuestion } from "@/lib/presentation";
 import { pickSttEngine } from "@/lib/providers.mjs";
+import { speechBus } from "@/lib/speech/bus.mjs";
+import {
+  createSpeechEngine,
+  hasSpeechEngine,
+  listSpeechEngines,
+  registerSpeechEngine,
+} from "@/lib/speech/registry.mjs";
 import { isKnownScene, minutesHeadings, normalizeScene } from "@/lib/scenes.mjs";
 import type { Email } from "@/lib/minutes.mjs";
 import {
@@ -1869,3 +1876,16 @@ export function useMeeting() {
   );
 }
 export type Meeting = ReturnType<typeof useMeeting>;
+
+/** Reserved v1.2.0 speech runtime extension point (used when `speechPipeline === "v2"`). */
+export const speechRuntime = {
+  bus: speechBus,
+  registerEngine: registerSpeechEngine,
+  createEngine: createSpeechEngine,
+  hasEngine: hasSpeechEngine,
+  listEngines: listSpeechEngines,
+};
+
+export function isV2SpeechPipeline(config?: { speechPipeline?: string } | null): boolean {
+  return config?.speechPipeline === "v2";
+}
