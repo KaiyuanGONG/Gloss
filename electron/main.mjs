@@ -18,6 +18,7 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createPrivacyModeReader, installPrivacyRequestGuard } from "./privacy-guard.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -263,6 +264,8 @@ function askForSource(sources, audio) {
 
 function setupSession() {
   const ses = session.defaultSession;
+  const settingsFile = path.join(process.env.GLOSS_DATA_DIR || path.join(root, "data"), "settings.json");
+  installPrivacyRequestGuard(ses.webRequest, createPrivacyModeReader({ settingsFile }));
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(
       sameOrigin(details.requestingUrl ?? "") &&

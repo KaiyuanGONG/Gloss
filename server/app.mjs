@@ -12,10 +12,9 @@ import {
   publicConfig,
   refreshSearchStatus,
   updateSettings,
-  saveJson,
-  readJson,
   dataDir,
 } from "./config.mjs";
+import { createSessionStore } from "./session-journal.mjs";
 import {
   abortCloudRequests,
   chat,
@@ -53,7 +52,7 @@ import { QUERY_SYSTEM, requireSearchSetup, searchWeb, setSearch, webResultsText 
 import {
   allMeetings,
   archiveMeeting,
-  currentMeeting,
+  compactMeeting,
   deleteMeeting,
   deleteMeetingAudio,
   getMeeting,
@@ -294,6 +293,11 @@ function recentLines(entries, ms) {
 
 export function createApp() {
   const app = express();
+  const sessionStore = createSessionStore({
+    dir: dataDir,
+    onError: (error) => console.warn(redact(`Session save failed: ${error?.message}`)),
+  });
+  app.locals.sessionStore = sessionStore;
   app.locals.speech = {
     bus: speechBus,
     registerEngine: registerSpeechEngine,
@@ -968,7 +972,10 @@ export function createApp() {
   // Past meetings: list, search, read, delete, keep the current one.
   const withCurrent = (ui = "zh") => {
     const saved = allMeetings();
-    const current = currentMeeting(ui);
+    const live = sessionStore.read();
+    const current = live?.utterances?.length
+      ? { ...compactMeeting(live, live.meetingId || "current_meeting", ui), current: true }
+      : null;
     return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
   };
   const dateOf = (at) => new Date(at).toLocaleDateString("en-CA");
@@ -1004,15 +1011,15 @@ export function createApp() {
   });
   // Keeps the meeting that is ending (the browser sends its latest state),
   // with its screenshots when asked to.
-  app.post("/api/meetings", (req, res) => {
+  app.post("/api/meetings", async (req, res) => {
     const id = text(req.body?.id, 64);
-    const current = readJson("session.json", null);
+    const current = sessionStore.read();
     const draftWrite = req.body?.draftWrite;
     const session = archiveInput(current, id, req.body?.session ?? {}, draftWrite);
     const options = { saveScreens: req.body?.saveScreens === true, ui: res.locals.english ? "en" : "zh" };
     if (req.body?.allowEmpty && !hasArchiveContent(session)) {
       if (current?.meetingId === id && !req.body.checkpointOnly)
-        saveJson("session.json", { ...current, _archive: { ...options, waiting: true } });
+        await sessionStore.flush({ ...current, _archive: { ...options, waiting: true } });
       return res.json({ id, empty: true });
     }
     const summary = archiveMeeting(session, id, {
@@ -1027,7 +1034,7 @@ export function createApp() {
       if (current?.meetingId === id) {
         const canonical = draftWrite ? writeSession(current, draftWrite).session : current;
         const saved = writeSession(canonical, { ...session, meetingId: id, reset: true }).session;
-        saveJson("session.json", { ...saved, _archive: { ...options, scene: session.scene, meetingLang: session.meetingLang, targetLang: session.targetLang } });
+        await sessionStore.flush({ ...saved, _archive: { ...options, scene: session.scene, meetingLang: session.meetingLang, targetLang: session.targetLang } });
       }
       dropMeetingDocuments(id).forEach(forgetDocument);
       if (req.body?.generateMinutes === true) queueArchivedMinutes(id, res.locals.english ? "en" : "zh");
@@ -1192,15 +1199,15 @@ export function createApp() {
     }),
   );
 
-  app.get("/api/session", (_, res) => res.json(readJson("session.json", null)));
-  app.post("/api/session/open", (req, res) => {
-    const current = readJson("session.json", null);
+  app.get("/api/session", (_, res) => res.json(sessionStore.read()));
+  app.post("/api/session/open", async (req, res) => {
+    const current = sessionStore.read();
     const session = openSession(current, req.body?.meetingId);
-    if (session !== current) saveJson("session.json", session);
+    if (session !== current) await sessionStore.flush(session);
     res.json(session);
   });
-  const persistSession = (req, res) => {
-    const current = readJson("session.json", null);
+  const applySessionUpdate = (req, res) => {
+    const current = sessionStore.read();
     const { session, active, overflow } = writeSession(current, req.body);
     if (session !== current) {
       const archive = session._archive;
@@ -1209,12 +1216,24 @@ export function createApp() {
         archiveMeeting({ ...options, ...(overflow ?? session) }, session.meetingId, options);
         if (archive?.waiting) delete archive.waiting;
       }
-      saveJson("session.json", session);
     }
-    res.json({ ok: true, active });
+    return { current, session, active };
   };
-  app.put("/api/session", persistSession);
-  app.post("/api/session/flush", persistSession);
+  app.put("/api/session", (req, res) => {
+    const { current, session, active } = applySessionUpdate(req, res);
+    if (session !== current) sessionStore.schedule(session);
+    res.json({ ok: true, active });
+  });
+  app.post("/api/session/flush", async (req, res) => {
+    const hasBody = req.body && typeof req.body === "object" && Object.keys(req.body).length > 0;
+    if (!hasBody) {
+      await sessionStore.flush();
+      return res.json({ ok: true, active: Boolean(sessionStore.read()) });
+    }
+    const { current, session, active } = applySessionUpdate(req, res);
+    await sessionStore.flush(session !== current ? session : undefined);
+    res.json({ ok: true, active });
+  });
 
   // One real request with a fixed input, for the speed tests in settings.
   app.post(
