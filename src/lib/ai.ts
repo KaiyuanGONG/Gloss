@@ -267,6 +267,25 @@ async function reach(url: string, init: RequestInit) {
   }
 }
 
+/**
+ * Fetch wrapper that routes `/api/*` paths through the in-browser web runtime
+ * when `VITE_WEB_ONLY=1` while preserving native `fetch` Response semantics.
+ */
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const path =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.pathname + input.search
+        : "";
+  if (path.startsWith("/api/")) {
+    const headers = new Headers(init.headers);
+    if (!headers.has("X-Gloss-Lang")) headers.set("X-Gloss-Lang", uiLang());
+    return reach(path, { ...init, headers });
+  }
+  return fetch(input, init);
+}
+
 export async function api<T>(
   url: string,
   options: RequestInit = {},

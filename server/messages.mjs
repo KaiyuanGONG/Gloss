@@ -39,6 +39,7 @@ const EXACT = new Map([
   ["连接邀请服务失败，请检查地址和网络后重试。", "Could not connect to the invitation service. Check the address and connection and try again."],
   ["邀请服务返回的模型无效。", "The invitation service returned an invalid model."],
   ["邀请已到期。", "The invitation has expired."],
+  ["邀请已到期或不可用。", "The invitation expired or is unavailable."],
   ["找不到这份邀请。", "This invitation could not be found."],
   ["此邀请不提供这个深度模型。", "This invitation does not offer that deep-answer model."],
   ["试用登录冲突，请重新输入完整邀请链接。", "Trial sign-in conflict. Enter the full invitation link again."],

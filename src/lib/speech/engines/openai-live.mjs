@@ -310,6 +310,7 @@ export async function mintOpenAiClientSecret({
  *   engine?: string,
  *   model?: string,
  *   languages?: readonly string[],
+ *   keywords?: readonly string[],
  *   meetingId?: string,
  *   fetch?: typeof globalThis.fetch,
  * }} params
@@ -329,6 +330,7 @@ export async function requestTrialRealtimeSession({
   engine = OPENAI_LIVE_ENGINE_ID,
   model = OPENAI_LIVE_MODEL,
   languages = [],
+  keywords = [],
   meetingId,
   fetch: fetcher = globalThis.fetch,
 }) {
@@ -341,6 +343,7 @@ export async function requestTrialRealtimeSession({
     endpoint = base.endsWith("/v1") ? `${base}/realtime/session` : `${base}/v1/realtime/session`;
   }
   const token = typeof inviteToken === "string" ? inviteToken.trim() : "";
+  const cleanKeywords = sanitizeTranscriptionKeywords(keywords);
   const response = await fetcher(endpoint, {
     method: "POST",
     headers: {
@@ -351,6 +354,7 @@ export async function requestTrialRealtimeSession({
       engine,
       model,
       languages: sanitizeTranscriptionLanguages(languages),
+      ...(cleanKeywords.length ? { keywords: cleanKeywords } : {}),
       ...(meetingId ? { meetingId } : {}),
     }),
   });
@@ -522,6 +526,9 @@ export class OpenAiLiveEngine extends StreamingEngine {
             engine: this.id,
             model: this._openaiOpts.model,
             languages: config.languages,
+            keywords: sanitizeTranscriptionKeywords(config.keywords, {
+              excludeNames: this._openaiOpts.excludeNames,
+            }),
             meetingId: config.meetingId,
             fetch: this._fetch,
           });

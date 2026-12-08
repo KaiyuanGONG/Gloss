@@ -228,16 +228,16 @@ function speechPayload(body, models) {
   if (body?.model !== models.stt) bad("This speech model is not offered by the invitation.");
   const data = body?.input_audio?.data;
   if (body?.input_audio?.format !== "wav" || typeof data !== "string" ||
-      data.length > 500_000 || !/^UklGR[A-Za-z0-9+/]+=*$/u.test(data))
+      data.length > 1_000_000 || !/^UklGR[A-Za-z0-9+/]+=*$/u.test(data))
     bad("Expected a WAV meeting segment.");
   const bytes = Buffer.from(data, "base64");
-  // The Gloss recorder sends mono PCM16 WAV. Cap duration as well as bytes.
+  // The Gloss recorder sends mono PCM16 WAV. Cap duration as well as bytes (up to v2 20s hard-max + roll).
   if (bytes.length < 46 || bytes.toString("ascii", 8, 16) !== "WAVEfmt " ||
       bytes.readUInt16LE(20) !== 1 || bytes.readUInt16LE(22) !== 1 ||
       bytes.readUInt16LE(34) !== 16 || bytes.toString("ascii", 36, 40) !== "data" ||
       bytes.readUInt32LE(40) !== bytes.length - 44 ||
       bytes.readUInt32LE(24) < 8000 || bytes.readUInt32LE(24) > 96000 ||
-      bytes.length - 44 > bytes.readUInt32LE(24) * 2 * 12)
+      bytes.length - 44 > bytes.readUInt32LE(24) * 2 * 22)
     bad("Expected a short mono PCM16 meeting segment.");
   if (body.language !== undefined && !/^[a-z]{2,3}$/.test(body.language)) bad("Unsupported language code.");
   const languages = languageHints(body.languages);

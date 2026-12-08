@@ -100,6 +100,59 @@ export function countChanged(diffs, threshold, mask) {
 }
 
 /**
+ * Detect pure vertical scrolling between two luma samples (e.g., scrolling a doc).
+ * Compares shifted overlap rows against dy = 0 on those exact overlap rows so
+ * static progressive reveals (such as PPT bullets appearing) never register as scroll.
+ * @param {Uint8Array} a @param {Uint8Array} b
+ * @returns {{ scrolled: boolean, dy: number, ratio: number }}
+ */
+export function detectVerticalScroll(a, b) {
+  if (!a || !b || a.length !== b.length) return { scrolled: false, dy: 0, ratio: 0 };
+  const xMin = 16;
+  const xMax = SAMPLE_W - 32;
+  const yMin = 10;
+  const yMax = SAMPLE_H - 10;
+  const maxDy = 36;
+  let bestDy = 0;
+  let bestDiff = Infinity;
+  let bestZeroDiff = 0;
+
+  for (let dy = -maxDy; dy <= maxDy; dy++) {
+    if (Math.abs(dy) < 2) continue;
+    const rowStart = Math.max(yMin, yMin - dy);
+    const rowEnd = Math.min(yMax, yMax - dy);
+    if (rowEnd - rowStart < 24) continue;
+    let sumShift = 0;
+    let sumZero = 0;
+    let samples = 0;
+    for (let y = rowStart; y < rowEnd; y += 2) {
+      const bRow = y * SAMPLE_W;
+      const aShiftRow = (y + dy) * SAMPLE_W;
+      for (let x = xMin; x < xMax; x += 3) {
+        const bv = b[bRow + x];
+        sumShift += Math.abs(a[aShiftRow + x] - bv);
+        sumZero += Math.abs(a[bRow + x] - bv);
+        samples++;
+      }
+    }
+    if (!samples) continue;
+    const zeroDiff = sumZero / samples;
+    if (zeroDiff < 3.5) continue;
+    const shiftDiff = sumShift / samples;
+    if (shiftDiff < bestDiff && shiftDiff < 9 && shiftDiff < zeroDiff * 0.48) {
+      bestDiff = shiftDiff;
+      bestDy = dy;
+      bestZeroDiff = zeroDiff;
+    }
+  }
+
+  if (Math.abs(bestDy) >= 2 && bestDiff < 9 && bestDiff < bestZeroDiff * 0.48) {
+    return { scrolled: true, dy: bestDy, ratio: Math.abs(bestDy) / SAMPLE_H };
+  }
+  return { scrolled: false, dy: 0, ratio: 0 };
+}
+
+/**
  * Decides when the screen shows something new and has settled. Push one sample
  * about every second:
  * - "same": nothing new since the last recognized screen;
@@ -113,18 +166,22 @@ export class ChangeTracker {
     sensitivity = /** @type {Sensitivity} */ ("normal"),
     settleMs = 900,
     minGapMs = 3000,
+    scrollSettleMs = Math.max(settleMs, 2200),
+    scrollMinGapMs = Math.max(minGapMs, 6000),
+    minScrollRatio = 0.12,
     window = 6,
     volatileHits = 4,
   } = {}) {
     this.setSensitivity(sensitivity);
-    Object.assign(this, { settleMs, window, volatileHits });
+    Object.assign(this, { settleMs, scrollSettleMs, scrollMinGapMs, minScrollRatio, window, volatileHits });
     this.minGapMs = minGapMs;
     /** @type {Uint8Array | null} */ this.reference = null;
-    /** @type {{ sample: Uint8Array, since: number } | null} */
+    /** @type {{ sample: Uint8Array, since: number, scrolled?: boolean } | null} */
     this.candidate = null;
     /** @type {Uint8Array | null} */ this.last = null;
     /** @type {Uint8Array[]} */ this.history = [];
     this.lastCommitAt = -Infinity;
+    this.lastCommittedScrolled = false;
     this.motion = new Float32Array(BLOCKS);
     this.textMask = new Uint8Array(BLOCKS);
     this.hasTextMap = false;
@@ -171,23 +228,28 @@ export class ChangeTracker {
 
   /** @param {Uint8Array} sample @param {number} now ms */
   push(sample, now) {
-    if (this.last) {
-      const diffs = blockDiffs(sample, this.last);
+    const prevLast = this.last;
+    if (prevLast) {
+      const diffs = blockDiffs(sample, prevLast);
       for (let i = 0; i < BLOCKS; i++) this.motion[i] = this.motion[i] * 0.96 + (diffs[i] > this.threshold ? 1 : 0);
       this.history.push(diffs.map((d) => (d > this.threshold ? 1 : 0)));
       if (this.history.length > this.window) this.history.shift();
     }
     this.last = sample;
     const mask = this.volatileMask();
+    const stepScroll = prevLast ? detectVerticalScroll(prevLast, sample) : { scrolled: false, dy: 0, ratio: 0 };
+    const refScroll = this.reference ? detectVerticalScroll(this.reference, sample) : { scrolled: false, dy: 0, ratio: 0 };
+    const scrolled = Boolean(refScroll.scrolled || stepScroll.scrolled);
     // Most of the screen keeps changing (scrolling, full-screen video): wait
     // for it to calm down rather than capture it mid-motion.
     if (mask.reduce((n, m) => n + m, 0) > BLOCKS / 2) {
-      this.candidate = { sample, since: now };
+      this.candidate = { sample, since: now, scrolled };
       return "moving";
     }
     if (
       this.reference &&
-      this.changed(sample, this.reference, mask) < this.minBlocks
+      ((refScroll.scrolled && refScroll.ratio < this.minScrollRatio) ||
+        this.changed(sample, this.reference, mask) < this.minBlocks)
     ) {
       this.candidate = null;
       return "same";
@@ -198,20 +260,24 @@ export class ChangeTracker {
       this.changed(sample, this.candidate.sample, mask) < this.minBlocks
     )
       return this.ready(now) ? "settled" : "waiting";
-    this.candidate = { sample, since: now };
+    this.candidate = { sample, since: now, scrolled };
     return "moving";
   }
 
   /** The candidate has been still long enough and the last capture is not too recent. */
   ready(now) {
-    // Break the noise backoff for a large page change in an established text region.
-    const newSlide = this.minGapMs > 3000 && this.reference && this.candidate && this.textMask.some(Boolean)
+    if (!this.candidate) return false;
+    const isScroll = Boolean(this.candidate.scrolled);
+    // Break the noise backoff for a large page change in an established text region (not document scroll).
+    const newSlide = !isScroll && this.minGapMs > 3000 && this.reference && this.textMask.some(Boolean)
       && this.changed(this.candidate.sample, this.reference, this.volatileMask()) > BLOCKS / 3;
-    return (
-      !!this.candidate &&
-      now - this.candidate.since >= this.settleMs &&
-      now - this.lastCommitAt >= (newSlide ? 3000 : this.minGapMs)
-    );
+    const settleWait = isScroll ? this.scrollSettleMs : this.settleMs;
+    const gapWait = isScroll
+      ? Math.max(this.minGapMs, this.scrollMinGapMs)
+      : newSlide
+        ? 3000
+        : this.minGapMs;
+    return now - this.candidate.since >= settleWait && now - this.lastCommitAt >= gapWait;
   }
 
   /**
@@ -220,6 +286,7 @@ export class ChangeTracker {
    * was scrolling, only show up in the latest one.)
    */
   commit(now) {
+    this.lastCommittedScrolled = Boolean(this.candidate?.scrolled);
     this.reference = this.last ?? this.candidate?.sample ?? null;
     this.candidate = null;
     this.lastCommitAt = now;

@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sameScreenText, stableTextBoxes, textCrop } from "../src/lib/screen-content.mjs";
+import {
+  sameScreenText,
+  shouldSkipAutoScreenText,
+  stableTextBoxes,
+  textCrop,
+} from "../src/lib/screen-content.mjs";
 import { ChangeTracker, SAMPLE_W, SAMPLE_H, GRID_W } from "../src/lib/frame-diff.mjs";
 import { previewOf, screenInspector } from "../server/screen-inspection.mjs";
 
@@ -57,4 +62,58 @@ test("the stored screenshot reuses its candidate OCR; cache entries respect lang
   await assert.rejects(inspect(Buffer.from([0]), config));
   await assert.rejects(inspect(Buffer.from([0]), config));
   assert.equal(calls, 4);
+});
+
+test("shouldSkipAutoScreenText suppresses small or backward doc scrolls while accepting major scrolls and progressive PPT builds", () => {
+  const docPage1 = [
+    "Section 1 Architecture overview and transport choices",
+    "Silero VAD gates speech frames on 20 ms boundaries",
+    "Streaming captions update in place when finalized",
+    "Chunked refinement runs MAI on far-field French and English",
+    "Speaker clustering hides unconfirmed letters until named",
+    "Privacy mode blocks all external network requests",
+  ].join("\n");
+  const docSmallScroll = [
+    "Silero VAD gates speech frames on 20 ms boundaries",
+    "Streaming captions update in place when finalized",
+    "Chunked refinement runs MAI on far-field French and English",
+    "Speaker clustering hides unconfirmed letters until named",
+    "Privacy mode blocks all external network requests",
+    "Section 14 Budget ceiling check after 30 minutes",
+  ].join("\n");
+  const docLargeScroll = [
+    "Privacy mode blocks all external network requests",
+    "Appendix A Release gate verification metrics",
+    "1B English clean conversation WER at or below 6%",
+    "Sentence-end to translation median under 2.0 seconds",
+    "1A Far-field bilingual WER at or below 40%",
+    "No unconfirmed speaker tokens in downstream prompts",
+  ].join("\n");
+
+  // Small scroll (5/6 shared lines, even with new section number "14") is suppressed.
+  assert.equal(shouldSkipAutoScreenText(docPage1, docSmallScroll, { scrolled: true }), true);
+  // Half-page+ scroll (only 1/6 shared lines) is accepted.
+  assert.equal(shouldSkipAutoScreenText(docPage1, docLargeScroll, { scrolled: true }), false);
+  // Scrolling back up to page 1 stored in recentTexts is suppressed.
+  assert.equal(
+    shouldSkipAutoScreenText(docLargeScroll, docPage1, { recentTexts: [docLargeScroll, docPage1], scrolled: true }),
+    true,
+  );
+
+  // Progressive PPT bullet reveal (not scrolled, previous lines retained + bullet with number added) is captured promptly.
+  const pptStep1 = ["Q4 Launch Plan", "Phase one pilot completes next Friday"].join("\n");
+  const pptStep2 = [
+    "Q4 Launch Plan",
+    "Phase one pilot completes next Friday",
+    "Target uptime reaches 99.9% with SLA credits",
+  ].join("\n");
+  assert.equal(shouldSkipAutoScreenText(pptStep1, pptStep2, { scrolled: false }), false);
+
+  // Editing a single critical number on a static slide is captured promptly.
+  assert.equal(
+    shouldSkipAutoScreenText("Annual budget cap is 50,000 dollars", "Annual budget cap is 15,000 dollars", {
+      scrolled: false,
+    }),
+    false,
+  );
 });

@@ -4,6 +4,7 @@ import {
   ChangeTracker,
   SAMPLE_H,
   SAMPLE_W,
+  detectVerticalScroll,
   lumaSample,
 } from "../src/lib/frame-diff.mjs";
 
@@ -107,4 +108,59 @@ test("RGBA pixels become a luma sample", () => {
   assert.equal(luma.length, SAMPLE_W * SAMPLE_H);
   assert.equal(luma[0], 0);
   assert.ok(luma[1] >= 254);
+});
+
+function pptSample(bullets) {
+  const px = new Uint8Array(SAMPLE_W * SAMPLE_H).fill(250);
+  for (let line = 0; line < bullets; line++) {
+    const y0 = 12 + line * 14;
+    for (let x = 10; x < 150; x++) {
+      if (((x * 3 + line * 7) % 11) < 7) {
+        for (let y = y0; y < y0 + 4; y++) px[y * SAMPLE_W + x] = 40;
+      }
+    }
+  }
+  return px;
+}
+
+test("detectVerticalScroll separates document scroll from progressive PPT builds and slide changes", () => {
+  const baseDoc = sample({ scroll: 0 });
+  const scrolledDoc = sample({ scroll: 25 });
+  const scrollInfo = detectVerticalScroll(baseDoc, scrolledDoc);
+  assert.equal(scrollInfo.scrolled, true);
+  assert.ok(Math.abs(scrollInfo.dy) >= 20);
+
+  const slideDiff = detectVerticalScroll(sample({ slide: 0 }), sample({ slide: 1 }));
+  assert.equal(slideDiff.scrolled, false);
+
+  const pptDiff = detectVerticalScroll(pptSample(2), pptSample(3));
+  assert.equal(pptDiff.scrolled, false);
+});
+
+test("Micro-scrolls under minScrollRatio are ignored; document scroll uses longer gap while progressive PPT settles quickly", () => {
+  const microTracker = new ChangeTracker();
+  const microFrames = [
+    sample(),
+    sample(),
+    ...Array.from({ length: 10 }, () => sample({ scroll: 8 })),
+  ];
+  assert.deepEqual(run(microTracker, microFrames), [1]);
+
+  // Progressive bullet reveals stay on fast settleMs / minGapMs (3s).
+  const pptTracker = new ChangeTracker({ settleMs: 700, minGapMs: 3000, scrollMinGapMs: 6000 });
+  pptTracker.push(pptSample(1), 0);
+  assert.equal(pptTracker.push(pptSample(1), 1000), "settled");
+  pptTracker.commit(1000);
+  assert.equal(pptTracker.push(pptSample(2), 2000), "moving");
+  assert.equal(pptTracker.push(pptSample(2), 4000), "settled");
+  pptTracker.commit(4000);
+
+  // Pure document scroll enforces scrollMinGapMs (6s) before accepting another scroll frame.
+  const docTracker = new ChangeTracker({ settleMs: 700, minGapMs: 3000, scrollSettleMs: 2200, scrollMinGapMs: 6000 });
+  docTracker.push(sample({ scroll: 0 }), 0);
+  assert.equal(docTracker.push(sample({ scroll: 0 }), 1000), "settled");
+  docTracker.commit(1000);
+  docTracker.push(sample({ scroll: 20 }), 1500);
+  assert.equal(docTracker.push(sample({ scroll: 20 }), 4000), "waiting", "2.5s elapsed is still inside 6s scroll gap");
+  assert.equal(docTracker.push(sample({ scroll: 20 }), 7100), "settled");
 });

@@ -150,7 +150,7 @@ test("A mixed English/French meeting sends both hints to its invite and a single
   saveProviders([invite], { inviteService: invite.id, meetingLang: "en-fr" });
   saveProviderKey(invite.id, "fixture-lease-key");
   assert.equal((await json("/api/transcribe", "POST", { audioBase64: AUDIO })).status, 200);
-  assert.deepEqual(upstream.at(-1).body.languages, ["en", "fr"]);
+  assert.deepEqual(upstream.at(-1).body.languages, ["fr", "en"]);
   assert.equal(upstream.at(-1).body.language, undefined);
   assert.equal((await json("/api/transcribe", "POST", { audioBase64: AUDIO, languages: ["fr"] })).status, 200);
   assert.equal(upstream.at(-1).body.language, "fr");

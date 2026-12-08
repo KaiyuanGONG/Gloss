@@ -5,6 +5,7 @@ import {
 } from "../../server/prompts.mjs";
 import { languageHints } from "../../server/transcription-languages.mjs";
 import { autoLanguageHints } from "../lib/speech-script-guard.mjs";
+import { resolveV2TranscribeRef } from "../lib/speech/v2-pipeline.mjs";
 import type { AiConfig, Role, SourceHit, WebResult } from "../lib/ai.ts";
 import { activeGlossaryEntries, glossaryInstructions, type GlossaryEntry } from "../lib/glossary.mjs";
 import { cleanNotes } from "../lib/hard-words.mjs";
@@ -318,12 +319,14 @@ export function createAiRoutes({
       throw apiError(localized(ui, "隐私模式下语音在浏览器内识别。", "Privacy mode uses in-browser speech recognition."), 422, "config");
     }
     const audio = decodeBase64(body.audioBase64, 2_250_000, "audio/wav", ui);
+    const isV2 = body.pipeline === "v2";
+    const v2Ref = isV2 ? resolveV2TranscribeRef(text(body.engineId, 120), config) : null;
     const explicitLanguages = languageHints(body.languages);
     const explicitLanguage = sttLanguage(body.language);
     const languages = explicitLanguages.length
       ? explicitLanguages
       : config.meetingLang === "en-fr"
-        ? ["en", "fr"]
+        ? ["fr", "en"]
         : config.meetingLang === "auto" && !explicitLanguage
           ? autoLanguageHints({
               recentLanguages: body.recentLanguages,
@@ -334,9 +337,19 @@ export function createAiRoutes({
     const language = languages.length > 1
       ? undefined
       : languages[0] ?? explicitLanguage ?? sttLanguage(config.meetingLang);
-    const vocab = [...config.myNames, ...activeGlossaryEntries(await glossary(), config.activePresetId).map(entry => entry.term)].slice(0, 40);
-    return providers.transcribe(audio, { language, languages, meetingLang: config.meetingLang,
-      prompt: vocab.length ? `Vocabulary: ${vocab.join(", ")}.` : undefined, signal, lang: ui });
+    const vocab = [
+      ...(isV2 ? [] : config.myNames),
+      ...activeGlossaryEntries(await glossary(), config.activePresetId).map(entry => entry.term),
+    ].slice(0, 40);
+    return providers.transcribe(audio, {
+      ...(v2Ref ? { model: v2Ref } : {}),
+      language,
+      languages,
+      meetingLang: config.meetingLang,
+      prompt: vocab.length ? `Vocabulary: ${vocab.join(", ")}.` : undefined,
+      signal,
+      lang: ui,
+    });
   }
 
   async function modelTest(body: Body, send: Send, signal: AbortSignal, ui: Ui) {

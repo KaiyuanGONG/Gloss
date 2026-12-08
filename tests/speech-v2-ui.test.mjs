@@ -10,6 +10,7 @@ import {
   createV2SpeechPipeline,
   estimateSttPlanHourlyUsd,
   resolveV2SpeechPlan,
+  resolveV2TranscribeRef,
 } from "../src/lib/speech/v2-pipeline.mjs";
 import {
   alwaysLocal,
@@ -84,6 +85,28 @@ test("resolveV2SpeechPlan covers auto, farField, mainland, pure en/fr, privacy, 
   const hybridUsd = estimateSttPlanHourlyUsd("mai-hybrid", { providers: [openaiProv, orProv], meetingLang: "en" });
   assert.ok(chunkedUsd > 0 && chunkedUsd < openaiOnlyUsd);
   assert.ok(hybridUsd > openaiOnlyUsd);
+
+  // en-fr prioritizes French before English so gpt-transcribe preserves mixed speech.
+  const enFrPlan = resolveV2SpeechPlan({ providers: [openaiProv, orProv], sttPlan: "auto", meetingLang: "en-fr" });
+  assert.deepEqual(enFrPlan.languages, ["fr", "en"]);
+
+  // v2 batch/refine engineId resolves to matching usable non-invite provider ref.
+  assert.equal(
+    resolveV2TranscribeRef(MAI_OPENROUTER_ENGINE_ID, { providers: [openaiProv, orProv] }),
+    "openrouter::microsoft/mai-transcribe-2.5",
+  );
+  assert.equal(
+    resolveV2TranscribeRef(OPENAI_BATCH_ENGINE_ID, { providers: [openaiProv, orProv] }),
+    "openai::gpt-transcribe",
+  );
+  assert.equal(
+    resolveV2TranscribeRef(MAI_OPENROUTER_ENGINE_ID, { providers: [openaiProv] }),
+    null,
+  );
+  assert.equal(
+    resolveV2TranscribeRef(MAI_OPENROUTER_ENGINE_ID, { providers: [openaiProv, orProv], inviteService: "inv-cn" }),
+    null,
+  );
 });
 
 test("createV2SpeechPipeline coordinates partial->closed->final in-place alignment, downstream gating, filters, and far-field speakers", async () => {

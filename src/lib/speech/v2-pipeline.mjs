@@ -100,7 +100,7 @@ export const STT_PLAN_OPTIONS = Object.freeze([
   },
 ]);
 
-function normalizeLanguagesList(meetingLang, explicitLanguages) {
+export function normalizeLanguagesList(meetingLang, explicitLanguages) {
   if (Array.isArray(explicitLanguages) && explicitLanguages.length > 0) {
     return explicitLanguages
       .map((item) => String(item ?? "").trim().toLowerCase())
@@ -108,7 +108,7 @@ function normalizeLanguagesList(meetingLang, explicitLanguages) {
   }
   const code = String(meetingLang ?? "auto").trim().toLowerCase();
   if (!code || code === "auto") return [];
-  if (code === "en-fr") return ["en", "fr"];
+  if (code === "en-fr") return ["fr", "en"];
   return [code];
 }
 
@@ -312,6 +312,38 @@ export function resolveV2SpeechPlan(config = {}, env = {}) {
  */
 export function estimateSttPlanHourlyUsd(plan, config = {}, env = {}) {
   return resolveV2SpeechPlan({ ...config, sttPlan: plan }, env).hourlyUsd;
+}
+
+const V2_TRANSCRIBE_TARGETS = Object.freeze({
+  [MAI_OPENROUTER_ENGINE_ID]: { kind: "openrouter", model: "microsoft/mai-transcribe-2.5" },
+  [QWEN_ASR_06B_ENGINE_ID]: { kind: "openrouter", model: "qwen/qwen3-asr-0.6b" },
+  [QWEN_ASR_ENGINE_ID]: { kind: "openrouter", model: "qwen/qwen3-asr" },
+  [QWEN_ASR_17B_ENGINE_ID]: { kind: "openrouter", model: "qwen/qwen3-asr-1.7b" },
+  "or:qwen/qwen3-asr-flash": { kind: "openrouter", model: "qwen/qwen3-asr-flash" },
+  [OPENAI_BATCH_ENGINE_ID]: { kind: "openai", model: "gpt-transcribe" },
+});
+
+/**
+ * Resolve a v2 chunked/refine engine ID (`or:microsoft/mai-transcribe-2.5`,
+ * `openai:gpt-transcribe`, `or:qwen/qwen3-asr*`) to a `<providerId>::<modelId>`
+ * reference for `/api/transcribe`, or `null` when an invite gateway or fallback applies.
+ * @param {string | undefined | null} engineId
+ * @param {any} [config]
+ * @returns {string | null}
+ */
+export function resolveV2TranscribeRef(engineId, config = {}) {
+  if (config?.inviteService) return null;
+  const wanted = V2_TRANSCRIBE_TARGETS[String(engineId ?? "").trim()];
+  if (!wanted) return null;
+  const providers = Array.isArray(config?.providers) ? config.providers : [];
+  const preferredId = typeof config?.resolved?.stt?.provider === "string"
+    ? config.resolved.stt.provider
+    : "";
+  const match = (p) => Boolean(p && !p.inviteExpiresAt && p.kind === wanted.kind && p.usable !== false);
+  const provider =
+    (preferredId ? providers.find((p) => p?.id === preferredId && match(p)) : undefined) ??
+    providers.find(match);
+  return provider?.id ? `${provider.id}::${wanted.model}` : null;
 }
 
 function defaultEngineInstance(engineId, { hasStreamingPeer, governor }) {

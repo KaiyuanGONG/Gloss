@@ -240,14 +240,16 @@ export class ScreenWatcher {
     const bitmap = this.snapshot;
     this.snapshot = null;
     this.tracker.commit(performance.now());
-    if (bitmap) await this.emit(bitmap, false);
+    const scrolled = this.tracker.lastCommittedScrolled;
+    if (bitmap) await this.emit(bitmap, false, scrolled);
   }
 
-  private async emit(bitmap: ImageBitmap, manual: boolean) {
+  private async emit(bitmap: ImageBitmap, manual: boolean, scrolled = false) {
     const revision = this.revision;
     try {
       if (this.stopped) return;
       const shot = await shotFromBitmap(bitmap);
+      shot.scrolled = scrolled;
       if (!this.stopped && revision === this.revision && (manual || this.automatic())) this.onShot(shot, manual);
     } finally {
       bitmap.close();

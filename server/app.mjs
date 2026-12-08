@@ -37,6 +37,12 @@ import {
 } from "../src/lib/speech/registry.mjs";
 import { attachSpeechRealtimeProxy } from "./speech-realtime-proxy.mjs";
 import {
+  buildSessionConfig,
+  mintOpenAiClientSecret,
+  requestTrialRealtimeSession,
+} from "../src/lib/speech/engines/openai-live.mjs";
+import { resolveV2TranscribeRef } from "../src/lib/speech/v2-pipeline.mjs";
+import {
   askParts,
   askSystem,
   briefSystem,
@@ -817,16 +823,26 @@ export function createApp() {
     const audio = text(req.body.audioBase64, 3_000_000);
     if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio))
       throw new Error("无效的音频数据。");
-    const { meetingLang, targetLang, understood, sttModel, myNames, privacy, activePresetId } = settings();
+    const cfg = settings();
+    const { meetingLang, targetLang, understood, sttModel, myNames, privacy, activePresetId } = cfg;
     if (privacy)
       throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
-    if (!sttModel) throw fail("config", NO_STT_MESSAGE);
+    const isV2 = req.body.pipeline === "v2";
+    const raw = isV2 ? settings({ raw: true }) : null;
+    const v2Ref = isV2 && raw
+      ? resolveV2TranscribeRef(text(req.body.engineId, 120), {
+          ...cfg,
+          providers: raw.providers.map((p) => ({ ...p, usable: providerUsable(p) })),
+        })
+      : null;
+    const modelRef = v2Ref || sttModel;
+    if (!modelRef) throw fail("config", NO_STT_MESSAGE);
     const explicitLanguages = languageHints(req.body.languages);
     const explicitLanguage = sttLanguage(req.body.language);
     const languages = explicitLanguages.length
       ? explicitLanguages
       : meetingLang === "en-fr"
-        ? ["en", "fr"]
+        ? ["fr", "en"]
         : meetingLang === "auto" && !explicitLanguage
           ? autoLanguageHints({
               recentLanguages: req.body.recentLanguages,
@@ -840,14 +856,91 @@ export function createApp() {
     res.json(
       await transcribeAudio(
         audio,
-        sttModel,
+        modelRef,
         requestSignal(res),
         language,
-        sttHint(myNames, activePresetId),
+        sttHint(isV2 ? [] : myNames, activePresetId),
         meetingLang,
         languages,
       ),
     );
+  });
+
+  app.post("/api/speech/realtime-session", async (req, res) => {
+    const raw = settings({ raw: true });
+    if (raw.privacy)
+      throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const engine = text(body.engine, 120) || undefined;
+    const model = text(body.model, 120) || undefined;
+    const languages = Array.isArray(body.languages)
+      ? body.languages.filter((item) => typeof item === "string")
+      : [];
+    const keywords = Array.isArray(body.keywords)
+      ? body.keywords.filter((item) => typeof item === "string")
+      : [];
+    const context = text(body.context, 400) || undefined;
+    const meetingId = text(body.meetingId, 120) || undefined;
+
+    const wrapSpeechError = (err) => {
+      const spKind = err?.speechError?.kind;
+      if (spKind === "auth" || spKind === "quota") return Object.assign(err, { kind: "config" });
+      if (spKind) return Object.assign(err, { kind: "provider" });
+      return err;
+    };
+
+    if (raw.inviteService) {
+      const invite = raw.providers.find(
+        (p) => p.id === raw.inviteService && p.inviteExpiresAt && providerUsable(p),
+      );
+      if (!invite) throw fail("config", "邀请已到期或不可用。");
+      const inviteToken = providerKey(invite.id, invite);
+      try {
+        const session = await requestTrialRealtimeSession({
+          gatewayUrl: invite.baseUrl,
+          inviteToken,
+          engine,
+          model,
+          languages,
+          keywords,
+          meetingId,
+        });
+        res.json(session);
+      } catch (err) {
+        throw wrapSpeechError(err);
+      }
+      return;
+    }
+
+    const sttRoleId =
+      typeof raw.roles?.stt === "string" && raw.roles.stt.includes("::")
+        ? raw.roles.stt.slice(0, raw.roles.stt.indexOf("::"))
+        : "";
+    const oa =
+      (sttRoleId
+        ? raw.providers.find(
+            (p) => p.id === sttRoleId && !p.inviteExpiresAt && p.kind === "openai" && providerUsable(p),
+          )
+        : null) ??
+      raw.providers.find((p) => !p.inviteExpiresAt && p.kind === "openai" && providerUsable(p));
+    if (!oa) throw fail("config", NO_STT_MESSAGE);
+    const apiKey = providerKey(oa.id, oa);
+    const endpoint = `${oa.baseUrl.replace(/\/+$/, "")}/realtime/client_secrets`;
+    const sessionConfig = buildSessionConfig(
+      { languages, keywords, context },
+      { model, excludeNames: raw.myNames },
+    );
+    try {
+      const secret = await mintOpenAiClientSecret({ apiKey, sessionConfig, endpoint });
+      res.json({
+        mode: "ephemeral",
+        token: secret.value,
+        expiresAt: secret.expiresAt,
+        maxDurationSec: 1800,
+      });
+    } catch (err) {
+      throw wrapSpeechError(err);
+    }
   });
 
   // Before listening starts: can a service recognize speech at all? Looks at

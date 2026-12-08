@@ -315,3 +315,167 @@ test("T5 dual-runtime routes resolve confirmed participants while hiding unconfi
   assert.match(minutesUserPrompt, /B = Lin/);
   assert.doesNotMatch(minutesUserPrompt + "\n" + minutesSystemPrompt, /Keep exact speaker tokens|THEM-B|THEM-C/);
 });
+
+test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MAI refine, and omit myNames on v2", async (t) => {
+  const upstreamCalls = [];
+  const fakeUpstream = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rawBody = Buffer.concat(chunks).toString();
+    if (req.url === "/v1/models" || req.url.startsWith("/v1/models?")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "microsoft/mai-transcribe-2.5" }, { id: "gpt-transcribe" }] }));
+      return;
+    }
+    upstreamCalls.push({
+      url: req.url,
+      auth: req.headers.authorization,
+      body: JSON.parse(rawBody),
+    });
+    if (req.url === "/v1/realtime/client_secrets") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ value: "ek_wave2_secret", expires_at: Math.floor(Date.now() / 1000) + 300 }));
+      return;
+    }
+    if (req.url === "/v1/audio/transcriptions") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text: "Bonjour pilot.", usage: { seconds: 1.5, cost: 0.0001 } }));
+      return;
+    }
+    res.writeHead(404).end();
+  }).listen(0, "127.0.0.1");
+  await once(fakeUpstream, "listening");
+  const upstreamBase = `http://127.0.0.1:${fakeUpstream.address().port}/v1`;
+  t.after(async () => {
+    fakeUpstream.closeAllConnections();
+    await new Promise((resolve) => fakeUpstream.close(resolve));
+  });
+
+  const wav = Buffer.alloc(44 + 320);
+  wav.write("RIFF", 0, "ascii");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8, "ascii");
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36, "ascii");
+  wav.writeUInt32LE(320, 40);
+  const audioBase64 = wav.toString("base64");
+
+  // 1. Server runtime: BYOK OpenAI + OpenRouter
+  const { saveProviders, saveProviderKey } = await import("../server/config.mjs");
+  const srvApp = createApp();
+  const srv = srvApp.listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  t.after(async () => {
+    srvApp.locals.sessionStore.dispose();
+    srv.closeAllConnections();
+    await new Promise((resolve) => srv.close(resolve));
+  });
+  saveProviders(
+    [
+      { id: "oa-rt", name: "OpenAI", kind: "openai", baseUrl: upstreamBase, defaults: { chat: "gpt-5.4-mini", stt: "gpt-transcribe" } },
+      { id: "or-rt", name: "OpenRouter", kind: "openrouter", baseUrl: upstreamBase, defaults: { chat: "gemini", stt: "nvidia/parakeet-tdt-0.6b-v3" } },
+    ],
+    {
+      inviteService: null,
+      meetingLang: "en-fr",
+      myNames: ["Mark"],
+      roles: { stt: "oa-rt::gpt-transcribe", translate: "or-rt::gemini", answer: "or-rt::gemini", screen: "or-rt::gemini" },
+    },
+  );
+  saveProviderKey("oa-rt", "sk-oa-real-secret-key");
+  saveProviderKey("or-rt", "sk-or-real-secret-key");
+
+  const srvBase = `http://127.0.0.1:${srv.address().port}`;
+  const rtRes = await fetch(srvBase + "/api/speech/realtime-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ engine: "openai:gpt-live-transcribe", model: "gpt-live-transcribe", languages: ["fr", "en"], keywords: ["Mark", "Latency"] }),
+  });
+  assert.equal(rtRes.status, 200);
+  const rtJson = await rtRes.json();
+  assert.equal(rtJson.mode, "ephemeral");
+  assert.equal(rtJson.token, "ek_wave2_secret");
+  const rtUpstream = upstreamCalls.at(-1);
+  assert.equal(rtUpstream.auth, "Bearer sk-oa-real-secret-key");
+  assert.deepEqual(rtUpstream.body.session.audio.input.transcription.languages, ["fr", "en"]);
+  assert.deepEqual(rtUpstream.body.session.audio.input.transcription.keywords, ["Latency"]);
+
+  const trRes = await fetch(srvBase + "/api/transcribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audioBase64, pipeline: "v2", engineId: "or:microsoft/mai-transcribe-2.5" }),
+  });
+  assert.equal(trRes.status, 200);
+  const orUpstream = upstreamCalls.at(-1);
+  assert.equal(orUpstream.auth, "Bearer sk-or-real-secret-key");
+  assert.equal(orUpstream.body.model, "microsoft/mai-transcribe-2.5");
+  assert.equal(orUpstream.body.provider, undefined, "myNames must not inject Vocabulary prompt on v2");
+
+  // Privacy mode blocks /api/speech/realtime-session without outbound calls.
+  const callsBeforePrivacy = upstreamCalls.length;
+  await fetch(srvBase + "/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ privacy: true }) });
+  const privRt = await fetch(srvBase + "/api/speech/realtime-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(privRt.status >= 400, true);
+  assert.equal(upstreamCalls.length, callsBeforePrivacy);
+
+  // 2. Web runtime: BYOK OpenAI + OpenRouter + privacy parity
+  const webUpstream = "https://models.example/v1";
+  const webFetcher = async (url, init) => fetch(String(url).replace(webUpstream, upstreamBase), init);
+  const web = createWebRuntime({ db: createMemoryStorage(), fetch: webFetcher });
+  await web.request("/api/providers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "OpenAI", kind: "openai", baseUrl: webUpstream, key: "sk-web-oa-real", defaults: { chat: "gpt-5.4-mini", stt: "gpt-transcribe" } }),
+  });
+  await web.request("/api/providers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "OpenRouter", kind: "openrouter", baseUrl: webUpstream, key: "sk-web-or-real", defaults: { chat: "gemini", stt: "nvidia/parakeet-tdt-0.6b-v3" } }),
+  });
+  await web.request("/api/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ meetingLang: "en-fr", myNames: ["Mark"] }),
+  });
+
+  const webRtRes = await web.request("/api/speech/realtime-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ engine: "openai:gpt-live-transcribe", model: "gpt-live-transcribe", languages: ["fr", "en"], keywords: ["Mark", "Latency"] }),
+  });
+  assert.equal(webRtRes.status, 200);
+  const webRtJson = await webRtRes.json();
+  assert.equal(webRtJson.token, "ek_wave2_secret");
+  assert.equal(upstreamCalls.at(-1).auth, "Bearer sk-web-oa-real");
+  assert.deepEqual(upstreamCalls.at(-1).body.session.audio.input.transcription.keywords, ["Latency"]);
+
+  const webTrRes = await web.request("/api/transcribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audioBase64, pipeline: "v2", engineId: "or:microsoft/mai-transcribe-2.5" }),
+  });
+  assert.equal(webTrRes.status, 200);
+  assert.equal(upstreamCalls.at(-1).auth, "Bearer sk-web-or-real");
+  assert.equal(upstreamCalls.at(-1).body.model, "microsoft/mai-transcribe-2.5");
+  assert.equal(upstreamCalls.at(-1).body.provider, undefined);
+
+  const callsBeforeWebPrivacy = upstreamCalls.length;
+  await web.request("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ privacy: true }) });
+  const webPrivRt = await web.request("/api/speech/realtime-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(webPrivRt.status, 400);
+  assert.equal(upstreamCalls.length, callsBeforeWebPrivacy);
+});

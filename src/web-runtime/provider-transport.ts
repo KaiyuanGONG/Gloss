@@ -25,6 +25,7 @@ export type ChatOptions = {
 };
 export type SpeechOptions = {
   signal?: AbortSignal;
+  model?: string;
   language?: string;
   languages?: string[];
   meetingLang?: string;

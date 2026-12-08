@@ -11,7 +11,7 @@ import {
 } from "./image";
 import { parseScreen, screenMemoryText } from "./screen-format.mjs";
 import { ScreenWatcher } from "./screen-capture";
-import { sameScreenText } from "./screen-content.mjs";
+import { shouldSkipAutoScreenText } from "./screen-content.mjs";
 import { cropKey, rememberedCrop, rememberCrop, useScreenPrefs } from "./screen-prefs";
 import { useGlossStore, type Crop, type ScreenCard } from "./store";
 import { uid } from "./utils";
@@ -71,6 +71,7 @@ export class ScreenController {
   private inspectRequest: AbortController | null = null;
   private nextInspection: Shot | null = null;
   private lastText = "";
+  private recentTexts: string[] = [];
   private similar = 0;
   private cropStorageKey: string | null = null;
   private unsubscribeMode: (() => void) | null = null;
@@ -201,6 +202,7 @@ export class ScreenController {
     this.inspectRequest = null;
     this.nextInspection = null;
     this.lastText = "";
+    this.recentTexts = [];
     this.similar = 0;
     useScreenPrefs.setState({ status: "" });
   }
@@ -218,12 +220,20 @@ export class ScreenController {
         });
         if (request.signal.aborted || useScreenPrefs.getState().manual || useGlossStore.getState().cropOpen) return;
         this.watcher?.observedText(boxes);
-        const status = !text.trim() ? "empty" : sameScreenText(this.lastText, text) ? "unchanged" : "";
+        const status = !text.trim()
+          ? "empty"
+          : shouldSkipAutoScreenText(this.lastText, text, {
+              recentTexts: this.recentTexts,
+              scrolled: Boolean(shot.scrolled),
+            })
+            ? "unchanged"
+            : "";
         this.similar = status ? this.similar + 1 : 0;
         this.watcher?.setBackoff(this.similar);
         useScreenPrefs.setState({ status });
         if (!status) {
           this.lastText = text;
+          this.recentTexts = [text, ...this.recentTexts.filter((t) => t !== text)].slice(0, 5);
           this.accept(shot, "screen", false, true);
         }
       } catch {
@@ -282,6 +292,7 @@ export class ScreenController {
 
   /** Cancel recognition and forget the screens (clearing the meeting). */
   reset() {
+    this.resetInspection();
     this.epoch++;
     this.captureEpoch++;
     for (const controller of this.requests.keys()) controller.abort();

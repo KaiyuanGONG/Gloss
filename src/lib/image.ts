@@ -89,6 +89,7 @@ export type Shot = {
   /** Colorfulness per cell (see COLOR_W), to tell charts and photos from text. */
   colors: Uint8Array;
   at: number;
+  scrolled?: boolean;
 };
 
 let colorer: { c: Canvas; ctx: ReturnType<typeof context> } | null = null;

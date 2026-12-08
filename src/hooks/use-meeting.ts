@@ -6,6 +6,7 @@ import {
   appError,
   streamRequest,
   api,
+  apiFetch,
   type AiConfig,
   type ErrorKind,
   type StreamPacket,
@@ -1310,10 +1311,10 @@ export function useMeeting() {
       const channel = origin?.channel ?? "system";
       const glossary = activeGlossaryEntries(store.glossary, config.activePresetId);
       const invite = activeInvite(config);
-      const credentials: EngineCredentials =
-        isWebOnly && invite?.baseUrl
-          ? { mode: "ephemeral", token: invite.key ?? "", expiresAt: Date.now() + 60_000 }
-          : { mode: "server-proxy" };
+      const useSessionEndpoint = isWebOnly || Boolean(invite);
+      const credentials: EngineCredentials = useSessionEndpoint
+        ? { mode: "ephemeral", token: "session", expiresAt: Date.now() + 60_000 }
+        : { mode: "server-proxy" };
 
       const speechUsageSynced = { seconds: 0, cost: 0 };
       let closing = false;
@@ -1327,7 +1328,7 @@ export function useMeeting() {
         }
         if (engineId === OPENAI_LIVE_ENGINE_ID) {
           return new OpenAiLiveEngine({
-            ...(isWebOnly && invite?.baseUrl ? { gatewayUrl: invite.baseUrl } : {}),
+            ...(useSessionEndpoint ? { sessionEndpoint: "/api/speech/realtime-session", fetch: apiFetch } : {}),
             excludeNames: config.myNames,
           });
         }
@@ -1371,8 +1372,10 @@ export function useMeeting() {
           governor,
           transcribe: async ({ wav, durationMs, signal }) => {
             const state = useGlossStore.getState();
+            const liveConfig = state.config ?? config;
+            const planLanguages = resolveV2SpeechPlan(liveConfig).languages;
             const recentLanguages =
-              state.config?.meetingLang === "auto" ? recentStableLanguages(state.utterances) : [];
+              liveConfig.meetingLang === "auto" ? recentStableLanguages(state.utterances) : [];
             const controller = new AbortController();
             const onAbort = () => controller.abort();
             signal.addEventListener("abort", onAbort, { once: true });
@@ -1382,6 +1385,9 @@ export function useMeeting() {
                 method: "POST",
                 body: JSON.stringify({
                   audioBase64: audioBase64(wav),
+                  pipeline: "v2",
+                  engineId,
+                  ...(planLanguages.length ? { languages: planLanguages } : {}),
                   ...(recentLanguages.length ? { recentLanguages } : {}),
                 }),
                 signal: controller.signal,
@@ -1412,55 +1418,71 @@ export function useMeeting() {
         target: string;
         signal?: AbortSignal;
       }) => {
-        const text = payload.sentences[0] ?? "";
-        if (!text) return { translations: [""] };
+        const sentences = Array.isArray(payload.sentences) ? payload.sentences : [];
+        if (!sentences.length) return { translations: [] };
         const liveConfig = useGlossStore.getState().config ?? config;
         if (liveConfig.privacy && !liveConfig.resolved.translate && !liveConfig.localTranslate) {
-          return { translations: [""] };
+          return { translations: sentences.map(() => "") };
         }
-        if (liveConfig.localTranslate && isLang(source)) {
-          const began = performance.now();
-          const local = await Promise.race([
-            translateOnDeviceIfReady(text, source, target),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
-          ]);
-          if (local && !isRunawayTranslation(text, local, target)) {
-            return {
-              translations: [local],
-              model: tr("浏览器本地翻译", "Browser On-Device"),
-              firstTokenMs: Math.round(performance.now() - began),
-            };
-          }
-        }
-        const controller = new AbortController();
-        const onAbort = () => controller.abort();
-        signal?.addEventListener("abort", onAbort, { once: true });
-        let zh = "";
+        const translations: string[] = [];
+        const runningContext = [...(payload.context ?? [])];
         let model: string | undefined;
         let firstTokenMs: number | undefined;
-        try {
-          await streamRequest(
-            "/api/translate",
-            { text, source, target, preceding: payload.context },
-            (p) => {
-              if (p.type === "reset") zh = "";
-              if (p.type === "delta") {
-                zh += p.delta || "";
-                if (firstTokenMs === undefined && p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
-                if (p.model) model = p.model;
-              }
-              if (p.type === "done") {
-                if (p.model) model = p.model;
-                if (p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
-              }
-            },
-            controller.signal,
-          );
-          if (sameText(zh, text)) zh = "";
-          return { translations: [zh], ...(model ? { model } : {}), ...(firstTokenMs !== undefined ? { firstTokenMs } : {}) };
-        } finally {
-          signal?.removeEventListener("abort", onAbort);
+
+        for (const rawSentence of sentences) {
+          const text = typeof rawSentence === "string" ? rawSentence : "";
+          if (!text.trim()) {
+            translations.push("");
+            continue;
+          }
+          if (liveConfig.localTranslate && isLang(source)) {
+            const began = performance.now();
+            const local = await Promise.race([
+              translateOnDeviceIfReady(text, source, target),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
+            ]);
+            if (local && !isRunawayTranslation(text, local, target)) {
+              translations.push(local);
+              model ??= tr("浏览器本地翻译", "Browser On-Device");
+              firstTokenMs ??= Math.round(performance.now() - began);
+              runningContext.push(text);
+              continue;
+            }
+          }
+          const controller = new AbortController();
+          const onAbort = () => controller.abort();
+          signal?.addEventListener("abort", onAbort, { once: true });
+          let zh = "";
+          try {
+            await streamRequest(
+              "/api/translate",
+              { text, source, target, preceding: runningContext.slice(-2) },
+              (p) => {
+                if (p.type === "reset") zh = "";
+                if (p.type === "delta") {
+                  zh += p.delta || "";
+                  if (firstTokenMs === undefined && p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
+                  if (p.model) model = p.model;
+                }
+                if (p.type === "done") {
+                  if (p.model) model = p.model;
+                  if (p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
+                }
+              },
+              controller.signal,
+            );
+            if (sameText(zh, text)) zh = "";
+            translations.push(zh);
+            runningContext.push(text);
+          } finally {
+            signal?.removeEventListener("abort", onAbort);
+          }
         }
+        return {
+          translations,
+          ...(model ? { model } : {}),
+          ...(firstTokenMs !== undefined ? { firstTokenMs } : {}),
+        };
       };
 
       const pipeline = createV2SpeechPipeline({

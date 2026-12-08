@@ -28,6 +28,80 @@ export function sameScreenText(previous, current) {
   return 2 * intersection / (a.size + b.size) >= 0.85;
 }
 
+const PAGE_OR_LINE_NUM = /^(?:(?:page|slide|p\.?)\s*)?\d+(?:\s*(?:\/|of)\s*\d+)?$/i;
+function substantiveLines(text) {
+  return String(text ?? "")
+    .split(/\r?\n/u)
+    .map(canonical)
+    .filter((line) => line && !PAGE_OR_LINE_NUM.test(line) && line.replace(/[^\p{L}\p{N}]/gu, "").length >= 4);
+}
+
+function matchingLineCount(sourceLines, targetLines) {
+  let matched = 0;
+  for (const line of sourceLines) {
+    if (targetLines.some((candidate) => candidate === line || sameScreenText(line, candidate))) matched++;
+  }
+  return matched;
+}
+
+function isShiftedTextViewport(prevLines, currLines) {
+  if (prevLines.length < 5 || currLines.length < 5) return false;
+  let shifted = 0;
+  let inOrder = 0;
+  let lastIdx = -1;
+  for (let i = 0; i < prevLines.length; i++) {
+    const line = prevLines[i];
+    const j = currLines.findIndex((candidate) => candidate === line || sameScreenText(line, candidate));
+    if (j < 0) continue;
+    if (j > lastIdx) {
+      inOrder++;
+      lastIdx = j;
+    }
+    if (j !== i) shifted++;
+  }
+  return inOrder >= 3 && shifted >= 3;
+}
+
+/**
+ * Decide whether automatic OCR capture should skip a settled frame as unchanged/minor scroll.
+ * Progressive step-by-step slide builds (`!scrolled` with prior lines retained and new lines
+ * appended) are accepted immediately, while small or already-seen document scrolls are skipped.
+ * @param {string} previous
+ * @param {string} current
+ * @param {{ recentTexts?: string[], scrolled?: boolean }} [options]
+ */
+export function shouldSkipAutoScreenText(previous, current, { recentTexts = [], scrolled = false } = {}) {
+  if (!canonical(previous) || !canonical(current)) return false;
+  if (sameScreenText(previous, current)) return true;
+
+  const prevLines = substantiveLines(previous);
+  const currLines = substantiveLines(current);
+  if (!prevLines.length || !currLines.length) return false;
+
+  // Progressive PPT bullet builds retain existing lines without vertical shift and add lines.
+  if (!scrolled && currLines.length > prevLines.length) {
+    const retained = matchingLineCount(prevLines, currLines);
+    if (retained / prevLines.length >= 0.8) return false;
+  }
+
+  const textScroll = Boolean(scrolled || isShiftedTextViewport(prevLines, currLines));
+  if (!textScroll) return false;
+
+  const sharedWithPrev = matchingLineCount(currLines, prevLines);
+  if (currLines.length >= 3 && sharedWithPrev / currLines.length >= 0.55) return true;
+
+  for (const earlier of recentTexts) {
+    if (!earlier || earlier === previous) continue;
+    if (sameScreenText(earlier, current)) return true;
+    const earlierLines = substantiveLines(earlier);
+    if (currLines.length >= 3 && earlierLines.length >= 3) {
+      const sharedWithEarlier = matchingLineCount(currLines, earlierLines);
+      if (sharedWithEarlier / currLines.length >= 0.8) return true;
+    }
+  }
+  return false;
+}
+
 /** Ignore OCR in a moving camera tile when proposing a static area. */
 export function stableTextBoxes(boxes, first, second) {
   const diffs = blockDiffs(first, second);

@@ -5,6 +5,11 @@ import {
 import type { AiConfig, InviteUsage, ModelCatalog, ModelOption, Role, SearchService } from "../lib/ai.ts";
 import type { WebStorage } from "./storage.ts";
 import {
+  buildSessionConfig,
+  mintOpenAiClientSecret,
+  requestTrialRealtimeSession,
+} from "../lib/speech/engines/openai-live.mjs";
+import {
   CONFIG, LOCAL_URL, MODEL_ID, ProviderError, SEARCH_KEY, configError, draftProvider, fields, inputError, localize, mask, patchSettings,
   providerAddress, publicProvider, secretKey, settings, str, uniqueId, usageCounts,
   type SavedProvider, type Settings,
@@ -333,13 +338,88 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     const cancel = cloud.signal;
     const snap = await snapshot();
     if (snap.saved.privacy) throw configError(opts.lang, "本地隐私模式下语音由浏览器识别。", "Speech recognition runs in the browser in local privacy mode.");
-    const target = selectProvider(snap, "stt", { lang: opts.lang });
+    const target = selectProvider(snap, "stt", { lang: opts.lang, ...(opts.model ? { model: opts.model } : {}) });
     if (target.provider.kind === "anthropic")
       throw configError(opts.lang, "Anthropic 不提供听写，请选择另外的语音服务。", "Anthropic does not provide speech transcription. Select another speech service.");
-    const model = target.provider.kind === "openrouter" && !target.provider.inviteExpiresAt
-      ? sttModelFor(opts.meetingLang ?? snap.saved.meetingLang, target.model) : target.model;
+    const model = opts.model
+      ? target.model
+      : target.provider.kind === "openrouter" && !target.provider.inviteExpiresAt
+        ? sttModelFor(opts.meetingLang ?? snap.saved.meetingLang, target.model)
+        : target.model;
     const signal = target.provider.kind === "local" ? opts.signal : cloudSignal(cancel, opts.signal);
     return transcribeAudio(metered(target), target, model, audio, { ...opts, signal });
+  }
+
+  async function realtimeSession(body: Record<string, unknown>, signal: AbortSignal, lang?: string) {
+    const cancel = cloud.signal;
+    const snap = await snapshot();
+    const sig = cloudSignal(cancel, signal);
+    if (snap.saved.privacy)
+      throw configError(lang, "本地隐私模式下不连接云端服务。", "Local privacy mode does not connect to cloud services.");
+
+    const engine = str(body.engine) || undefined;
+    const model = str(body.model) || undefined;
+    const languages = Array.isArray(body.languages)
+      ? body.languages.filter((item): item is string => typeof item === "string")
+      : [];
+    const keywords = Array.isArray(body.keywords)
+      ? body.keywords.filter((item): item is string => typeof item === "string")
+      : [];
+    const context = str(body.context) || undefined;
+    const meetingId = str(body.meetingId) || undefined;
+    const fetchViaSend = (url: RequestInfo | URL, init?: RequestInit) =>
+      send(String(url), { ...init, signal: sig }, lang, 10_000);
+
+    try {
+      if (snap.saved.inviteService) {
+        const invite = snap.providers.find((p) => p.id === snap.saved.inviteService && p.inviteExpiresAt);
+        const inviteToken = snap.keys.get(snap.saved.inviteService) ?? "";
+        if (!invite?.usable || !inviteToken)
+          throw configError(lang, "邀请已到期或不可用。", "The invitation expired or is unavailable.");
+        return await requestTrialRealtimeSession({
+          gatewayUrl: invite.baseUrl,
+          inviteToken,
+          engine,
+          model,
+          languages,
+          keywords,
+          meetingId,
+          fetch: fetchViaSend,
+        });
+      }
+
+      const sttRoleId = parseRef(snap.saved.roles?.stt)?.id;
+      const isUsableOpenAi = (p: SavedProvider) =>
+        !p.inviteExpiresAt && p.kind === "openai" && Boolean(snap.providers.find((v) => v.id === p.id)?.usable);
+      const oa =
+        (sttRoleId ? snap.saved.providers.find((p) => p.id === sttRoleId && isUsableOpenAi(p)) : undefined) ??
+        snap.saved.providers.find(isUsableOpenAi);
+      if (!oa)
+        throw configError(lang, "没有可用的实时听写服务。", "No realtime transcription service is available.");
+      const apiKey = snap.keys.get(oa.id) ?? "";
+      const endpoint = `${oa.baseUrl.replace(/\/+$/, "")}/realtime/client_secrets`;
+      const secret = await mintOpenAiClientSecret({
+        apiKey,
+        sessionConfig: buildSessionConfig({ languages, keywords, context }, { model, excludeNames: snap.saved.myNames }),
+        endpoint,
+        fetch: fetchViaSend,
+      });
+      return {
+        mode: "ephemeral" as const,
+        token: secret.value,
+        expiresAt: secret.expiresAt,
+        maxDurationSec: 1800,
+      };
+    } catch (error) {
+      if (error instanceof ProviderError) throw error;
+      const err = error as { status?: number; message?: string; speechError?: { kind?: string } };
+      const kind = err?.speechError?.kind === "auth" || err?.speechError?.kind === "quota" ? "config" : "provider";
+      throw new ProviderError(
+        err?.message || localize(lang, "无法建立实时听写会话。", "Could not start realtime transcription session."),
+        kind,
+        err?.status && err.status >= 400 ? err.status : 502,
+      );
+    }
   }
 
   async function search(query: string, opts: SearchOptions = {}) {
@@ -537,6 +617,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     if (is("GET", "/api/models")) return Response.json(await catalog(lang));
     if (is("GET", "/api/local")) return Response.json(await localStatus(signal, lang));
     if (is("GET", "/api/preflight")) return Response.json(await preflight(lang));
+    if (is("POST", "/api/speech/realtime-session")) return Response.json(await realtimeSession(await body(), signal, lang));
     if (is("POST", "/api/invites/redeem")) {
       const created = await redeem((await body()).invitation, signal, lang);
       return Response.json({ ...await config(), created });
