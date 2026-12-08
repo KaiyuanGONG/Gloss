@@ -24,7 +24,7 @@ import type { AiConfig, AiConfigPatch } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
 import { clickThroughSupported, compactFloatingSupported, openTopmostOverlay } from "@/lib/floating";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
-import { LANGUAGES, MEETING_LANGS, langLabel } from "@/lib/languages.mjs";
+import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
 import { isElectron, screenCaptureSupported } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
 import { SCENE_IDS, normalizeScene, sceneDefaults, sceneHint, sceneLabel, sceneSubtitle } from "@/lib/scenes.mjs";
@@ -224,6 +224,13 @@ function PhotoTip() {
   );
 }
 
+/** "Français · 法语", or just "English" / "自动识别" when native and localized match. */
+export function langOption(code: string, lang: UiLang) {
+  const native = LANGUAGES[code]?.native;
+  const label = langLabel(code, lang);
+  return !native || native === label ? label : `${native} · ${label}`;
+}
+
 /** The language spoken in the meeting. */
 export function MeetingLanguageSelect({ busy, className }: { busy: boolean; className?: string }) {
   const { lang, tr: t } = useTr();
@@ -240,14 +247,70 @@ export function MeetingLanguageSelect({ busy, className }: { busy: boolean; clas
     >
       {MEETING_LANGS.map((code) => (
         <option key={code} value={code}>
-          {!LANGUAGES[code]
-            ? langLabel(code, lang)
-            : LANGUAGES[code].native === langLabel(code, lang)
-              ? LANGUAGES[code].native
-              : `${LANGUAGES[code].native} · ${langLabel(code, lang)}`}
+          {langOption(code, lang)}
         </option>
       ))}
     </select>
+  );
+}
+
+/** The user's language: translations, glosses and explanations use it. */
+export function TargetLanguageSelect({ busy, className }: { busy: boolean; className?: string }) {
+  const { lang, tr: t } = useTr();
+  const targetLang = useGlossStore((s) => s.config?.targetLang);
+  if (!targetLang) return null;
+  return (
+    <select
+      aria-label={t("我的语言", "My language")}
+      title={busy ? t("停止后可切换我的语言", "Stop listening to change your language") : undefined}
+      disabled={busy}
+      className={cn(selectClass, className)}
+      value={targetLang}
+      onChange={(e) => void saveSetting({ targetLang: e.target.value }).catch(() => {})}
+    >
+      {TARGET_LANGS.map((code) => (
+        <option key={code} value={code}>
+          {langOption(code, lang)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Multi-select chips for languages the user understands (only glossed in auto mode). */
+export function UnderstoodLanguageChips({
+  value,
+  targetLang,
+  disabled = false,
+  onChange,
+}: {
+  value: string[];
+  targetLang: string;
+  disabled?: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  const { lang } = useTr();
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {TARGET_LANGS.filter((code) => code !== targetLang).map((code) => {
+        const on = value.includes(code);
+        return (
+          <button
+            key={code}
+            type="button"
+            disabled={disabled}
+            aria-pressed={on}
+            onClick={() => onChange(on ? value.filter((c) => c !== code) : [...value, code])}
+            className={cn(
+              "min-h-8 rounded-full px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-200 disabled:opacity-50 max-sm:min-h-10",
+              on ? "bg-brand-fill text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
+            )}
+          >
+            {langLabel(code, lang)}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

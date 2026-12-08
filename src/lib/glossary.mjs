@@ -5,12 +5,16 @@
 
 /**
  * @typedef {{ id: string, term: string, aliases?: string[], translation?: string,
- *   definition?: string, source?: "doc" | "user", docId?: string, docName?: string }} GlossaryEntry
+ *   definition?: string, source?: "doc" | "user", docId?: string, docName?: string,
+ *   presetId?: string, at?: number }} GlossaryEntry
  * @typedef {{ entry: GlossaryEntry, form: string, start: number, end: number, exact: boolean }} TermMatch
  */
 
 import { mentionedName } from "./addressed.mjs";
+import { normalizePresetId } from "./meeting-presets.mjs";
 import { PINYIN } from "./pinyin-data.mjs";
+
+export const MAX_GLOSSARY_TERMS = 400;
 
 const CJK =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -302,14 +306,235 @@ export function cleanEntry(value) {
   const aliases = Array.isArray(value.aliases)
     ? [...new Set(value.aliases.map((a) => str(a, 80)).filter((a) => a.length >= 2 && a !== term))].slice(0, 4)
     : [];
+  const presetId = normalizePresetId(value.presetId);
   return {
     term,
     aliases,
     translation: str(value.translation, 80),
     definition: str(value.definition, 240),
+    ...(presetId ? { presetId } : {}),
   };
 }
 
 /** Same term, ignoring case, accents and spacing. */
 export const termKey = (term) =>
   foldSameLength(term).replace(/[\s\-_.'’]+/g, "");
+
+const sameTerm = (entry, key) =>
+  termKey(entry.term) === key ||
+  (entry.aliases ?? []).some((a) => termKey(a) === key);
+
+/**
+ * Terms active for the current meeting: global entries plus those bound to
+ * `activePresetId` (which override global terms sharing the same `termKey`).
+ * @param {GlossaryEntry[]} entries
+ * @param {string | null | undefined} activePresetId
+ * @returns {GlossaryEntry[]}
+ */
+export function activeGlossaryEntries(entries, activePresetId) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const active = normalizePresetId(activePresetId);
+  if (!active) return entries.filter((e) => !normalizePresetId(e?.presetId));
+  const presetEntries = [];
+  const overridden = new Set();
+  for (const entry of entries) {
+    if (normalizePresetId(entry?.presetId) === active) {
+      presetEntries.push(entry);
+      if (typeof entry?.term === "string") overridden.add(termKey(entry.term));
+    }
+  }
+  const globalEntries = entries.filter(
+    (entry) => !normalizePresetId(entry?.presetId) && !overridden.has(termKey(String(entry?.term ?? ""))),
+  );
+  return [...presetEntries, ...globalEntries];
+}
+
+/**
+ * Parses multi-line glossary text into cleaned, deduplicated entries.
+ * Supports tab-separated (`term\ttranslation[\tdefinition]`), `=`, `＝`, `->`,
+ * `→`, `:`, `：`, and plain one-term-per-line formats.
+ * @param {string} raw
+ */
+export function parseGlossaryText(raw) {
+  const byKey = new Map();
+  for (const rawLine of String(raw ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let term = line;
+    let translation = "";
+    let definition = "";
+    if (line.includes("\t")) {
+      const parts = line.split(/\t+/).map((p) => p.trim());
+      term = parts[0] ?? "";
+      translation = parts[1] ?? "";
+      definition = parts.slice(2).join(" ");
+    } else {
+      const eq = line.match(/^(.+?)\s*(?:->|→|=|＝)\s*(.*)$/);
+      if (eq) {
+        term = eq[1];
+        translation = eq[2];
+      } else {
+        const colon = line.match(/^(.+?)\s*[:：]\s*(.*)$/);
+        if (colon) {
+          term = colon[1];
+          translation = colon[2];
+        }
+      }
+    }
+    const cleaned = cleanEntry({ term, translation, definition });
+    if (!cleaned) continue;
+    const key = termKey(cleaned.term);
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (prev) {
+      if (cleaned.translation) prev.translation = cleaned.translation;
+      if (cleaned.definition) prev.definition = cleaned.definition;
+    } else {
+      byKey.set(key, cleaned);
+    }
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Merges incoming terms into an existing glossary list within each scope
+ * (`presetId` or global), deduplicating by `termKey` and preserving existing
+ * definitions/translations when omitted in incoming items.
+ * @param {GlossaryEntry[]} existingEntries
+ * @param {unknown[]} incomingItems
+ * @param {{ presetId?: string, source?: "doc" | "user", docId?: string, docName?: string, maxTerms?: number, makeId: () => string, preserveUser?: boolean }} options
+ */
+export function mergeBatchEntries(
+  existingEntries,
+  incomingItems,
+  {
+    presetId = "",
+    source = "user",
+    docId,
+    docName,
+    maxTerms = MAX_GLOSSARY_TERMS,
+    makeId,
+    preserveUser = false,
+  } = {},
+) {
+  const entries = existingEntries.map((e) => ({
+    ...e,
+    aliases: [...(e.aliases ?? [])],
+  }));
+  const defaultScope = normalizePresetId(presetId);
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+
+  for (const rawItem of Array.isArray(incomingItems) ? incomingItems : []) {
+    if (!rawItem || typeof rawItem !== "object") {
+      skipped++;
+      continue;
+    }
+    const item = /** @type {Record<string, unknown>} */ (rawItem);
+    const itemScope =
+      item.presetId !== undefined ? normalizePresetId(item.presetId) : defaultScope;
+    const clean = cleanEntry({ ...item, presetId: itemScope });
+    if (!clean) {
+      skipped++;
+      continue;
+    }
+    const key = termKey(clean.term);
+    if (!key) {
+      skipped++;
+      continue;
+    }
+    const at = entries.findIndex(
+      (e) =>
+        normalizePresetId(e.presetId) === itemScope &&
+        (preserveUser ? sameTerm(e, key) : termKey(e.term) === key),
+    );
+    const itemSource = item.source === "doc" || item.source === "user" ? item.source : source;
+    const itemDocId = typeof item.docId === "string" ? item.docId : docId;
+    const itemDocName = typeof item.docName === "string" ? item.docName : docName;
+
+    if (at >= 0) {
+      const existing = entries[at];
+      if (preserveUser && existing.source === "user") {
+        skipped++;
+        continue;
+      }
+      const nextTranslation = clean.translation || existing.translation || "";
+      const nextDefinition = clean.definition || existing.definition || "";
+      const nextAliases = [
+        ...new Set(
+          [...(existing.aliases ?? []), ...clean.aliases].filter(
+            (a) => termKey(a) !== termKey(existing.term),
+          ),
+        ),
+      ].slice(0, 4);
+      const nextSource =
+        existing.source === "user" || itemSource === "user" ? "user" : itemSource;
+      const changed =
+        nextTranslation !== (existing.translation ?? "") ||
+        nextDefinition !== (existing.definition ?? "") ||
+        nextSource !== existing.source ||
+        nextAliases.length !== (existing.aliases ?? []).length ||
+        nextAliases.some((a, idx) => a !== existing.aliases?.[idx]);
+      if (!changed) {
+        skipped++;
+        continue;
+      }
+      const next = {
+        ...existing,
+        translation: nextTranslation,
+        definition: nextDefinition,
+        aliases: nextAliases,
+        source: nextSource,
+        ...(itemSource === "doc" && itemDocId ? { docId: itemDocId } : {}),
+        ...(itemSource === "doc" && itemDocName ? { docName: itemDocName } : {}),
+        ...(itemScope ? { presetId: itemScope } : {}),
+      };
+      if (!itemScope) delete next.presetId;
+      entries[at] = next;
+      updated++;
+    } else {
+      if (entries.length >= maxTerms) {
+        skipped++;
+        continue;
+      }
+      const entry = {
+        id: makeId(),
+        ...clean,
+        source: itemSource,
+        ...(itemSource === "doc" && itemDocId ? { docId: itemDocId } : {}),
+        ...(itemSource === "doc" && itemDocName ? { docName: itemDocName } : {}),
+        at: Date.now(),
+      };
+      if (itemSource === "user") entries.unshift(entry);
+      else entries.push(entry);
+      added++;
+    }
+  }
+
+  return { entries, added, updated, skipped };
+}
+
+/**
+ * Cleans and deduplicates raw extracted terms from a document for review or merge.
+ * @param {unknown[]} rawTerms
+ * @param {{ id?: string, name?: string }} [doc]
+ */
+export function cleanExtractedCandidates(rawTerms, doc) {
+  const seen = new Set();
+  const candidates = [];
+  for (const raw of Array.isArray(rawTerms) ? rawTerms : []) {
+    const clean = cleanEntry(raw);
+    if (!clean) continue;
+    const key = termKey(clean.term);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({
+      ...clean,
+      ...(doc?.id ? { docId: doc.id } : {}),
+      ...(doc?.name ? { docName: doc.name } : {}),
+    });
+    if (candidates.length >= 60) break;
+  }
+  return candidates;
+}

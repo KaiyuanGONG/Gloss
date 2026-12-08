@@ -208,6 +208,8 @@ const EXACT = new Map([
   ["已达到 32 份资料，请先删除不再使用的文档。", "The library already has 32 documents. Delete some you no longer need first."],
   ["语义索引暂不可用，已保存全文并启用关键词检索。", "Semantic search is unavailable right now; the full text was saved and keyword search is used."],
   ["没有可以提取术语的资料。", "There are no documents to take terms from."],
+  ["没有可导入的有效术语（每条至少 2 个字）。", "No valid terms to import (each term needs at least 2 characters)."],
+  ["无效的常用方案编号。", "Invalid preset ID."],
   ["请填写术语（至少 2 个字）。", "Enter a term (at least 2 characters)."],
   ["这个术语已不存在。", "This term no longer exists."],
   ["这场会议不存在。", "This meeting no longer exists."],

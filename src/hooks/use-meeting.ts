@@ -31,6 +31,7 @@ import {
   type Utterance,
 } from "@/lib/store";
 import { addressedTo } from "@/lib/addressed.mjs";
+import { activeGlossaryEntries } from "@/lib/glossary.mjs";
 import { raiseAlert } from "@/lib/attention";
 import { interpreter } from "@/lib/interpreter";
 import { findEcho } from "@/lib/echo.mjs";
@@ -765,7 +766,8 @@ export function useMeeting() {
       // named it. Only a confirmed name labels the voice (and reaches notes,
       // answers and minutes); glossary terms are never taken for names.
       if (voice && !speakerUncertain && !store.speakers[voice]?.name) {
-        const name = introducedName(text, store.glossary.flatMap((g) => [g.term, ...(g.aliases ?? [])]));
+        const activeTerms = activeGlossaryEntries(store.glossary, store.config?.activePresetId);
+        const name = introducedName(text, activeTerms.flatMap((g) => [g.term, ...(g.aliases ?? [])]));
         if (name && store.suggestSpeakerName(voice, name, row.id)) {
           toast.message(
             tr(`说话人 ${voice} 可能叫「${name}」`, `Speaker ${voice} may be "${name}"`),

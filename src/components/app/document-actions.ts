@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { extractGlossary } from "./glossary-dialog";
+import { extractGlossaryCandidates } from "./glossary-dialog";
 import { api } from "@/lib/ai";
 import { tr } from "@/lib/i18n";
 import { useGlossStore, type KnowledgeDoc } from "@/lib/store";
@@ -44,19 +44,38 @@ function scanNotice(doc: Uploaded) {
   return { text: parts.join(tr("；", ". ")), warn: missed > 0 || over > 0 };
 }
 
-// New documents feed the glossary in the background (setting: autoGlossary).
+// New documents extract candidate terms for review (setting: autoGlossary).
 function glossaryFrom(doc: KnowledgeDoc) {
   if (!doc.text.replace(/\[第 \d+ 页\]/g, "").trim()) return;
   if (!useGlossStore.getState().config?.autoGlossary) return;
-  toast.message(tr(`正在从「${doc.name}」提取术语…`, `Building glossary terms from "${doc.name}"…`));
-  void extractGlossary(doc.id, true).catch((e) =>
-    toast.error(
-      tr(
-        `术语提取失败：${e instanceof Error ? e.message : "请稍后在术语表里重试"}`,
-        `Glossary terms failed: ${e instanceof Error ? e.message : "try again later from the glossary"}`,
+  toast.message(tr(`正在从「${doc.name}」提取术语…`, `Extracting glossary terms from "${doc.name}"…`));
+  void extractGlossaryCandidates(doc.id)
+    .then(({ candidates }) => {
+      if (!candidates.length) {
+        toast.message(tr(`「${doc.name}」里没有发现需要加入的术语。`, `No new terms were found in "${doc.name}".`));
+        return;
+      }
+      toast.success(
+        tr(
+          `从「${doc.name}」提取了 ${candidates.length} 个候选术语，请勾选确认。`,
+          `Found ${candidates.length} candidate term${candidates.length === 1 ? "" : "s"} in "${doc.name}" to review.`,
+        ),
+        {
+          action: {
+            label: tr("去审阅", "Review"),
+            onClick: () => useGlossStore.setState({ glossaryOpen: true }),
+          },
+        },
+      );
+    })
+    .catch((e) =>
+      toast.error(
+        tr(
+          `术语提取失败：${e instanceof Error ? e.message : "请稍后在术语表里重试"}`,
+          `Glossary terms failed: ${e instanceof Error ? e.message : "try again later from the glossary"}`,
+        ),
       ),
-    ),
-  );
+    );
 }
 
 export const DOCUMENT_TYPES = ".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.html,.htm,.txt,.md,.markdown,.csv,.json,.log";

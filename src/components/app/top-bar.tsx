@@ -43,6 +43,7 @@ import { useAppearance } from "@/lib/appearance";
 import { downloadText, meetingMarkdown } from "@/lib/export";
 import { floatingSupported, toggleFloating, useFloating } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
+import { activeGlossaryEntries } from "@/lib/glossary.mjs";
 import { langLabel } from "@/lib/languages.mjs";
 import { estimateTokens } from "@/lib/memory.mjs";
 import { isElectron } from "@/lib/platform";
@@ -406,7 +407,9 @@ export function TopBar({
     (s) => s.utterances.length + s.screens.length + s.answers.length > 0,
   );
   const docs = useGlossStore((s) => s.docs.length),
-    terms = useGlossStore((s) => s.glossary.length),
+    glossary = useGlossStore((s) => s.glossary),
+    activePresetId = useGlossStore((s) => s.config?.activePresetId),
+    terms = activeGlossaryEntries(glossary, activePresetId).length,
     brief = useGlossStore((s) => s.brief?.status),
     screenCount = useGlossStore((s) => s.screens.filter((c) => c.status === "ready").length);
   const minutesState = useGlossStore((s) => s.minutes?.status);

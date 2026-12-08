@@ -14,6 +14,7 @@ import {
   type ChatMessage, type ChatOptions, type ModelRecord, type SpeechOptions, type Target,
 } from "./provider-transport.ts";
 import { isSearch, searchName, searchService, type SearchOptions } from "./provider-search.ts";
+import { forgetGlossaryPreset } from "./glossary.ts";
 
 export type { ChatMessage, ChatOptions, SpeechOptions } from "./provider-transport.ts";
 export type BrowserProviders = ReturnType<typeof createProviders>;
@@ -163,13 +164,15 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
   const save = (tx: WebStorage, value: Settings) => tx.put("settings", CONFIG, value);
 
   async function updateConfig(body: Record<string, unknown>, lang?: string) {
-    const snap = await db.update(["settings", "secrets"], async (tx) => {
+    const deletingPreset = fields(body.presetAction).type === "delete" ? str(fields(body.presetAction).id) : "";
+    const snap = await db.update(deletingPreset ? ["settings", "secrets", "glossary"] : ["settings", "secrets"], async (tx) => {
       const next = await settings(tx);
       const oldLocal = next.providers.find((p) => p.kind === "local");
       patchSettings(next, body, lang);
       if (oldLocal && next.providers.find((p) => p.id === oldLocal.id)?.baseUrl !== oldLocal.baseUrl)
         await tx.delete("secrets", secretKey(oldLocal.id));
       await save(tx, next);
+      if (deletingPreset) await forgetGlossaryPreset(tx, deletingPreset);
       if (body.presetAction !== undefined) return readSnapshot(tx, next);
     });
     if (body.privacy === true) {

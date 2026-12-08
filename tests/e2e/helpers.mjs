@@ -105,7 +105,7 @@ const MINUTES = {
 };
 
 /** What the fake chat model says, chosen by the system prompt of the request. */
-function chatReply(body) {
+function chatReply(body, state) {
   const system = String(body.messages?.[0]?.content ?? "");
   if (/literal .*-to-English translator/.test(system)) return "We can start the pilot next week.";
   if (/literal .*translator/.test(system)) return "我们可以下周开始试点。";
@@ -113,7 +113,7 @@ function chatReply(body) {
     return "TITLE: 企业版方案\nSUMMARY: 这一页介绍方案和关键数字。\n- 140 名坐席\n- 预算上限每年 19 万美元";
   if (/running notes of a live meeting/.test(system)) return "TITLE: 需求和预算\n- 对方有 140 名坐席\n- → 会后发送安全评审说明";
   if (/minutes of a meeting/.test(system)) return JSON.stringify(MINUTES);
-  if (/build the glossary/.test(system)) return JSON.stringify({ terms: [] });
+  if (/build the glossary/.test(system)) return JSON.stringify({ terms: state.glossary(body) });
   if (/Output only JSON: \{"words"/.test(system)) return JSON.stringify({ words: [] });
   if (/one web search query/.test(system)) return "Acme SLA 2026";
   if (/real-time meeting copilot/.test(system))
@@ -130,6 +130,8 @@ export async function fakeProvider() {
     requests: [],
     /** @type {(n: number, body: any) => { status?: number, json: any }} */
     transcribe: (n) => ({ json: { text: `Sentence ${n}.` } }),
+    /** @type {(body: any) => any[]} */
+    glossary: () => [],
   };
   let transcriptions = 0;
   const server = createServer((req, res) => {
@@ -160,7 +162,7 @@ export async function fakeProvider() {
         return json(200, { data: inputs.map((_, index) => ({ index, embedding: [1, 0, 0, 0] })) });
       }
       if (route === "/chat/completions") {
-        const text = chatReply(body);
+        const text = chatReply(body, state);
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         const half = Math.ceil(text.length / 2);
         for (const delta of [text.slice(0, half), text.slice(half)])
@@ -190,6 +192,9 @@ export async function fakeProvider() {
     to: (route) => state.requests.filter((r) => r.route === route),
     set transcribe(fn) {
       state.transcribe = fn;
+    },
+    set glossary(fn) {
+      state.glossary = fn;
     },
   };
 }

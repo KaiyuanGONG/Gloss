@@ -5,13 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import type { AiConfig, AiConfigPatch, MeetingPreset, MeetingPresetOptions } from "@/lib/ai";
+import { api, type AiConfig, type AiConfigPatch, type MeetingPreset, type MeetingPresetOptions } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
 import { useTr } from "@/lib/i18n";
 import { presetConfigOptions, presetSessionOptions } from "@/lib/meeting-preset-client";
 import { PRESET_NAME_MAX } from "@/lib/meeting-presets.mjs";
 import { screenCaptureSupported } from "@/lib/platform";
-import { useGlossStore } from "@/lib/store";
+import { useGlossStore, type GlossaryEntry } from "@/lib/store";
 import { cn, uid } from "@/lib/utils";
 
 type PresetAction = NonNullable<AiConfigPatch["presetAction"]>;
@@ -207,6 +207,9 @@ export function MeetingPresetBar({ config, current, busy, onApply, onUpdate }: {
                 : editAction(edit, name),
             }));
             if (edit.type === "create") toast.success(t("常用方案已保存", "Preset saved"));
+            if (edit.type === "delete") {
+              useGlossStore.getState().setGlossary(await api<{ entries: GlossaryEntry[]; version: number }>("/api/glossary"));
+            }
           }}
         />
       )}
@@ -238,7 +241,12 @@ export function PresetManagement() {
         <PresetEditor
           edit={edit}
           onClose={() => setEdit(null)}
-          onSubmit={async (name) => { await saveConfig({ presetAction: editAction(edit, name) }); }}
+          onSubmit={async (name) => {
+            await saveConfig({ presetAction: editAction(edit, name) });
+            if (edit.type === "delete") {
+              useGlossStore.getState().setGlossary(await api<{ entries: GlossaryEntry[]; version: number }>("/api/glossary"));
+            }
+          }}
         />
       )}
     </>

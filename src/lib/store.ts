@@ -43,6 +43,22 @@ export type Presentation = {
   covered?: string[];
 };
 type GlossaryState = { entries: GlossaryEntry[]; version: number };
+export type GlossaryCandidate = {
+  key: string;
+  term: string;
+  translation: string;
+  aliases: string[];
+  definition: string;
+  docId?: string;
+  docName?: string;
+  selected: boolean;
+};
+export type GlossaryReview = {
+  candidates: GlossaryCandidate[];
+  cost?: number;
+  presetId: string;
+  sourceLabel?: string;
+};
 
 /** "tab" is computer audio (a shared screen or tab); "both" adds the microphone. */
 export type CaptureSource = "mic" | "tab" | "both" | "demo";
@@ -240,6 +256,7 @@ type State = Session & {
   docs: KnowledgeDoc[];
   glossary: GlossaryEntry[];
   glossaryOpen: boolean;
+  glossaryReview: GlossaryReview | null;
   minutesOpen: boolean;
   /** The pre-meeting brief is open. */
   briefOpen: boolean;
@@ -314,6 +331,7 @@ type State = Session & {
   clearSession: () => void;
   reloadDocs: () => Promise<void>;
   setGlossary: (state: GlossaryState) => void;
+  setGlossaryReview: (review: GlossaryReview | null) => void;
 };
 export const useGlossStore = create<State>()((set, get) => ({
   loaded: false,
@@ -347,6 +365,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   docs: [],
   glossary: [],
   glossaryOpen: false,
+  glossaryReview: null,
   minutesOpen: false,
   briefOpen: false,
   view: "meeting",
@@ -538,6 +557,7 @@ export const useGlossStore = create<State>()((set, get) => ({
     set({ docs: ofThisMeeting(docs, get().meetingId) });
   },
   setGlossary: (state) => set({ glossary: state.entries }),
+  setGlossaryReview: (glossaryReview) => set({ glossaryReview }),
 }));
 
 /**

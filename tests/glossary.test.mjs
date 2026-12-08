@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  activeGlossaryEntries,
   cleanEntry,
   findTerms,
   fuzzySyllable,
+  mergeBatchEntries,
+  parseGlossaryText,
   pinyinOf,
   glossaryInstructions,
   soundKey,
@@ -126,4 +129,88 @@ test("Every character of the general standard table has a reading", () => {
   assert.deepEqual(pinyinOf("绿").exact.sort(), ["lu", "lv"]);
   assert.equal(pinyinOf("a"), undefined);
   assert.equal(pinyinOf("鸿").exact[0], "hong");
+});
+
+test("cleanEntry supports optional presetId without altering global entry shape", () => {
+  assert.deepEqual(
+    cleanEntry({ term: "Gradient Descent", translation: "梯度下降", presetId: "course_ml" }),
+    { term: "Gradient Descent", aliases: [], translation: "梯度下降", definition: "", presetId: "course_ml" },
+  );
+  assert.deepEqual(
+    cleanEntry({ term: "Gradient Descent", translation: "梯度下降", presetId: "invalid id!" }),
+    { term: "Gradient Descent", aliases: [], translation: "梯度下降", definition: "" },
+  );
+});
+
+test("activeGlossaryEntries merges global and active preset terms while excluding other presets", () => {
+  const scoped = [
+    { id: "g1", term: "API Gateway", translation: "网关" },
+    { id: "g2", term: "Latency", translation: "全局延迟" },
+    { id: "p1", term: "Backprop", translation: "反向传播", presetId: "ml_101" },
+    { id: "p2", term: "latency", translation: "课程延迟", presetId: "ml_101" },
+    { id: "p3", term: "Term Sheet", translation: "投资意向书", presetId: "biz_1" },
+  ];
+  assert.deepEqual(activeGlossaryEntries(scoped, null).map((e) => e.id), ["g1", "g2"]);
+  assert.deepEqual(activeGlossaryEntries(scoped, "ml_101").map((e) => [e.id, e.translation]), [
+    ["p1", "反向传播"],
+    ["p2", "课程延迟"],
+    ["g1", "网关"],
+  ]);
+  assert.deepEqual(activeGlossaryEntries(scoped, "biz_1").map((e) => e.id), ["p3", "g1", "g2"]);
+});
+
+test("parseGlossaryText parses =, :, tab, arrow and plain lines with deduplication", () => {
+  const parsed = parseGlossaryText(`
+    Kubernetes = K8s 编排
+    service credit：服务费抵扣额
+    SLA\t服务等级协议\t99.9% uptime commitment
+    Transformer -> 变换器
+    Backpropagation
+    kubernetes = Kubernetes 平台
+    service-credit
+    x
+  `);
+  assert.deepEqual(parsed, [
+    { term: "Kubernetes", aliases: [], translation: "Kubernetes 平台", definition: "" },
+    { term: "service credit", aliases: [], translation: "服务费抵扣额", definition: "" },
+    { term: "SLA", aliases: [], translation: "服务等级协议", definition: "99.9% uptime commitment" },
+    { term: "Transformer", aliases: [], translation: "变换器", definition: "" },
+    { term: "Backpropagation", aliases: [], translation: "", definition: "" },
+  ]);
+});
+
+test("mergeBatchEntries isolates scopes, deduplicates and preserves existing definitions", () => {
+  let seq = 0;
+  const makeId = () => `id_${++seq}`;
+  const initial = [
+    { id: "u1", term: "SLA", aliases: [], translation: "旧译法", definition: "协议可用性标准", source: "user" },
+    { id: "d1", term: "RAG", aliases: [], translation: "检索增强", definition: "文档检索生成", source: "doc", docId: "doc1", docName: "notes.txt" },
+  ];
+  const first = mergeBatchEntries(
+    initial,
+    [
+      { term: "sla", translation: "服务等级协议" },
+      { term: "SLA", translation: "方案专用SLA", presetId: "preset_1" },
+    ],
+    { source: "user", makeId },
+  );
+  assert.equal(first.added, 1);
+  assert.equal(first.updated, 1);
+  assert.equal(first.entries.find((e) => e.id === "u1")?.translation, "服务等级协议");
+  assert.equal(first.entries.find((e) => e.id === "u1")?.definition, "协议可用性标准");
+  assert.equal(first.entries.find((e) => e.presetId === "preset_1")?.translation, "方案专用SLA");
+
+  const docMerge = mergeBatchEntries(
+    first.entries,
+    [
+      { term: "SLA", translation: "Ignored user term", definition: "Ignored" },
+      { term: "RAG", translation: "", definition: "" },
+    ],
+    { source: "doc", docId: "doc2", docName: "new.txt", preserveUser: true, makeId },
+  );
+  assert.equal(docMerge.added, 0);
+  assert.equal(docMerge.updated, 0);
+  assert.equal(docMerge.entries.find((e) => e.id === "u1")?.translation, "服务等级协议");
+  assert.equal(docMerge.entries.find((e) => e.id === "d1")?.translation, "检索增强");
+  assert.equal(docMerge.entries.find((e) => e.id === "d1")?.definition, "文档检索生成");
 });

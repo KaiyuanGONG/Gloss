@@ -1,16 +1,18 @@
-import { useRef, useState, type ReactNode } from "react";
-import { BookA, Check, ClipboardPaste, FileText, LoaderCircle, Mic, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { BookA, Check, ChevronRight, ClipboardPaste, FileText, LoaderCircle, Mic, ScanText, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Kbd, Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { DOCUMENT_TYPES, addTextDocument, keepDocument, removeDocument, uploadDocument } from "./document-actions";
 import { GlossMark } from "./gloss-mark";
+import { BulkPastePanel, GlossaryReviewPanel, extractGlossaryCandidates } from "./glossary-dialog";
 import { MeetingPresetBar } from "./meeting-presets";
 import { PreflightList } from "./preflight-list";
 import {
   MeetingLanguageSelect,
-  MyLanguage,
+  TargetLanguageSelect,
+  UnderstoodLanguageChips,
   AssistanceField,
   InterpretationTip,
   SceneCards,
@@ -25,6 +27,8 @@ import {
 import { SlideCuesSetup } from "./slide-cues";
 import type { AiConfig, AiConfigPatch, MeetingPresetOptions, ReplyStyle } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
+import { enCount } from "@/lib/count.mjs";
+import { activeGlossaryEntries } from "@/lib/glossary.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import { presetConfigOptions, presetSessionOptions } from "@/lib/meeting-preset-client";
@@ -85,34 +89,240 @@ function Choice({
   );
 }
 
-/** Translate into my language, only gloss hard words, or leave it. */
-function TranslateChoice() {
+/** Always-visible spoken/target language, translation mode, and understood-language chips. */
+function LanguagesSection({ busy }: { busy: boolean }) {
   const { lang, tr: t } = useTr();
   const config = useGlossStore((s) => s.config);
   const same = useSameLanguage();
+  const isAuto = config?.meetingLang === "auto";
+  const [understoodOpen, setUnderstoodOpen] = useState(isAuto);
+  useEffect(() => {
+    if (config?.meetingLang === "auto") setUnderstoodOpen(true);
+  }, [config?.meetingLang]);
   if (!config) return null;
+  const understoodCount = config.understood.filter((code) => code !== config.targetLang).length;
   return (
-    <Section
-      title={t("翻译", "Translation")}
-      aside={<MyLanguage className="max-sm:[&_button]:my-0 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 max-sm:[&_button]:justify-center" />}
-    >
-      <div role="radiogroup" aria-label={t("翻译", "Translation")} className="grid grid-cols-3 gap-1.5 sm:gap-2">
-        {translateOptions(t, langLabel(config.targetLang, lang)).map((o) => (
-          <Choice
-            key={o.value}
-            selected={!same && config.translateMode === o.value}
-            disabled={same}
-            title={o.label}
-            hint={o.hint}
-            onSelect={() => void saveSetting({ translateMode: o.value }).catch(() => {})}
-          />
-        ))}
+    <Section title={t("语言与翻译", "Languages and translation")}>
+      <div className={cn(card, "grid gap-3 p-3 sm:p-3.5")}>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <label className="grid min-w-0 gap-1">
+            <span className="text-[13px] font-medium text-muted">{t("会议语言", "Meeting language")}</span>
+            <MeetingLanguageSelect busy={busy} className="h-10 w-full min-w-0 max-sm:h-11" />
+          </label>
+          <label className="grid min-w-0 gap-1">
+            <span className="text-[13px] font-medium text-muted">{t("我的语言", "My language")}</span>
+            <TargetLanguageSelect busy={busy} className="h-10 w-full min-w-0 max-sm:h-11" />
+          </label>
+        </div>
+        <div role="radiogroup" aria-label={t("翻译", "Translation")} className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2">
+          {translateOptions(t, langLabel(config.targetLang, lang)).map((o) => (
+            <Choice
+              key={o.value}
+              selected={!same && config.translateMode === o.value}
+              disabled={same}
+              title={o.label}
+              hint={o.hint}
+              onSelect={() => void saveSetting({ translateMode: o.value }).catch(() => {})}
+            />
+          ))}
+        </div>
+        {same && (
+          <p className="px-1 text-[13px] text-muted">
+            {t("和你的语言相同，不需要翻译", "Same as your language; nothing to translate")}
+          </p>
+        )}
+        <div className="grid gap-2 border-t border-line pt-2.5">
+          <button
+            type="button"
+            aria-expanded={understoodOpen}
+            onClick={() => setUnderstoodOpen((v) => !v)}
+            className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-1 text-left text-[13px] font-medium text-muted transition-colors hover:text-fg focus-visible:shadow-focus max-sm:min-h-10"
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform duration-200", understoodOpen && "rotate-90")} />
+              <span>{t("我能听懂的语言", "Languages I understand")}</span>
+            </span>
+            {understoodCount > 0 && (
+              <span className="shrink-0 text-[12px] text-brand tabular-nums">
+                {t(`已选 ${understoodCount} 种`, `${understoodCount} selected`)}
+              </span>
+            )}
+          </button>
+          {understoodOpen && (
+            <div className="grid gap-2 px-1">
+              <UnderstoodLanguageChips
+                value={config.understood}
+                targetLang={config.targetLang}
+                disabled={busy}
+                onChange={(understood) => void saveSetting({ understood }).catch(() => {})}
+              />
+              <p className="text-[12px] leading-5 text-muted">
+                {t(
+                  "会议语言为「自动识别」时，这些语言的句子只标难词，不整句翻译。",
+                  "When the meeting language is Auto-detect, these languages only get glosses.",
+                )}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
-      {same && (
-        <p className="px-1 text-[13px] text-muted">
-          {t("和你的语言相同，不需要翻译", "Same as your language; nothing to translate")}
-        </p>
-      )}
+    </Section>
+  );
+}
+
+/** Explicit glossary card: active term count, preset vs global view, bulk paste, and extraction review. */
+function GlossarySection({ busy }: { busy: boolean }) {
+  const { tr: t } = useTr();
+  const glossary = useGlossStore((s) => s.glossary);
+  const docs = useGlossStore((s) => s.docs);
+  const review = useGlossStore((s) => s.glossaryReview);
+  const config = useGlossStore((s) => s.config);
+  const presets = config?.presets ?? [];
+  const activePresetId = config?.activePresetId ?? "";
+  const activePreset = presets.find((p) => p.id === activePresetId);
+  const [pasting, setPasting] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [scopeView, setScopeView] = useState<"active" | "preset" | "global">("active");
+
+  const activeTerms = useMemo(() => activeGlossaryEntries(glossary, activePresetId), [glossary, activePresetId]);
+  const presetTerms = useMemo(
+    () => (activePresetId ? glossary.filter((e) => e.presetId === activePresetId) : []),
+    [glossary, activePresetId],
+  );
+  const globalTerms = useMemo(() => glossary.filter((e) => !e.presetId), [glossary]);
+  const effectiveView = activePreset ? scopeView : "active";
+  const previewTerms =
+    effectiveView === "preset" ? presetTerms : effectiveView === "global" ? globalTerms : activeTerms;
+
+  async function extract() {
+    setExtracting(true);
+    try {
+      const { candidates } = await extractGlossaryCandidates();
+      if (!candidates.length) {
+        toast.message(t("资料里没有发现新的专业术语。", "No glossary terms were found in your documents."));
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("提取失败", "Extraction failed"));
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  return (
+    <Section title={t("专业术语", "Glossary terms")}>
+      <div className={cn(card, "grid gap-3 p-3 sm:p-3.5")} data-glossary-card>
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="grid min-w-0 gap-0.5">
+            <span className="text-[15px] font-medium text-fg" data-glossary-active-count>
+              {t(`当前生效 ${activeTerms.length} 条`, `${enCount(activeTerms.length, "active term")}`)}
+            </span>
+            <span className="text-[12px] leading-5 text-muted">
+              {activePreset
+                ? t(
+                    `方案「${activePreset.name}」专属 ${presetTerms.length} 条 · 全局 ${globalTerms.length} 条`,
+                    `Preset "${activePreset.name}": ${presetTerms.length} · Global: ${globalTerms.length}`,
+                  )
+                : t(
+                    "用于转写纠正、固定译法与字幕悬停释义。",
+                    "Guides speech recognition, fixed translations and transcript hover notes.",
+                  )}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant={pasting ? "secondary" : "outline"}
+              className="whitespace-nowrap max-sm:min-h-10"
+              disabled={busy}
+              onClick={() => setPasting((v) => !v)}
+            >
+              <ClipboardPaste />
+              {t("批量粘贴", "Bulk paste")}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="whitespace-nowrap max-sm:min-h-10"
+              disabled={busy || extracting || !docs.length}
+              title={docs.length ? t("从已加入的资料提取候选术语并审阅", "Extract candidate terms from documents to review") : t("先在下方加入资料", "Add documents below first")}
+              onClick={() => void extract()}
+            >
+              {extracting ? <LoaderCircle className="animate-spin" /> : <ScanText />}
+              {extracting ? t("提取中…", "Extracting…") : t("从资料提取", "Extract from docs")}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="whitespace-nowrap max-sm:min-h-10"
+              onClick={() => useGlossStore.setState({ glossaryOpen: true })}
+            >
+              <BookA />
+              {t("完整术语表", "Open glossary")}
+            </Button>
+          </div>
+        </div>
+        {activePreset && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("术语视图", "Glossary view")}>
+            {[
+              { id: "active" as const, label: t(`全部生效 (${activeTerms.length})`, `Active (${activeTerms.length})`) },
+              { id: "preset" as const, label: t(`本方案专属 (${presetTerms.length})`, `Preset (${presetTerms.length})`) },
+              { id: "global" as const, label: t(`全局 (${globalTerms.length})`, `Global (${globalTerms.length})`) },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={effectiveView === tab.id}
+                onClick={() => setScopeView(tab.id)}
+                className={cn(
+                  "min-h-8 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors max-sm:min-h-9",
+                  effectiveView === tab.id ? "bg-brand-fill text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {previewTerms.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {previewTerms.slice(0, 8).map((entry) => (
+              <span
+                key={entry.id}
+                title={entry.definition || entry.translation || entry.term}
+                className="inline-flex max-w-full items-center gap-1 rounded-full bg-surface-2 px-2.5 py-0.5 text-[12px] whitespace-nowrap text-fg"
+              >
+                <span className="truncate font-medium">{entry.term}</span>
+                {entry.translation && entry.translation !== entry.term && (
+                  <span className="truncate text-muted">→ {entry.translation}</span>
+                )}
+              </span>
+            ))}
+            {previewTerms.length > 8 && (
+              <span className="inline-flex items-center px-1 text-[12px] text-muted">
+                +{previewTerms.length - 8}
+              </span>
+            )}
+          </div>
+        ) : (
+          activePreset &&
+          effectiveView === "preset" && (
+            <p className="text-[12px] text-muted">
+              {t("当前方案还没有专属术语，可直接粘贴或从资料提取。", "No preset-specific terms yet. Paste or extract from documents.")}
+            </p>
+          )
+        )}
+        {pasting && (
+          <BulkPastePanel
+            defaultPresetId={effectiveView === "global" ? "" : activePresetId}
+            onDone={() => setPasting(false)}
+            onCancel={() => setPasting(false)}
+          />
+        )}
+        {review && <GlossaryReviewPanel compact />}
+      </div>
     </Section>
   );
 }
@@ -234,7 +444,9 @@ function Documents() {
   const { lang, tr: t } = useTr();
   const scene = useGlossStore((s) => normalizeScene(s.config?.scene));
   const docs = useGlossStore((s) => s.docs);
-  const terms = useGlossStore((s) => s.glossary.length);
+  const glossary = useGlossStore((s) => s.glossary);
+  const activePresetId = useGlossStore((s) => s.config?.activePresetId);
+  const terms = useMemo(() => activeGlossaryEntries(glossary, activePresetId).length, [glossary, activePresetId]);
   const brief = useGlossStore((s) => s.brief);
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
@@ -434,7 +646,6 @@ function Documents() {
  * then one clear way to begin.
  */
 export function ReadyPanel({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
-  const narrow = !useMediaQuery("(min-width: 640px)");
   const two = useMediaQuery("(min-width: 860px)");
   const { tr: t } = useTr();
   const loaded = useGlossStore((s) => s.loaded);
@@ -549,27 +760,12 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
               <div className="px-3 py-2 sm:px-3.5 sm:py-3"><SourceField busy={busy} /></div>
             </div>
           </Section>
-          {narrow && (
-            <section className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
-              <h2 className="px-1 text-[15px] font-semibold">{t("会议语言", "Meeting language")}</h2>
-              <MeetingLanguageSelect busy={busy} className="h-11 w-full min-w-0" />
-            </section>
-          )}
           <Section title={t("Gloss 帮到什么程度", "How Gloss helps")}>
             <AssistanceField compactOnMobile />
             {config && <AnswerPreferences config={config} busy={busy} />}
           </Section>
-          <details className="grid gap-3">
-            <summary className="cursor-pointer py-2 text-[15px] font-medium max-sm:min-h-11 max-sm:py-3">{t("语言与翻译", "Languages and translation")}</summary>
-            <div className="mt-1.5 grid gap-2.5 sm:mt-3 sm:gap-4">
-              {!narrow && (
-                <Section title={t("会上说什么语言", "Language spoken in the meeting")}>
-                  <MeetingLanguageSelect busy={busy} className="h-10 w-full sm:w-72" />
-                </Section>
-              )}
-              <TranslateChoice />
-            </div>
-          </details>
+          <LanguagesSection busy={busy} />
+          <GlossarySection busy={busy} />
           <Documents />
         </div>
       </div>

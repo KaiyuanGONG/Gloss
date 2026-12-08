@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { findTerms, type TermMatch } from "@/lib/glossary.mjs";
+import { activeGlossaryEntries, findTerms, type TermMatch } from "@/lib/glossary.mjs";
 import { placeNotes, type HardWord } from "@/lib/hard-words.mjs";
 import { useTr } from "@/lib/i18n";
 import { useGlossStore } from "@/lib/store";
@@ -23,8 +23,9 @@ export const TermText = memo(function TermText({
   notes?: HardWord[];
 }) {
   const glossary = useGlossStore((s) => s.glossary);
+  const activePresetId = useGlossStore((s) => s.config?.activePresetId);
   const parts = useMemo(() => {
-    const terms = findTerms(text, glossary);
+    const terms = findTerms(text, activeGlossaryEntries(glossary, activePresetId));
     // Glossary terms win where both mark the same words.
     const glosses = placeNotes(text, notes).filter(
       (g) => !terms.some((t) => g.start < t.end && t.start < g.end),
@@ -43,7 +44,7 @@ export const TermText = memo(function TermText({
     }
     if (at < text.length) out.push({ text: text.slice(at) });
     return out;
-  }, [text, glossary, notes]);
+  }, [text, glossary, activePresetId, notes]);
   return (
     <>
       {parts.map((p, i) =>

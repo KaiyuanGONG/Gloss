@@ -17,7 +17,9 @@ export const normalizeReplyStyle = (value) => isReplyStyle(value) ? value : DEFA
 /** @param {unknown} value @returns {AskMode | undefined} */
 const knownAskMode = (value) => value === "reply" || value === "explain" ? value : undefined;
 const sceneId = (value) => isKnownScene(value) ? normalizeScene(value) : "general";
-const presetId = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : "";
+export const normalizePresetId = (value) =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : "";
+const presetId = normalizePresetId;
 const presetName = (value) => typeof value === "string" ? value.trim().slice(0, PRESET_NAME_MAX).trimEnd() : "";
 const sceneNote = (value) => typeof value === "string" ? value.trim().slice(0, 1500).trimEnd() : "";
 

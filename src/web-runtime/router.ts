@@ -1,8 +1,10 @@
+import { cleanExtractedCandidates, termKey } from "../lib/glossary.mjs";
+import { normalizePresetId } from "../lib/meeting-presets.mjs";
 import { hasArchiveContent, openSession, writeSession } from "../lib/session-merge.mjs";
 import { createAiRoutes } from "./ai-routes.ts";
 import { browserAsset, isBrowserAsset, liveScreenKey } from "./assets.ts";
 import { createDocuments } from "./documents.ts";
-import { deleteGlossaryTerms, mergeGlossaryTerms, readGlossary, saveGlossaryTerm } from "./glossary.ts";
+import { batchUpsertGlossaryTerms, deleteGlossaryTerms, mergeGlossaryTerms, readGlossary, saveGlossaryTerm } from "./glossary.ts";
 import { apiError, errorBody, json } from "./http.ts";
 import { createMeetings } from "./meetings.ts";
 import { createProviders } from "./providers.ts";
@@ -84,28 +86,51 @@ export function createWebRuntime({
       });
     }
     if (path === "/api/glossary/extract" && method === "POST") {
-      const { docId } = await request.json();
+      const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+      const docId = typeof body?.docId === "string" ? body.docId.trim() : "";
+      const preview = body?.preview === true;
+      const presetId = typeof body?.presetId === "string" ? body.presetId.trim() : "";
+      if (presetId && !normalizePresetId(presetId)) {
+        throw apiError("无效的常用方案编号。 / Invalid preset ID.");
+      }
       const sources = (await documents.list()).filter((d) => d.text?.trim() && (!docId || d.id === docId));
       if (!sources.length) throw apiError("没有可以提取术语的资料。 / No documents to extract terms from.");
       let added = 0;
       let updated = 0;
       let cost = 0;
+      const seen = new Set<string>();
+      const candidates: ReturnType<typeof cleanExtractedCandidates> = [];
       for (const doc of sources) {
         request.signal.throwIfAborted();
         const { terms, usage } = await ai.extractGlossary({ id: doc.id, name: doc.name, text: doc.text }, request.signal,
           request.headers.get("X-Gloss-Lang") === "en" ? "en" : "zh");
-        const merged = await mergeGlossaryTerms(db, doc, terms);
-        added += merged.added;
-        updated += merged.updated;
+        const docCandidates = cleanExtractedCandidates(terms, doc);
+        for (const candidate of docCandidates) {
+          const key = termKey(candidate.term);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          candidates.push(candidate);
+        }
+        if (!preview) {
+          const merged = await mergeGlossaryTerms(db, doc, docCandidates, presetId);
+          added += merged.added;
+          updated += merged.updated;
+        }
         cost += usage?.cost ?? 0;
       }
-      return json({ ...await readGlossary(db), added, updated, cost });
+      return json({ ...await readGlossary(db), added, updated, cost, candidates });
+    }
+    if (path === "/api/glossary/batch" && method === "POST") {
+      return json(await batchUpsertGlossaryTerms(db, await request.json()));
     }
     const glossary = path.match(/^\/api\/glossary(?:\/([\w-]+))?$/);
     if (glossary) {
       const id = glossary[1];
       if (!id && method === "GET") return json(await readGlossary(db));
-      if (method === "DELETE") return json(await deleteGlossaryTerms(db, id));
+      if (method === "DELETE") {
+        const presetId = new URL(request.url).searchParams.get("presetId") ?? undefined;
+        return json(await deleteGlossaryTerms(db, id, presetId));
+      }
       if ((!id && method === "POST") || (id && method === "PUT"))
         return json(await saveGlossaryTerm(db, await request.json(), id));
     }

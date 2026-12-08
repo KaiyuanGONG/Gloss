@@ -101,15 +101,17 @@ import {
   screenRoute,
 } from "../src/lib/ocr-text.mjs";
 import {
+  batchUpsertTerms,
   clearExtracted,
   deleteTerm,
   extractTerms,
   forgetDocument,
+  forgetPreset,
   glossary,
   saveTerm,
   sttHint,
 } from "./glossary.mjs";
-import { glossaryInstructions } from "../src/lib/glossary.mjs";
+import { activeGlossaryEntries, glossaryInstructions, termKey } from "../src/lib/glossary.mjs";
 import { memoryChunks, memoryLine } from "../src/lib/memory.mjs";
 import { isLang, isMeetingLang, sttLanguage } from "../src/lib/languages.mjs";
 import { languageHints } from "./transcription-languages.mjs";
@@ -308,6 +310,8 @@ export function createApp() {
   });
   app.put("/api/config", async (req, res) => {
     const updated = updateSettings(req.body ?? {}, res.locals.english ? "en" : "zh");
+    if (req.body?.presetAction?.type === "delete" && req.body.presetAction.id)
+      forgetPreset(req.body.presetAction.id);
     if (req.body?.privacy === true) abortCloudRequests();
     await refreshSearchStatus();
     res.json(publicConfig(req.body?.presetAction ? updated : undefined));
@@ -358,10 +362,10 @@ export function createApp() {
       const model = config.translateModel;
       const source = isMeetingLang(body.source) ? body.source : config.meetingLang;
       const target = isLang(body.target) ? body.target : config.targetLang;
-      const extra = glossaryInstructions(input, glossary().entries, config.myNames);
+      const extra = glossaryInstructions(input, activeGlossaryEntries(glossary().entries, config.activePresetId), config.myNames);
       const context = [
         config.scene && config.scene !== "general" ? sceneLabel(config.scene, "en") : "",
-        config.sceneNote?.trim().slice(0, 320),
+        config.sceneNote?.trim().slice(0, 800),
       ].filter(Boolean).join("\n");
       const preview = body.preview === true;
       const previousTranslation = preview ? "" : text(body.previousTranslation, 8000);
@@ -785,7 +789,7 @@ export function createApp() {
     const audio = text(req.body.audioBase64, 3_000_000);
     if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio))
       throw new Error("无效的音频数据。");
-    const { meetingLang, targetLang, understood, sttModel, myNames, privacy } = settings();
+    const { meetingLang, targetLang, understood, sttModel, myNames, privacy, activePresetId } = settings();
     if (privacy)
       throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
     if (!sttModel) throw fail("config", NO_STT_MESSAGE);
@@ -811,7 +815,7 @@ export function createApp() {
         sttModel,
         requestSignal(res),
         language,
-        sttHint(myNames),
+        sttHint(myNames, activePresetId),
         meetingLang,
         languages,
       ),
@@ -848,6 +852,9 @@ export function createApp() {
   });
 
   app.get("/api/glossary", (_, res) => res.json(glossary()));
+  app.post("/api/glossary/batch", (req, res) => {
+    res.json(batchUpsertTerms(req.body ?? {}));
+  });
   app.post("/api/glossary", (req, res) => {
     saveTerm(req.body ?? {});
     res.json(glossary());
@@ -861,25 +868,35 @@ export function createApp() {
     res.json(glossary());
   });
   // Terms extracted earlier from documents go; the user's own terms stay.
-  app.delete("/api/glossary", (_, res) => {
-    clearExtracted();
+  app.delete("/api/glossary", (req, res) => {
+    clearExtracted(typeof req.query?.presetId === "string" ? req.query.presetId : undefined);
     res.json(glossary());
   });
   app.post("/api/glossary/extract", async (req, res) => {
     const docId = text(req.body?.docId, 80);
+    const preview = req.body?.preview === true;
+    const presetId = text(req.body?.presetId, 80);
     const docs = documents().filter((d) => (docId ? d.id === docId : true));
     if (!docs.length) throw new Error("没有可以提取术语的资料。");
     const signal = requestSignal(res);
     let added = 0,
       updated = 0,
       cost = 0;
+    const seen = new Set();
+    const candidates = [];
     for (const doc of docs) {
-      const result = await extractTerms(doc, signal);
+      const result = await extractTerms(doc, signal, { preview, presetId });
       added += result.added;
       updated += result.updated;
       cost += result.usage?.cost ?? 0;
+      for (const candidate of result.candidates ?? []) {
+        const key = termKey(candidate.term);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        candidates.push(candidate);
+      }
     }
-    res.json({ added, updated, cost, ...glossary() });
+    res.json({ added, updated, cost, candidates, ...glossary() });
   });
   mountDocumentRefinement(app, upload, streamRoute);
   app.get("/api/documents", (_, res) => res.json(publicDocs()));

@@ -5,9 +5,17 @@ import { randomUUID } from "node:crypto";
 import { readJson, saveJson, settings } from "./config.mjs";
 import { glossarySystem } from "./prompts.mjs";
 import { completeJson } from "./tasks.mjs";
-import { cleanEntry, termKey } from "../src/lib/glossary.mjs";
+import {
+  activeGlossaryEntries,
+  cleanEntry,
+  cleanExtractedCandidates,
+  MAX_GLOSSARY_TERMS,
+  mergeBatchEntries,
+  parseGlossaryText,
+  termKey,
+} from "../src/lib/glossary.mjs";
+import { normalizePresetId } from "../src/lib/meeting-presets.mjs";
 
-const MAX_TERMS = 400;
 let state = null;
 
 /** @returns {{ entries: import("../src/lib/glossary.mjs").GlossaryEntry[], version: number }} */
@@ -23,9 +31,12 @@ function store(entries) {
   state = { entries, version: (state?.version ?? 0) + 1 };
 }
 
-const sameTerm = (entry, key) =>
-  termKey(entry.term) === key ||
-  (entry.aliases ?? []).some((a) => termKey(a) === key);
+function validatedPresetId(raw) {
+  if (raw === undefined || raw === null || raw === "") return "";
+  const id = normalizePresetId(raw);
+  if (!id) throw new Error("无效的常用方案编号。");
+  return id;
+}
 
 /** Adds a term, or edits one (`id`). Edited terms are the user's and win over extraction. */
 export function saveTerm(body, id) {
@@ -34,20 +45,56 @@ export function saveTerm(body, id) {
   const entries = [...glossary().entries];
   const at = id ? entries.findIndex((e) => e.id === id) : -1;
   if (id && at < 0) throw new Error("这个术语已不存在。");
+  const targetScope =
+    body?.presetId === undefined && at >= 0
+      ? normalizePresetId(entries[at].presetId)
+      : validatedPresetId(body?.presetId);
   const key = termKey(clean.term);
-  const clash = entries.find((e, i) => i !== at && termKey(e.term) === key);
+  const clash = entries.find(
+    (e, i) => i !== at && termKey(e.term) === key && normalizePresetId(e.presetId) === targetScope,
+  );
   if (clash) throw new Error(`术语表里已经有「${clash.term}」。`);
-  if (at < 0 && entries.length >= MAX_TERMS)
-    throw new Error(`术语表最多 ${MAX_TERMS} 条，请先删除一些。`);
+  if (at < 0 && entries.length >= MAX_GLOSSARY_TERMS)
+    throw new Error(`术语表最多 ${MAX_GLOSSARY_TERMS} 条，请先删除一些。`);
   const entry = {
     ...(at >= 0 ? entries[at] : { id: randomUUID(), at: Date.now() }),
     ...clean,
     source: "user",
+    ...(targetScope ? { presetId: targetScope } : {}),
   };
+  if (!targetScope) delete entry.presetId;
   if (at >= 0) entries[at] = entry;
   else entries.unshift(entry);
   store(entries);
   return entry;
+}
+
+/** Batch upserts parsed text lines and/or structured entries, preserving existing definitions. */
+export function batchUpsertTerms(body = {}) {
+  const presetId = validatedPresetId(body?.presetId);
+  const fromText = typeof body?.text === "string" ? parseGlossaryText(body.text) : [];
+  const fromEntries = Array.isArray(body?.entries) ? body.entries : [];
+  const items = [...fromText, ...fromEntries];
+  if (!items.some((item) => cleanEntry(item))) {
+    throw new Error("没有可导入的有效术语（每条至少 2 个字）。");
+  }
+  const current = glossary().entries;
+  const source = body?.source === "doc" ? "doc" : "user";
+  const merged = mergeBatchEntries(current, items, {
+    presetId,
+    source,
+    makeId: () => randomUUID(),
+  });
+  if (merged.added === 0 && merged.updated === 0 && current.length >= MAX_GLOSSARY_TERMS) {
+    throw new Error(`术语表最多 ${MAX_GLOSSARY_TERMS} 条，请先删除一些。`);
+  }
+  if (merged.added > 0 || merged.updated > 0) store(merged.entries);
+  return {
+    added: merged.added,
+    updated: merged.updated,
+    skipped: merged.skipped,
+    ...glossary(),
+  };
 }
 
 export function deleteTerm(id) {
@@ -61,16 +108,36 @@ export function forgetDocument(docId) {
   if (kept.length !== entries.length) store(kept);
 }
 
-/** Extracted terms of every document, kept: the user's own terms. */
-export function clearExtracted() {
-  store(glossary().entries.filter((e) => e.source === "user"));
+/** Removes terms bound to a deleted preset while keeping global terms intact. */
+export function forgetPreset(presetId) {
+  const id = normalizePresetId(presetId);
+  if (!id) return;
+  const entries = glossary().entries;
+  const kept = entries.filter((e) => normalizePresetId(e.presetId) !== id);
+  if (kept.length !== entries.length) store(kept);
+}
+
+/** Extracted terms of every document (or one scope), kept: the user's own terms. */
+export function clearExtracted(presetId) {
+  const scope = presetId === "global" ? "global" : normalizePresetId(presetId);
+  store(
+    glossary().entries.filter((e) => {
+      if (e.source === "user") return true;
+      if (scope === "global") return Boolean(normalizePresetId(e.presetId));
+      if (scope) return normalizePresetId(e.presetId) !== scope;
+      return false;
+    }),
+  );
 }
 
 /**
- * Asks the notes model for the key terms of one document and merges them in.
+ * Asks the notes model for the key terms of one document and optionally merges them in.
  * @param {{ id: string, name: string, text: string }} doc
+ * @param {AbortSignal} [signal]
+ * @param {{ preview?: boolean, presetId?: string }} [options]
  */
-export async function extractTerms(doc, signal) {
+export async function extractTerms(doc, signal, { preview = false, presetId = "" } = {}) {
+  const scope = validatedPresetId(presetId);
   const config = settings();
   const result = await completeJson({
     model: config.notesModel,
@@ -80,41 +147,31 @@ export async function extractTerms(doc, signal) {
     timeoutMs: 120_000,
     signal,
   });
-  const terms = (Array.isArray(result.data?.terms) ? result.data.terms : [])
-    .map(cleanEntry)
-    .filter(Boolean)
-    .slice(0, 60);
-  // Merged after the request, so imports running side by side all land.
-  const entries = [...glossary().entries];
-  let added = 0,
-    updated = 0;
-  for (const term of terms) {
-    const key = termKey(term.term);
-    const at = entries.findIndex((e) => sameTerm(e, key));
-    if (at >= 0) {
-      if (entries[at].source === "user") continue;
-      entries[at] = {
-        ...entries[at],
-        ...term,
-        aliases: [...new Set([...(entries[at].aliases ?? []), ...term.aliases])].slice(0, 4),
-      };
-      updated++;
-    } else if (entries.length < MAX_TERMS) {
-      entries.push({
-        id: randomUUID(),
-        ...term,
-        source: "doc",
-        docId: doc.id,
-        docName: doc.name,
-        at: Date.now(),
-      });
-      added++;
-    }
+  const candidates = cleanExtractedCandidates(result.data?.terms, doc);
+  if (preview) {
+    return {
+      candidates,
+      added: 0,
+      updated: 0,
+      usage: result.usage,
+      model: result.model,
+      totalMs: result.totalMs,
+    };
   }
-  store(entries);
+  // Merged after the request, so imports running side by side all land.
+  const merged = mergeBatchEntries(glossary().entries, candidates, {
+    presetId: scope,
+    source: "doc",
+    docId: doc.id,
+    docName: doc.name,
+    preserveUser: true,
+    makeId: () => randomUUID(),
+  });
+  if (merged.added > 0 || merged.updated > 0) store(merged.entries);
   return {
-    added,
-    updated,
+    added: merged.added,
+    updated: merged.updated,
+    candidates,
     usage: result.usage,
     model: result.model,
     totalMs: result.totalMs,
@@ -125,7 +182,8 @@ export async function extractTerms(doc, signal) {
  * Vocabulary hint for speech recognition: only Groq's Whisper reads one on
  * OpenRouter (other providers ignore options keyed for another provider).
  */
-export function sttHint(names = []) {
-  const words = [...names, ...glossary().entries.map((e) => e.term)].slice(0, 40);
+export function sttHint(names = [], activePresetId = settings().activePresetId) {
+  const active = activeGlossaryEntries(glossary().entries, activePresetId);
+  const words = [...names, ...active.map((e) => e.term)].slice(0, 40);
   return words.length ? `Vocabulary: ${words.join(", ")}.` : "";
 }

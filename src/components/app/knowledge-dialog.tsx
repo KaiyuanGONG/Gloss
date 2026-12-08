@@ -13,6 +13,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { useTr } from "@/lib/i18n";
+import { activeGlossaryEntries } from "@/lib/glossary.mjs";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { useGlossStore, type KnowledgeDoc } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -98,7 +99,9 @@ export function KnowledgeDialog() {
   const { tr: t } = useTr();
   const open = useGlossStore((s) => s.knowledgeOpen),
     docs = useGlossStore((s) => s.docs),
-    terms = useGlossStore((s) => s.glossary.length);
+    glossary = useGlossStore((s) => s.glossary),
+    activePresetId = useGlossStore((s) => s.config?.activePresetId),
+    terms = activeGlossaryEntries(glossary, activePresetId).length;
   const privacy = useGlossStore(s => s.config?.privacy ?? true);
   const offer = useScanOffer(open && docs.some(d => d.scan));
   const fileRef = useRef<HTMLInputElement>(null);

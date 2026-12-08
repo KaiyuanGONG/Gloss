@@ -6,7 +6,7 @@ import {
 import { languageHints } from "../../server/transcription-languages.mjs";
 import { autoLanguageHints } from "../lib/speech-script-guard.mjs";
 import type { AiConfig, Role, SourceHit, WebResult } from "../lib/ai.ts";
-import { glossaryInstructions, type GlossaryEntry } from "../lib/glossary.mjs";
+import { activeGlossaryEntries, glossaryInstructions, type GlossaryEntry } from "../lib/glossary.mjs";
 import { cleanNotes } from "../lib/hard-words.mjs";
 import type { HistorySource, SavedMeeting, SearchHit } from "../lib/history.ts";
 import { isLang, isMeetingLang, sttLanguage } from "../lib/languages.mjs";
@@ -101,8 +101,8 @@ export function createAiRoutes({
     const config = await providers.config();
     const source = isMeetingLang(body.source) ? String(body.source) : config.meetingLang;
     const target = isLang(body.target) ? String(body.target) : config.targetLang;
-    const terms = glossaryInstructions(input, await glossary(), config.myNames);
-    const context = [config.scene !== "general" && sceneLabel(config.scene, "en"), text(config.sceneNote, 320)].filter(Boolean).join("\n");
+    const terms = glossaryInstructions(input, activeGlossaryEntries(await glossary(), config.activePresetId), config.myNames);
+    const context = [config.scene !== "general" && sceneLabel(config.scene, "en"), text(config.sceneNote, 800)].filter(Boolean).join("\n");
     const preceding = body.preview === true ? "" : text(body.preceding, 400);
     const draft = body.preview === true ? "" : text(body.previousTranslation, 8000);
     const system = translationPromptFor(source, target) + terms +
@@ -334,7 +334,7 @@ export function createAiRoutes({
     const language = languages.length > 1
       ? undefined
       : languages[0] ?? explicitLanguage ?? sttLanguage(config.meetingLang);
-    const vocab = [...config.myNames, ...(await glossary()).map(entry => entry.term)].slice(0, 40);
+    const vocab = [...config.myNames, ...activeGlossaryEntries(await glossary(), config.activePresetId).map(entry => entry.term)].slice(0, 40);
     return providers.transcribe(audio, { language, languages, meetingLang: config.meetingLang,
       prompt: vocab.length ? `Vocabulary: ${vocab.join(", ")}.` : undefined, signal, lang: ui });
   }

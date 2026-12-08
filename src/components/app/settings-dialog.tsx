@@ -54,8 +54,9 @@ import {
 } from "@/lib/interpreter-playback";
 import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { bitmapFromSvg, blobToBase64, encodeJpeg } from "@/lib/image";
-import { useTr, type UiLang } from "@/lib/i18n";
-import { LANGUAGES, TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
+import { useTr } from "@/lib/i18n";
+import { TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
+import { UnderstoodLanguageChips, langOption } from "./session-fields";
 import { ROLES, makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
 import { speechSupported as browserSpeech } from "@/lib/speech";
 import { isElectron } from "@/lib/platform";
@@ -798,30 +799,14 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
               </Row>
               <Row
                 stack
-                label={t("我能看懂的语言", "Languages I can follow")}
+                label={t("我能听懂的语言", "Languages I understand")}
                 hint={t("会议语言选「自动识别」时，这些语言的句子只标难词，不整句翻译；其他语言照常翻译。", "When the meeting language is Auto-detect, lines in these languages only get glosses; other languages are translated as usual.")}
               >
-                <div className="flex flex-wrap gap-1.5">
-                  {TARGET_LANGS.filter((code) => code !== draft.targetLang).map((code) => {
-                    const on = draft.understood.includes(code);
-                    return (
-                      <button
-                        key={code}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() =>
-                          set({ understood: on ? draft.understood.filter((c) => c !== code) : [...draft.understood, code] })
-                        }
-                        className={cn(
-                          "h-8 rounded-full px-3 text-[13px] font-medium transition-colors duration-200",
-                          on ? "bg-brand-fill text-brand-fg" : "bg-surface-2 text-muted hover:text-fg",
-                        )}
-                      >
-                        {langLabel(code, lang)}
-                      </button>
-                    );
-                  })}
-                </div>
+                <UnderstoodLanguageChips
+                  value={draft.understood}
+                  targetLang={draft.targetLang}
+                  onChange={(understood) => set({ understood })}
+                />
               </Row>
               <Row
                 label={t("现在怎么听写", "How it listens now")}
@@ -1104,13 +1089,6 @@ function friendlyError(message: string, t: T) {
   if (/fetch failed|ECONNREFUSED|ENOTFOUND/i.test(message)) return t("连接不上", "Can't connect");
   if (/timeout|timed out|aborted due to timeout/i.test(message)) return t("连接超时", "Timed out");
   return message;
-}
-
-/** "Français · 法语", or just "English" where both names are the same. */
-function langOption(code: string, lang: UiLang) {
-  const native = LANGUAGES[code]?.native ?? code;
-  const label = langLabel(code, lang);
-  return native === label ? native : `${native} · ${label}`;
 }
 
 type LocalStatus = { baseUrl: string; reachable: boolean; models: { id: string; vision?: boolean }[]; error?: string; code?: "address" };
