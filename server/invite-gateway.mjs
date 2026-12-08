@@ -9,7 +9,9 @@ import { attachInviteAdmin } from "./invite-admin.mjs";
 import { createInviteApplications } from "./invite-admin-applications.mjs";
 import { QUOTA_COST_ASSUMPTIONS, describeProfilePricing, includeInviteUsage, observeInviteSpend, openRouterKeyStatus } from "./invite-usage.mjs";
 import { createMainlandQuote, mainlandInviteModels } from "./invite-mainland.mjs";
-import { scheduleProvider, waitForRetry, withRetryAfter } from "./provider-queue.mjs";
+import { scheduleProvider, withRetryAfter } from "./provider-queue.mjs";
+import { createCircuitBreaker, isCircuitFailure, retryOpenRouterInFlight } from "./circuit-breaker.mjs";
+import { attachInviteRealtime } from "./invite-realtime.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
 import { OPENROUTER_MODELS, geminiNoThinkingEffort } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
@@ -47,7 +49,7 @@ const SPEECH_PRIMARY_HEADERS_MS = 3500;
 
 const WEB_API_ROUTES = [
   "/v1/invites/redeem", "/v1/invites/status", "/v1/models", "/v1/search",
-  "/v1/chat/completions", "/v1/audio/transcriptions",
+  "/v1/chat/completions", "/v1/audio/transcriptions", "/v1/realtime/session",
 ];
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -426,10 +428,12 @@ export function createInviteGateway({
   store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
   mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, xiaohongshuUrl, contactEmail,
   admin, applications, search, mainlandSearch, logUpstreamError, webOrigins = process.env.GLOSS_INVITE_WEB_ORIGINS ?? "",
+  realtime, circuitBreaker,
 }) {
   const allowedWebOrigins = parseWebOrigins(webOrigins);
   const upstreamErrors = recentUpstreamErrors(logUpstreamError);
   const health = routeHealth();
+  const breaker = circuitBreaker ?? createCircuitBreaker();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
   for (const [name, service] of [["GLOSS_INVITE_SEARCH", search], ["GLOSS_INVITE_SEARCH_MAINLAND", mainlandSearch]]) {
     if (!service) continue;
@@ -784,23 +788,17 @@ export function createInviteGateway({
         const queuedAt = performance.now();
         const execute = async () => {
           queueMs += performance.now() - queuedAt;
-          let outcome;
-          try {
+          const attempt = async () => {
             signal.throwIfAborted();
             store.authorize(token);
-            outcome = await sendUpstream(target, route === "audio/transcriptions" && !isLast);
-          } catch (error) {
-            if (!mainland && !signal.aborted && isLast && target.provider === "openrouter" && error.code === OPENROUTER_IN_FLIGHT_BUDGET && Number.isFinite(error.retryAfterMs)) {
-              const retryAt = performance.now();
-              try { await waitForRetry(error, 0, signal); }
-              finally { queueMs += performance.now() - retryAt; }
-              signal.throwIfAborted();
-              store.authorize(token);
-              outcome = await sendUpstream(target);
-            } else {
-              throw error;
-            }
-          }
+            return await sendUpstream(target, route === "audio/transcriptions" && !isLast);
+          };
+          const outcome = target.provider === "openrouter"
+            ? await retryOpenRouterInFlight(attempt, {
+                signal,
+                onRetry: (waitMs) => { queueMs += waitMs; },
+              })
+            : await attempt();
           if (target.provider === "gemini") health.geminiResult();
           return streamOutcome(outcome, target);
         };
@@ -815,8 +813,20 @@ export function createInviteGateway({
             health.count(purpose, "skipped");
             continue;
           }
+          const gate = breaker.allow(target.provider);
+          if (!gate.allowed) {
+            if (!isLast) {
+              health.count(purpose, "skipped");
+              continue;
+            }
+            throw Object.assign(
+              inviteError(503, "The meeting model is unavailable."),
+              gate.retryAfterMs > 0 ? { retryAfter: String(Math.ceil(gate.retryAfterMs / 1000)) } : {},
+            );
+          }
           try {
             const result = await runTarget(target, isLast);
+            breaker.recordSuccess(target.provider);
             if (result === "length" || result === "context_window") health.count(purpose, "truncated", result);
             else if (result !== "complete") {
               if (!i) health.count(purpose, "primaryFailures");
@@ -826,6 +836,13 @@ export function createInviteGateway({
             return;
           } catch (error) {
             if (target.provider === "gemini") health.geminiResult(signal.aborted ? "aborted" : error.upstreamInfo?.reason);
+            if (signal.aborted) {
+              if (gate.probe) breaker.releaseProbe(target.provider);
+            } else if (isCircuitFailure(error)) {
+              breaker.recordFailure(target.provider);
+            } else if (gate.probe) {
+              breaker.releaseProbe(target.provider);
+            }
             if (!i && !res.headersSent && !signal.aborted) health.count(purpose, "primaryFailures");
             if (signal.aborted || res.headersSent) throw error;
             if (!isLast && (RETRYABLE_UPSTREAM.has(error.status) || !error.status || (!speech && error.upstreamInfo?.reason))) continue;
@@ -851,6 +868,16 @@ export function createInviteGateway({
   }
   relay("chat/completions", chatPayload);
   relay("audio/transcriptions", speechPayload);
+  attachInviteRealtime(app, {
+    store,
+    pool,
+    upstreamFetch,
+    authorize,
+    allowedWebOrigins,
+    publicAddress: admin?.publicAddress,
+    realtime,
+    breaker,
+  });
   app.use((_req, res) => res.status(404).json({ error: { message: "Unknown meeting endpoint." } }));
   app.use((error, _req, res, _next) => {
     if (res.destroyed) return;
