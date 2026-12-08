@@ -128,6 +128,70 @@ test("Only Google's official chat endpoint refusal uses the invitation's next mo
   }
 });
 
+test("Gemini IPv4 pilot keeps invitation routing and backoff isolated", async t => {
+  const chat = "gemini::primary,openrouter::example/backup";
+  const models = { chat, vision: chat, stt: "openai::gpt-transcribe" };
+  const denied = () => new Response(`<title>Error 403 (Forbidden)!!1</title>
+    <img src="//www.google.com/images/errors/robot.png">
+    Your client does not have permission to get URL <code>/v1beta/openai/chat/completions</code> from this server.`,
+  { status: 403, headers: { "Content-Type": "text/html; charset=UTF-8" } });
+  const complete = () => new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  for (const [name, baseUrl] of [["official Google origin", undefined], ["custom Gemini origin", "https://proxy.example.test/v1beta/openai"]]) {
+    await t.test(name, async t => {
+      const store = openInviteStore(":memory:");
+      const pilot = store.issue("pilot", "direct");
+      const ordinary = store.issue("ordinary", "direct");
+      const pilotToken = clientToken(), ordinaryToken = clientToken();
+      store.redeem(pilot.code, pilotToken, { directEnabled: true });
+      store.redeem(ordinary.code, ordinaryToken, { directEnabled: true });
+      const calls = [];
+      let pilotUnavailable = false;
+      const gateway = createInviteGateway({
+        store, upstreamKey: "fixture", directModels: models,
+        upstreams: { openai: { key: "fixture" }, gemini: { key: "fixture", baseUrl } },
+        logUpstreamError: () => {},
+        geminiIpv4InviteIds: [pilot.id],
+        geminiIpv4Fetch: async (url, init) => {
+          calls.push(["ipv4", new URL(url).hostname, JSON.parse(init.body).model]);
+          return pilotUnavailable ? denied() : complete();
+        },
+        upstreamFetch: async (url, init) => {
+          const { model } = JSON.parse(init.body);
+          calls.push(["default", new URL(url).hostname, model]);
+          return !baseUrl && model === "primary" ? denied() : complete();
+        },
+      }).listen(0, "127.0.0.1");
+      await once(gateway, "listening");
+      t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
+      const send = async (token, provider, expected) => {
+        calls.length = 0;
+        const response = await fetch(`http://127.0.0.1:${gateway.address().port}/v1/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "primary", max_tokens: 120, messages: [{ role: "user", content: "test" }] }),
+        });
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /data: \[DONE\]/);
+        assert.equal(response.headers.get("X-Gloss-Upstream"), provider);
+        assert.deepEqual(calls, expected);
+      };
+      if (baseUrl) {
+        await send(pilotToken, "gemini", [["default", "proxy.example.test", "primary"]]);
+        return;
+      }
+      const normalGemini = ["default", "generativelanguage.googleapis.com", "primary"];
+      const pilotGemini = ["ipv4", "generativelanguage.googleapis.com", "primary"];
+      const backup = ["default", "openrouter.ai", "example/backup"];
+      await send(ordinaryToken, "openrouter", [normalGemini, backup]);
+      await send(pilotToken, "gemini", [pilotGemini]);
+      await send(ordinaryToken, "openrouter", [backup]);
+      pilotUnavailable = true;
+      await send(pilotToken, "openrouter", [pilotGemini, backup]);
+      await send(pilotToken, "openrouter", [backup]);
+    });
+  }
+});
+
 const speechClip = () => ({
   model: defaultInviteModels.stt,
   input_audio: { format: "wav", data: Buffer.from(encodeWav(new Float32Array(400), 16_000)).toString("base64") },

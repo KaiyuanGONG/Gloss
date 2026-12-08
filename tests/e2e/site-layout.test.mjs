@@ -456,7 +456,12 @@ for (const [width, height, deviceScaleFactor] of viewports) {
             if (width >= 1280) {
               assert.equal(await page.locator(".lang-list li:visible").count(), 11);
               const heroPadTop = await page.locator(".hero").evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
-              assert.ok(heroPadTop >= 56, `desktop hero keeps full top spacing regardless of viewport height (got ${heroPadTop}px)`);
+              assert.ok(heroPadTop >= 24 && heroPadTop <= 60, `desktop hero uses fluid non-cramped top spacing (got ${heroPadTop}px)`);
+              if (height >= 900 || (lang === "zh" && width >= 1440 && height >= 800)) {
+                const strip = await page.locator(".lang-strip").boundingBox();
+                assert.ok(strip && strip.y + strip.height <= height + 2,
+                  `11-language strip stays cleanly inside desktop viewport (ends at ${strip?.y + strip?.height}px vs ${height}px)`);
+              }
             }
             await assertDemo(page);
             await assertScenes(page, width);
@@ -551,4 +556,23 @@ test("theme metadata follows the OS until a saved override is used on both pages
   assert.equal(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches), true);
   await assertTheme(page, "light");
   await assertHealthy(session);
+});
+
+test("wide desktop hero centers cleanly without crowding the comparison section into the first screen", { timeout: 20_000 }, async (t) => {
+  for (const lang of ["zh", "en"]) {
+    const session = await openPage(t, "index.html", { viewport: { width: 1920, height: 1000 }, lang, theme: "dark" });
+    const { page } = session;
+    const metrics = await page.evaluate(() => {
+      const hero = document.querySelector(".hero").getBoundingClientRect();
+      const wrap = document.querySelector(".hero > .wrap").getBoundingClientRect();
+      const strip = document.querySelector(".lang-strip").getBoundingClientRect();
+      const compare = document.querySelector("#compare").getBoundingClientRect();
+      return { heroHeight: hero.height, wrapWidth: wrap.width, stripBottom: strip.bottom, compareTop: compare.top };
+    });
+    assert.ok(metrics.wrapWidth >= 1340, `ultrawide hero container expands cleanly (${lang}: ${metrics.wrapWidth}px)`);
+    assert.ok(metrics.heroHeight >= 800, `tall desktop hero anchors the first viewport (${lang}: ${metrics.heroHeight}px)`);
+    assert.ok(metrics.stripBottom <= 1000, `11-language strip stays inside 1920x1000 viewport (${lang}: ${metrics.stripBottom}px)`);
+    assert.ok(metrics.compareTop >= 860, `comparison section starts near or below the fold (${lang}: ${metrics.compareTop}px)`);
+    await assertHealthy(session);
+  }
 });

@@ -1,9 +1,43 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import express from "express";
 import { clientAddress } from "./invite-admin-auth.mjs";
 import { MAX_APPLICATION_NOTE_LENGTH, inviteError } from "./invite-store.mjs";
 
 const regions = { mainland: "中国大陆", other: "其他地区" };
+const quotaProfiles = { direct: "直连优先", default: "默认", mainland: "大陆" };
+const quotaNames = {
+  speechMinutes: "听写",
+  answers: "普通问答",
+  deepAnswers: "深度问答",
+  webSearches: "联网查询",
+  requests: "总请求",
+  budgetMicros: "大陆预算",
+};
+const formatMinutes = (ms) => (ms / 60_000).toFixed(1).replace(/\.0$/, "");
+const formatUsd = (micros) => {
+  const usd = micros / 1e6;
+  if (!Number.isFinite(usd) || usd === 0) return "$0";
+  if (Math.abs(usd) < 0.01) return "$" + usd.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  return "$" + usd.toFixed(2).replace(/\.00$/, "");
+};
+function formatQuotaLine({ metric, used, limit, ratio }) {
+  const name = quotaNames[metric] ?? metric;
+  const pct = Math.min(999, Math.round(ratio * 100));
+  if (metric === "speechMinutes") return `${name}：${formatMinutes(used)} / ${formatMinutes(limit)} 分钟（${pct}%）`;
+  if (metric === "budgetMicros") return `${name}：${formatUsd(used)} / ${formatUsd(limit)}（${pct}%）`;
+  return `${name}：${used} / ${limit} 次（${pct}%）`;
+}
+function quotaAlertMessage(inviteId, profile, items) {
+  const profileName = quotaProfiles[profile] ?? profile;
+  const lines = items.map(formatQuotaLine);
+  const intro = "有试用邀请的额度使用已达到 80%。";
+  const footer = "系统未自动调整该邀请额度；同一邀请的同一项额度仅提醒一次。如需查看或调整，请打开 Gloss 邀请管理搜索上述编号。";
+  return {
+    subject: `Gloss 试用额度提醒（已达 80%）：${profileName} · ${inviteId.slice(-8)}`,
+    text: `${intro}\n\n邀请编号：${inviteId}\n试用档位：${profileName}\n达标项目：\n${lines.map((line) => `- ${line}`).join("\n")}\n\n${footer}`,
+    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><p>${htmlEscape(intro)}</p><p><strong>邀请编号：</strong>${htmlEscape(inviteId)}<br><strong>试用档位：</strong>${htmlEscape(profileName)}</p><ul>${lines.map((line) => `<li>${htmlEscape(line)}</li>`).join("")}</ul><p>${htmlEscape(footer)}</p></body></html>`,
+  };
+}
 const mailbox = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const applicationId = /^[a-f0-9]{24}$/;
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -217,6 +251,28 @@ export function createInviteApplications({
   }
 
   return {
+    invitationLinkForApplication(id, codeHash) {
+      if (!applicationId.test(id) || typeof codeHash !== "string") return null;
+      const { code, link } = invitation(id);
+      return createHash("sha256").update(code).digest("hex") === codeHash ? link : null;
+    },
+    async notifyQuotaAlerts(alerts) {
+      if (!Array.isArray(alerts) || !alerts.length) return;
+      const byInvite = new Map();
+      for (const alert of alerts) {
+        const group = byInvite.get(alert.inviteId) ?? { profile: alert.profile, items: [] };
+        group.items.push(alert);
+        byInvite.set(alert.inviteId, group);
+      }
+      for (const [inviteId, { profile, items }] of byInvite) {
+        const metrics = items.map((item) => item.metric).sort().join("+");
+        try {
+          await send(sender, quotaAlertMessage(inviteId, profile, items), `invite-quota-alert/${inviteId}/${metrics}`);
+        } catch {
+          console.warn("Quota threshold alert email was not accepted.");
+        }
+      }
+    },
     registerPublic(app) {
       // The browser asks before a JSON post from another site.
       app.options("/v1/invites/apply", (req, res) => {

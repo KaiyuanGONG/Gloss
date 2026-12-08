@@ -814,6 +814,10 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
   await page.locator("#refresh").click();
   const details = page.locator("#upstream-errors");
   await details.waitFor({ state: "visible" });
+  const metricsBox = await page.locator(".metrics").boundingBox();
+  const collapsedBox = await details.boundingBox();
+  assert.ok(collapsedBox.y - (metricsBox.y + metricsBox.height) >= 8, "upstream errors bar has breathing room below metrics");
+  assert.ok(collapsedBox.height <= 56, `collapsed upstream errors bar stays compact (got ${collapsedBox.height}px)`);
   await details.locator("summary").click();
 
   const recovery = await page.locator("#route-recovery").textContent();
@@ -902,5 +906,47 @@ test("Default quotas persist per profile, live list-price cost estimates include
   assert.equal(linkedInvite.limits.requests, 50_000);
   assert.equal(linkedInvite.budgetMicros, 10_000_000);
   assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth), 0);
+  assert.deepEqual(csp, []);
+});
+
+test("Invitations tab copies links for signed manual and application invites and hides it for legacy random invites", options, async (t) => {
+  const fixture = await adminFixture();
+  t.after(() => fixture.close());
+  const legacy = fixture.store.issue("旧随机邀请", "direct");
+  const [manual] = await fixture.issue({ label: "新版手动邀请" });
+  const applyRes = await fetch(fixture.origin + "/v1/invites/apply", {
+    method: "POST",
+    headers: { Origin: "https://try.meetgloss.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "copy-from-invites@example.test", region: "other" }),
+  });
+  assert.equal(applyRes.status, 202);
+
+  const { context, page, csp } = await admin(fixture);
+  t.after(() => context.close());
+
+  // Approve application first
+  await page.getByRole("tab", { name: "试用申请" }).click();
+  const appRow = applicationOf(page, "copy-from-invites@example.test");
+  await appRow.getByRole("button", { name: "通过并发送" }).click();
+  await page.locator("#confirm-dialog").getByRole("button", { name: "确认发送" }).click();
+  await appRow.getByRole("button", { name: "复制链接" }).waitFor();
+  await appRow.getByRole("button", { name: "复制链接" }).click();
+  await page.getByText("邀请链接已复制。").first().waitFor();
+  const appClipboardLink = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(appClipboardLink, /^https:\/\/try\.meetgloss\.test\/v1#invite=glinv_[a-f0-9]{32}$/);
+
+  // Switch to Invitations tab and verify copy-link menu entry
+  await page.getByRole("tab", { name: "邀请", exact: true }).click();
+  await rowOf(page, "新版手动邀请").locator(".more").click();
+  await page.getByRole("menuitem", { name: "复制邀请链接" }).click();
+  await page.waitForFunction((expected) => navigator.clipboard.readText().then((text) => text === expected), manual.invitation);
+
+  await rowOf(page, "copy-from-invites@example.test").locator(".more").click();
+  await page.getByRole("menuitem", { name: "复制邀请链接" }).click();
+  await page.waitForFunction((expected) => navigator.clipboard.readText().then((text) => text === expected), appClipboardLink);
+
+  await rowOf(page, legacy.id.slice(-8)).locator(".more").click();
+  assert.equal(await page.getByRole("menuitem", { name: "复制邀请链接" }).count(), 0);
+  await page.keyboard.press("Escape");
   assert.deepEqual(csp, []);
 });

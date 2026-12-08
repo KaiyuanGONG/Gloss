@@ -17,7 +17,7 @@ const sender = "trial@meetgloss.test";
 const applicant = "friend@example.test";
 const signingKey = "a".repeat(64);
 
-async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor, beforeMail, douyinUrl, xiaohongshuUrl } = {}) {
+async function fixture(t, { failOnce = false, failAllMail = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor, beforeMail, douyinUrl, xiaohongshuUrl, upstreamFetch, search } = {}) {
   const store = openInviteStore(file, { now });
   const auth = openAdminAuth(":memory:");
   const server = createServer().listen(0, "127.0.0.1");
@@ -44,14 +44,14 @@ async function fixture(t, { failOnce = false, applyOrigins, shareAddress = publi
     const body = JSON.parse(options.body);
     outbox.push({ key: headers.get("idempotency-key"), ...body });
     await beforeMail?.(outbox.at(-1));
-    if (failOnce && body.to.includes(applicant)) {
+    if (failAllMail || (failOnce && body.to.includes(applicant))) {
       failOnce = false;
       return Response.json({ message: "fixture temporarily unavailable" }, { status: 503 });
     }
     return Response.json({ id: "message-" + outbox.length });
   };
   server.on("request", createInviteGateway({
-    store, upstreamKey: "fixture-model", mainlandEnabled: true,
+    store, upstreamKey: "fixture-model", mainlandEnabled: true, upstreamFetch, search,
     admin: { auth, publicAddress: origin + "/v1" },
     applications: { publicAddress: shareAddress, sender, signingKey, resendKey: "resend-fixture", fetch: resendFetch, applyOrigins, douyinUrl, xiaohongshuUrl },
   }));
@@ -488,4 +488,219 @@ test("Applications accept optional UTF-8 notes up to 500 chars, escape HTML in n
   const invite = await (await app.request("/v1/admin/api/invitations/" + approved.inviteId)).json();
   assert.equal(invite.limits.requests, 100_000);
   assert.equal(invite.budgetMicros, 10_000_000);
+});
+
+function silentWavBase64(seconds = 6, sampleRate = 8000) {
+  const dataBytes = sampleRate * 2 * seconds;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVEfmt ", 8, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataBytes, 40);
+  return buf.toString("base64");
+}
+
+test("80% quota alert mails trial sender once per invite metric without applicant PII or quota edits, survives restarts, and cascades on delete", async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gloss-quota-alert-"));
+  const file = path.join(dir, "access.sqlite");
+  try {
+    const fakeUpstream = async (url) => {
+      const href = String(url);
+      if (href.endsWith("/models")) {
+        return Response.json({
+          data: [
+            { id: "qwen/qwen3.6-flash", pricing: { prompt: "0.000001", completion: "0.000001" } },
+            { id: "qwen/qwen3.6-plus", pricing: { prompt: "0.000002", completion: "0.000002" } },
+            { id: "qwen/qwen3-asr-0.6b", pricing: { prompt: "0.000001", completion: "0.000001" } },
+          ],
+        });
+      }
+      if (href.includes("/audio/transcriptions")) return Response.json({ text: "ok" });
+      if (href.includes("/chat/completions")) {
+        return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      return Response.json({ results: [{ title: "Result", url: "https://example.test", content: "snippet" }] });
+    };
+
+    const secretEmail = "private-person@secret.test";
+    const secretNote = "机密申请人备注-张小明";
+    let inviteId = "";
+    let chatModel = "";
+    const token = "gls_" + "9".repeat(64);
+
+    await t.test("triggers once per metric without PII and ignores quota top-ups", async st => {
+      const app = await fixture(st, { file, upstreamFetch: fakeUpstream, search: { kind: "searxng", baseUrl: "http://127.0.0.1:9" } });
+      assert.equal((await app.apply(secretEmail, "other", secretNote)).status, 202);
+      await app.login();
+      const [pendingApp] = await app.applications();
+      const initialLimits = { speechMinutes: 1, answers: 5, deepAnswers: 5, webSearches: 5, requests: 100 };
+      assert.equal((await app.action(pendingApp.id, "approve", { profile: "default", label: "张小明 / " + secretEmail, limits: initialLimits })).status, 200);
+      const [approvedApp] = await app.applications();
+      inviteId = approvedApp.inviteId;
+      const { invitation: appLink } = await (await app.action(approvedApp.id, "link")).json();
+      const code = new URL(appLink).hash.replace(/^#invite=/, "");
+      const redeemed = await (await app.request("/v1/invites/redeem", { code, token }, { signedIn: false })).json();
+      chatModel = redeemed.defaults.chat;
+      const sttModel = redeemed.defaults.stt;
+
+      const waitAlerts = async (expectedCount) => {
+        for (let i = 0; i < 40; i++) {
+          if (app.outbox.filter(m => m.key?.startsWith("invite-quota-alert/")).length >= expectedCount) return;
+          await new Promise(r => setTimeout(r, 25));
+        }
+      };
+      const chat = async (extra = {}) => {
+        const res = await fetch(app.origin + "/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: chatModel, messages: [{ role: "user", content: "hi" }], max_tokens: 16, ...extra }),
+        });
+        await res.text();
+        return res;
+      };
+
+      // 3/5 answers = 60% -> no quota alert yet
+      for (let i = 0; i < 3; i++) assert.equal((await chat()).status, 200);
+      await new Promise(r => setTimeout(r, 60));
+      assert.equal(app.outbox.filter(m => m.key?.startsWith("invite-quota-alert/")).length, 0);
+
+      // 4/5 answers = 80% -> sends exactly one alert to sender without any PII
+      assert.equal((await chat()).status, 200);
+      await waitAlerts(1);
+      const firstAlerts = app.outbox.filter(m => m.key?.startsWith("invite-quota-alert/"));
+      assert.equal(firstAlerts.length, 1);
+      assert.deepEqual(firstAlerts[0].to, [sender]);
+      assert.equal(firstAlerts[0].key, `invite-quota-alert/${inviteId}/answers`);
+      const mailBlob = JSON.stringify(firstAlerts[0]);
+      assert.match(firstAlerts[0].subject, new RegExp(inviteId.slice(-8)));
+      assert.match(firstAlerts[0].text, /普通问答：4 \/ 5 次（80%）/);
+      assert.ok(!mailBlob.includes(secretEmail), "alert must not include applicant email");
+      assert.ok(!mailBlob.includes("张小明"), "alert must not include invite label or applicant name");
+      assert.ok(!mailBlob.includes(secretNote), "alert must not include applicant note");
+
+      // Limits unchanged after alert
+      const afterAlert = await (await app.request("/v1/admin/api/invitations/" + inviteId)).json();
+      assert.equal(afterAlert.limits.answers, 5);
+
+      // 5/5 answers = 100% -> must NOT alert again for answers
+      assert.equal((await chat()).status, 200);
+      await new Promise(r => setTimeout(r, 60));
+      assert.equal(app.outbox.filter(m => m.key?.startsWith("invite-quota-alert/")).length, 1);
+
+      // Adjust answers up (+5 => 10) and reach 8/10 again -> still must NOT re-alert for answers
+      assert.equal((await app.request(`/v1/admin/api/invitations/${inviteId}/adjust`, {
+        requestId: randomUUID(), answers: 5,
+      })).status, 200);
+      for (let i = 0; i < 3; i++) assert.equal((await chat()).status, 200);
+      await new Promise(r => setTimeout(r, 60));
+      assert.equal(app.outbox.filter(m => m.key?.startsWith("invite-quota-alert/")).length, 1);
+
+      // Speech metric (5 * 10s = 50s / 60s = 83%) -> alerts once for speechMinutes
+      const wav = silentWavBase64(10, 8000);
+      for (let i = 0; i < 5; i++) {
+        const res = await fetch(app.origin + "/v1/audio/transcriptions", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: sttModel, input_audio: { data: wav, format: "wav" } }),
+        });
+        await res.text();
+        assert.equal(res.status, 200);
+      }
+      await waitAlerts(2);
+      const allAlerts = app.outbox.filter(m => m.key?.startsWith("invite-quota-alert/"));
+      assert.equal(allAlerts.length, 2);
+      assert.equal(allAlerts[1].key, `invite-quota-alert/${inviteId}/speechMinutes`);
+      assert.match(allAlerts[1].text, /听写：0\.8 \/ 1 分钟（83%）/);
+    });
+
+    await t.test("stays deduplicated across restart, tolerates mail outage, and cascades on delete", async st => {
+      const app2 = await fixture(st, { file, failAllMail: true, upstreamFetch: fakeUpstream });
+      const chatAfterRestart = await fetch(app2.origin + "/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: chatModel, messages: [{ role: "user", content: "hi again" }], max_tokens: 16 }),
+      });
+      await chatAfterRestart.text();
+      assert.equal(chatAfterRestart.status, 200);
+      await new Promise(r => setTimeout(r, 60));
+      assert.equal(app2.outbox.filter(m => m.key?.startsWith("invite-quota-alert/")).length, 0);
+
+      await app2.login();
+      assert.equal((await app2.request(`/v1/admin/api/invitations/${inviteId}/revoke`, {})).status, 200);
+      assert.equal((await app2.request(`/v1/admin/api/invitations/${inviteId}/delete`, {})).status, 200);
+    });
+
+    const db = new DatabaseSync(file);
+    try {
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM invite_quota_alerts WHERE invite_id=?").get(inviteId).n, 0);
+    } finally { db.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Invitations list recovers links for signed admin-issued and application invites without storing plaintext codes", async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gloss-invite-links-"));
+  const file = path.join(dir, "access.sqlite");
+  try {
+    await t.test("recovers links via admin API without leaking code in list", async st => {
+      const app = await fixture(st, { file });
+      const legacy = app.store.issue("旧随机邀请", "default");
+      assert.equal((await app.apply("applicant-link@example.test", "other")).status, 202);
+      await app.login();
+
+      // 1. Application-linked invite is recoverable from /invitations/:id/link too
+      const [pending] = await app.applications();
+      assert.equal((await app.action(pending.id, "approve", { profile: "default" })).status, 200);
+      const [approved] = await app.applications();
+      const { invitation: fromAppRoute } = await (await app.action(approved.id, "link")).json();
+
+      // 2. Newly admin-issued invite (idempotent on retry) is recoverable from /invitations/:id/link
+      const reqId = randomUUID();
+      const issuedRes = await app.request("/v1/admin/api/invitations", { label: "手动签发", requestId: reqId });
+      assert.equal(issuedRes.status, 201);
+      const issued = await issuedRes.json();
+      assert.deepEqual(await (await app.request("/v1/admin/api/invitations", { label: "手动签发", requestId: reqId })).json(), issued);
+
+      // 3. List exposes canCopyLink boolean only, never raw code or codeHash
+      const listRes = await app.request("/v1/admin/api/invitations");
+      assert.equal(listRes.status, 200);
+      const listText = await listRes.text();
+      assert.ok(!listText.includes(issued.code), "list must never include raw invite code");
+      assert.ok(!listText.includes("codeHash"), "list must never include codeHash");
+      const { items } = JSON.parse(listText);
+      const byId = Object.fromEntries(items.map(item => [item.id, item]));
+      assert.equal(byId[issued.id].canCopyLink, true);
+      assert.equal(byId[approved.inviteId].canCopyLink, true);
+      assert.equal(byId[legacy.id].canCopyLink, false);
+
+      // 4. Link endpoint matches original links and rejects legacy or revoked invites
+      const fromInviteRoute = await (await app.request(`/v1/admin/api/invitations/${issued.id}/link`, {})).json();
+      assert.equal(fromInviteRoute.invitation, issued.invitation);
+      const appFromInviteRoute = await (await app.request(`/v1/admin/api/invitations/${approved.inviteId}/link`, {})).json();
+      assert.equal(appFromInviteRoute.invitation, fromAppRoute);
+      assert.equal((await app.request(`/v1/admin/api/invitations/${legacy.id}/link`, {})).status, 409);
+
+      assert.equal((await app.request(`/v1/admin/api/invitations/${issued.id}/revoke`, {})).status, 200);
+      assert.equal((await app.request(`/v1/admin/api/invitations/${issued.id}/link`, {})).status, 409);
+      const refreshedIssued = await (await app.request(`/v1/admin/api/invitations/${issued.id}`)).json();
+      assert.equal(refreshedIssued.canCopyLink, false);
+    });
+
+    // 5. SQLite stores zero plaintext glinv_ codes
+    const db = new DatabaseSync(file);
+    try {
+      const rawDump = JSON.stringify(db.prepare("SELECT * FROM invitations").all()) + JSON.stringify(db.prepare("SELECT * FROM invite_applications").all());
+      assert.ok(!rawDump.includes("glinv_"), "SQLite must never store plaintext invitation codes");
+    } finally { db.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

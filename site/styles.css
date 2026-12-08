@@ -228,6 +228,9 @@ img, svg { display: block; }
 .wrap { max-width: 74rem; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem); }
 .wrap.narrow { max-width: 46rem; }
 .wrap.wide { max-width: 80rem; }
+@media (min-width: 96rem) {
+  .wrap.wide { max-width: 86rem; }
+}
 .skip {
   position: absolute;
   left: 1rem;
@@ -492,8 +495,17 @@ main, .foot { position: relative; z-index: 1; }
 }
 .hero-grid { display: grid; gap: clamp(2rem, 4.5vw, 3.5rem); align-items: center; }
 @media (min-width: 64rem) {
-  .hero { padding: 3.75rem 0 3.25rem; }
+  .hero { padding: clamp(1.5rem, 3.6dvh, 3.25rem) 0 clamp(1.25rem, 3dvh, 2.75rem); }
   .hero-grid { grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.3fr); }
+}
+@media (min-width: 64rem) and (min-height: 46rem) {
+  .hero {
+    min-height: min(calc(100svh - 3.65rem), 54rem);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .hero > .wrap { width: 100%; }
 }
 h1 {
   font: 700 clamp(1.9rem, 3.1vw, 2.6rem)/1.13 var(--display);
@@ -508,7 +520,7 @@ h1 [lang="zh-CN"] {
   line-height: 1.24;
 }
 .lead {
-  margin-top: 1.2rem;
+  margin-top: clamp(.85rem, 1.8dvh, 1.2rem);
   font-size: clamp(1rem, 1.3vw, 1.06rem);
   color: var(--muted);
   max-width: 34rem;
@@ -518,7 +530,7 @@ h1 [lang="zh-CN"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .6rem;
-  margin-top: 1.5rem;
+  margin-top: clamp(1rem, 2.2dvh, 1.5rem);
 }
 .hero .cta .button { padding-inline: .5rem; text-align: center; white-space: nowrap; }
 .hero .cta [data-download] { grid-column: 1 / -1; }
@@ -530,7 +542,7 @@ h1 [lang="zh-CN"] {
 .hero .button.github:hover { background: color-mix(in srgb, var(--surface), var(--green) 19%); }
 .github-icon { width: .95rem; height: .95rem; flex-shrink: 0; }
 .hero-promo {
-  margin-top: .85rem;
+  margin-top: clamp(.65rem, 1.3dvh, .85rem);
   padding: .7rem .85rem;
   border: 1px solid transparent;
   border-radius: 12px;
@@ -558,8 +570,8 @@ h1 [lang="zh-CN"] {
 .hero-promo-invite a { font-weight: 600; }
 .trust-strip {
   list-style: none;
-  padding: 1.15rem 0 0;
-  margin-top: 1.45rem;
+  padding: clamp(.75rem, 1.6dvh, 1.15rem) 0 0;
+  margin-top: clamp(.9rem, 2dvh, 1.45rem);
   border-top: 1px solid var(--edge);
   display: flex;
   flex-wrap: wrap;
@@ -584,7 +596,7 @@ h1 [lang="zh-CN"] {
   gap: .4rem 1.75rem;
 }
 @media (min-width: 64rem) {
-  .lang-strip { margin-top: 2.5rem; }
+  .lang-strip { margin-top: clamp(.95rem, 2.4dvh, 2.25rem); }
 }
 .lang-strip-label { font: 600 .98rem/1.5 var(--display); color: var(--text); }
 .lang-strip-note { flex-basis: 100%; color: var(--muted); font-size: .9rem; }

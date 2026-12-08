@@ -1,6 +1,7 @@
 // Run on the operator's host, under the same account and database path for
 // issuing, serving and revoking. Only "serve" needs the upstream key.
 import path from "node:path";
+import { Agent } from "undici";
 import { publicInviteAddress } from "../server/invite-admin-applications.mjs";
 import { DEFAULT_TRIAL_LIMITS, openInviteStore } from "../server/invite-store.mjs";
 import { openAdminAuth } from "../server/invite-admin-auth.mjs";
@@ -59,7 +60,13 @@ function run() {
   });
   if (command === "serve") {
     const auth = env.GLOSS_INVITE_ADMIN === "1" ? openAdminAuth(file) : undefined;
+    let geminiIpv4Agent;
+    const closeGeminiIpv4 = () => { void geminiIpv4Agent?.destroy().catch(() => {}); };
     try {
+      const geminiIpv4InviteIds = (env.GLOSS_INVITE_GEMINI_IPV4_INVITE_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
+      if (geminiIpv4InviteIds.some(id => !/^[a-f0-9]{24}$/.test(id)))
+        throw new Error("GLOSS_INVITE_GEMINI_IPV4_INVITE_IDS must contain comma-separated invitation IDs.");
+      if (geminiIpv4InviteIds.length) geminiIpv4Agent = new Agent({ connect: { family: 4 }, autoSelectFamily: false });
       const app = createInviteGateway({
         store,
         upstreamKey: env.GLOSS_INVITE_OPENROUTER_API_KEY,
@@ -75,6 +82,8 @@ function run() {
         models: configuredModels(env, "GLOSS_INVITE_"),
         directModels: directEnabled ? configuredModels(env, "GLOSS_INVITE_DIRECT_") : undefined,
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
+        geminiIpv4InviteIds,
+        geminiIpv4Fetch: geminiIpv4Agent && ((url, init) => fetch(url, { ...init, dispatcher: geminiIpv4Agent })),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",
         webappUrl: env.GLOSS_INVITE_WEBAPP_URL,
         douyinUrl: env.GLOSS_INVITE_DOUYIN_URL,
@@ -96,12 +105,13 @@ function run() {
       });
       const port = positive(env.GLOSS_INVITE_PORT, 4387, "GLOSS_INVITE_PORT");
       const server = app.listen(port, "127.0.0.1", () => console.log("Invitation gateway listening on 127.0.0.1:" + port));
-      server.on("close", () => { auth?.close(); store.close(); });
+      server.on("close", () => { closeGeminiIpv4(); auth?.close(); store.close(); });
       server.on("error", (error) => { console.error("Gateway could not start:", error.message); process.exitCode = 1; });
       const close = () => server.close();
       process.once("SIGINT", close);
       process.once("SIGTERM", close);
     } catch (error) {
+      closeGeminiIpv4();
       auth?.close();
       store.close();
       throw error;

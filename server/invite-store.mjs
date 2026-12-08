@@ -12,6 +12,7 @@ export const MAX_TRIAL_LIMITS = {
   speechMinutes: 10_000, answers: 10_000, deepAnswers: 10_000, webSearches: 10_000, requests: 100_000, budgetCents: 1_000,
 };
 export const MAX_APPLICATION_NOTE_LENGTH = 500;
+export const QUOTA_ALERT_THRESHOLD = 0.8;
 export const inviteError = (status, message) => Object.assign(new Error(message), { status });
 
 const VALID_PROFILES = new Set(["default", "direct", "mainland"]);
@@ -118,6 +119,12 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     );
     CREATE INDEX IF NOT EXISTS adjustments_by_invite ON invite_adjustments(invite_id);
     CREATE TABLE IF NOT EXISTS invite_payment_alerts (provider TEXT PRIMARY KEY, last_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS invite_quota_alerts (
+      invite_id TEXT NOT NULL REFERENCES invitations(id),
+      metric TEXT NOT NULL,
+      alerted_at INTEGER NOT NULL,
+      PRIMARY KEY (invite_id, metric)
+    );
     CREATE TABLE IF NOT EXISTS invite_settings (
       key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
@@ -173,19 +180,20 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   }
   const insert = db.prepare(`INSERT INTO invitations(id,code_hash,label,issued_at,profile,policy)
     SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM invite_deleted_codes WHERE code_hash=?)
-    ON CONFLICT(code_hash) DO NOTHING`);
-  const inviteFields = `id, label, issued_at, activated_at, expires_at, revoked, profile, policy,
-    speech_ms, answers, deep_answers, web_searches, requests, reported_micros, estimated_micros, priced_requests, reserved_micros`;
-  const detail = db.prepare(`SELECT ${inviteFields} FROM invitations WHERE id=?`);
-  const searchInvitations = `($search='' OR instr(lower(label), lower($search))>0 OR instr(id, lower($search))>0)
-    AND ($profile='' OR profile=$profile)`;
-  const page = db.prepare(`SELECT rowid AS cursor, ${inviteFields} FROM invitations
-    WHERE rowid <= coalesce($before, 9223372036854775807)
+    ON CONFLICT DO NOTHING`);
+  const inviteFields = `i.id, i.label, i.issued_at, i.activated_at, i.expires_at, i.revoked, i.profile, i.policy,
+    i.speech_ms, i.answers, i.deep_answers, i.web_searches, i.requests, i.reported_micros, i.estimated_micros, i.priced_requests, i.reserved_micros,
+    i.code_hash, a.id AS application_id`;
+  const detail = db.prepare(`SELECT ${inviteFields} FROM invitations i LEFT JOIN invite_applications a ON a.invite_id=i.id WHERE i.id=?`);
+  const searchInvitations = `($search='' OR instr(lower(i.label), lower($search))>0 OR instr(i.id, lower($search))>0)
+    AND ($profile='' OR i.profile=$profile)`;
+  const page = db.prepare(`SELECT i.rowid AS cursor, ${inviteFields} FROM invitations i LEFT JOIN invite_applications a ON a.invite_id=i.id
+    WHERE i.rowid <= coalesce($before, 9223372036854775807)
       AND ${searchInvitations}
-      AND ($status='' OR $status=CASE WHEN revoked=1 THEN 'revoked' WHEN expires_at IS NULL THEN 'pending'
-        WHEN expires_at<=$at THEN 'expired' ELSE 'active' END)
-    ORDER BY rowid DESC LIMIT $size`);
-  const revokedIds = db.prepare(`SELECT id FROM invitations WHERE revoked=1 AND ${searchInvitations} ORDER BY rowid DESC`);
+      AND ($status='' OR $status=CASE WHEN i.revoked=1 THEN 'revoked' WHEN i.expires_at IS NULL THEN 'pending'
+        WHEN i.expires_at<=$at THEN 'expired' ELSE 'active' END)
+    ORDER BY i.rowid DESC LIMIT $size`);
+  const revokedIds = db.prepare(`SELECT i.id FROM invitations i WHERE i.revoked=1 AND ${searchInvitations} ORDER BY i.rowid DESC`);
   const totals = db.prepare(`SELECT
     coalesce(sum(revoked=0 AND expires_at>?),0) AS active, count(*) AS total,
     coalesce(sum(speech_ms),0) AS speech_ms, coalesce(sum(answers),0) AS answers,
@@ -196,6 +204,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     estimated_micros=estimated_micros+?, priced_requests=priced_requests+1 WHERE id=?`);
   const recordPaymentAlert = db.prepare(`INSERT INTO invite_payment_alerts(provider,last_at) VALUES(?,?)
     ON CONFLICT(provider) DO UPDATE SET last_at=excluded.last_at`);
+  const recordQuotaAlert = db.prepare(`INSERT OR IGNORE INTO invite_quota_alerts(invite_id,metric,alerted_at) VALUES(?,?,?)`);
   const recentPaymentAlerts = db.prepare("SELECT provider,last_at FROM invite_payment_alerts WHERE last_at>? ORDER BY last_at DESC");
   const getSettingRow = db.prepare("SELECT value FROM invite_settings WHERE key=?");
   const setSettingRow = db.prepare(`INSERT INTO invite_settings(key,value,updated_at) VALUES(?,?,?)
@@ -298,6 +307,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       );
       DELETE FROM invite_clients WHERE invite_id IN (SELECT id FROM prunable_invitations);
       DELETE FROM invite_adjustments WHERE invite_id IN (SELECT id FROM prunable_invitations);
+      DELETE FROM invite_quota_alerts WHERE invite_id IN (SELECT id FROM prunable_invitations);
       DELETE FROM invite_applications WHERE invite_id IN (SELECT id FROM prunable_invitations);
       DELETE FROM invitations WHERE id IN (SELECT id FROM prunable_invitations);
       DELETE FROM prunable_invitations;
@@ -353,6 +363,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         );
         DELETE FROM invite_clients WHERE NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_clients.invite_id);
         DELETE FROM invite_adjustments WHERE NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_adjustments.invite_id);
+        DELETE FROM invite_quota_alerts WHERE NOT EXISTS (SELECT 1 FROM invitations WHERE id=invite_quota_alerts.invite_id);
         COMMIT;
       `);
     } catch (error) {
@@ -374,13 +385,15 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     const { tokenHash, row } = authorizedRow(token);
     return { tokenHash, id: row.id, expiresAt: Number(row.expires_at), profile: row.profile, policy: row.policy ? JSON.parse(row.policy) : null };
   }
-  function issueOnce(label, code, profile = "default", policy = null) {
+  function issueOnce(label, code, profile = "default", policy = null, { id: customId } = {}) {
     label = inviteLabel(label);
     if (typeof code !== "string" || !/^glinv_[a-f0-9]{32}$/.test(code))
       throw inviteError(400, "Invalid invitation format.");
+    if (customId !== undefined && (typeof customId !== "string" || !/^[a-f0-9]{24}$/.test(customId)))
+      throw inviteError(400, "Invalid invitation ID.");
     if (!["default", "direct", "mainland"].includes(profile)) throw inviteError(400, "Unknown invitation profile.");
     const codeHash = digest(code);
-    const id = randomBytes(12).toString("hex");
+    const id = customId ?? randomBytes(12).toString("hex");
     if (insert.run(id, codeHash, label, now(), profile, policy ? JSON.stringify(policy) : null, codeHash).changes) return { id, code };
     const existing = byCode.get(codeHash);
     if (!existing) throw Object.assign(inviteError(409, "原邀请已永久删除。再次点「生成邀请」即可签发新邀请。"), { code: "INVITE_ISSUE_DELETED" });
@@ -388,7 +401,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     // A retry preserves the invitation's original routing after the default changes.
     return { id: existing.id, code };
   }
-  function invitationItem(row, at, includeUsage) {
+  function invitationItem(row, at, includeUsage, includeLinkMeta = false) {
     const policy = includeUsage && row.policy ? JSON.parse(row.policy) : null;
     return {
       id: row.id, label: row.label, status: invitationStatus(row, at),
@@ -399,6 +412,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       ...(includeUsage ? { policy, usage: usageFor(row), limits: { requests: totalRequests, ...policy?.limits },
         ...(row.profile === "mainland" ? { budgetMicros: policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS } : {}),
       } : {}),
+      ...(includeLinkMeta ? { codeHash: row.code_hash, applicationId: row.application_id ?? null } : {}),
     };
   }
   function application(id) {
@@ -498,7 +512,9 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     issueBatch(label, codes, profile, policy) {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const invites = codes.map(code => issueOnce(label, code, profile, policy));
+        const invites = codes.map(entry => typeof entry === "string"
+          ? issueOnce(label, entry, profile, policy)
+          : issueOnce(label, entry.code, profile, policy, { id: entry.id }));
         db.exec("COMMIT");
         return invites;
       } catch (error) {
@@ -591,11 +607,11 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     },
     listPendingMail() { return pendingMail.all(now() - 30 * DAY_MS).map(({ id, mailId }) => ({ id, mailId })); },
     updateMailStatus(id, mailId, status) { saveMailStatus.run(status, now(), id, mailId); },
-    getInvite(id) {
+    getInvite(id, { includeLinkMeta = false } = {}) {
       const row = detail.get(id);
-      return row ? invitationItem(row, now(), true) : null;
+      return row ? invitationItem(row, now(), true, includeLinkMeta) : null;
     },
-    listInvites({ before = null, limit = 50, q = "", profile = "", status = "", includeUsage = false } = {}) {
+    listInvites({ before = null, limit = 50, q = "", profile = "", status = "", includeUsage = false, includeLinkMeta = false } = {}) {
       const upperBound = before === null ? null : positiveInteger(before, "invitation cursor") - 1;
       const size = positiveInteger(limit, "invitation page size");
       if (size > 100) throw inviteError(400, "Invitation page size cannot exceed 100.");
@@ -603,7 +619,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
       const at = now();
       const rows = page.all({ ...filters, $before: upperBound, $size: size + 1, $status: status, $at: at });
       const nextCursor = rows.length > size ? String(rows[size - 1].cursor) : null;
-      const items = rows.slice(0, size).map(row => invitationItem(row, at, includeUsage));
+      const items = rows.slice(0, size).map(row => invitationItem(row, at, includeUsage, includeLinkMeta));
       return { items, nextCursor };
     },
     listRevokedIds({ q = "", profile = "" } = {}) {
@@ -748,10 +764,28 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         const id = randomBytes(16).toString("hex");
         const until = Math.min(row.expires_at, at + 120_000);
         openRequest.run(id, tokenHash, until);
+        const quotaChecks = [
+          ["speechMinutes", row.speech_ms + speechMs, limits?.speechMinutes > 0 ? limits.speechMinutes * 60_000 : 0],
+          ["answers", row.answers + answer, limits?.answers > 0 ? limits.answers : 0],
+          ["deepAnswers", row.deep_answers + deep, limits?.deepAnswers > 0 ? limits.deepAnswers : 0],
+          ["webSearches", (row.web_searches ?? 0) + search, limits?.webSearches > 0 ? limits.webSearches : 0],
+          ["requests", row.requests + 1, requestLimit > 0 ? requestLimit : 0],
+          ...(row.profile === "mainland"
+            ? [["budgetMicros", row.reserved_micros + reserved, policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS]]
+            : []),
+        ];
+        const quotaAlerts = [];
+        for (const [metric, used, limit] of quotaChecks) {
+          if (!(limit > 0) || used * 5 < limit * 4) continue;
+          if (recordQuotaAlert.run(row.id, metric, at).changes) {
+            quotaAlerts.push({ inviteId: row.id, profile: row.profile, metric, used, limit, ratio: used / limit });
+          }
+        }
         db.exec("COMMIT");
         let recorded = false;
         return {
           timeoutMs: Math.max(1, until - at),
+          quotaAlerts,
           release: () => { finishRequest.run(id); },
           recordCost(kind, micros) {
             if (recorded || !Number.isSafeInteger(micros) || micros < 0) return;

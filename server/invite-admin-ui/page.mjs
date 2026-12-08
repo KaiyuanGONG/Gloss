@@ -71,19 +71,10 @@ function applicationDialogs(limits, mainlandDefaults, maxRequests) {
         <button type="submit" class="primary" id="approval-submit">通过并发送</button>
       </div>
     </form>
-  </dialog>
-
-  <dialog id="application-link-dialog" aria-labelledby="application-link-title">
-    <h2 id="application-link-title">试用邀请链接</h2>
-    <div class="copy-row">
-      <input id="application-link" aria-labelledby="application-link-title" type="text" readonly spellcheck="false">
-      <button type="button" id="copy-application-link" class="secondary">复制链接</button>
-    </div>
-    <div class="dialog-actions"><button type="button" class="primary" data-close>完成</button></div>
   </dialog>`;
 }
 
-export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits = {}, defaultLimits, maxRequests = MAX_TRIAL_LIMITS.requests, allowApplications = false } = {}) {
+export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits = {}, defaultLimits, maxRequests = MAX_TRIAL_LIMITS.requests, allowApplications = false, recoverableLinks = false } = {}) {
   const defaultProfile = issueProfile === "direct" ? "direct" : "default";
   const activeLimits = defaultLimits?.[defaultProfile] ?? { ...DEFAULT_TRIAL_LIMITS, requests: 6000, ...limits };
   const mainlandDefaults = defaultLimits?.mainland ?? { ...DEFAULT_TRIAL_LIMITS, requests: activeLimits.requests ?? 6000, ...limits, budgetCents: DEFAULT_MAINLAND_BUDGET_CENTS };
@@ -98,7 +89,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
   <link rel="stylesheet" href="/v1/admin/assets/styles.css">
   <script type="module" src="/v1/admin/assets/app.mjs"></script>
 </head>
-<body data-profile="${defaultProfile}" data-mainland="${mainlandEnabled}" data-applications="${allowApplications}">
+<body data-profile="${defaultProfile}" data-mainland="${mainlandEnabled}" data-applications="${allowApplications}" data-recoverable-links="${recoverableLinks}">
   <header class="topbar">
     <div class="bar">
       <span class="brand">${owl}<span class="brand-name">Gloss</span></span>
@@ -247,7 +238,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
     </form>
     <div id="issued" class="issued" hidden>
       <h2 id="issued-title">新邀请已签发</h2>
-      <p class="notice-line">链接和邀请码只显示这一次，关闭前请先复制。</p>
+      <p class="notice-line">${recoverableLinks ? "可现在复制链接或邀请码；之后也可在邀请列表「⋯」中重新复制。" : "链接和邀请码只显示这一次，关闭前请先复制。"}</p>
       <div id="issued-single">
         <label for="invite-link">邀请链接</label>
         <div class="copy-row"><input id="invite-link" type="text" readonly spellcheck="false"><button id="copy-link" type="button" class="secondary">复制链接</button></div>
@@ -282,6 +273,15 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
   </dialog>
 
   ${allowApplications ? applicationDialogs(activeLimits, mainlandDefaults, maxRequests) : ""}
+
+  <dialog id="application-link-dialog" aria-labelledby="application-link-title">
+    <h2 id="application-link-title">试用邀请链接</h2>
+    <div class="copy-row">
+      <input id="application-link" aria-labelledby="application-link-title" type="text" readonly spellcheck="false">
+      <button type="button" id="copy-application-link" class="secondary">复制链接</button>
+    </div>
+    <div class="dialog-actions"><button type="button" class="primary" data-close>完成</button></div>
+  </dialog>
 
   <dialog id="models-dialog" aria-labelledby="models-title">
     <h2 id="models-title">模型配置</h2>
