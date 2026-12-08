@@ -26,10 +26,15 @@ if (process.argv.includes("--dev")) {
   );
 }
 const port = Number(process.env.PORT || 3210);
-app.listen(port, "127.0.0.1", () =>
-  console.log(`Gloss is ready: http://127.0.0.1:${port}`),
-);
-// Model capabilities decide request parameters; until loaded, defaults apply.
-modelCatalog().catch((error) =>
-  console.error(redact(`Model catalog unavailable: ${error.message}`)),
-);
+app.listen(port, "127.0.0.1", (error) => {
+  if (error) {
+    console.error(redact(`Gloss could not start on 127.0.0.1:${port}: ${error.message}`));
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Gloss is ready: http://127.0.0.1:${port}`);
+  // Model capabilities decide request parameters; until loaded, defaults apply.
+  modelCatalog().catch((catalogError) =>
+    console.error(redact(`Model catalog unavailable: ${catalogError.message}`)),
+  );
+});

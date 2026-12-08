@@ -104,9 +104,24 @@ function run() {
         } : undefined,
       });
       const port = positive(env.GLOSS_INVITE_PORT, 4387, "GLOSS_INVITE_PORT");
-      const server = app.listen(port, "127.0.0.1", () => console.log("Invitation gateway listening on 127.0.0.1:" + port));
-      server.on("close", () => { closeGeminiIpv4(); auth?.close(); store.close(); });
-      server.on("error", (error) => { console.error("Gateway could not start:", error.message); process.exitCode = 1; });
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        closeGeminiIpv4();
+        auth?.close();
+        store.close();
+      };
+      const server = app.listen(port, "127.0.0.1", (error) => {
+        if (error) {
+          console.error("Gateway could not start:", error.message);
+          process.exitCode = 1;
+          cleanup();
+          return;
+        }
+        console.log("Invitation gateway listening on 127.0.0.1:" + port);
+      });
+      server.on("close", cleanup);
       const close = () => server.close();
       process.once("SIGINT", close);
       process.once("SIGTERM", close);
