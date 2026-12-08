@@ -151,6 +151,48 @@ function DesktopSourceField({ busy }: { busy: boolean }) {
   );
 }
 
+/** Pre-meeting / listening speaker cap (`speakerMax`) and far-field (`farField`) options. */
+export function ListeningOptionsRow({ busy }: { busy: boolean }) {
+  const { tr: t } = useTr();
+  const config = useGlossStore((s) => s.config);
+  if (!config) return null;
+  const diarize = config.diarize !== false;
+  return (
+    <div className="mt-2.5 grid gap-2 border-t border-line pt-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[14px]">
+        <span className="text-fg">{t("人数上限", "Speaker limit")}</span>
+        <select
+          aria-label={t("人数上限", "Speaker limit")}
+          data-premeeting="speakerMax"
+          disabled={busy || !diarize}
+          className={cn(selectClass, "h-8 w-auto min-w-28 max-w-full")}
+          value={config.speakerMax ?? 0}
+          onChange={(e) => void saveSetting({ speakerMax: Number(e.target.value) }).catch(() => {})}
+        >
+          <option value={0}>{t("自动", "Automatic")}</option>
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label className="flex items-center justify-between gap-3 py-0.5 text-[14px]">
+        <span className="min-w-0">
+          {t("会议室远场模式", "Conference room far-field mode")}
+        </span>
+        <Switch
+          checked={Boolean(config.farField)}
+          disabled={busy}
+          aria-label={t("会议室远场模式", "Conference room far-field mode")}
+          data-premeeting="farField"
+          onCheckedChange={(on) => void saveSetting({ farField: on }).catch(() => {})}
+        />
+      </label>
+    </div>
+  );
+}
+
 /**
  * Phones and tablets: no screen to share and no computer sound to capture, so
  * the meeting is heard through the microphone. Where a computer would read the

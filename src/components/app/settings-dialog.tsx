@@ -42,8 +42,11 @@ import {
   type ModelOption,
   type ProviderCaps,
   type Role,
+  type SpeechPipeline,
   type SttEngine,
+  type SttPlan,
 } from "@/lib/ai";
+import { STT_PLAN_OPTIONS, estimateSttPlanHourlyUsd } from "@/lib/speech/v2-pipeline.mjs";
 import { CAPTION_SCALES, useAppearance, type ThemePref, type UiLangPref } from "@/lib/appearance";
 import { chime, flashTitle } from "@/lib/attention";
 import { useInviteUsage } from "@/lib/route-env";
@@ -767,6 +770,59 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
                 </select>
               </Row>
               <Row
+                label={t("语音管线", "Speech pipeline")}
+                hint={t(
+                  "v1（稳定版）：分段上传与传统字幕。v2（实时流式）：Silero VAD 门控、实时流草稿原位定稿与用量保护。",
+                  "v1 (stable): classic chunked capture. v2 (realtime): Silero VAD gate, streaming draft refined in-place, and usage governor.",
+                )}
+              >
+                <div data-setting="speechPipeline" className="inline-flex">
+                  <Segmented<SpeechPipeline>
+                    label={t("语音管线", "Speech pipeline")}
+                    value={draft.speechPipeline ?? "v1"}
+                    onChange={(v) => set({ speechPipeline: v })}
+                    options={[
+                      { value: "v1", label: "v1" },
+                      { value: "v2", label: "v2" },
+                    ]}
+                  />
+                </div>
+              </Row>
+              <Row
+                stack
+                label={t("识别方案", "Recognition plan")}
+                hint={(() => {
+                  const chosenPlan: SttPlan = draft.privacy ? "chunked" : (draft.sttPlan ?? "auto");
+                  const option = STT_PLAN_OPTIONS.find((o) => o.value === chosenPlan) ?? STT_PLAN_OPTIONS[0];
+                  const hourly = estimateSttPlanHourlyUsd(chosenPlan, draft);
+                  return (
+                    <>
+                      <span>{lang === "en" ? option.hint[1] : option.hint[0]}</span>{" "}
+                      <span data-stt-plan-cost className="font-medium text-fg tabular-nums">
+                        {draft.privacy || hourly === 0
+                          ? t("预估本机 $0/小时", "Est. on-device $0/hr")
+                          : t(`预估约 ${formatCost(hourly)}/小时`, `Est. ~${formatCost(hourly)}/hr`)}
+                      </span>
+                    </>
+                  );
+                })()}
+              >
+                <select
+                  aria-label={t("识别方案", "Recognition plan")}
+                  data-setting="sttPlan"
+                  className={cn(selectClass, "w-full max-w-full")}
+                  value={draft.privacy ? "chunked" : (draft.sttPlan ?? "auto")}
+                  disabled={draft.privacy}
+                  onChange={(e) => set({ sttPlan: e.target.value as SttPlan })}
+                >
+                  {STT_PLAN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {lang === "en" ? opt.label[1] : opt.label[0]}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+              <Row
                 label={t("优先用浏览器本地翻译", "Prefer on-device translation")}
                 hint={t("译文出得更快，也不花钱；质量通常不如云端模型。浏览器不支持时照常用云端。", "Translations arrive sooner and cost nothing; usually not as good as a cloud model. Where the browser can't, the cloud model is used as before.")}
               >
@@ -834,14 +890,26 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
               >
                 <Switch checked={draft.diarize} onCheckedChange={(on) => set({ diarize: on })} aria-label={t("区分对方的不同说话人", "Tell their voices apart")} />
               </Row>
-              <Row label={t("大概几个人", "Expected speakers")}
+              <Row label={t("人数上限", "Speaker limit")}
                 hint={t("可选。只限制自动新增的声音数，不合并已确认的人。", "Optional upper limit for new voices. Existing speakers keep their labels.")}>
                 <select className={selectClass} value={draft.speakerMax ?? 0}
-                  aria-label={t("大概几个人", "Expected speakers")} disabled={!draft.diarize}
+                  data-setting="speakerMax"
+                  aria-label={t("人数上限", "Speaker limit")} disabled={!draft.diarize}
                   onChange={e => set({ speakerMax: Number(e.target.value) })}>
                   <option value={0}>{t("自动", "Automatic")}</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8].map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
+              </Row>
+              <Row
+                label={t("会议室远场模式", "Conference room far-field mode")}
+                hint={t("多人共用会议室麦克风时开启：优先流式草稿加批量定稿，并隐藏未确认的 A/B/C 说话人标号。", "For shared conference-room mics: uses streaming draft plus batch refinement and hides unconfirmed A/B/C speaker badges.")}
+              >
+                <Switch
+                  checked={Boolean(draft.farField)}
+                  onCheckedChange={(on) => set({ farField: on })}
+                  aria-label={t("会议室远场模式", "Conference room far-field mode")}
+                  data-setting="farField"
+                />
               </Row>
               <Row
                 label={t("区分程度", "Separation")}

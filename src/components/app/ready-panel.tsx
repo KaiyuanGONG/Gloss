@@ -19,6 +19,7 @@ import {
   SceneHint,
   SourceField,
   InterviewOverlayTip,
+  ListeningOptionsRow,
   cameraFirst,
   saveSetting,
   translateOptions,
@@ -757,7 +758,10 @@ export function ReadyPanel({ onStart, preparing }: { onStart: () => void; prepar
           />
           <Section title={t("声音从哪来", "Audio source")}>
             <div className={cn(card, "overflow-hidden")}>
-              <div className="px-3 py-2 sm:px-3.5 sm:py-3"><SourceField busy={busy} /></div>
+              <div className="px-3 py-2 sm:px-3.5 sm:py-3">
+                <SourceField busy={busy} />
+                <ListeningOptionsRow busy={busy} />
+              </div>
             </div>
           </Section>
           <Section title={t("Gloss 帮到什么程度", "How Gloss helps")}>

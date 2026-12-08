@@ -11,6 +11,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { useActions } from "@/hooks/meeting-context";
 import { tr, useTr } from "@/lib/i18n";
+import { formatSpeakerDisplay } from "@/lib/speech/speaker-cluster.mjs";
+import type { SpeakerRef } from "@/lib/speech/contracts.ts";
 import { useGlossStore, type Utterance } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { enCount } from "@/lib/count.mjs";
@@ -26,13 +28,75 @@ export function voiceLabel(u: Pick<Utterance, "spk" | "speaker">, names: Record<
 }
 
 /** Who said a line; a voice can be named, merged or corrected from here. */
-export function SpeakerChip({ u }: { u: Utterance }) {
-  const { tr: t } = useTr();
+export function SpeakerChip({ u, previousSpeakerRef }: { u: Utterance; previousSpeakerRef?: SpeakerRef | null }) {
+  const { lang, tr: t } = useTr();
   const speakers = useGlossStore((s) => s.speakers);
+  const farField = useGlossStore((s) => Boolean(s.config?.farField));
   const suggestion = useGlossStore((s) => (u.spk ? s.nameSuggestions[u.spk] : undefined));
   const [open, setOpen] = useState(false);
   if (u.speaker === "me")
     return <span className="text-[13px] font-semibold text-muted">{t("我", "Me")}</span>;
+  if (farField) {
+    const rawRef: SpeakerRef | null = u.speakerRef ?? (u.spk ? {
+      id: u.spk,
+      confirmed: Boolean(speakers[u.spk]?.name),
+      ...(speakers[u.spk]?.name ? { name: speakers[u.spk]!.name } : {}),
+      source: "embedding",
+    } : null);
+    const syncedName = (rawRef?.id && speakers[rawRef.id]?.name) || (u.spk && speakers[u.spk]?.name);
+    const effectiveRef: SpeakerRef | null = rawRef
+      ? {
+          ...rawRef,
+          ...(syncedName ? { confirmed: true, name: syncedName } : {}),
+        }
+      : null;
+    const display = formatSpeakerDisplay(effectiveRef, {
+      farField: true,
+      previous: previousSpeakerRef ?? null,
+      ui: lang,
+    });
+    const dialogId = u.spk ?? (effectiveRef?.id && effectiveRef.id !== "me" ? effectiveRef.id : undefined);
+    return (
+      <>
+        {display.showSeparator && (
+          <span data-speaker-separator className="text-[12px] font-medium text-faint" aria-hidden>
+            {display.separator}
+          </span>
+        )}
+        {display.showLabel ? (
+          dialogId ? (
+            <button
+              type="button"
+              data-speaker-confirm
+              title={t("给这个声音起名字，或改正说话人", "Name this voice or correct the speaker")}
+              onClick={() => setOpen(true)}
+              className="-mx-1 -my-1 inline-flex h-8 items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold transition-colors hover:bg-surface-2"
+              style={{ color: voiceColor(u.spk) }}
+            >
+              <span className="size-[7px] rounded-full bg-current" />
+              {display.label}
+            </button>
+          ) : (
+            <span className="text-[13px] font-semibold text-muted">{display.label}</span>
+          )
+        ) : (
+          dialogId && (
+            <button
+              type="button"
+              data-speaker-confirm
+              title={t("确认或命名说话人", "Confirm or name speaker")}
+              onClick={() => setOpen(true)}
+              className="-mx-1 -my-1 inline-flex h-7 items-center rounded-md px-1.5 text-[12px] text-faint transition-colors hover:bg-surface-2 hover:text-fg"
+            >
+              {t("说话人", "Speaker")}
+            </button>
+          )
+        )}
+        {suggestion && u.spk && !speakers[u.spk]?.name && <NameSuggestion voice={u.spk} name={suggestion.name} />}
+        {open && dialogId && <SpeakerDialog u={{ ...u, spk: dialogId }} farField onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
   if (!u.spk)
     return u.speaker === "them" ? (
       <span className="text-[13px] font-semibold" style={{ color: voiceColor("A") }}>
@@ -43,6 +107,7 @@ export function SpeakerChip({ u }: { u: Utterance }) {
     <>
       <button
         type="button"
+        data-speaker-confirm
         title={t("给这个声音起名字，或改正说话人", "Name this voice or correct the speaker")}
         onClick={() => setOpen(true)}
         className="-mx-1 -my-1 inline-flex h-8 items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold transition-colors hover:bg-surface-2"
@@ -91,15 +156,15 @@ function NameSuggestion({ voice, name }: { voice: string; name: string }) {
   );
 }
 
-function SpeakerDialog({ u, onClose }: { u: Utterance; onClose: () => void }) {
+function SpeakerDialog({ u, onClose, farField = false }: { u: Utterance; onClose: () => void; farField?: boolean }) {
   const { mergeVoices, setLineVoice } = useActions();
   const { tr: t } = useTr();
   const speakers = useGlossStore((s) => s.speakers);
-  const lines = useGlossStore((s) => s.utterances.filter((x) => x.spk === u.spk).length);
+  const lines = useGlossStore((s) => s.utterances.filter((x) => x.spk === u.spk || x.speakerRef?.id === u.spk).length);
   const id = u.spk!;
-  const [name, setName] = useState(speakers[id]?.name ?? "");
+  const [name, setName] = useState(speakers[id]?.name ?? u.speakerRef?.name ?? "");
   const others = Object.keys(speakers).filter((k) => k !== id);
-  const label = (k: string) => speakers[k]?.name || t(`声音 ${k}`, `Voice ${k}`);
+  const label = (k: string) => speakers[k]?.name || (farField ? t("另一位说话人", "Another speaker") : t(`声音 ${k}`, `Voice ${k}`));
   const saveName = () => {
     useGlossStore.getState().nameSpeaker(id, name);
     onClose();
@@ -110,7 +175,7 @@ function SpeakerDialog({ u, onClose }: { u: Utterance; onClose: () => void }) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <span className="size-2.5 rounded-full" style={{ background: voiceColor(id) }} />
-            {t(`声音 ${id}`, `Voice ${id}`)}
+            {speakers[id]?.name || (farField ? t("说话人", "Speaker") : t(`声音 ${id}`, `Voice ${id}`))}
           </DialogTitle>
           <DialogDescription>
             {t(

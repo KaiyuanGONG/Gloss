@@ -12,7 +12,9 @@ import type { SlideCue, SlideNotice } from "./slide-cues.mjs";
 import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
-import type { SpeakerRef, TranslationState } from "./speech/contracts.ts";
+import { isDownstreamReady } from "./speech/defaults.mjs";
+import { speakerLetter } from "./speech/speaker-cluster.mjs";
+import type { CaptionRow, GovernorAction, SpeakerRef, SpeakerRelabel, SttPlan, TranslationState } from "./speech/contracts.ts";
 import { isWebOnly, screenCaptureSupported } from "./platform";
 import { presetSessionOptions } from "./meeting-preset-client";
 import { mergeSession, sessionChanges } from "./session-merge.mjs";
@@ -131,7 +133,27 @@ export type Utterance = Timing &
     speakerRef?: SpeakerRef;
     /** v1.2.0 per-utterance translation status. */
     translationStatus?: TranslationState["status"];
+    /** v1.2.0 caption assembly lifecycle (`partial` / `closed` drafts vs `final`). */
+    captionStatus?: CaptionRow["status"];
+    /** v1.2.0 text source (`stream`, `chunk`, `refine`, or `local`). */
+    textSource?: CaptionRow["textSource"];
   };
+
+/** True when an utterance is safe for downstream consumers (v1 rows or v2 `final` rows). */
+export const isUtteranceDownstreamReady = (
+  u: Pick<Utterance, "captionStatus"> | null | undefined,
+): boolean => u?.captionStatus === undefined || isDownstreamReady({ status: u.captionStatus });
+
+export type V2SpeechMetrics = {
+  active: boolean;
+  uploadRatio: number;
+  estimatedCostUsd: number;
+  governorAction: GovernorAction;
+  plan: SttPlan;
+  mode?: string;
+  primaryEngine?: string | null;
+  refineEngine?: string | null;
+};
 /** Prepared before the meeting from earlier meetings and the documents. */
 export type Brief = Timing & {
   topic: string;
@@ -310,6 +332,8 @@ type State = Session & {
   slideNotice: (SlideNotice & { at: number }) | null;
   /** The slide cue editor is open. */
   cuesOpen: boolean;
+  /** Transient v2 speech runtime metrics for StatusBar (not persisted in Session). */
+  v2Metrics: V2SpeechMetrics | null;
   setSource: (source: CaptureSource) => void;
   setMeetingSetup: (setup: MeetingSetup) => void;
   setListening: (listening: boolean) => void;
@@ -339,6 +363,13 @@ type State = Session & {
   reloadDocs: () => Promise<void>;
   setGlossary: (state: GlossaryState) => void;
   setGlossaryReview: (review: GlossaryReview | null) => void;
+  upsertV2CaptionRow: (
+    row: CaptionRow,
+    meta?: { origin?: Origin; lang?: string; tl?: string; farField?: boolean },
+  ) => void;
+  removeV2CaptionRow: (id: string) => void;
+  applyV2SpeakerRelabel: (relabel: SpeakerRelabel) => void;
+  setV2Metrics: (metrics: V2SpeechMetrics | null) => void;
 };
 export const useGlossStore = create<State>()((set, get) => ({
   loaded: false,
@@ -354,6 +385,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   presentation: {},
   slideNotice: null,
   cuesOpen: false,
+  v2Metrics: null,
   utterances: [],
   speechUsage: normalizeSpeechUsage(),
   answers: [],
@@ -487,13 +519,29 @@ export const useGlossStore = create<State>()((set, get) => ({
     })),
   nameSpeaker: (id, name) =>
     set((s) => {
+      const clean = name.trim().slice(0, 40) || undefined;
       const { [id]: _answered, ...nameSuggestions } = s.nameSuggestions;
+      const letter = speakerLetter(id) || (/^[A-H]$/.test(id) ? id : "");
       return {
         nameSuggestions,
         speakers: {
           ...s.speakers,
-          [id]: { ...s.speakers[id], name: name.trim().slice(0, 40) || undefined },
+          [id]: { ...s.speakers[id], name: clean },
+          ...(letter && letter !== id ? { [letter]: { ...s.speakers[letter], name: clean } } : {}),
         },
+        utterances: s.utterances.map((u) => {
+          const matchesId = u.spk === id || (letter && u.spk === letter) || u.speakerRef?.id === id;
+          if (!matchesId || !u.speakerRef) return u;
+          return {
+            ...u,
+            speakerRef: {
+              ...u.speakerRef,
+              confirmed: Boolean(clean),
+              ...(clean ? { name: clean } : {}),
+              source: clean ? ("user" as const) : u.speakerRef.source,
+            },
+          };
+        }),
       };
     }),
   suggestSpeakerName: (id, name, rowId) => {
@@ -552,6 +600,7 @@ export const useGlossStore = create<State>()((set, get) => ({
       pinnedScreenId: null,
       focusScreenId: null,
       alert: null,
+      v2Metrics: null,
       interim: "",
       cloudDraft: "",
       cloudDraftZh: "",
@@ -565,6 +614,139 @@ export const useGlossStore = create<State>()((set, get) => ({
   },
   setGlossary: (state) => set({ glossary: state.entries }),
   setGlossaryReview: (glossaryReview) => set({ glossaryReview }),
+  upsertV2CaptionRow: (row, meta) =>
+    set((s) => {
+      const config = s.config;
+      const meetingLang = meta?.lang ?? config?.meetingLang ?? "en";
+      const tl = meta?.tl ?? config?.targetLang ?? "zh";
+      const isMe = meta?.origin?.speaker === "me" || row.speakerRef?.id === "me";
+      const spkId = row.speakerRef?.id && row.speakerRef.id !== "me" ? row.speakerRef.id : null;
+      const letter = !isMe && spkId ? (speakerLetter(spkId) || undefined) : undefined;
+      const knownName = (spkId && s.speakers[spkId]?.name) || (letter && s.speakers[letter]?.name) || row.speakerRef?.name;
+      const nextSpeakerRef: SpeakerRef | undefined = row.speakerRef
+        ? {
+            ...row.speakerRef,
+            ...(knownName ? { name: knownName, confirmed: true } : {}),
+          }
+        : undefined;
+      const tStatus = row.translation?.status;
+      const uttStatus: Utterance["status"] =
+        tStatus === "pending" || tStatus === "streaming"
+          ? "translating"
+          : tStatus === "error"
+            ? "error"
+            : tStatus === "incomplete"
+              ? "incomplete"
+              : "final";
+      const idx = s.utterances.findIndex((u) => u.id === row.id);
+      const existing = idx >= 0 ? s.utterances[idx] : undefined;
+      const nextZh = row.translation?.text
+        ? row.translation.text
+        : tStatus === "pending" || tStatus === "streaming"
+          ? existing?.zh
+          : undefined;
+      const nextQuestion = row.status === "final"
+        ? isQuestion(row.text, meetingLang)
+        : (existing?.isQuestion ?? false);
+      const updated: Utterance = existing
+        ? {
+            ...existing,
+            en: row.text,
+            ...(nextZh !== undefined ? { zh: nextZh } : { zh: undefined }),
+            status: uttStatus,
+            captionStatus: row.status,
+            textSource: row.textSource,
+            segmentIds: row.segmentIds,
+            ...(nextSpeakerRef ? { speakerRef: nextSpeakerRef } : {}),
+            ...(tStatus !== undefined ? { translationStatus: tStatus } : {}),
+            isQuestion: nextQuestion,
+            ...(letter && !isMe ? { spk: letter } : {}),
+            ...(row.translation?.firstTokenMs !== undefined ? { firstTokenMs: row.translation.firstTokenMs } : {}),
+            ...(row.translation?.totalMs !== undefined ? { totalMs: row.translation.totalMs } : {}),
+            ...(row.translation?.model !== undefined ? { model: row.translation.model } : {}),
+            ...(row.wall?.start ? { spokenAt: existing.spokenAt ?? row.wall.start } : {}),
+            ...(row.wall?.end ? { heardAt: row.wall.end } : {}),
+          }
+        : {
+            id: row.id,
+            en: row.text,
+            ...(nextZh !== undefined ? { zh: nextZh } : {}),
+            lang: captionLanguage(row.text, meetingLang),
+            tl,
+            status: uttStatus,
+            captionStatus: row.status,
+            textSource: row.textSource,
+            segmentIds: row.segmentIds,
+            ...(nextSpeakerRef ? { speakerRef: nextSpeakerRef } : {}),
+            ...(tStatus !== undefined ? { translationStatus: tStatus } : {}),
+            at: row.wall?.start || Date.now(),
+            heardAt: row.wall?.end || Date.now(),
+            ...(row.wall?.start ? { spokenAt: row.wall.start } : {}),
+            isQuestion: nextQuestion,
+            channel: meta?.origin?.channel ?? (isMe ? "mic" : "system"),
+            speaker: meta?.origin?.speaker ?? (isMe ? "me" : "them"),
+            ...(letter && !isMe ? { spk: letter } : {}),
+          };
+
+      const nextUtterances = existing
+        ? s.utterances.map((u, i) => (i === idx ? updated : u))
+        : [...s.utterances, updated].slice(-3000);
+
+      let nextSpeakers = s.speakers;
+      if (letter && !isMe && !s.speakers[letter]) {
+        nextSpeakers = {
+          ...s.speakers,
+          [letter]: { ...(knownName ? { name: knownName } : {}) },
+        };
+      }
+      return {
+        utterances: nextUtterances,
+        speakers: nextSpeakers,
+      };
+    }),
+  removeV2CaptionRow: (id) =>
+    set((s) => ({
+      utterances: s.utterances.filter((u) => u.id !== id),
+    })),
+  applyV2SpeakerRelabel: (relabel) =>
+    set((s) => {
+      if (!relabel || !Array.isArray(relabel.segmentIds) || !relabel.segmentIds.length) return {};
+      const segSet = new Set(relabel.segmentIds);
+      const fromLetter = speakerLetter(relabel.from) || undefined;
+      const toLetter = speakerLetter(relabel.to) || undefined;
+      const toName = s.speakers[relabel.to]?.name ?? (toLetter ? s.speakers[toLetter]?.name : undefined)
+        ?? s.speakers[relabel.from]?.name ?? (fromLetter ? s.speakers[fromLetter]?.name : undefined);
+      let nextSpeakers = s.speakers;
+      if (toLetter && toName && s.speakers[toLetter]?.name !== toName) {
+        nextSpeakers = {
+          ...s.speakers,
+          [toLetter]: { ...s.speakers[toLetter], name: toName },
+        };
+      }
+      return {
+        speakers: nextSpeakers,
+        utterances: s.utterances.map((u) => {
+          const matchesSeg = u.segmentIds?.some((id) => segSet.has(id));
+          const matchesId = u.speakerRef?.id === relabel.from || (fromLetter && u.spk === fromLetter);
+          if (!matchesSeg && !matchesId) return u;
+          return {
+            ...u,
+            ...(toLetter ? { spk: toLetter } : {}),
+            ...(u.speakerRef
+              ? {
+                  speakerRef: {
+                    ...u.speakerRef,
+                    id: relabel.to,
+                    confirmed: true,
+                    ...(toName ? { name: toName } : {}),
+                  },
+                }
+              : {}),
+          };
+        }),
+      };
+    }),
+  setV2Metrics: (v2Metrics) => set({ v2Metrics }),
 }));
 
 /**
@@ -650,15 +832,19 @@ export async function hydrateGlossStore() {
             screenOn: false,
             crop: session.crop ?? null,
             presentation: session.presentation ?? {},
-            utterances: session.utterances.map((u) =>
-              u.status === "translating"
+            utterances: session.utterances.map((u) => {
+              const promoted =
+                u.captionStatus === "partial" || u.captionStatus === "closed"
+                  ? { ...u, captionStatus: "final" as const }
+                  : u;
+              return promoted.status === "translating"
                 ? {
-                    ...u,
+                    ...promoted,
                     status: "error" as const,
                     error: tr("上次翻译被中断，可重试。", "Translation interrupted; click retry."),
                   }
-                : u,
-            ),
+                : promoted;
+            }),
             answers: [
               ...localAnswers,
               ...session.answers.map((a) =>

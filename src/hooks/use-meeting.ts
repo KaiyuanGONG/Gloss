@@ -18,12 +18,14 @@ import { isLang, LANGUAGES, sttLanguage } from "@/lib/languages.mjs";
 import { loadLocalStt, transcribeLocally } from "@/lib/local-stt";
 import {
   describedScreen,
+  isUtteranceDownstreamReady,
   useGlossStore,
   hydrateGlossStore,
   showAnswers,
   watchGlossStore,
   type AnswerMode,
   type CaptureSource,
+  type Checkpoint,
   type Crop,
   type Minutes,
   type Origin,
@@ -38,7 +40,16 @@ import { findEcho } from "@/lib/echo.mjs";
 import { DEMO_SCRIPT } from "@/lib/demo-meeting";
 import { DEMO_SLIDES } from "@/lib/demo-slides";
 import { getSpeechRecognition, speechSupported } from "@/lib/speech";
-import { captureAudio, audioBase64 } from "@/lib/audio-capture";
+import { captureAudio, captureAudioV2, audioBase64 } from "@/lib/audio-capture";
+import { checkpointLine, parseCheckpoint, planCheckpoint } from "@/lib/checkpoints.mjs";
+import { activeInvite } from "@/lib/data-routes.mjs";
+import { ChunkedEngine, int16ToFloat32 } from "@/lib/speech/chunked-engine.mjs";
+import { isDownstreamReady } from "@/lib/speech/defaults.mjs";
+import { OpenAiLiveEngine, OPENAI_LIVE_ENGINE_ID } from "@/lib/speech/engines/openai-live.mjs";
+import { speakerLetter } from "@/lib/speech/speaker-cluster.mjs";
+import { createV2SpeechPipeline, resolveV2SpeechPlan, V2_ENGINE_RATES_PER_MIN } from "@/lib/speech/v2-pipeline.mjs";
+import type { EngineConfig, EngineCredentials, SpeechEngineFactory, SpeechEngine } from "@/lib/speech/contracts.ts";
+import { uid } from "@/lib/utils";
 import { attachRecording, collectRecording, discardRecording, pauseRecording, pruneRecordings } from "@/lib/meeting-recorder";
 import { adaptiveCapture, captureStrategy, SpeechDraft, splitConfirmedQuestions, trimSeamRepeat } from "@/lib/audio-segmenter.mjs";
 import { isRunawayTranslation } from "@/lib/translation-guard.mjs";
@@ -244,6 +255,101 @@ export function useMeeting() {
   const notesRef = useRef<CheckpointRunner | null>(null);
   notesRef.current ??= new CheckpointRunner();
   const notes = notesRef.current;
+
+  // v2 pipeline state (strictly active only when `speechPipeline === "v2"`).
+  const v2Pipelines = useRef(new Set<ReturnType<typeof createV2SpeechPipeline>>());
+  const lastV2Pipeline = useRef<ReturnType<typeof createV2SpeechPipeline> | null>(null);
+  const v2DownstreamHandled = useRef(new Set<string>());
+  const v2CheckpointTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const v2CheckpointAbort = useRef<AbortController | null>(null);
+  const v2CheckpointFailedAt = useRef(0);
+  const v2CheckpointWarned = useRef(false);
+
+  const runV2Checkpoint = useCallback(async (mode: { final?: boolean; manual?: boolean } = {}) => {
+    const store = useGlossStore.getState();
+    if (!isV2SpeechPipeline(store.config)) return;
+    if (v2CheckpointAbort.current || (!store.config?.checkpoints && !mode.manual)) return;
+    if (!mode.manual && Date.now() - v2CheckpointFailedAt.current < 60_000) return;
+    const readySpeech = store.utterances.filter(isUtteranceDownstreamReady);
+    const plan = planCheckpoint({
+      speech: readySpeech,
+      screens: store.screens.filter((s) => s.status === "ready" && !s.repeatOf),
+      checkpoints: store.checkpoints,
+      now: Date.now(),
+      intervalMs: (store.config?.checkpointMinutes ?? 2) * 60_000,
+      ...mode,
+    });
+    if (!plan) return;
+    const currentEpoch = epoch.current;
+    const controller = new AbortController();
+    v2CheckpointAbort.current = controller;
+    const note: Checkpoint = {
+      id: uid("note"),
+      n: store.checkpoints.reduce((n, c) => Math.max(n, c.n), 0) + 1,
+      from: plan.from,
+      to: plan.to,
+      at: Date.now(),
+      status: "pending",
+      trigger: plan.trigger,
+      raw: "",
+      title: "",
+      points: [],
+    };
+    store.addCheckpoint(note);
+    const entries = buildMemory(readySpeech, store.screens).filter(
+      (e) => e.at >= plan.from && e.at <= plan.to,
+    );
+    const previous = store.checkpoints
+      .filter((c) => c.status === "ready")
+      .slice(-2)
+      .map(checkpointLine);
+    let raw = "";
+    try {
+      await streamRequest(
+        "/api/checkpoint",
+        { entries, previous, participants: participants(store.speakers) },
+        (p) => {
+          if (controller.signal.aborted || currentEpoch !== epoch.current) return;
+          if (p.type === "delta") {
+            raw += p.delta || "";
+            const { title, points } = parseCheckpoint(raw);
+            useGlossStore.getState().updateCheckpoint(note.id, { raw, title, points, firstTokenMs: p.firstTokenMs, model: p.model });
+          }
+          if (p.type === "done") {
+            const parsed = parseCheckpoint(raw);
+            useGlossStore.getState().updateCheckpoint(note.id, {
+              status: parsed.skip ? "skipped" : "ready",
+              raw,
+              title: parsed.title || tr("小结", "Notes"),
+              points: parsed.points,
+              totalMs: p.totalMs,
+              usage: p.usage,
+              model: p.model,
+            });
+          }
+        },
+        controller.signal,
+      );
+    } catch (error) {
+      if (!controller.signal.aborted && currentEpoch === epoch.current) {
+        useGlossStore.setState((s) => ({
+          checkpoints: s.checkpoints.filter((c) => c.id !== note.id),
+        }));
+        v2CheckpointFailedAt.current = Date.now();
+        if (!v2CheckpointWarned.current || plan.trigger === "manual") {
+          v2CheckpointWarned.current = true;
+          toast.error(
+            tr(
+              `小结失败：${error instanceof Error ? error.message : "请检查笔记模型设置"}`,
+              `Notes failed: ${error instanceof Error ? error.message : "Check the notes model setting"}`,
+            ),
+          );
+        }
+      }
+    } finally {
+      if (v2CheckpointAbort.current === controller) v2CheckpointAbort.current = null;
+    }
+  }, []);
 
   // Voices on the other side, told apart by voiceprint (setting: diarize).
   const voices = useRef<MeetingSpeakers | null>(null);
@@ -579,7 +685,7 @@ export function useMeeting() {
           asker: input.asker,
           automatic: !!input.automatic,
           allowBuiltin: store.source === "demo" || store.sample,
-          memory: buildMemory(store.utterances, picked ? store.screens.filter(s => s.at <= picked.at) : []),
+          memory: buildMemory(store.utterances.filter(isUtteranceDownstreamReady), picked ? store.screens.filter(s => s.at <= picked.at) : []),
           notes: store.checkpoints
             .filter((c) => c.status === "ready")
             .map(({ from, to, title, points }) => ({ from, to, title, points })),
@@ -813,13 +919,14 @@ export function useMeeting() {
   const minutesRequest = useRef<AbortController | null>(null);
   const makeMinutes = useCallback(async (auto = false, archiving = false) => {
     const store = useGlossStore.getState();
-    const last = store.utterances.at(-1);
+    const readyUtterances = store.utterances.filter(isUtteranceDownstreamReady);
+    const last = readyUtterances.at(-1);
     if (minutesRequest.current || !last) return;
     const previous = store.minutes;
     if (auto) {
       if (!store.config?.autoMinutes) return;
       const covered = previous?.status === "ready" ? previous.coveredTo : -Infinity;
-      const fresh = store.utterances.filter((u) => u.at > covered);
+      const fresh = readyUtterances.filter((u) => u.at > covered);
       const updateExisting = archiving && previous?.status === "ready" && fresh.length > 0;
       const retryFailed = archiving && previous?.status === "error" && previous.coveredTo === last.at;
       if (!updateExisting && !retryFailed && (fresh.length < 8 || last.at - fresh[0].at < 120_000)) return;
@@ -835,7 +942,7 @@ export function useMeeting() {
         method: "POST",
         signal: controller.signal,
         body: JSON.stringify({
-          memory: buildMemory(store.utterances, store.screens),
+          memory: buildMemory(readyUtterances, store.screens),
           template: store.minutesTemplate,
           notes: store.checkpoints
             .filter((c) => c.status === "ready")
@@ -933,10 +1040,12 @@ export function useMeeting() {
     // A failed check stays on screen; checks that were only interrupted go.
     if (!store.preflight?.some((item) => item.status === "failed"))
       useGlossStore.setState({ preflight: null });
+    clearInterval(v2CheckpointTimer.current);
+    v2CheckpointTimer.current = undefined;
     void notes.stop();
     const drained = Promise.all([browserEnd, ...channels])
       .then(results => {
-        if (id === useGlossStore.getState().meetingId) refineVoices();
+        if (id === useGlossStore.getState().meetingId && !isV2SpeechPipeline(useGlossStore.getState().config)) refineVoices();
         return !results.includes(false);
       })
       .catch((error) => {
@@ -947,12 +1056,13 @@ export function useMeeting() {
     void drained.then(async (ok) => {
       if (draining.current === drained) draining.current = null;
       if (!ok || !wasListening || saving.current || id !== useGlossStore.getState().meetingId || attempt !== startAttempt.current) return;
-      await notes.stop(true);
+      if (isV2SpeechPipeline(useGlossStore.getState().config)) await runV2Checkpoint({ final: true });
+      else await notes.stop(true);
       if (!saving.current && id === useGlossStore.getState().meetingId && attempt === startAttempt.current)
         await makeMinutes(true);
     });
     return drained;
-  }, [screen, notes, makeMinutes, refineVoices]);
+  }, [screen, notes, makeMinutes, refineVoices, runV2Checkpoint]);
   useEffect(() => {
     if (!isWebOnly) return;
     const disconnected = () => {
@@ -1032,6 +1142,14 @@ export function useMeeting() {
   const clear = useCallback(() => {
     // Saved with the meeting, or not wanted: the temporary recording goes now.
     void discardRecording(useGlossStore.getState().meetingId);
+    clearInterval(v2CheckpointTimer.current);
+    v2CheckpointTimer.current = undefined;
+    v2CheckpointAbort.current?.abort();
+    v2CheckpointAbort.current = null;
+    v2DownstreamHandled.current.clear();
+    for (const p of v2Pipelines.current) void p.stop("user");
+    v2Pipelines.current.clear();
+    lastV2Pipeline.current = null;
     notes.reset();
     minutesRequest.current?.abort();
     minutesRequest.current = null;
@@ -1176,6 +1294,337 @@ export function useMeeting() {
     },
     [ingestFinal, stop, updateInterim],
   );
+  // v2 realtime pipeline transcription stream (gated strictly behind `isV2SpeechPipeline(config)`).
+  const transcribeStreamV2 = useCallback(
+    async (
+      stream: MediaStream,
+      origin: Origin | undefined,
+      attempt: number,
+      currentEpoch: number,
+    ) => {
+      const store = useGlossStore.getState();
+      const config = store.config;
+      if (!config) return;
+      if (!media.current.includes(stream)) media.current.push(stream);
+
+      const channel = origin?.channel ?? "system";
+      const glossary = activeGlossaryEntries(store.glossary, config.activePresetId);
+      const invite = activeInvite(config);
+      const credentials: EngineCredentials =
+        isWebOnly && invite?.baseUrl
+          ? { mode: "ephemeral", token: invite.key ?? "", expiresAt: Date.now() + 60_000 }
+          : { mode: "server-proxy" };
+
+      const speechUsageSynced = { seconds: 0, cost: 0 };
+      let closing = false;
+
+      const createEngine = (
+        engineId: string,
+        { role, hasStreamingPeer, governor }: { role: "streaming" | "chunked"; hasStreamingPeer: boolean; governor: any },
+      ): SpeechEngine => {
+        if (customRegisteredEngines.has(engineId) && hasSpeechEngine(engineId)) {
+          return createSpeechEngine(engineId);
+        }
+        if (engineId === OPENAI_LIVE_ENGINE_ID) {
+          return new OpenAiLiveEngine({
+            ...(isWebOnly && invite?.baseUrl ? { gatewayUrl: invite.baseUrl } : {}),
+            excludeNames: config.myNames,
+          });
+        }
+        if (engineId === "local:whisper") {
+          return new ChunkedEngine({
+            id: "local:whisper",
+            caps: {
+              kind: "local",
+              partials: false,
+              wordTimes: false,
+              diarization: false,
+              languageHints: "single",
+              keywords: 0,
+              billing: "audio-seconds-sent",
+            },
+            hasStreamingPeer: false,
+            allowPreviews: false,
+            costPerMinuteUsd: 0,
+            governor,
+            transcribe: async ({ wav }) => {
+              const cur = useGlossStore.getState().config ?? config;
+              const res = await transcribeLocally(wav, cur.localStt, sttLanguage(cur.meetingLang), cur.hfMirror);
+              return { text: res.text, costUsd: 0 };
+            },
+          });
+        }
+        return new ChunkedEngine({
+          id: engineId,
+          caps: {
+            kind: "chunked",
+            partials: role === "chunked" && !hasStreamingPeer,
+            wordTimes: false,
+            diarization: false,
+            languageHints: "ordered-list",
+            keywords: 0,
+            billing: "audio-seconds-sent",
+          },
+          hasStreamingPeer,
+          allowPreviews: role === "chunked" && !hasStreamingPeer,
+          costPerMinuteUsd: V2_ENGINE_RATES_PER_MIN[engineId] ?? 0.00167,
+          governor,
+          transcribe: async ({ wav, durationMs, signal }) => {
+            const state = useGlossStore.getState();
+            const recentLanguages =
+              state.config?.meetingLang === "auto" ? recentStableLanguages(state.utterances) : [];
+            const controller = new AbortController();
+            const onAbort = () => controller.abort();
+            signal.addEventListener("abort", onAbort, { once: true });
+            audioRequests.current.add(controller);
+            try {
+              const result = await api<{ text: string; cost?: number; seconds?: number; local?: boolean }>("/api/transcribe", {
+                method: "POST",
+                body: JSON.stringify({
+                  audioBase64: audioBase64(wav),
+                  ...(recentLanguages.length ? { recentLanguages } : {}),
+                }),
+                signal: controller.signal,
+              });
+              const audioMsSent =
+                typeof result.seconds === "number" && Number.isFinite(result.seconds)
+                  ? result.seconds * 1000
+                  : durationMs;
+              return {
+                text: result.text,
+                audioMsSent,
+                ...(typeof result.cost === "number" ? { costUsd: result.cost } : {}),
+              };
+            } finally {
+              signal.removeEventListener("abort", onAbort);
+              audioRequests.current.delete(controller);
+            }
+          },
+        });
+      };
+
+      const sameLanguage = config.meetingLang !== "auto" && config.meetingLang === config.targetLang;
+      const translateEnabled = config.translateMode === "full" && !sameLanguage;
+
+      const translateTransport = async ({ payload, source, target, signal }: {
+        payload: { sentences: string[]; context?: string[] };
+        source: string;
+        target: string;
+        signal?: AbortSignal;
+      }) => {
+        const text = payload.sentences[0] ?? "";
+        if (!text) return { translations: [""] };
+        const liveConfig = useGlossStore.getState().config ?? config;
+        if (liveConfig.privacy && !liveConfig.resolved.translate && !liveConfig.localTranslate) {
+          return { translations: [""] };
+        }
+        if (liveConfig.localTranslate && isLang(source)) {
+          const began = performance.now();
+          const local = await Promise.race([
+            translateOnDeviceIfReady(text, source, target),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
+          ]);
+          if (local && !isRunawayTranslation(text, local, target)) {
+            return {
+              translations: [local],
+              model: tr("浏览器本地翻译", "Browser On-Device"),
+              firstTokenMs: Math.round(performance.now() - began),
+            };
+          }
+        }
+        const controller = new AbortController();
+        const onAbort = () => controller.abort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        let zh = "";
+        let model: string | undefined;
+        let firstTokenMs: number | undefined;
+        try {
+          await streamRequest(
+            "/api/translate",
+            { text, source, target, preceding: payload.context },
+            (p) => {
+              if (p.type === "reset") zh = "";
+              if (p.type === "delta") {
+                zh += p.delta || "";
+                if (firstTokenMs === undefined && p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
+                if (p.model) model = p.model;
+              }
+              if (p.type === "done") {
+                if (p.model) model = p.model;
+                if (p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
+              }
+            },
+            controller.signal,
+          );
+          if (sameText(zh, text)) zh = "";
+          return { translations: [zh], ...(model ? { model } : {}), ...(firstTokenMs !== undefined ? { firstTokenMs } : {}) };
+        } finally {
+          signal?.removeEventListener("abort", onAbort);
+        }
+      };
+
+      const pipeline = createV2SpeechPipeline({
+        meetingId: store.meetingId,
+        channel,
+        config,
+        origin,
+        credentials,
+        glossary,
+        context: config.sceneNote || undefined,
+        createEngine,
+        translateEnabled,
+        translateTransport,
+        extractEmbedding: async ({ samples, durationSec }) => {
+          if (origin?.speaker === "me" || config.diarize === false || durationSec < 1.0) return null;
+          return voiceprint(int16ToFloat32(samples))?.vector ?? null;
+        },
+        onCaption: (row, meta) => {
+          if (epoch.current !== currentEpoch) return;
+          const st = useGlossStore.getState();
+          if (meta.action === "removed") st.removeV2CaptionRow(row.id);
+          else {
+            st.upsertV2CaptionRow(row, {
+              origin,
+              lang: st.config?.meetingLang ?? config.meetingLang,
+              tl: st.config?.targetLang ?? config.targetLang,
+              farField: st.config?.farField,
+            });
+          }
+        },
+        onDownstreamRow: (row) => {
+          if (epoch.current !== currentEpoch || !isDownstreamReady(row)) return;
+          const st = useGlossStore.getState();
+          const storeRow = st.utterances.find((u) => u.id === row.id);
+          if (!storeRow) return;
+
+          if (row.translation?.status === "final" && row.translation.text) {
+            interpreter.translationProgress(row.id, row.translation.text, true);
+          }
+
+          if (v2DownstreamHandled.current.has(row.id)) return;
+          v2DownstreamHandled.current.add(row.id);
+
+          // In "gloss" mode, annotate downstream final rows with hard words only.
+          const liveConfig = st.config ?? config;
+          const srcLang = storeRow.lang ?? liveConfig.meetingLang;
+          if (
+            !liveConfig.privacy &&
+            isLang(srcLang) &&
+            (liveConfig.translateMode === "gloss" ||
+              (liveConfig.meetingLang === "auto" && liveConfig.understood.includes(srcLang)))
+          ) {
+            void api<{ words: HardWord[] } & Timing>("/api/annotate", {
+              method: "POST",
+              body: JSON.stringify({ text: row.text, lang: srcLang }),
+            })
+              .then((r) => {
+                useGlossStore.getState().updateUtterance(row.id, { glossed: true, notes: r.words, model: r.model });
+              })
+              .catch(() => {});
+          }
+
+          const letter = row.speakerRef?.id && row.speakerRef.id !== "me" ? speakerLetter(row.speakerRef.id) : "";
+          if (letter && !st.speakers[letter]?.name) {
+            const activeTerms = activeGlossaryEntries(st.glossary, liveConfig.activePresetId);
+            const name = introducedName(row.text, activeTerms.flatMap((g) => [g.term, ...(g.aliases ?? [])]));
+            if (name && st.suggestSpeakerName(letter, name, row.id)) {
+              toast.message(
+                tr(`说话人 ${letter} 可能叫「${name}」`, `Speaker ${letter} may be "${name}"`),
+                {
+                  description: tr("确认后才会用这个名字。", "The name is used only once you confirm it."),
+                  action: { label: tr("确认", "Confirm"), onClick: () => useGlossStore.getState().acceptSpeakerName(letter) },
+                },
+              );
+            }
+          }
+
+          if (saving.current || maybeAlert(storeRow)) return;
+          if (storeRow.isQuestion && storeRow.speaker !== "me") {
+            autoAnswer(storeRow.id, storeRow.en);
+          }
+        },
+        onSpeakerRelabel: (relabel) => {
+          if (epoch.current === currentEpoch) {
+            useGlossStore.getState().applyV2SpeakerRelabel(relabel);
+          }
+        },
+        onMetrics: (stats) => {
+          if (epoch.current !== currentEpoch) return;
+          const st = useGlossStore.getState();
+          st.setV2Metrics({
+            active: stats.active,
+            uploadRatio: stats.uploadRatio,
+            estimatedCostUsd: stats.estimatedCostUsd,
+            governorAction: stats.governorAction,
+            plan: stats.plan,
+            mode: stats.mode,
+            primaryEngine: stats.primaryEngine,
+            refineEngine: stats.refineEngine,
+          });
+          const snap = pipeline.governor.snapshot();
+          const totalSec = (snap.totalAudioMsSent || 0) / 1000;
+          const deltaSec = Math.max(0, totalSec - speechUsageSynced.seconds);
+          const deltaCost = Math.max(0, (snap.totalCostUsd || 0) - speechUsageSynced.cost);
+          if (deltaSec > 0 || deltaCost > 0) {
+            speechUsageSynced.seconds = totalSec;
+            speechUsageSynced.cost = snap.totalCostUsd || 0;
+            if (!pipeline.plan.privacy && pipeline.plan.mode !== "local") {
+              st.recordSpeechUsage(deltaSec, deltaCost > 0 ? deltaCost : undefined);
+            }
+          }
+        },
+        onGovernorAction: (action) => {
+          if (action === "drop-previews") {
+            toast.message(tr("上传接近上限，已暂停分段预览。", "Upload rate near limit; mid-segment previews paused."));
+          } else if (action === "degrade-engine") {
+            toast.warning(tr("实时流触发用量保护，已降级为分段识别。", "Usage limit reached; switched from live stream to chunked recognition."));
+          } else if (action === "pause-capture") {
+            toast.error(tr("本场听写达到用量上限，已暂停收音。", "Speech usage limit reached; listening paused."));
+          }
+        },
+        onPauseCapture: () => {
+          if (!closing && attempt === startAttempt.current) queueMicrotask(() => void stop());
+        },
+        onEngineError: (err) => {
+          if (epoch.current !== currentEpoch || closing) return;
+          if (err.kind === "auth" || err.kind === "quota" || !err.retryable) {
+            store.setError({ message: err.message });
+          }
+        },
+      });
+
+      v2Pipelines.current.add(pipeline);
+      lastV2Pipeline.current = pipeline;
+      await pipeline.start();
+
+      const stopCapture = await captureAudioV2(stream, {
+        channel,
+        privacy: Boolean(config.privacy),
+        onFrame: (frame) => pipeline.pushFrame(frame),
+        onGateEvent: (event) => pipeline.pushGateEvent(event),
+      });
+
+      const finish = async () => {
+        closing = true;
+        await stopCapture().catch(() => {});
+        const abortedForPrivacy = Boolean(useGlossStore.getState().config?.privacy && !pipeline.plan.privacy);
+        const stopReason = epoch.current === currentEpoch && !abortedForPrivacy ? "user" : "error";
+        await pipeline.stop(stopReason).catch(() => {});
+        v2Pipelines.current.delete(pipeline);
+        stopAudio.current.delete(finish);
+        return true;
+      };
+
+      if (attempt !== startAttempt.current || epoch.current !== currentEpoch) {
+        await finish();
+      } else {
+        stopAudio.current.add(finish);
+        void attachRecording(store.meetingId, stream);
+      }
+    },
+    [autoAnswer, maybeAlert, stop],
+  );
+
   // Transcription of one audio stream, by a service or by Whisper in this
   // browser. Segments are transcribed in parallel and published in order.
   const transcribeStream = useCallback(
@@ -1186,6 +1635,9 @@ export function useMeeting() {
       currentEpoch: number,
       engine: Engine = "cloud",
     ) => {
+      if (isV2SpeechPipeline(useGlossStore.getState().config)) {
+        return transcribeStreamV2(stream, origin, attempt, currentEpoch);
+      }
       const store = useGlossStore.getState();
       if (!media.current.includes(stream)) media.current.push(stream);
       let serial = 0,
@@ -1408,7 +1860,7 @@ export function useMeeting() {
         void attachRecording(store.meetingId, stream);
       }
     },
-    [ingestFinal, stop, updateInterim, previews, whoIsSpeaking],
+    [ingestFinal, stop, updateInterim, previews, whoIsSpeaking, transcribeStreamV2],
   );
 
   const playDemo = useCallback(() => {
@@ -1478,9 +1930,13 @@ export function useMeeting() {
     const demo = store.source === "demo";
     const both = store.source === "both";
     const usesMic = store.source === "mic" || both;
+    const v2Active = isV2SpeechPipeline(config);
+    const v2Plan = v2Active ? resolveV2SpeechPlan(config) : null;
     const engines = sttEngines(config, store.source);
-    const used = [engines.mic, engines.system].filter((e): e is Engine => !!e);
-    const micInBrowser = engines.mic === "browser";
+    const used = v2Active
+      ? [v2Plan?.mode === "local" ? ("local" as const) : ("cloud" as const)]
+      : [engines.mic, engines.system].filter((e): e is Engine => !!e);
+    const micInBrowser = !v2Active && engines.mic === "browser";
     // The demo needs neither a microphone nor speech recognition.
     const check = (id: PreflightItem["id"], patch: Partial<PreflightItem>) =>
       useGlossStore.setState((s) => ({
@@ -1628,7 +2084,12 @@ export function useMeeting() {
       if (attempt === startAttempt.current) {
         store.setListening(true);
         useGlossStore.setState({ preflight: null });
-        notes.start();
+        if (isV2SpeechPipeline(useGlossStore.getState().config)) {
+          clearInterval(v2CheckpointTimer.current);
+          v2CheckpointTimer.current = setInterval(() => void runV2Checkpoint(), 10_000);
+        } else {
+          notes.start();
+        }
       }
     } catch (error) {
       releaseOwned();
@@ -1656,7 +2117,7 @@ export function useMeeting() {
       stop();
       toast.error(failure.message);
     }
-  }, [stop, listenInBrowser, transcribeStream, playDemo, screen, notes]);
+  }, [stop, listenInBrowser, transcribeStream, playDemo, screen, notes, runV2Checkpoint]);
 
   /** Start screen recognition now: alongside the meeting or on its own. */
   const startScreen = useCallback(async () => {
@@ -1831,7 +2292,7 @@ export function useMeeting() {
       canRetryScreen: screen.canRetry,
       setCrop,
       /** A running note for what was said since the last one, now. */
-      summarizeNow: () => notes.now(),
+      summarizeNow: () => isV2SpeechPipeline(useGlossStore.getState().config) ? runV2Checkpoint({ manual: true }) : notes.now(),
       /** Minutes and follow-up email for the whole meeting so far. */
       makeMinutes: () => makeMinutes(false),
       /** The email that lecture notes leave out, drafted now. */
@@ -1839,12 +2300,24 @@ export function useMeeting() {
       /** One person heard as two voices: `from` becomes `into` everywhere. */
       mergeVoices: (from: string, into: string) => {
         voices.current?.merge(from, into);
+        for (const p of v2Pipelines.current) p.mergeSpeakers(from, into);
+        lastV2Pipeline.current?.mergeSpeakers(from, into);
         useGlossStore.getState().mergeSpeaker(from, into);
       },
       /** This sentence was someone else (or nobody known: undefined). */
       setLineVoice: (id: string, voice: string | undefined) => {
         voices.current?.lockRow(id);
         useGlossStore.getState().updateUtterance(id, { spk: voice, speakerUncertain: undefined });
+      },
+      /** Post-meeting speaker recluster / review trigger (respecting speakerMax). */
+      reclusterSpeakers: async () => {
+        const target = lastV2Pipeline.current ?? [...v2Pipelines.current][0];
+        if (!target) return { relabels: [], clusters: [] };
+        const res = await target.recluster({ speakerMax: useGlossStore.getState().config?.speakerMax });
+        for (const rel of res.relabels) {
+          useGlossStore.getState().applyV2SpeakerRelabel(rel);
+        }
+        return res;
       },
     }),
     [
@@ -1870,6 +2343,7 @@ export function useMeeting() {
       screen,
       setCrop,
       notes,
+      runV2Checkpoint,
       makeMinutes,
       draftMinutesEmail,
     ],
@@ -1877,10 +2351,15 @@ export function useMeeting() {
 }
 export type Meeting = ReturnType<typeof useMeeting>;
 
+const customRegisteredEngines = new Set<string>();
+
 /** Reserved v1.2.0 speech runtime extension point (used when `speechPipeline === "v2"`). */
 export const speechRuntime = {
   bus: speechBus,
-  registerEngine: registerSpeechEngine,
+  registerEngine: (id: string, factory: SpeechEngineFactory) => {
+    customRegisteredEngines.add(id);
+    registerSpeechEngine(id, factory);
+  },
   createEngine: createSpeechEngine,
   hasEngine: hasSpeechEngine,
   listEngines: listSpeechEngines,

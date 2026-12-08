@@ -30,6 +30,8 @@ import { speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import { normalizeScene } from "@/lib/scenes.mjs";
+import type { SpeakerRef } from "@/lib/speech/contracts.ts";
+import { formatSpeakerDisplay } from "@/lib/speech/speaker-cluster.mjs";
 import {
   describedScreen,
   openSettings,
@@ -87,7 +89,7 @@ function CaptionSize() {
 }
 
 type Row =
-  | { kind: "speech"; at: number; u: Utterance; follows: boolean }
+  | { kind: "speech"; at: number; u: Utterance; follows: boolean; previousSpeakerRef?: SpeakerRef | null }
   | { kind: "screen"; at: number; s: ScreenCard; shown: ScreenCard }
   | { kind: "note"; at: number; c: Checkpoint };
 
@@ -125,17 +127,24 @@ export function TranscriptPanel() {
     for (let i = 1; i < out.length; i++) {
       const row = out[i],
         prev = out[i - 1];
-      if (row.kind === "speech" && prev.kind === "speech")
+      if (row.kind === "speech" && prev.kind === "speech") {
+        row.previousSpeakerRef = prev.u.speakerRef ?? null;
+        const farChange = Boolean(
+          config?.farField &&
+            formatSpeakerDisplay(row.u.speakerRef, { farField: true, previous: prev.u.speakerRef }).showSeparator,
+        );
         // A row sharing the translation of the one before continues its passage.
         row.follows =
-          (!!row.u.joinedFrom && row.u.joinedFrom === prev.u.id) ||
-          (voiceKey(row.u) === voiceKey(prev.u) &&
-            row.u.at - prev.u.at < 90_000 &&
-            !row.u.isQuestion &&
-            !row.u.addressed);
+          !farChange &&
+          ((!!row.u.joinedFrom && row.u.joinedFrom === prev.u.id) ||
+            (voiceKey(row.u) === voiceKey(prev.u) &&
+              row.u.at - prev.u.at < 90_000 &&
+              !row.u.isQuestion &&
+              !row.u.addressed));
+      }
     }
     return out;
-  }, [utterances, screens, checkpoints]);
+  }, [utterances, screens, checkpoints, config?.farField]);
   const lastNote = checkpoints.at(-1);
   const unsummarized = utterances.filter((u) => u.at > (lastNote?.to ?? -Infinity)).length;
 
@@ -244,7 +253,14 @@ export function TranscriptPanel() {
               <ol className="flex flex-col">
                 {rows.map((row) =>
                   row.kind === "speech" ? (
-                    <UtteranceRow key={row.u.id} u={row.u} follows={row.follows} display={display} fresh={fresh(row.at)} />
+                    <UtteranceRow
+                      key={row.u.id}
+                      u={row.u}
+                      follows={row.follows}
+                      previousSpeakerRef={row.previousSpeakerRef}
+                      display={display}
+                      fresh={fresh(row.at)}
+                    />
                   ) : row.kind === "screen" ? (
                     <ScreenMarker key={row.s.id} s={row.s} shown={row.shown} fresh={fresh(row.s.readyAt ?? row.at)} />
                   ) : (
@@ -508,11 +524,13 @@ const ScreenMarker = memo(function ScreenMarker({
 const UtteranceRow = memo(function UtteranceRow({
   u,
   follows,
+  previousSpeakerRef,
   display,
   fresh,
 }: {
   u: Utterance;
   follows: boolean;
+  previousSpeakerRef?: SpeakerRef | null;
   display: DisplayMode;
   fresh: boolean;
 }) {
@@ -522,6 +540,8 @@ const UtteranceRow = memo(function UtteranceRow({
   // In a lecture a reply is what the user could say in class.
   const lecture = useGlossStore((s) => normalizeScene(s.config?.scene) === "lecture");
   const focused = useGlossStore((s) => s.focusUtteranceId === u.id);
+  const isDraft = u.captionStatus === "partial" || u.captionStatus === "closed";
+  const captionStatus = u.captionStatus ?? "final";
   const target = u.tl ?? "zh";
   // Its translation is part of the next row's, shown there once.
   const joined = !!u.translatedWithNext;
@@ -571,6 +591,7 @@ const UtteranceRow = memo(function UtteranceRow({
   return (
     <li
       data-utterance={u.id}
+      data-caption-status={captionStatus}
       data-focused={focused || undefined}
       className={cn(
         "group relative -mx-3 rounded-xl px-3 transition-colors duration-200",
@@ -587,10 +608,15 @@ const UtteranceRow = memo(function UtteranceRow({
       ) : (
         // Wraps on narrow windows, so the reply button moves down a line instead of breaking.
         <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
-          <SpeakerChip u={u} />
+          <SpeakerChip u={u} previousSpeakerRef={previousSpeakerRef} />
           <time className="font-mono text-faint tabular-nums" dateTime={new Date(u.at).toISOString()}>
             {formatClock(u.at)}
           </time>
+          {isDraft && (
+            <span data-caption-draft className="rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-faint">
+              {u.captionStatus === "partial" ? t("识别中", "Live") : t("草稿", "Draft")}
+            </span>
+          )}
           {u.addressed && (
             <span className="rounded-full bg-brand/12 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-brand">
               {t("叫到你", "To you")}
@@ -609,7 +635,12 @@ const UtteranceRow = memo(function UtteranceRow({
         <p
           lang={u.lang && u.lang !== "auto" ? u.lang : undefined}
           className={cn(
-            showTarget || (joined && display !== "source") ? "caption-source text-muted" : "caption-solo text-fg",
+            isDraft
+              ? "caption-source text-faint"
+              : showTarget || (joined && display !== "source")
+                ? "caption-source text-muted"
+                : "caption-solo text-fg",
+            u.captionStatus === "partial" && "caret",
             !!u.notes?.length && "leading-[2.05]",
             follows && "pr-28",
           )}
@@ -619,7 +650,7 @@ const UtteranceRow = memo(function UtteranceRow({
       )}
       {showTarget &&
         (translation ? (
-          <p lang={target} className={cn("caption-target mt-0.5 text-fg", u.status === "translating" && "caret")}>
+          <p lang={target} className={cn("caption-target mt-0.5", isDraft ? "text-fg/75" : "text-fg", u.status === "translating" && "caret")}>
             {translation}
           </p>
         ) : (
