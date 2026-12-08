@@ -35,6 +35,7 @@ import {
 } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
 import { isElectron } from "@/lib/platform";
+import { formatSpeakerDisplay } from "@/lib/speech/speaker-cluster.mjs";
 import { currentScreen, meetingStarted, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { GlossMark } from "./gloss-mark";
@@ -55,9 +56,10 @@ export function FloatingWindow({ onStart }: { onStart: () => void }) {
 }
 
 function Captions() {
-  const { tr: t } = useTr();
+  const { lang, tr: t } = useTr();
   const utterances = useGlossStore((s) => s.utterances);
   const speakers = useGlossStore((s) => s.speakers);
+  const farField = useGlossStore((s) => Boolean(s.config?.farField));
   const interim = useGlossStore((s) => s.cloudDraft || s.interim);
   const interimZh = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
   const end = useRef<HTMLDivElement>(null);
@@ -75,25 +77,44 @@ function Captions() {
     );
   return (
     <ol className="flex flex-col gap-1 px-2 py-2">
-      {recent.map((u, i) => (
-        // Rows sharing one translation read as one passage: one label, the translation once at the end.
-        <li key={u.id} className={cn("rounded-xl px-2.5", u.translatedWithNext ? "pt-1.5 pb-0" : "py-1.5",
-          u.joinedFrom && u.joinedFrom === recent[i - 1]?.id && "-mt-1 pt-0",
-          u.isQuestion && "bg-warn/[0.07]", u.addressed && "bg-brand/[0.08]")}>
-          <p className="caption-source text-[15px] text-muted">
-            {(u.speaker || u.spk) && !(u.joinedFrom && u.joinedFrom === recent[i - 1]?.id) && (
-              <span
-                className="mr-1.5 text-[12px] font-semibold"
-                style={{ color: u.speaker === "me" ? "var(--muted)" : voiceColor(u.spk) }}
-              >
-                {voiceLabel(u, speakers)}
-              </span>
+      {recent.map((u, i) => {
+        const isDraft = u.captionStatus === "partial" || u.captionStatus === "closed";
+        const speakerShown = farField
+          ? formatSpeakerDisplay(u.speakerRef, { farField: true, previous: recent[i - 1]?.speakerRef ?? null, ui: lang })
+          : null;
+        return (
+          // Rows sharing one translation read as one passage: one label, the translation once at the end.
+          <li key={u.id} data-caption-status={u.captionStatus ?? "final"} className={cn("rounded-xl px-2.5", u.translatedWithNext ? "pt-1.5 pb-0" : "py-1.5",
+            u.joinedFrom && u.joinedFrom === recent[i - 1]?.id && "-mt-1 pt-0",
+            u.isQuestion && "bg-warn/[0.07]", u.addressed && "bg-brand/[0.08]")}>
+            <p className={cn("caption-source text-[15px]", isDraft ? "text-faint" : "text-muted", u.captionStatus === "partial" && "caret")}>
+              {farField ? (
+                <>
+                  {speakerShown?.showSeparator && <span className="mr-1.5 text-[12px] text-faint">—</span>}
+                  {speakerShown?.showLabel && (
+                    <span className="mr-1.5 text-[12px] font-semibold" style={{ color: voiceColor(u.spk) }}>
+                      {speakerShown.label}
+                    </span>
+                  )}
+                </>
+              ) : (
+                (u.speaker || u.spk) && !(u.joinedFrom && u.joinedFrom === recent[i - 1]?.id) && (
+                  <span
+                    className="mr-1.5 text-[12px] font-semibold"
+                    style={{ color: u.speaker === "me" ? "var(--muted)" : voiceColor(u.spk) }}
+                  >
+                    {voiceLabel(u, speakers)}
+                  </span>
+                )
+              )}
+              <TermText text={u.en} notes={u.notes} />
+            </p>
+            {u.zh && !u.translatedWithNext && (
+              <p className={cn("caption-target", isDraft ? "text-fg/75" : "text-fg")}>{u.zh}</p>
             )}
-            <TermText text={u.en} notes={u.notes} />
-          </p>
-          {u.zh && !u.translatedWithNext && <p className="caption-target text-fg">{u.zh}</p>}
-        </li>
-      ))}
+          </li>
+        );
+      })}
       {interim && (
         <li className="px-2.5 py-1.5">
           <p className="caption-source caret text-muted">{interim}</p>

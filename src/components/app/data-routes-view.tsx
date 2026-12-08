@@ -9,6 +9,7 @@ import {
   describeMode,
   describeRoute,
   jobLabel,
+  localSpeechModelsNote,
   modeLabel,
   placeLabel,
   presetStorageNote,
@@ -133,6 +134,10 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
               {line}
             </li>
           ))}
+          <li data-local-models-note className="flex gap-2">
+            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-live" aria-hidden />
+            {localSpeechModelsNote(lang, { web: isWebOnly, privacy: !!config.privacy })}
+          </li>
         </ul>
       </Group>
       <p className="px-1 text-[13px] leading-5 text-muted">{presetStorageNote(lang, isWebOnly)}{" "}

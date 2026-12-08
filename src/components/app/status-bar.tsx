@@ -17,6 +17,7 @@ import { useSessionCost } from "./top-bar";
 export function StatusBar() {
   const { lang, tr: t } = useTr();
   const config = useGlossStore((s) => s.config);
+  const v2Metrics = useGlossStore((s) => s.v2Metrics);
   const env = useRouteEnv();
   const cost = useSessionCost();
   const invite = config ? activeInvite(config) : null;
@@ -31,6 +32,18 @@ export function StatusBar() {
   const { className: tone, icon: Icon } = PLACE_STYLE[modePlace];
   const days = invite ? daysLeft(invite.inviteExpiresAt) : null;
   const minutes = usage?.speechMs === undefined ? null : Math.floor(usage.speechMs / 60_000);
+  const showV2 = Boolean(
+    v2Metrics && (v2Metrics.active || v2Metrics.estimatedCostUsd > 0 || v2Metrics.governorAction !== "ok"),
+  );
+  const shownCost = Math.max(cost, v2Metrics?.estimatedCostUsd ?? 0);
+  const governorLabel =
+    v2Metrics?.governorAction === "drop-previews"
+      ? t("已停预览", "Previews off")
+      : v2Metrics?.governorAction === "degrade-engine"
+        ? t("已降级分段", "Chunked fallback")
+        : v2Metrics?.governorAction === "pause-capture"
+          ? t("已达上限暂停", "Paused at limit")
+          : "";
   return (
     <footer
       data-status-bar
@@ -77,9 +90,31 @@ export function StatusBar() {
             {minutes !== null && t(` · 听写剩 ${minutes} 分钟`, ` · ${minutes} min of speech left`)}
           </span>
         )}
-        {cost > 0 && (
+        {showV2 && v2Metrics && (
+          <>
+            <span
+              data-status-v2-ratio
+              title={t("实时上传音频时长与经过时长的比值", "Uploaded speech duration relative to elapsed listening time")}
+              className="text-muted"
+            >
+              {t(`上传 ${v2Metrics.uploadRatio.toFixed(1)}×`, `Upload ${v2Metrics.uploadRatio.toFixed(1)}×`)}
+            </span>
+            {v2Metrics.governorAction !== "ok" && governorLabel && (
+              <span
+                data-status-governor={v2Metrics.governorAction}
+                className={cn(
+                  "font-medium",
+                  v2Metrics.governorAction === "pause-capture" ? "text-danger" : "text-warn",
+                )}
+              >
+                {governorLabel}
+              </span>
+            )}
+          </>
+        )}
+        {shownCost > 0 && (
           <span data-status-cost title={t("本场已知费用，部分按标价估算", "Known spend of this meeting, partly estimated from list prices")}>
-            {t(`本场约 ${formatCost(cost)}`, `This meeting about ${formatCost(cost)}`)}
+            {t(`本场约 ${formatCost(shownCost)}`, `This meeting about ${formatCost(shownCost)}`)}
           </span>
         )}
       </span>

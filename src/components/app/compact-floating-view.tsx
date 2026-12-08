@@ -26,15 +26,16 @@ function CurrentCaption({ locked = false }: { locked?: boolean }) {
   const sameLanguage = !!language && language === config?.targetLang;
   const targetMatches = interim || !row?.tl || row.tl === config?.targetLang;
   const hasTranslation = translation && mode !== "off" && !sameLanguage && targetMatches;
+  const isDraft = !interim && (row?.captionStatus === "partial" || row?.captionStatus === "closed");
   return (
-    <div data-compact-caption className="px-3.5 py-2.5 [overflow-wrap:anywhere]">
+    <div data-compact-caption data-caption-status={interim ? "partial" : (row?.captionStatus ?? "final")} className="px-3.5 py-2.5 [overflow-wrap:anywhere]">
       {source ? (
         <>
-          {(display !== "target" || !hasTranslation) && <p data-asr-draft={interim ? "" : undefined} className={cn("caption-source", !locked && "max-h-24 overflow-y-auto", display === "both" && hasTranslation ? "text-muted" : "text-fg", interim && "caret")}>
+          {(display !== "target" || !hasTranslation) && <p data-asr-draft={interim ? "" : undefined} className={cn("caption-source", !locked && "max-h-24 overflow-y-auto", isDraft ? "text-faint" : display === "both" && hasTranslation ? "text-muted" : "text-fg", (interim || row?.captionStatus === "partial") && "caret")}>
             <TermText text={source} notes={!interim && mode !== "off" ? row?.notes : undefined} />
           </p>}
           {display !== "source" && hasTranslation && (
-            <p className={cn("caption-target mt-0.5 text-fg", !locked && "max-h-24 overflow-y-auto")}>{translation}</p>
+            <p className={cn("caption-target mt-0.5", isDraft ? "text-fg/75" : "text-fg", !locked && "max-h-24 overflow-y-auto")}>{translation}</p>
           )}
         </>
       ) : (

@@ -8,6 +8,8 @@ import { hasSavableContent } from "@/lib/history";
 import { formatBytes, readLibrary } from "@/lib/library";
 import { recordingSize } from "@/lib/meeting-recorder";
 import { isWebOnly } from "@/lib/platform";
+import { useActions } from "@/hooks/meeting-context";
+import { isV2SpeechPipeline } from "@/hooks/use-meeting";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +38,10 @@ export function EndMeetingDialog({
   onDiscard: (saved?: boolean) => Promise<boolean>;
 }) {
   const { tr: t } = useTr();
+  const { reclusterSpeakers } = useActions();
+  const v2Enabled = useGlossStore((s) => isV2SpeechPipeline(s.config));
+  const speakerCount = useGlossStore((s) => Object.keys(s.speakers).length);
+  const [reclustering, setReclustering] = useState(false);
   const preferred = useGlossStore((s) => !!s.config?.saveScreens);
   const preferredAudio = useGlossStore((s) => !!s.config?.saveAudio);
   // Questions that were never answered, screens that were never read: nothing the library keeps.
@@ -187,6 +193,24 @@ export function EndMeetingDialog({
           >
             {savable ? t("不保存，直接清空", "Discard") : t("清空", "Clear")}
           </Button>
+          {savable && v2Enabled && speakerCount > 1 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={saving || reclustering}
+              data-action="recluster-speakers"
+              onClick={async () => {
+                setReclustering(true);
+                try {
+                  await reclusterSpeakers();
+                } finally {
+                  setReclustering(false);
+                }
+              }}
+            >
+              {t("复查说话人", "Review speakers")}
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="sm"

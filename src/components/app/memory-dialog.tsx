@@ -12,7 +12,7 @@ import {
 import { useTr } from "@/lib/i18n";
 import { buildMemory } from "@/lib/meeting-memory";
 import { estimateTokens, memoryLine } from "@/lib/memory.mjs";
-import { useGlossStore } from "@/lib/store";
+import { isUtteranceDownstreamReady, useGlossStore } from "@/lib/store";
 import { enCount } from "@/lib/count.mjs";
 
 /** The meeting memory exactly as the question model reads it. */
@@ -24,7 +24,7 @@ export function MemoryDialog() {
   const [copied, setCopied] = useState(false);
   const { text, entries } = useMemo(() => {
     if (!open) return { text: "", entries: [] };
-    const entries = buildMemory(utterances, screens);
+    const entries = buildMemory(utterances.filter(isUtteranceDownstreamReady), screens);
     return { entries, text: entries.map(memoryLine).join("\n") };
   }, [open, utterances, screens]);
   const screenCount = entries.filter((e) => e.kind === "screen").length;

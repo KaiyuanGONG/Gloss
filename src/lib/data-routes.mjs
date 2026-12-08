@@ -2,6 +2,7 @@
 // has. The status bar, the "Where data goes" settings page and the tests share
 // it, so it uses no DOM and no node: modules.
 import { namedVision, pickSttEngine } from "./providers.mjs";
+import { resolveV2SpeechPlan } from "./speech/v2-pipeline.mjs";
 
 /**
  * device: on this computer · lan: a model server on the local network ·
@@ -100,37 +101,80 @@ export function dataRoutes(config, env = {}) {
 
   // Speech: how each stream of the meeting is heard.
   const source = env.source === "tab" || env.source === "both" ? env.source : "mic";
-  const engines = pickSttEngine({
-    setting: config.sttEngine,
-    privacy: !!config.privacy,
-    cloud: !!r.stt,
-    browser: !!env.browserSpeech,
-    desktop: !!env.desktop,
-    source,
-    lang: config.meetingLang,
-  });
-  /** @returns {Where} */
-  const heard = (engine) =>
-    engine === "cloud"
-      ? { ...placeOf(config, "stt", r.stt), how: "cloud" }
-      : engine === "browser"
-        ? { place: "browser", how: "browser" }
-        : { place: "device", how: "whisper", ...(config.localStt && { model: config.localStt }) };
-  const parts = /** @type {const} */ (["mic", "system"])
-    .filter((channel) => engines[channel])
-    .map((channel) => ({ channel, ...heard(engines[channel]) }));
-  const { channel: _, ...widest } = parts.reduce((a, b) => (OUTWARD.indexOf(b.place) > OUTWARD.indexOf(a.place) ? b : a));
-  // English computer audio on Windows gets a first draft from Vosk on this
-  // computer while a service makes the text that is kept (audio-segmenter).
-  const draft =
-    !!env.desktop && !!env.windows && !config.privacy && config.meetingLang === "en" &&
-    parts.some((p) => p.channel === "system" && p.how === "cloud" && p.place !== "device" && p.place !== "lan");
-  routes.push({
-    job: "stt",
-    ...widest,
-    ...(parts.length > 1 && parts[0].how !== parts[1].how ? { parts } : {}),
-    ...(draft ? { draft: true } : {}),
-  });
+  if (config.speechPipeline === "v2") {
+    const v2Plan = resolveV2SpeechPlan(config, env);
+    if (v2Plan.mode === "local" || config.privacy) {
+      routes.push({
+        job: "stt",
+        place: "device",
+        how: "whisper",
+        ...(config.localStt && { model: config.localStt }),
+      });
+    } else if (v2Plan.mode === "stream" || v2Plan.mode === "dual") {
+      const inv = activeInvite(config);
+      const openaiProv = config.providers?.find((p) => !p.inviteExpiresAt && p.kind === "openai");
+      const baseWhere = inv
+        ? {
+            place: /** @type {const} */ ("trial"),
+            service: inv.name,
+            gateway: customGateway(inv),
+            upstream: "OpenAI",
+            model: v2Plan.streamingEngine ?? "gpt-live-transcribe",
+          }
+        : openaiProv
+          ? {
+              place: /** @type {const} */ ("service"),
+              service: openaiProv.name,
+              model: v2Plan.streamingEngine ?? "gpt-live-transcribe",
+            }
+          : { ...placeOf(config, "stt", r.stt), ...(v2Plan.streamingEngine ? { model: v2Plan.streamingEngine } : {}) };
+      routes.push({
+        job: "stt",
+        ...baseWhere,
+        how: v2Plan.mode === "dual" ? "v2Hybrid" : "v2Stream",
+      });
+    } else {
+      const base = placeOf(config, "stt", r.stt);
+      routes.push({
+        job: "stt",
+        ...base,
+        ...(v2Plan.chunkedEngine && !base.model ? { model: v2Plan.chunkedEngine } : {}),
+        how: base.place === "none" ? "none" : "cloud",
+      });
+    }
+  } else {
+    const engines = pickSttEngine({
+      setting: config.sttEngine,
+      privacy: !!config.privacy,
+      cloud: !!r.stt,
+      browser: !!env.browserSpeech,
+      desktop: !!env.desktop,
+      source,
+      lang: config.meetingLang,
+    });
+    /** @returns {Where} */
+    const heard = (engine) =>
+      engine === "cloud"
+        ? { ...placeOf(config, "stt", r.stt), how: "cloud" }
+        : engine === "browser"
+          ? { place: "browser", how: "browser" }
+          : { place: "device", how: "whisper", ...(config.localStt && { model: config.localStt }) };
+    const parts = /** @type {const} */ (["mic", "system"])
+      .filter((channel) => engines[channel])
+      .map((channel) => ({ channel, ...heard(engines[channel]) }));
+    const { channel: _, ...widest } = parts.reduce((a, b) => (OUTWARD.indexOf(b.place) > OUTWARD.indexOf(a.place) ? b : a));
+    // English computer audio on Windows gets a first draft from Vosk on this
+    // computer while a service makes the text that is kept (audio-segmenter).
+    const draft =
+      !!env.desktop && !!env.windows && !config.privacy && config.meetingLang === "en" &&
+      parts.some((p) => p.channel === "system" && p.how === "cloud" && p.place !== "device" && p.place !== "lan");
+    routes.push({
+      job: "stt",
+      ...widest,
+      ...(parts.length > 1 && parts[0].how !== parts[1].how ? { parts } : {}),
+      ...(draft ? { draft: true } : {}),
+    });
+  }
 
   // Translation and glosses.
   const same = config.meetingLang !== "auto" && config.meetingLang === config.targetLang;
@@ -233,7 +277,17 @@ function sentence(job, w, lang) {
     case "stt":
       if (w.how === "browser") return say("浏览器自带的识别：Chrome 把声音发给 Google，Edge 发给微软。", "The browser's own recognizer: Chrome sends the audio to Google, Edge to Microsoft.");
       if (w.how === "whisper")
-        return say(`Whisper${w.model ? `（${w.model}）` : ""}在浏览器里识别，声音不出这台电脑。`, `Whisper${w.model ? ` (${w.model})` : ""} recognizes speech in the browser; the audio stays on this computer.`);
+        return say(`Whisper${w.model ? `（${w.model}）` : ""}在本机识别，声音不出这台电脑。`, `Whisper${w.model ? ` (${w.model})` : ""} recognizes speech on this device; the audio stays on this computer.`);
+      if (w.how === "v2Stream")
+        return say(
+          `实时音频经 WebSocket 转发并${to}；开启隐私模式时禁用所有外联。`,
+          `Live audio is forwarded over WebSocket and ${to}; privacy mode blocks all external connections.`,
+        );
+      if (w.how === "v2Hybrid")
+        return say(
+          `实时音频经 WebSocket 转发并${to}出流式草稿，同时分段定稿；开启隐私模式时禁用所有外联。`,
+          `Live audio is forwarded over WebSocket and ${to} for streaming drafts with chunked refinement; privacy mode blocks all external connections.`,
+        );
       return say(`声音片段${to}。`, `Audio clips are ${to}.`);
     case "translate":
       if (w.how === "off") return say("这场会选了不翻译。", "This meeting is set to no translation.");
@@ -363,6 +417,25 @@ export function presetStorageNote(lang = "zh", web = false) {
   return web
     ? pick(lang, "常用方案的名称和配置保存在这个浏览器。", "Preset names and settings are kept in this browser.")
     : pick(lang, "常用方案的名称和配置保存在本机。", "Preset names and settings are kept on this computer.");
+}
+
+/** On-device v2 VAD and speaker models: on-demand download, blocked in privacy mode. */
+export function localSpeechModelsNote(lang = "zh", { web = false, privacy = false } = {}) {
+  const place = web
+    ? pick(lang, "在这个浏览器", "in this browser")
+    : pick(lang, "在本机", "on this computer");
+  if (privacy) {
+    return pick(
+      lang,
+      `Silero VAD、CAM++、pyannote 等语音门控与说话人声纹模型仅使用${place}已缓存的模型，隐私模式下不发起任何外部下载或 WebSocket 外联。`,
+      `Speech gate and speaker voiceprint models (Silero VAD, CAM++, pyannote) run only from cached models ${place}; privacy mode blocks all external downloads and WebSocket connections.`,
+    );
+  }
+  return pick(
+    lang,
+    `Silero VAD、CAM++、pyannote 等本机语音与说话人模型按需下载并缓存${place}运行；开启隐私模式后不发起任何外部下载或 WebSocket 外联。`,
+    `On-device speech and speaker models (Silero VAD, CAM++, pyannote) are downloaded on demand and run ${place}; enabling privacy mode blocks all external downloads and WebSocket connections.`,
+  );
 }
 
 /** Reading answers aloud: system voices only in privacy mode. */
