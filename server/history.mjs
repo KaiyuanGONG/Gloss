@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { dataDir, readJson, settings } from "./config.mjs";
+import { dataDir, readJson, settings, writeAtomic } from "./config.mjs";
 import { tokenize } from "./knowledge.mjs";
 import { libraryDir } from "./library.mjs";
 import { screenFile, screensDir, validScreenId } from "./screens.mjs";
@@ -206,8 +206,7 @@ function freeFile(dir, stem, ext) {
 }
 /** Replaces a file in one step, so a reader never sees half of it. */
 function writeWhole(file, content) {
-  writeFileSync(`${file}.tmp`, content, "utf8");
-  renameSync(`${file}.tmp`, file);
+  writeAtomic(file, content);
 }
 
 // Parsed meetings by the path of their meeting.json, refreshed when it changes.

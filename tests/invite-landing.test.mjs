@@ -132,8 +132,8 @@ test("Only a valid invitation downloads the configured Windows archive, without 
 });
 
 for (const { filename, includeZip } of [
-  { filename: "Gloss Setup 1.1.1.exe", includeZip: true },
-  { filename: "Gloss-1.1.1-portable.exe", includeZip: false },
+  { filename: "Gloss Setup 1.1.2.exe", includeZip: true },
+  { filename: "Gloss-1.1.2-portable.exe", includeZip: false },
 ]) {
   test(`An invitation downloads ${filename}${includeZip ? " ahead of the legacy ZIP" : " with only EXE configured"}`, async (t) => {
     const dir = packageDirectory(t);
@@ -165,7 +165,7 @@ for (const { filename, includeZip } of [
 
 test("Configured author links appear on the distribution page", async (t) => {
   const dir = packageDirectory(t);
-  const windowsExe = path.join(dir, "Gloss Setup 1.1.1.exe");
+  const windowsExe = path.join(dir, "Gloss Setup 1.1.2.exe");
   writeFileSync(windowsExe, Buffer.from([0x4d, 0x5a, 0, 1]));
   const store = openInviteStore(":memory:");
   t.after(() => store.close());
@@ -178,8 +178,8 @@ test("Configured author links appear on the distribution page", async (t) => {
   const address = await listen(t, app);
   const page = await (await fetch(address + "/")).text();
   assert.match(page, /href="https:\/\/github\.com\/KaiyuanGONG\/Gloss"/);
-  assert.match(page, /id="download-public"[^>]*href="https:\/\/github\.com\/KaiyuanGONG\/Gloss\/releases\/latest\/download\/Gloss\.Setup\.1\.1\.1\.exe"/);
-  assert.match(page, /id="download-portable"[^>]*href="https:\/\/github\.com\/KaiyuanGONG\/Gloss\/releases\/latest\/download\/Gloss-1\.1\.1-portable\.exe"/);
+  assert.match(page, /id="download-public"[^>]*href="https:\/\/github\.com\/KaiyuanGONG\/Gloss\/releases\/latest\/download\/Gloss\.Setup\.1\.1\.2\.exe"/);
+  assert.match(page, /id="download-portable"[^>]*href="https:\/\/github\.com\/KaiyuanGONG\/Gloss\/releases\/latest\/download\/Gloss-1\.1\.2-portable\.exe"/);
   assert.match(page, /href="https:\/\/www\.douyin\.com\/user\/author"/);
   assert.match(page, /href="https:\/\/xhslink\.cn\/o\/author"/);
   assert.match(page, /href="mailto:help@example\.test"/);

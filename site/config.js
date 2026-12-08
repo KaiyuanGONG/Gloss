@@ -17,7 +17,7 @@ export const site = {
   download: {
     show: true,
     heroShow: false,
-    windowsUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss.Setup.1.1.1.exe",
-    portableUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss-1.1.1-portable.exe",
+    windowsUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss.Setup.1.1.2.exe",
+    portableUrl: "https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss-1.1.2-portable.exe",
   },
 };

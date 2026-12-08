@@ -4,6 +4,7 @@ import {
   mkdirSync,
   writeFileSync,
   renameSync,
+  unlinkSync,
   copyFileSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -128,10 +129,39 @@ export function readJson(name, fallback) {
     throw new Error(`${name} 无法读取：${error.message}`);
   }
 }
+const RETRY_RENAME = new Set(["EPERM", "EBUSY", "EACCES"]);
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+let writeSeq = 0;
+
+/**
+ * Writes to a unique sibling temp file and renames into place, retrying
+ * briefly on Windows EPERM/EBUSY/EACCES locks (e.g. concurrent readers or AV).
+ */
+export function writeAtomic(target, content, ops = {}) {
+  const write = ops.write ?? writeFileSync;
+  const rename = ops.rename ?? renameSync;
+  const unlink = ops.unlink ?? unlinkSync;
+  const sleep = ops.sleep ?? ((ms) => Atomics.wait(sleepBuf, 0, 0, ms));
+  const tmp = `${target}.${process.pid}.${++writeSeq}.tmp`;
+  write(tmp, content, "utf8");
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rename(tmp, target);
+        return;
+      } catch (error) {
+        if (!RETRY_RENAME.has(error?.code) || attempt >= 4) throw error;
+        sleep(15 * (attempt + 1));
+      }
+    }
+  } catch (error) {
+    try { unlink(tmp); } catch { /* already gone */ }
+    throw error;
+  }
+}
+
 export function saveJson(name, value) {
-  const target = path.join(dataDir, name);
-  writeFileSync(`${target}.tmp`, JSON.stringify(value, null, 2), "utf8");
-  renameSync(`${target}.tmp`, target);
+  writeAtomic(path.join(dataDir, name), JSON.stringify(value, null, 2));
 }
 // Version 1 settings and keys become services, once; the old files are kept
 // beside the new ones. Running it again changes nothing.

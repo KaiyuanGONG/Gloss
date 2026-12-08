@@ -1,6 +1,6 @@
 {
   "name": "gloss-local",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "description": "Gloss: a local-first bilingual meeting copilot with live translation, glosses, screen understanding and answers.",
   "license": "MIT",
