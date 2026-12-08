@@ -8,8 +8,8 @@ test.after(cleanup);
 
 // Synthetic remote audio and slides are emitted on demand through normal media
 // tracks. The renderer and its separate popup run as they do on the desktop.
-function installDesktopFixture() {
-  localStorage.setItem("gloss-appearance", JSON.stringify({ theme: "light", uiLang: "zh" }));
+function installDesktopFixture(uiLang = "zh") {
+  localStorage.setItem("gloss-appearance", JSON.stringify({ theme: "light", uiLang }));
   const NativeWorklet = window.AudioWorkletNode;
   window.fixtureSamples = 0;
   window.AudioWorkletNode = class extends NativeWorklet {
@@ -20,10 +20,27 @@ function installDesktopFixture() {
       });
     }
   };
+  const stateListeners = new Set();
+  window.fixtureCompactLocked = false;
+  window.fixtureEmitFloatingState = (locked) => {
+    window.fixtureCompactLocked = !!locked;
+    for (const listener of stateListeners) listener({ compactHeightLocked: window.fixtureCompactLocked });
+  };
   window.glossNative = {
     captureProtected: true,
     setClickThrough() {},
     setFloatingLayout(layout, height) { void window.resizeFixturePopup(layout, height); },
+    unlockFloatingHeight() {
+      void window.unlockFixturePopup();
+      window.fixtureEmitFloatingState(false);
+    },
+    onFloatingState(handler) {
+      stateListeners.add(handler);
+      return () => stateListeners.delete(handler);
+    },
+    async getFloatingState() {
+      return { compactHeightLocked: window.fixtureCompactLocked };
+    },
     setFloatingOpacity(value) { window.fixtureOpacity = value; },
   };
   navigator.mediaDevices.getDisplayMedia = async () => {
@@ -69,7 +86,7 @@ function installDesktopFixture() {
   };
 }
 
-async function desktopMeeting(t, scene = "general", session = {}, clockTime, expirySeconds) {
+async function desktopMeeting(t, scene = "general", session = {}, clockTime, expirySeconds, uiLang = "zh") {
   const provider = await fakeProvider();
   const gloss = await startGloss(provider, {
     scene, sttEngine: "cloud", translateMode: "full", meetingLang: "en", targetLang: "zh",
@@ -79,7 +96,7 @@ async function desktopMeeting(t, scene = "general", session = {}, clockTime, exp
   } } });
   const viewport = { width: 1366, height: 768 };
   const context = await browser.newContext({
-    viewport, screen: viewport, locale: "zh-CN", permissions: ["microphone"],
+    viewport, screen: viewport, locale: uiLang === "en" ? "en-US" : "zh-CN", permissions: ["microphone"],
     userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Electron/45.0 Safari/537.36",
   });
   context.setDefaultTimeout(12_000);
@@ -87,14 +104,29 @@ async function desktopMeeting(t, scene = "general", session = {}, clockTime, exp
   // Playwright's setViewportSize also changes the emulated screen. A native
   // window resize keeps the physical display (used to cap the compact height).
   let popup, requestedSize;
+  const floatingState = {
+    layout: "compact",
+    full: { width: 500, height: 640 },
+    compact: { width: 500, height: 154, locked: false },
+  };
   await context.exposeBinding("resizeFixturePopup", async (_source, layout, height) => {
-    requestedSize = { width: 500, height: layout === "full" ? 640 : height };
+    const switching = floatingState.layout !== layout;
+    floatingState.layout = layout;
+    if (layout === "compact" && floatingState.compact.locked && !switching) return;
+    const width = layout === "full" ? floatingState.full.width : floatingState.compact.width;
+    const nextHeight = layout === "full"
+      ? floatingState.full.height
+      : (floatingState.compact.locked ? floatingState.compact.height : height);
+    requestedSize = { width, height: nextHeight };
     if (popup && !popup.isClosed()) await popup.setViewportSize(requestedSize);
+  });
+  await context.exposeBinding("unlockFixturePopup", async () => {
+    floatingState.compact.locked = false;
   });
   await context.addInitScript(() => {
     Object.defineProperty(screen, "availHeight", { configurable: true, get: () => 768 });
   });
-  await context.addInitScript(installDesktopFixture);
+  await context.addInitScript(installDesktopFixture, uiLang);
   if (expirySeconds !== undefined)
     await context.addInitScript(value => localStorage.setItem("gloss-floating-question-seconds", String(value)), expirySeconds);
   const page = await context.newPage();
@@ -109,17 +141,30 @@ async function desktopMeeting(t, scene = "general", session = {}, clockTime, exp
   });
   await page.goto(gloss.url, { waitUntil: "networkidle" });
   assert.deepEqual(await page.evaluate(() => [screen.width, screen.height]), [1366, 768]);
-  let open = page.locator("header").getByRole("button", { name: /^悬浮窗/ });
+  let open = page.locator("header").getByRole("button", { name: uiLang === "en" ? /^Floating window/ : /^悬浮窗/ });
   if (!await open.count()) {
-    await page.locator("header").getByRole("button", { name: "更多" }).click();
-    open = page.getByRole("menuitem", { name: /^悬浮窗/ });
+    await page.locator("header").getByRole("button", { name: uiLang === "en" ? "More" : "更多" }).click();
+    open = page.getByRole("menuitem", { name: uiLang === "en" ? /^Floating window/ : /^悬浮窗/ });
   }
   const [floating] = await Promise.all([
     page.waitForEvent("popup"),
     open.click(),
   ]);
   await floating.locator('[data-floating-layout="compact"]').waitFor();
-  return { page, floating, provider };
+  const manualResize = async (width, height) => {
+    if (floatingState.layout === "compact") {
+      floatingState.compact.width = width;
+      floatingState.compact.height = height;
+      floatingState.compact.locked = true;
+      await page.evaluate((locked) => window.fixtureEmitFloatingState(locked), true);
+    } else {
+      floatingState.full.width = width;
+      floatingState.full.height = height;
+    }
+    requestedSize = { width, height };
+    if (popup && !popup.isClosed()) await popup.setViewportSize(requestedSize);
+  };
+  return { page, floating, provider, manualResize };
 }
 
 async function startListening(page) {
@@ -321,4 +366,94 @@ test("A slide thumbnail expands on demand and keeps its summary in place through
   await card.getByText("本页小结 2", { exact: true }).waitFor();
   await page.locator("header").getByRole("button", { name: "共享画面", exact: true }).click();
   await card.waitFor({ state: "hidden" });
+});
+
+test("Compact floating window allows free height resize with internal scrolling and resets to auto height", options, async t => {
+  const utterances = [{
+    id: "utt_free_resize",
+    status: "final",
+    spk: "A",
+    speaker: "them",
+    channel: "system",
+    at: Date.now(),
+    en: Array(25).fill("Long caption segment for testing free compact height stretching and internal scrolling.").join(" "),
+    zh: Array(25).fill("这是一段用于测试紧凑悬浮窗自由拉伸高度以及内容区内部滚动的长字幕译文。").join(""),
+    lang: "en",
+    tl: "zh",
+  }];
+  const { page, floating, manualResize } = await desktopMeeting(t, "general", { utterances });
+  const compactRoot = floating.locator('[data-floating-layout="compact"]');
+  const resetBtn = floating.locator("[data-floating-reset-height]");
+  assert.equal(await resetBtn.count(), 0);
+  assert.equal(await compactRoot.getAttribute("data-compact-height-locked"), null);
+  const limit = await floating.locator("[data-compact-content]").evaluate(
+    node => node.style.getPropertyValue("--floating-limit"),
+  );
+  assert.equal(limit, "768px");
+
+  // Stretch past the old 0.8 * availHeight (614px) cap.
+  await manualResize(500, 680);
+  await floating.locator('[data-compact-height-locked]').waitFor();
+  await floating.waitForFunction(() => window.innerHeight === 680);
+  await resetBtn.waitFor();
+  const stretchedBox = await compactRoot.boundingBox();
+  assert.equal(Math.round(stretchedBox.height), 680);
+  assert.equal(
+    await floating.locator(".caption-source").evaluate(node => getComputedStyle(node).maxHeight),
+    "none",
+  );
+  assert.equal(
+    await floating.locator(".caption-target").evaluate(node => getComputedStyle(node).maxHeight),
+    "none",
+  );
+
+  // Caption updates and layout round-trips preserve the locked compact height.
+  const display = page.getByRole("radiogroup", { name: "字幕显示" });
+  await display.getByRole("radio", { name: "译文", exact: true }).click();
+  await floating.locator(".caption-source").waitFor({ state: "hidden" });
+  assert.equal(await floating.evaluate(() => window.innerHeight), 680);
+  await display.getByRole("radio", { name: "双语", exact: true }).click();
+  await floating.locator(".caption-source").waitFor();
+
+  await floating.getByRole("button", { name: "切换到完整视图" }).click();
+  await floating.locator('[data-floating-layout="full"]').waitFor();
+  await floating.waitForFunction(() => window.innerHeight === 640);
+  await floating.getByRole("button", { name: "切换到紧凑视图" }).click();
+  await floating.locator('[data-floating-layout="compact"]').waitFor();
+  await floating.waitForFunction(() => window.innerHeight === 680);
+
+  // Shrinking below content height scrolls inside [data-compact-body] while keeping header visible.
+  await manualResize(500, 150);
+  await floating.waitForFunction(() => window.innerHeight === 150);
+  const scrollMetrics = await floating.locator("[data-compact-body]").evaluate(
+    node => ({ scrollHeight: node.scrollHeight, clientHeight: node.clientHeight }),
+  );
+  assert.ok(scrollMetrics.scrollHeight > scrollMetrics.clientHeight, "locked compact body should scroll internally");
+  assert.ok(await floating.locator("header").isVisible());
+
+  // Reset restores auto height and the max-h-24 caption clamp.
+  await resetBtn.click();
+  await floating.waitForFunction(() => !document.querySelector("[data-floating-reset-height]"));
+  assert.equal(await compactRoot.getAttribute("data-compact-height-locked"), null);
+  await floating.waitForFunction(() => window.innerHeight > 150);
+  assert.equal(
+    await floating.locator(".caption-source").evaluate(node => getComputedStyle(node).maxHeight),
+    "96px",
+  );
+});
+
+test("Click-through banner displays Ctrl+Alt+Shift+T move/resize hint in Chinese and English", options, async t => {
+  const zh = await desktopMeeting(t, "general", {}, undefined, undefined, "zh");
+  await zh.floating.getByRole("button", { name: "鼠标穿透" }).click();
+  const zhBanner = zh.floating.locator("[data-click-through-banner]");
+  await zhBanner.waitFor();
+  assert.match(await zhBanner.innerText(), /需要拖动或调整大小时按 Ctrl\+Alt\+Shift\+T 恢复操作/);
+
+  const en = await desktopMeeting(t, "general", {}, undefined, undefined, "en");
+  await en.floating.getByRole("button", { name: "Click-through" }).click();
+  const enBanner = en.floating.locator("[data-click-through-banner]");
+  await enBanner.waitFor();
+  const enText = await enBanner.innerText();
+  assert.match(enText, /Ctrl\+Alt\+Shift\+T/);
+  assert.match(enText, /moving or resizing/i);
 });

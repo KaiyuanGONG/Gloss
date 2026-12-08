@@ -15,6 +15,7 @@ import {
   session,
   shell,
 } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,9 +38,92 @@ let main = null;
 /** @type {BrowserWindow | null} */
 let floating = null;
 let floatingLayout = "full";
-let fullSize = { width: 500, height: 640 };
-let compactWidth = 500;
+const DEFAULT_FULL_SIZE = { width: 500, height: 640 };
+const DEFAULT_COMPACT_SIZE = { width: 500, height: 154, locked: false };
+let fullSize = { ...DEFAULT_FULL_SIZE };
+let compactWidth = DEFAULT_COMPACT_SIZE.width;
+let compactHeight = DEFAULT_COMPACT_SIZE.height;
+let compactHeightLocked = DEFAULT_COMPACT_SIZE.locked;
+let programmaticResize = false;
+let saveFloatingTimer = null;
 let origin = "";
+
+function floatingStatePath() {
+  return path.join(app.getPath("userData"), "floating-window.json");
+}
+
+function finiteMin(value, min, fallback) {
+  return Number.isFinite(value) && value >= min ? Math.round(value) : fallback;
+}
+
+function loadFloatingState() {
+  try {
+    const raw = fs.readFileSync(floatingStatePath(), "utf8");
+    const parsed = JSON.parse(raw);
+    fullSize = {
+      width: finiteMin(parsed?.full?.width, 320, DEFAULT_FULL_SIZE.width),
+      height: finiteMin(parsed?.full?.height, 360, DEFAULT_FULL_SIZE.height),
+    };
+    compactWidth = finiteMin(parsed?.compact?.width, 320, DEFAULT_COMPACT_SIZE.width);
+    compactHeight = finiteMin(parsed?.compact?.height, 100, DEFAULT_COMPACT_SIZE.height);
+    compactHeightLocked = Boolean(parsed?.compact?.locked);
+  } catch {
+    fullSize = { ...DEFAULT_FULL_SIZE };
+    compactWidth = DEFAULT_COMPACT_SIZE.width;
+    compactHeight = DEFAULT_COMPACT_SIZE.height;
+    compactHeightLocked = DEFAULT_COMPACT_SIZE.locked;
+  }
+}
+
+function saveFloatingState() {
+  if (saveFloatingTimer) {
+    clearTimeout(saveFloatingTimer);
+    saveFloatingTimer = null;
+  }
+  try {
+    const file = floatingStatePath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify(
+        {
+          full: { width: fullSize.width, height: fullSize.height },
+          compact: {
+            width: compactWidth,
+            height: compactHeight,
+            locked: compactHeightLocked,
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+  } catch {
+    /* ignore persistence failures */
+  }
+}
+
+function scheduleSaveFloatingState() {
+  if (saveFloatingTimer) clearTimeout(saveFloatingTimer);
+  saveFloatingTimer = setTimeout(saveFloatingState, 250);
+}
+
+function sendFloatingState() {
+  if (main && !main.isDestroyed())
+    main.webContents.send("floating-state", { compactHeightLocked });
+}
+
+function applyFloatingBounds(bounds, minSize) {
+  if (!floating || floating.isDestroyed()) return;
+  programmaticResize = true;
+  try {
+    if (minSize) floating.setMinimumSize(minSize.width, minSize.height);
+    floating.setBounds(bounds);
+  } finally {
+    programmaticResize = false;
+  }
+}
 
 // Someone addressed the user: flash every window that is not in front.
 ipcMain.on("attention", () => {
@@ -66,28 +150,59 @@ ipcMain.on("floating-opacity", (_, value) => {
   if (floating && !floating.isDestroyed() && v >= 0.3 && v <= 1) floating.setOpacity(v);
 });
 
+ipcMain.handle("floating-get-state", (event) =>
+  event.sender === main?.webContents
+    ? { compactHeightLocked }
+    : { compactHeightLocked: false },
+);
+ipcMain.on("floating-unlock-height", (event) => {
+  if (event.sender !== main?.webContents) return;
+  compactHeightLocked = false;
+  saveFloatingState();
+  sendFloatingState();
+});
+
 // Keep a window near the same edge when a slide opens or the layout changes.
 // Electron display work areas and window bounds both use device-independent pixels.
 ipcMain.on("floating-layout", (event, layout, requestedHeight) => {
   if (event.sender !== main?.webContents || !floating || floating.isDestroyed()) return;
   if (layout !== "compact" && layout !== "full") return;
-  if (layout === "compact" && !Number.isFinite(requestedHeight)) return;
+  const compact = layout === "compact";
+  if (compact && !compactHeightLocked && !Number.isFinite(requestedHeight)) return;
   const bounds = floating.getBounds();
   const work = screen.getDisplayMatching(bounds).workArea;
-  const compact = layout === "compact";
+  const minWidth = Math.min(work.width, 320);
   const minHeight = Math.min(work.height, compact ? 100 : 360);
-  const width = Math.min(work.width, compact ? compactWidth : fullSize.width);
-  const height = Math.min(work.height, Math.max(minHeight, compact ? Math.min(Math.floor(work.height * 0.8), Math.ceil(requestedHeight)) : fullSize.height));
-  const right = work.x + work.width, bottom = work.y + work.height;
+  const switching = floatingLayout !== layout;
+  floatingLayout = layout;
+  const right = work.x + work.width;
+  const bottom = work.y + work.height;
+  if (compact && compactHeightLocked && !switching) {
+    const width = Math.min(work.width, Math.max(minWidth, bounds.width));
+    const height = Math.min(work.height, Math.max(minHeight, bounds.height));
+    const x = Math.max(work.x, Math.min(bounds.x, right - width));
+    const y = Math.max(work.y, Math.min(bounds.y, bottom - height));
+    if (x !== bounds.x || y !== bounds.y || width !== bounds.width || height !== bounds.height) {
+      applyFloatingBounds({ x, y, width, height }, { width: minWidth, height: minHeight });
+    }
+    return;
+  }
+  const width = Math.min(work.width, Math.max(minWidth, compact ? compactWidth : fullSize.width));
+  const targetHeight = compact
+    ? (compactHeightLocked ? compactHeight : Math.ceil(requestedHeight))
+    : fullSize.height;
+  const height = Math.min(work.height, Math.max(minHeight, targetHeight));
   const x = right - (bounds.x + bounds.width) <= 24 ? bounds.x + bounds.width - width : bounds.x;
   const y = bottom - (bounds.y + bounds.height) <= 24 ? bounds.y + bounds.height - height : bounds.y;
-  floating.setMinimumSize(Math.min(work.width, 320), minHeight);
-  floatingLayout = layout;
-  floating.setBounds({
-    x: Math.max(work.x, Math.min(x, right - width)),
-    y: Math.max(work.y, Math.min(y, bottom - height)),
-    width, height,
-  });
+  applyFloatingBounds(
+    {
+      x: Math.max(work.x, Math.min(x, right - width)),
+      y: Math.max(work.y, Math.min(y, bottom - height)),
+      width,
+      height,
+    },
+    { width: minWidth, height: minHeight },
+  );
 });
 
 async function isGloss(url) {
@@ -208,18 +323,21 @@ function guardNavigation(contents, allowFloating = false) {
       const camera = compact && /\bglosscamera=1\b/i.test(features);
       floatingLayout = compact ? "compact" : "full";
       const work = screen.getDisplayMatching(main.getBounds()).workArea;
-      const width = Math.min(work.width, compact ? compactWidth : fullSize.width);
-      const height = Math.min(work.height, compact ? 154 : fullSize.height);
+      const minWidth = Math.min(320, work.width);
+      const minHeight = Math.min(work.height, compact ? 100 : 360);
+      const width = Math.min(work.width, Math.max(minWidth, compact ? compactWidth : fullSize.width));
+      const targetHeight = compact ? (compactHeightLocked ? compactHeight : 154) : fullSize.height;
+      const height = Math.min(work.height, Math.max(minHeight, targetHeight));
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
           width, height,
           ...(compact && {
             x: camera ? Math.round(work.x + (work.width - width) / 2) : Math.max(work.x, work.x + work.width - width - 16),
-            y: work.y + Math.min(camera ? 4 : 16, work.height - height),
+            y: work.y + Math.max(0, Math.min(camera ? 4 : 16, work.height - height)),
           }),
-          minWidth: Math.min(320, work.width),
-          minHeight: Math.min(work.height, compact ? 100 : 360),
+          minWidth,
+          minHeight,
           frame: false,
           alwaysOnTop: true,
           // Shown without taking focus from the meeting app (see below).
@@ -267,12 +385,60 @@ function createWindow(url) {
     // Typing in the meeting app's chat must not end up in Gloss.
     if (process.env.GLOSS_HIDE_WINDOWS !== "1") child.showInactive();
     floating = child;
+    sendFloatingState();
+    let dragChangedCompactHeight = false;
     child.on("focus", () => child.flashFrame(false));
-    child.on("will-resize", (_, { width, height }) => {
-      if (floatingLayout === "compact") compactWidth = width;
-      else fullSize = { width, height };
+    child.on("will-resize", (_, newBounds, details) => {
+      if (programmaticResize) return;
+      const width = Math.max(320, Math.round(newBounds.width));
+      const height = Math.round(newBounds.height);
+      if (floatingLayout === "compact") {
+        compactWidth = width;
+        const currentHeight = child.getBounds().height;
+        const edge = typeof details?.edge === "string" ? details.edge : "";
+        const verticalEdge = edge.includes("top") || edge.includes("bottom");
+        const heightChanged = verticalEdge ? height !== currentHeight : Math.abs(height - currentHeight) > 1;
+        if (compactHeightLocked || heightChanged) {
+          compactHeight = Math.max(100, height);
+          dragChangedCompactHeight = true;
+          if (!compactHeightLocked) {
+            compactHeightLocked = true;
+            sendFloatingState();
+          }
+        }
+      } else {
+        fullSize = { width, height: Math.max(360, height) };
+      }
+      scheduleSaveFloatingState();
     });
+    child.on("resized", () => {
+      if (programmaticResize) return;
+      const { width, height } = child.getBounds();
+      if (floatingLayout === "compact") {
+        compactWidth = Math.max(320, width);
+        if (compactHeightLocked || dragChangedCompactHeight) {
+          compactHeight = Math.max(100, height);
+          if (!compactHeightLocked) {
+            compactHeightLocked = true;
+            sendFloatingState();
+          }
+        }
+        dragChangedCompactHeight = false;
+      } else {
+        fullSize = { width: Math.max(320, width), height: Math.max(360, height) };
+      }
+      saveFloatingState();
+    });
+    if (process.platform !== "win32" && process.platform !== "darwin") {
+      child.on("resize", () => {
+        if (programmaticResize) return;
+        const { width, height } = child.getBounds();
+        fullSize = { width: Math.max(320, width), height: Math.max(360, height) };
+        scheduleSaveFloatingState();
+      });
+    }
     child.on("closed", () => {
+      if (saveFloatingTimer) saveFloatingState();
       if (floating === child) floating = null;
     });
   });
@@ -318,10 +484,14 @@ app.whenReady().then(async () => {
   );
   const url = await startServer();
   origin = new URL(url).origin;
+  loadFloatingState();
   setupSession();
   createWindow(url);
   for (const [accelerator, name] of Object.entries(SHORTCUTS))
     globalShortcut.register(accelerator, () => main?.webContents.send("shortcut", name));
 });
-app.on("will-quit", () => globalShortcut.unregisterAll());
+app.on("will-quit", () => {
+  if (saveFloatingTimer) saveFloatingState();
+  globalShortcut.unregisterAll();
+});
 app.on("window-all-closed", () => app.quit());

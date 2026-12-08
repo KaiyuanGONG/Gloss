@@ -24,6 +24,17 @@ contextBridge.exposeInMainWorld("glossNative", {
     setFloatingLayout(layout, height) {
       ipcRenderer.send("floating-layout", layout, height);
     },
+    unlockFloatingHeight() {
+      ipcRenderer.send("floating-unlock-height");
+    },
+    onFloatingState(handler) {
+      const listener = (_, state) => handler(state);
+      ipcRenderer.on("floating-state", listener);
+      return () => ipcRenderer.removeListener("floating-state", listener);
+    },
+    getFloatingState() {
+      return ipcRenderer.invoke("floating-get-state");
+    },
   }),
   // The system's folder dialog; resolves with the chosen path, or null.
   pickFolder(current) {

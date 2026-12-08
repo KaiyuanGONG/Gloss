@@ -9,6 +9,7 @@ import {
   Mic,
   MonitorPlay,
   MousePointerClick,
+  RotateCcw,
   Square,
   X,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import {
   cycleOpacity,
   setClickThrough,
   setFloatingLayout,
+  unlockFloatingHeight,
   useFloating,
 } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
@@ -108,6 +110,7 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
   const busy = useGlossStore((s) => s.listening || s.starting);
   const clickThrough = useFloating((s) => s.clickThrough);
   const opacity = useFloating((s) => s.opacity);
+  const compactHeightLocked = useFloating((s) => s.compactHeightLocked);
   const layoutLabel = compact ? t("切换到完整视图", "Switch to full view") : t("切换到紧凑视图", "Switch to compact view");
   return (
     <>
@@ -124,6 +127,19 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
         </span>
         <StatusPill compact />
         <div className="no-drag ml-auto flex items-center gap-0.5">
+          {compactFloatingSupported && compact && compactHeightLocked && (
+            <button
+              type="button"
+              data-floating-reset-height
+              onClick={unlockFloatingHeight}
+              aria-label={t("恢复自动高度", "Reset auto height")}
+              title={t("恢复自动高度", "Reset auto height")}
+              className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-brand hover:bg-surface-2"
+            >
+              <RotateCcw className="size-3.5" />
+              <span className="hidden min-[440px]:inline">{t("恢复自动高度", "Auto height")}</span>
+            </button>
+          )}
           {compactFloatingSupported && (
             <button type="button" onClick={() => setFloatingLayout(compact ? "full" : "compact")}
               aria-label={layoutLabel} title={layoutLabel}
@@ -148,8 +164,8 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
                 onClick={() => setClickThrough(true)}
                 aria-label={t("鼠标穿透", "Click-through")}
                 title={t(
-                  "鼠标穿透：点击会落到下面的会议窗口。按 Ctrl+Alt+Shift+T 恢复",
-                  "Click-through: clicks pass to the window below. Press Ctrl+Alt+Shift+T to restore",
+                  "鼠标穿透：点击会落到下面的会议窗口。需要拖动或调整大小时按 Ctrl+Alt+Shift+T 恢复操作",
+                  "Click-through: clicks pass to the window below. Press Ctrl+Alt+Shift+T to restore interaction when moving or resizing",
                 )}
                 className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
               >
@@ -190,8 +206,8 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
         </div>
       </header>
       {clickThrough && (
-        <p className="shrink-0 bg-brand/10 px-3 py-1 text-center text-[13px] text-brand">
-          {t("鼠标穿透中 · 按 Ctrl+Alt+Shift+T 恢复点击", "Clicks pass through · Ctrl+Alt+Shift+T to restore")}
+        <p data-click-through-banner className="shrink-0 bg-brand/10 px-3 py-1 text-center text-[13px] text-brand">
+          {t("鼠标穿透中 · 需要拖动或调整大小时按 Ctrl+Alt+Shift+T 恢复操作", "Click-through active · Press Ctrl+Alt+Shift+T to restore interaction when moving or resizing")}
         </p>
       )}
     </>

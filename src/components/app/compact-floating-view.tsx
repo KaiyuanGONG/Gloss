@@ -5,12 +5,12 @@ import { TermText } from "./term-text";
 import { FloatingQuestionQueue } from "./floating-question-queue";
 import { SlideCueCard } from "./slide-cues";
 import { useAppearance } from "@/lib/appearance";
-import { setFloatingContentHeight } from "@/lib/floating";
+import { setFloatingContentHeight, useFloating } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
 import { describedScreen, useGlossStore, type ScreenCard } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
 
-function CurrentCaption() {
+function CurrentCaption({ locked = false }: { locked?: boolean }) {
   const { tr: t } = useTr();
   const row = useGlossStore((s) => s.utterances.at(-1));
   const config = useGlossStore((s) => s.config);
@@ -30,11 +30,11 @@ function CurrentCaption() {
     <div data-compact-caption className="px-3.5 py-2.5 [overflow-wrap:anywhere]">
       {source ? (
         <>
-          {(display !== "target" || !hasTranslation) && <p data-asr-draft={interim ? "" : undefined} className={cn("caption-source max-h-24 overflow-y-auto", display === "both" && hasTranslation ? "text-muted" : "text-fg", interim && "caret")}>
+          {(display !== "target" || !hasTranslation) && <p data-asr-draft={interim ? "" : undefined} className={cn("caption-source", !locked && "max-h-24 overflow-y-auto", display === "both" && hasTranslation ? "text-muted" : "text-fg", interim && "caret")}>
             <TermText text={source} notes={!interim && mode !== "off" ? row?.notes : undefined} />
           </p>}
           {display !== "source" && hasTranslation && (
-            <p className="caption-target mt-0.5 max-h-24 overflow-y-auto text-fg">{translation}</p>
+            <p className={cn("caption-target mt-0.5 text-fg", !locked && "max-h-24 overflow-y-auto")}>{translation}</p>
           )}
         </>
       ) : (
@@ -90,6 +90,7 @@ export function CompactFloatingView({ header }: { header: ReactNode }) {
   const content = useRef<HTMLDivElement>(null);
   const screens = useGlossStore((s) => s.screens);
   const screenOn = useGlossStore((s) => s.screenOn);
+  const locked = useFloating((s) => s.compactHeightLocked);
   const [openId, setOpenId] = useState<string>();
   let latest: ScreenCard | undefined;
   if (screenOn) {
@@ -104,24 +105,51 @@ export function CompactFloatingView({ header }: { header: ReactNode }) {
   useLayoutEffect(() => {
     const node = content.current;
     if (!node) return;
+    if (locked) {
+      node.style.removeProperty("--floating-limit");
+      return;
+    }
     const view = node.ownerDocument.defaultView;
     const measure = () => {
-      node.style.setProperty("--floating-limit", Math.min(780, (view?.screen.availHeight || 800) * 0.8) + "px");
+      node.style.setProperty("--floating-limit", (view?.screen.availHeight || 800) + "px");
       setFloatingContentHeight(node.getBoundingClientRect().height);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [locked]);
   return (
-    <div data-floating-layout="compact" className="overflow-hidden bg-bg text-fg">
-      <div ref={content} data-compact-content style={{ maxHeight: "calc(var(--floating-limit, 600px) / var(--ui-zoom, 1))" }} className="flex flex-col">
+    <div
+      data-floating-layout="compact"
+      data-compact-height-locked={locked ? "" : undefined}
+      className={cn(
+        "overflow-hidden bg-bg text-fg",
+        locked && "flex h-[calc(100dvh/var(--ui-zoom,1))] flex-col",
+      )}
+    >
+      <div
+        ref={content}
+        data-compact-content
+        style={locked ? undefined : { maxHeight: "calc(var(--floating-limit, 600px) / var(--ui-zoom, 1))" }}
+        className={cn("flex flex-col", locked && "min-h-0 flex-1")}
+      >
         {header}
-        <SlideCueCard floating />
-        <FloatingQuestionQueue />
-        {latest && <div className="max-h-44 shrink overflow-y-auto"><CompactScreen screens={screens} latest={latest} openId={openId} setOpenId={setOpenId} /></div>}
-        <div className="shrink-0"><CurrentCaption /></div>
+        {locked ? (
+          <div data-compact-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <SlideCueCard floating />
+            <FloatingQuestionQueue />
+            {latest && <CompactScreen screens={screens} latest={latest} openId={openId} setOpenId={setOpenId} />}
+            <CurrentCaption locked />
+          </div>
+        ) : (
+          <>
+            <SlideCueCard floating />
+            <FloatingQuestionQueue />
+            {latest && <div className="max-h-44 shrink overflow-y-auto"><CompactScreen screens={screens} latest={latest} openId={openId} setOpenId={setOpenId} /></div>}
+            <div className="shrink-0"><CurrentCaption /></div>
+          </>
+        )}
       </div>
     </div>
   );

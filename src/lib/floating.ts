@@ -14,6 +14,14 @@ export const floatingSupported =
   typeof window !== "undefined" &&
   (isElectron || "documentPictureInPicture" in window);
 
+type FloatingStatePayload = { compactHeightLocked?: boolean };
+type FloatingNativeBridge = NonNullable<typeof native> & {
+  unlockFloatingHeight?: () => void;
+  onFloatingState?: (handler: (state: FloatingStatePayload) => void) => () => void;
+  getFloatingState?: () => Promise<FloatingStatePayload>;
+};
+const floatingNative = native as FloatingNativeBridge | undefined;
+
 export type FloatingLayout = "compact" | "full";
 export const compactFloatingSupported = isElectron && !!native?.setFloatingLayout;
 const layoutPreference = "gloss-floating-layout";
@@ -27,15 +35,36 @@ function preferredLayout(): FloatingLayout {
 export const useFloating = create<{
   win: Window | null;
   layout: FloatingLayout;
+  compactHeightLocked: boolean;
   /** Desktop app: clicks go through to the meeting app below. */
   clickThrough: boolean;
   opacity: number;
 }>()(() => ({
   win: null,
   layout: preferredLayout(),
+  compactHeightLocked: false,
   clickThrough: false,
   opacity: 1,
 }));
+
+let floatingStateSeq = 0;
+function applyFloatingState(state?: FloatingStatePayload | null) {
+  floatingStateSeq += 1;
+  useFloating.setState({ compactHeightLocked: !!state?.compactHeightLocked });
+}
+function syncFloatingState() {
+  const seq = floatingStateSeq;
+  void floatingNative?.getFloatingState?.()
+    .then((state) => {
+      if (seq === floatingStateSeq && state)
+        useFloating.setState({ compactHeightLocked: !!state.compactHeightLocked });
+    })
+    .catch(() => {});
+}
+if (compactFloatingSupported) {
+  floatingNative?.onFloatingState?.(applyFloatingState);
+  syncFloatingState();
+}
 
 /** Desktop app only (a browser window cannot let clicks through). */
 export const clickThroughSupported = isElectron && !!native?.setClickThrough;
@@ -44,12 +73,12 @@ let contentHeight = initialCompactHeight;
 let lastHeight = 0;
 
 function fitCompact() {
-  const { win, layout } = useFloating.getState();
-  if (!win || layout !== "compact") return;
-  const height = Math.max(100, Math.min(780, Math.ceil(contentHeight)));
+  const { win, layout, compactHeightLocked } = useFloating.getState();
+  if (!win || layout !== "compact" || compactHeightLocked) return;
+  const height = Math.max(100, Math.ceil(contentHeight));
   if (height === lastHeight) return;
   lastHeight = height;
-  native?.setFloatingLayout?.("compact", height);
+  floatingNative?.setFloatingLayout?.("compact", height);
 }
 
 export function setFloatingContentHeight(height: number) {
@@ -58,14 +87,26 @@ export function setFloatingContentHeight(height: number) {
   fitCompact();
 }
 
+export function unlockFloatingHeight() {
+  floatingStateSeq += 1;
+  lastHeight = 0;
+  useFloating.setState({ compactHeightLocked: false });
+  floatingNative?.unlockFloatingHeight?.();
+}
+
 export function setFloatingLayout(layout: FloatingLayout) {
-  if (!compactFloatingSupported || useFloating.getState().layout === layout) return;
+  const { layout: currentLayout, compactHeightLocked } = useFloating.getState();
+  if (!compactFloatingSupported || currentLayout === layout) return;
   contentHeight = initialCompactHeight;
   lastHeight = 0;
   useFloating.setState({ layout });
   try { localStorage.setItem(layoutPreference, layout); } catch { /* use the choice for this session */ }
-  if (layout === "compact") fitCompact();
-  else native?.setFloatingLayout?.("full");
+  if (layout === "compact") {
+    if (compactHeightLocked) floatingNative?.setFloatingLayout?.("compact");
+    else fitCompact();
+  } else {
+    floatingNative?.setFloatingLayout?.("full");
+  }
 }
 
 export function setClickThrough(on: boolean) {
@@ -157,6 +198,7 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
       useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
   });
   useFloating.setState({ win });
+  if (compactFloatingSupported) syncFloatingState();
   fitCompact();
   return win;
 }
