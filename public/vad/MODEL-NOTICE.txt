@@ -1,0 +1,1 @@
+Silero VAD v5 (snakers4/silero-vad, MIT License) is downloaded on first use and cached locally in browser storage; no model binary is committed to this repository.
