@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
@@ -26,15 +27,64 @@ export function tempDir(name) {
   return dir;
 }
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const probe = createTcpServer();
-    probe.on("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
+// Ports >= 1024 rejected by WHATWG Fetch (Node's undici) and Chromium (ERR_UNSAFE_PORT).
+// Windows dynamic TCP range can start at 1024 and randomly hand these out.
+const BLOCKED_PORTS = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
+  6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080,
+]);
+const isSafePort = (port) => port >= 1024 && !BLOCKED_PORTS.has(port);
+
+async function listenSafe(server) {
+  const held = [];
+  try {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          server.off("error", reject);
+          resolve();
+        });
+      });
+      const { port } = server.address();
+      if (isSafePort(port)) return port;
+      const blocker = createTcpServer();
+      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => {
+        blocker.once("error", resolve);
+        blocker.listen(port, "127.0.0.1", resolve);
+      });
+      held.push(blocker);
+    }
+    throw new Error("Could not allocate a Fetch-safe loopback port.");
+  } finally {
+    await Promise.all(held.map((s) => (s.listening ? new Promise((resolve) => s.close(resolve)) : undefined)));
+  }
+}
+
+async function freePort() {
+  const held = [];
+  try {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const probe = createTcpServer();
+      await new Promise((resolve, reject) => {
+        probe.once("error", reject);
+        probe.listen(0, "127.0.0.1", () => {
+          probe.off("error", reject);
+          resolve();
+        });
+      });
       const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
+      if (isSafePort(port)) {
+        await new Promise((resolve) => probe.close(resolve));
+        return port;
+      }
+      held.push(probe);
+    }
+    throw new Error("Could not allocate a Fetch-safe loopback port.");
+  } finally {
+    await Promise.all(held.map((s) => (s.listening ? new Promise((resolve) => s.close(resolve)) : undefined)));
+  }
 }
 
 /**
@@ -175,7 +225,7 @@ export async function fakeProvider() {
       json(404, { error: { message: `no such route: ${route}` } });
     });
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenSafe(server);
   onExit(
     () =>
       new Promise((resolve) => {
@@ -240,7 +290,7 @@ export async function fakeOpenAI({ key = "sk-fake-compat-000000000000", models =
       json(404, { error: { message: `no such route: ${route}` } });
     });
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenSafe(server);
   onExit(
     () =>
       new Promise((resolve) => {
@@ -305,34 +355,77 @@ export async function startGloss(provider, settings = {}, { key = true, keys = {
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     writeFileSync(path.join(dir, name), JSON.stringify(value));
   }
-  const port = await freePort();
   // Saved meetings go to a folder of the test's own, never the real Documents.
   const library = tempDir("library");
-  const env = { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir, GLOSS_LIBRARY_DIR: library, ...extraEnv };
-  // The server loads the project's .env on startup. Explicit empty values
-  // keep it from restoring developer credentials or a proxy in this fixture.
-  for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"])
-    if (!(name in extraEnv)) env[name] = "";
-  const child = spawn(process.execPath, [path.join(root, "server", "index.mjs")], { cwd: root, env, stdio: "ignore" });
-  const stop = () =>
-    new Promise((resolve) => {
-      if (child.exitCode !== null || child.signalCode !== null) return resolve();
-      child.once("exit", resolve);
-      child.kill();
+  for (let startAttempt = 0; startAttempt < 2; startAttempt++) {
+    const port = await freePort();
+    const env = { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir, GLOSS_LIBRARY_DIR: library, ...extraEnv };
+    // The server loads the project's .env on startup. Explicit empty values
+    // keep it from restoring developer credentials or a proxy in this fixture.
+    for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"])
+      if (!(name in extraEnv)) env[name] = "";
+    const child = spawn(process.execPath, [path.join(root, "server", "index.mjs")], {
+      cwd: root, env, stdio: ["ignore", "pipe", "pipe"],
     });
-  onExit(stop);
-  const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 75; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    try {
-      const health = await (await fetch(`${url}/api/health`)).json();
-      if (health.app === "gloss-local") return { url, dir, library, stop, api: (route) => fetch(url + route).then((r) => r.json()) };
-    } catch {
-      /* not up yet */
+    const startup = new AbortController();
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    let childError;
+    child.once("error", (error) => {
+      childError = error;
+      startup.abort();
+    });
+    child.once("exit", () => startup.abort());
+
+    const output = { stdout: "", stderr: "" };
+    for (const stream of ["stdout", "stderr"]) {
+      child[stream].setEncoding("utf8").on("data", (chunk) => {
+        output[stream] = (output[stream] + chunk).slice(-4096);
+      });
     }
+    const stop = async () => {
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+    };
+
+    const url = `http://127.0.0.1:${port}`;
+    const maxProbes = 75;
+    let lastProbeError;
+    for (let i = 0; i < maxProbes && !startup.signal.aborted; i++) {
+      try {
+        await delay(200, undefined, { signal: startup.signal });
+        const response = await fetch(`${url}/api/health`, { signal: startup.signal });
+        const health = await response.json();
+        if (!response.ok || health?.app !== "gloss-local") {
+          throw new Error(`HTTP ${response.status}, expected a successful Gloss health response`);
+        }
+        if (!startup.signal.aborted) {
+          onExit(stop);
+          return { url, dir, library, stop, api: (route) => fetch(url + route).then((r) => r.json()) };
+        }
+      } catch (error) {
+        if (!startup.signal.aborted) lastProbeError = error;
+      }
+    }
+
+    const reason = childError ? `Child process error: ${childError.message}`
+      : startup.signal.aborted ? "Child exited before the health check passed."
+      : `Health check timed out after ${maxProbes} probes.`;
+    await stop();
+    if (startAttempt === 0 && output.stderr.includes("EADDRINUSE")) continue;
+    const cause = lastProbeError?.cause;
+    const lastProbe = [lastProbeError?.message, cause?.code, cause?.message].filter(Boolean).join(" / ");
+    const details = [
+      `The Gloss server did not start at ${url}.`,
+      reason,
+      `Child exit code ${child.exitCode ?? "unavailable"}, signal ${child.signalCode ?? "none"}.`,
+      `Last health probe: ${lastProbe || "none completed"}`,
+      `Child stdout (tail): ${output.stdout.trim() || "(empty)"}`,
+      `Child stderr (tail): ${output.stderr.trim() || "(empty)"}`,
+    ].join("\n");
+    throw new Error(details
+      .replace(/\b(Bearer)\s+[^\s"',;]+/gi, "$1 ***")
+      .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "***"));
   }
-  await stop();
-  throw new Error("The Gloss server did not start. Run `npm run build` first.");
 }
 
 /**

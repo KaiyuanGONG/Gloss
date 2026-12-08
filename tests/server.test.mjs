@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 test("Disconnecting the browser aborts the upstream model; HTTP errors are explicit SSE errors", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "gloss-api-test-"));
@@ -88,5 +91,34 @@ test("Disconnecting the browser aborts the upstream model; HTTP errors are expli
     await new Promise((resolve) => server.close(resolve));
     if (path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep))
       rmSync(dir, { recursive: true });
+  }
+});
+
+test("server/index.mjs exits non-zero without printing ready when its port is already occupied", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gloss-bind-fail-"));
+  const blocker = createTcpServer();
+  await new Promise((resolve, reject) => {
+    blocker.once("error", reject);
+    blocker.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = blocker.address();
+  const entry = fileURLToPath(new URL("../server/index.mjs", import.meta.url));
+  try {
+    const child = spawn(process.execPath, [entry], {
+      env: { ...process.env, PORT: String(port), GLOSS_DATA_DIR: dir, GLOSS_LIBRARY_DIR: path.join(dir, "library") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    const [code, signal] = await new Promise((resolve) => child.once("close", (c, s) => resolve([c, s])));
+    assert.equal(signal, null);
+    assert.equal(code, 1);
+    assert.doesNotMatch(stdout, /Gloss is ready/);
+    assert.match(stderr, /EADDRINUSE/);
+  } finally {
+    await new Promise((resolve) => blocker.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
   }
 });
