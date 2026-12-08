@@ -3,7 +3,7 @@
 // takes the service it goes to ({ name, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { appendSpeechLanguages } from "./transcription-languages.mjs";
-import { isLocalUrl, namedChat, namedEmbed, namedStt, namedVision } from "../src/lib/providers.mjs";
+import { geminiNoThinkingEffort, isLocalUrl, namedChat, namedEmbed, namedStt, namedVision } from "../src/lib/providers.mjs";
 import { fail } from "./errors.mjs";
 import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
 import { parsePacket, transcriptionResult } from "./openrouter.mjs";
@@ -117,12 +117,19 @@ export async function compatChatStream({
       body.max_completion_tokens = maxTokens + headroom;
       if (effectiveEffort) body.reasoning_effort = effectiveEffort;
     } else if (geminiThinking) {
+      const defaultGeminiEffort = effort === "none" ? geminiNoThinkingEffort(model) : effort;
       const effectiveEffort =
-        reasoningMode === "omit" ? undefined : reasoningMode === "low" ? "low" : effort;
+        reasoningMode === "omit"
+          ? undefined
+          : reasoningMode === "low"
+            ? "low"
+            : defaultGeminiEffort;
       const headroom =
-        effectiveEffort && effectiveEffort !== "none" ? (EFFORT_HEADROOM[effectiveEffort] ?? 4096) : 0;
+        effectiveEffort && effectiveEffort !== "none" && effectiveEffort !== "minimal"
+          ? (EFFORT_HEADROOM[effectiveEffort] ?? 4096)
+          : 0;
       body.max_tokens = maxTokens + headroom;
-      if (effectiveEffort === "none") body.temperature = 0;
+      if (effectiveEffort === "none" || effectiveEffort === "minimal") body.temperature = 0;
       if (effectiveEffort) body.reasoning_effort = effectiveEffort;
     } else {
       body.temperature = 0;
@@ -154,7 +161,7 @@ export async function compatChatStream({
       streamOptions = false;
       continue;
     }
-    if ("reasoning_effort" in payload && /reasoning_effort|thinking/i.test(errText)) {
+    if ("reasoning_effort" in payload && /reasoning_effort|thinking|INVALID_ARGUMENT/i.test(errText)) {
       if (geminiThinking && effort === "none" && reasoningMode === "default") {
         reasoningMode = "low";
         continue;

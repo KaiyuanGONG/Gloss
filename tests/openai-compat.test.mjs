@@ -349,3 +349,31 @@ test("Aborted finish_reason, non-string transcriptionResult text, and malformed 
     await assert.rejects(compatEmbed({ baseUrl: BASE, key: "k", model: "bge-m3", inputs: ["a", "b"] }), /语义索引不可用/);
   }
 });
+
+test("Direct Gemini 3.x uses minimal reasoning_effort and retries generic INVALID_ARGUMENT", async (t) => {
+  const gemini = {
+    id: "gemini",
+    name: "Google Gemini",
+    kind: "openai",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    key: "AIza-test",
+  };
+  let calls = mockFetch(t, () => sse(["译文"]));
+  await compatChatStream({ provider: gemini, model: "gemini-3.5-flash-lite", system: "s", user: "u", maxTokens: 120, effort: "none" });
+  assert.equal(calls[0].body.reasoning_effort, "minimal");
+  assert.equal(calls[0].body.temperature, 0);
+  assert.equal(calls[0].body.max_tokens, 120);
+
+  t.mock.restoreAll();
+  calls = mockFetch(t, (_, n) =>
+    n === 1
+      ? Response.json({ error: { status: "INVALID_ARGUMENT", code: 400, message: "Request contains an invalid argument." } }, { status: 400 })
+      : sse(["Fallback Low"]),
+  );
+  const res = await compatChatStream({ provider: gemini, model: "gemini-3.5-flash-lite", system: "s", user: "u", maxTokens: 120, effort: "none" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.reasoning_effort, "minimal");
+  assert.equal(calls[1].body.reasoning_effort, "low");
+  assert.equal("temperature" in calls[1].body, false);
+  assert.equal(res.text, "Fallback Low");
+});

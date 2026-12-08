@@ -11,7 +11,7 @@ import { QUOTA_COST_ASSUMPTIONS, describeProfilePricing, includeInviteUsage, obs
 import { createMainlandQuote, mainlandInviteModels } from "./invite-mainland.mjs";
 import { scheduleProvider, waitForRetry, withRetryAfter } from "./provider-queue.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
-import { OPENROUTER_MODELS } from "../src/lib/providers.mjs";
+import { OPENROUTER_MODELS, geminiNoThinkingEffort } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { SEARCH_NAMES, searchWith } from "./search-services.mjs";
 import { classifyUpstream, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
@@ -314,7 +314,7 @@ function openAICompatChatBody(target, payload) {
   } else {
     body.max_tokens = payload.max_tokens;
     if (typeof payload.temperature === "number") body.temperature = payload.temperature;
-    if (geminiThinking && payload.reasoning?.enabled === false) body.reasoning_effort = "none";
+    if (geminiThinking && payload.reasoning?.enabled === false) body.reasoning_effort = geminiNoThinkingEffort(target.model);
     else if (geminiThinking && payload.reasoning?.effort) {
       body.reasoning_effort = payload.reasoning.effort === "medium" && /gemini-3(?:\.0)?-pro/.test(target.model)
         ? "low" : payload.reasoning.effort;
@@ -666,25 +666,27 @@ export function createInviteGateway({
       return { response, format: "json" };
     }
     const { body, geminiThinking } = openAICompatChatBody(target, payload);
-    let response = await upstreamFetch(upstream.baseUrl + "/chat/completions", {
+    const postChat = (reqBody) => upstreamFetch(upstream.baseUrl + "/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + upstream.key },
-      body: JSON.stringify(body),
+      body: JSON.stringify(reqBody),
       redirect: "error",
       signal,
     });
-    if (response.status === 400 && geminiThinking && body.reasoning_effort === "none") {
-      const failure = await upstreamFailure(response, target, upstreamErrors);
-      if (failure.upstreamInfo?.reason !== "unsupported_parameter") throw failure;
+    let response = await postChat(body);
+    if (response.status === 400 && geminiThinking && (body.reasoning_effort === "none" || body.reasoning_effort === "minimal")) {
+      const failure = await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
+      if (failure.upstreamInfo?.reason !== "unsupported_parameter" && failure.upstreamInfo?.type !== "INVALID_ARGUMENT")
+        throw failure;
       const retryBody = { ...body, reasoning_effort: "low" };
       delete retryBody.temperature;
-      response = await upstreamFetch(upstream.baseUrl + "/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + upstream.key },
-        body: JSON.stringify(retryBody),
-        redirect: "error",
-        signal,
-      });
+      response = await postChat(retryBody);
+      if (response.status === 400) {
+        const retryFailure = await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
+        if (retryFailure.upstreamInfo?.type === "INVALID_ARGUMENT" && !retryFailure.upstreamInfo.reason)
+          retryFailure.upstreamInfo = { ...retryFailure.upstreamInfo, reason: "unsupported_parameter" };
+        throw retryFailure;
+      }
     }
     if (!response.ok || !response.body) throw await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
     return { response, format: "openai-sse" };

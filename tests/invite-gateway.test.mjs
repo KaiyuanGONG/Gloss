@@ -1179,3 +1179,75 @@ test("Invite gateway releases body-read slot before upstream finishes and maps g
     store.close();
   }
 });
+
+test("Direct Gemini 3.x uses minimal reasoning_effort and retries generic 400 INVALID_ARGUMENT before fallback", async (t) => {
+  const store = openInviteStore(":memory:");
+  const token = clientToken();
+  const models = {
+    chat: "gemini::gemini-3.5-flash-lite,openrouter::google/gemini-3.5-flash-lite",
+    vision: "gemini::gemini-3.5-flash-lite,openrouter::google/gemini-3.5-flash-lite",
+    stt: "openai::gpt-4o-mini-transcribe",
+  };
+  store.redeem(store.issue("direct", "direct", { models, limits: { requests: 50, answers: 20 } }).code, token, { directEnabled: true });
+
+  const calls = [];
+  let mode = "ok-on-minimal";
+  const gateway = createInviteGateway({
+    store,
+    upstreamKey: "sk-router-pool",
+    upstreams: { openai: { key: "sk-openai-pool" }, gemini: { key: "AIza-pool" } },
+    directModels: models,
+    logUpstreamError: () => {},
+    upstreamFetch: async (url, init) => {
+      const host = new URL(url).hostname;
+      const body = JSON.parse(init.body);
+      calls.push({ host, body });
+      if (host === "openrouter.ai") {
+        return new Response('data: {"choices":[{"delta":{"content":"backup ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      if (mode === "retry-to-low" && body.reasoning_effort === "minimal") {
+        return Response.json({ error: { status: "INVALID_ARGUMENT", code: 400, message: "Request contains an invalid argument." } }, { status: 400 });
+      }
+      if (mode === "fallback-router") {
+        return Response.json({ error: { status: "INVALID_ARGUMENT", code: 400, message: "Request contains an invalid argument." } }, { status: 400 });
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"gemini ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => { gateway.closeAllConnections(); await new Promise((resolve) => gateway.close(resolve)); store.close(); });
+  const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
+  const send = () => fetch(base + "/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "gemini-3.5-flash-lite", max_tokens: 120, temperature: 0, reasoning: { enabled: false }, messages: [{ role: "user", content: "Hi" }] }),
+  });
+
+  const res1 = await send();
+  assert.equal(res1.status, 200);
+  assert.match(await res1.text(), /gemini ok/);
+  assert.equal(calls[0].body.reasoning_effort, "minimal");
+  assert.equal(calls[0].body.temperature, 0);
+
+  mode = "retry-to-low";
+  calls.length = 0;
+  const res2 = await send();
+  assert.equal(res2.status, 200);
+  assert.match(await res2.text(), /gemini ok/);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.reasoning_effort, "minimal");
+  assert.equal(calls[1].body.reasoning_effort, "low");
+  assert.equal("temperature" in calls[1].body, false);
+
+  mode = "fallback-router";
+  calls.length = 0;
+  const res3 = await send();
+  assert.equal(res3.status, 200);
+  assert.equal(res3.headers.get("X-Gloss-Upstream"), "openrouter");
+  assert.match(await res3.text(), /backup ok/);
+  assert.equal(calls.at(-1).host, "openrouter.ai");
+});

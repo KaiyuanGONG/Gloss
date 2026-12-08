@@ -1,7 +1,7 @@
 import { appendSpeechLanguages, languageHints } from "../../server/transcription-languages.mjs";
 import { claudeThinking } from "../../server/invite-deep-answer.mjs";
 import { readSSE } from "../lib/stream-events.mjs";
-import { namedChat, namedEmbed, namedStt, namedVision } from "../lib/providers.mjs";
+import { geminiNoThinkingEffort, namedChat, namedEmbed, namedStt, namedVision } from "../lib/providers.mjs";
 import type { AiConfig, Effort, ModelOption, Usage } from "../lib/ai.ts";
 import { configError, fields, localize, ProviderError, str, type SavedProvider } from "./provider-settings.ts";
 
@@ -215,6 +215,7 @@ function openAIBody(target: Target, model: string, messages: ChatMessage[], opts
   const openAI = target.provider.kind === "openai" && (gpt5 || /^o[134](?:[-.]|$)/i.test(model));
   const gemini = target.provider.kind === "openai" && new URL(target.provider.baseUrl).hostname === "generativelanguage.googleapis.com"
     && /gemini-(?:2\.5|3)/i.test(model);
+  const geminiEffort = gemini ? (effort === "none" ? geminiNoThinkingEffort(model) : effort) : effort;
   const reasoning = openAI ? {
     max_completion_tokens: maxTokens + THINKING_TOKENS[effort] + (!gpt5 && effort === "none" ? 1024 : 0),
     ...(effort !== "none" ? { reasoning_effort: effort }
@@ -222,7 +223,7 @@ function openAIBody(target: Target, model: string, messages: ChatMessage[], opts
   } : {
     max_tokens: maxTokens + (gemini ? THINKING_TOKENS[effort] : 0),
     ...(!gemini || effort === "none" ? { temperature: opts.temperature ?? 0 } : {}),
-    ...(gemini && effort !== "none" ? { reasoning_effort: effort } : {}),
+    ...(gemini && (effort !== "none" || geminiEffort !== "none") ? { reasoning_effort: geminiEffort } : {}),
   };
   return {
     model, stream: true, messages, ...reasoning,
