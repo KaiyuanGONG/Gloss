@@ -42,3 +42,30 @@ export function recentUpstreamErrors(write = line => console.warn(line)) {
     list: () => [...entries].reverse(),
   };
 }
+
+const GATE_REASONS = new Set([
+  "concurrent_limit",
+  "rate_limit",
+  "invite_inactive",
+  "INVITE_QUOTA_EXHAUSTED",
+  "INVITE_SPEECH_QUOTA_EXHAUSTED",
+  "INVITE_ANSWER_QUOTA_EXHAUSTED",
+  "INVITE_DEEP_QUOTA_EXHAUSTED",
+  "INVITE_SEARCH_QUOTA_EXHAUSTED",
+]);
+
+export function recentGateRejections(now = Date.now) {
+  const entries = [];
+  const totals = {};
+  let total = 0;
+  return {
+    record({ inviteId, route, status, reason }) {
+      if (!inviteId || !GATE_REASONS.has(reason)) return;
+      total++;
+      totals[reason] = (totals[reason] ?? 0) + 1;
+      entries.push({ at: now(), inviteId, route, status, reason });
+      if (entries.length > 50) entries.shift();
+    },
+    summary: () => ({ total, totals: { ...totals }, entries: [...entries].reverse() }),
+  };
+}

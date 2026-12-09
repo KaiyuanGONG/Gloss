@@ -11,10 +11,10 @@ import { QUOTA_COST_ASSUMPTIONS, describeProfilePricing, includeInviteUsage, obs
 import { createMainlandQuote, mainlandInviteModels } from "./invite-mainland.mjs";
 import { scheduleProvider, waitForRetry, withRetryAfter } from "./provider-queue.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
-import { OPENROUTER_MODELS } from "../src/lib/providers.mjs";
+import { OPENROUTER_MODELS, geminiNoThinkingEffort } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { SEARCH_NAMES, searchWith } from "./search-services.mjs";
-import { classifyUpstream, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
+import { classifyUpstream, recentGateRejections, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
 import { appendSpeechLanguages, languageHints } from "./transcription-languages.mjs";
 import { claudeThinking, directDeepSettings } from "./invite-deep-answer.mjs";
 import { routeHealth, streamCompletion } from "./invite-route-health.mjs";
@@ -314,7 +314,7 @@ function openAICompatChatBody(target, payload) {
   } else {
     body.max_tokens = payload.max_tokens;
     if (typeof payload.temperature === "number") body.temperature = payload.temperature;
-    if (geminiThinking && payload.reasoning?.enabled === false) body.reasoning_effort = "none";
+    if (geminiThinking && payload.reasoning?.enabled === false) body.reasoning_effort = geminiNoThinkingEffort(target.model);
     else if (geminiThinking && payload.reasoning?.effort) {
       body.reasoning_effort = payload.reasoning.effort === "medium" && /gemini-3(?:\.0)?-pro/.test(target.model)
         ? "low" : payload.reasoning.effort;
@@ -430,10 +430,12 @@ export function createInviteGateway({
 }) {
   const allowedWebOrigins = parseWebOrigins(webOrigins);
   const upstreamErrors = recentUpstreamErrors(logUpstreamError);
+  const gateRejections = recentGateRejections();
   const health = routeHealth();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
-  const ipv4Invites = new Set(geminiIpv4Fetch && pool.gemini?.baseUrl === DEFAULT_BASES.gemini ? geminiIpv4InviteIds : []);
-  // An IPv6 refusal must not cool down the pilot's IPv4 connection, or vice versa.
+  const geminiIpv4OnOfficial = Boolean(geminiIpv4Fetch && pool.gemini?.baseUrl === DEFAULT_BASES.gemini);
+  const ipv4Invites = new Set(geminiIpv4OnOfficial ? geminiIpv4InviteIds : []);
+  // An IPv6 refusal must not cool down a canary pilot's IPv4 connection, or vice versa.
   const ipv4Health = ipv4Invites.size ? routeHealth() : health;
   for (const [name, service] of [["GLOSS_INVITE_SEARCH", search], ["GLOSS_INVITE_SEARCH_MAINLAND", mainlandSearch]]) {
     if (!service) continue;
@@ -517,6 +519,7 @@ export function createInviteGateway({
     ...admin, store, issueProfile, mainlandEnabled, snapshot, trialApplications,
     signingKey: applications?.signingKey,
     upstreamErrors: upstreamErrors.list,
+    gateRejections: gateRejections.summary,
     routeHealth: health.summary,
     openRouterStatus: openRouterKeyStatus(pool.openrouter, upstreamFetch),
     pricing: () => ({
@@ -559,10 +562,12 @@ export function createInviteGateway({
     next();
   }
   const bodyInFlight = new Map();
+  const maxConcurrentReads = Math.max(1, store.maxActive ?? 12);
   function limitBodyReads(req, res, next) {
     const token = res.locals.invitation.id;
     const active = bodyInFlight.get(token) ?? 0;
-    if (active >= 6) return next(inviteError(429, "Too many concurrent requests."));
+    if (active >= maxConcurrentReads)
+      return next(Object.assign(inviteError(429, "Too many concurrent requests."), { gateReason: "concurrent_limit" }));
     bodyInFlight.set(token, active + 1);
     let released = false;
     const release = () => {
@@ -677,25 +682,27 @@ export function createInviteGateway({
     }
     const { body, geminiThinking } = openAICompatChatBody(target, payload);
     const fetchChat = useGeminiIpv4 && target.provider === "gemini" ? geminiIpv4Fetch : upstreamFetch;
-    let response = await fetchChat(upstream.baseUrl + "/chat/completions", {
+    const postChat = (reqBody) => fetchChat(upstream.baseUrl + "/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + upstream.key },
-      body: JSON.stringify(body),
+      body: JSON.stringify(reqBody),
       redirect: "error",
       signal,
     });
-    if (response.status === 400 && geminiThinking && body.reasoning_effort === "none") {
-      const failure = await upstreamFailure(response, target, upstreamErrors);
-      if (failure.upstreamInfo?.reason !== "unsupported_parameter") throw failure;
+    let response = await postChat(body);
+    if (response.status === 400 && geminiThinking && (body.reasoning_effort === "none" || body.reasoning_effort === "minimal")) {
+      const failure = await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
+      if (failure.upstreamInfo?.reason !== "unsupported_parameter" && failure.upstreamInfo?.type !== "INVALID_ARGUMENT")
+        throw failure;
       const retryBody = { ...body, reasoning_effort: "low" };
       delete retryBody.temperature;
-      response = await fetchChat(upstream.baseUrl + "/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + upstream.key },
-        body: JSON.stringify(retryBody),
-        redirect: "error",
-        signal,
-      });
+      response = await postChat(retryBody);
+      if (response.status === 400) {
+        const retryFailure = await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
+        if (retryFailure.upstreamInfo?.type === "INVALID_ARGUMENT" && !retryFailure.upstreamInfo.reason)
+          retryFailure.upstreamInfo = { ...retryFailure.upstreamInfo, reason: "unsupported_parameter" };
+        throw retryFailure;
+      }
     }
     if (!response.ok || !response.body) throw await upstreamFailure(response, target, upstreamErrors, upstream.baseUrl);
     return { response, format: "openai-sse" };
@@ -714,8 +721,8 @@ export function createInviteGateway({
       const payload = makePayload(req.body, publicModels, chatChains, res.locals.invitation.profile, purpose);
       let chain = speech ? sttChain : chatChains.get(payload.model);
       const token = res.locals.inviteToken;
-      const useGeminiIpv4 = ipv4Invites.has(res.locals.invitation.id);
-      const geminiHealth = useGeminiIpv4 ? ipv4Health : health;
+      const useGeminiIpv4 = geminiIpv4OnOfficial && (!ipv4Invites.size || ipv4Invites.has(res.locals.invitation.id));
+      const geminiHealth = ipv4Invites.size && useGeminiIpv4 ? ipv4Health : health;
       const mainland = res.locals.invitation.profile === "mainland";
       if (purpose === "translate" && !mainland && publicModels.chat !== payload.model) {
         const extra = chatChains.get(publicModels.chat).filter(t =>
@@ -863,10 +870,19 @@ export function createInviteGateway({
   relay("chat/completions", chatPayload);
   relay("audio/transcriptions", speechPayload);
   app.use((_req, res) => res.status(404).json({ error: { message: "Unknown meeting endpoint." } }));
-  app.use((error, _req, res, _next) => {
+  app.use((error, req, res, _next) => {
+    const status = Number.isInteger(error.status) ? error.status : 502;
+    const gateReason = error.gateReason ?? (typeof error.code === "string" && error.code.endsWith("_QUOTA_EXHAUSTED") ? error.code : null);
+    const inviteId = res.locals?.invitation?.id ?? error.inviteId;
+    if (gateReason && inviteId) {
+      const route = req.path === "/v1/audio/transcriptions" ? "stt"
+        : req.path === "/v1/chat/completions" ? "chat"
+        : req.path === "/v1/search" ? "search"
+        : "status";
+      gateRejections.record({ inviteId, route, status, reason: gateReason });
+    }
     if (res.destroyed) return;
     if (res.headersSent) return res.destroy();
-    const status = Number.isInteger(error.status) ? error.status : 502;
     // In particular, never echo parse errors containing request text, codes or credentials.
     const message = error.type ? "Invalid meeting request." : error.status ? error.message : "The meeting gateway could not complete this request.";
     const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_ISSUE_DELETED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;

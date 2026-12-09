@@ -212,6 +212,9 @@ export const namedStt = (model) => STT_HINT.test(model);
 export const namedEmbed = (model) => EMBED_HINT.test(model) && !/rerank/i.test(model);
 /** A model that takes a conversation: not a speech, embedding, reranking or image model. */
 export const namedChat = (model) => !namedStt(model) && !namedEmbed(model) && !NOT_CHAT.test(model);
+/** Lowest non-thinking reasoning_effort supported by a direct Gemini model. */
+export const geminiNoThinkingEffort = (model) =>
+  /^gemini-3(?:[.-]|$)/i.test(String(model ?? "").replace(/^google\//i, "")) ? "minimal" : "none";
 
 export const STT_ENGINES = ["auto", "cloud", "browser", "local"];
 /**

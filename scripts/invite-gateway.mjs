@@ -56,7 +56,7 @@ function run() {
   const store = openInviteStore(file, {
     perMinute: positive(env.GLOSS_INVITE_PER_MINUTE, 120, "GLOSS_INVITE_PER_MINUTE"),
     totalRequests: positive(env.GLOSS_INVITE_REQUESTS, 6000, "GLOSS_INVITE_REQUESTS"),
-    maxActive: positive(env.GLOSS_INVITE_MAX_ACTIVE, 6, "GLOSS_INVITE_MAX_ACTIVE"),
+    maxActive: positive(env.GLOSS_INVITE_MAX_ACTIVE, 12, "GLOSS_INVITE_MAX_ACTIVE"),
   });
   if (command === "serve") {
     const auth = env.GLOSS_INVITE_ADMIN === "1" ? openAdminAuth(file) : undefined;
@@ -66,7 +66,9 @@ function run() {
       const geminiIpv4InviteIds = (env.GLOSS_INVITE_GEMINI_IPV4_INVITE_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
       if (geminiIpv4InviteIds.some(id => !/^[a-f0-9]{24}$/.test(id)))
         throw new Error("GLOSS_INVITE_GEMINI_IPV4_INVITE_IDS must contain comma-separated invitation IDs.");
-      if (geminiIpv4InviteIds.length) geminiIpv4Agent = new Agent({ connect: { family: 4 }, autoSelectFamily: false });
+      const geminiIpv4Enabled = env.GLOSS_INVITE_GEMINI_IPV4 !== "0" &&
+        (Boolean(env.GLOSS_INVITE_GEMINI_API_KEY?.trim()) || geminiIpv4InviteIds.length > 0);
+      if (geminiIpv4Enabled) geminiIpv4Agent = new Agent({ connect: { family: 4 }, autoSelectFamily: false });
       const app = createInviteGateway({
         store,
         upstreamKey: env.GLOSS_INVITE_OPENROUTER_API_KEY,

@@ -261,4 +261,16 @@ test("browser chat uses stall-based timeouts: retries silent first-token stall, 
   await route(r5, "/api/config", "PUT", { privacy: true });
   await assert.rejects(() => pending, { name: "AbortError" });
   assert.equal(calls, 1);
+
+  // 6) Trial gateway INVITE_*_QUOTA_EXHAUSTED maps to kind="config" with specific bilingual message (no false retry).
+  calls = 0;
+  const r6 = await setupRuntime(() => {
+    calls++;
+    return Response.json({ error: { message: "Invitation request limit reached.", code: "INVITE_SPEECH_QUOTA_EXHAUSTED" } }, { status: 429 });
+  });
+  await assert.rejects(() => Array.fromAsync(r6.chat("answer", [{ role: "user", content: "hi" }], { lang: "zh" })),
+    { kind: "config", code: "INVITE_SPEECH_QUOTA_EXHAUSTED", message: "这份邀请的听写额度已用完。" });
+  assert.equal(calls, 1, "config-kind quota exhaustion must not trigger stall/provider retry");
+  await assert.rejects(() => Array.fromAsync(r6.chat("answer", [{ role: "user", content: "hi" }], { lang: "en" })),
+    { kind: "config", code: "INVITE_SPEECH_QUOTA_EXHAUSTED", message: "This invitation's transcription quota has been used up." });
 });

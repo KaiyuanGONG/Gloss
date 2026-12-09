@@ -123,18 +123,18 @@ main { max-width: 1180px; margin: 0 auto; padding: clamp(16px, 3vw, 28px) clamp(
 .metric-note { font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
 .metric.warn .metric-value, .metric.warn .metric-note { color: var(--warn); }
 
-#upstream-errors { margin-top: 12px; padding: 0; border-radius: var(--radius-lg); }
-#upstream-errors > summary { cursor: pointer; padding: 10px 16px; font-size: 13px; font-weight: 600; color: var(--muted);
+#upstream-errors, #gateway-rejections { margin-top: 12px; padding: 0; border-radius: var(--radius-lg); }
+#upstream-errors > summary, #gateway-rejections > summary { cursor: pointer; padding: 10px 16px; font-size: 13px; font-weight: 600; color: var(--muted);
   user-select: none; border-radius: var(--radius-lg); transition: background-color .15s, color .15s; }
-#upstream-errors > summary:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); color: var(--fg); }
-#upstream-errors[open] { padding-bottom: 14px; }
-#upstream-errors[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0; margin-bottom: 10px; }
-#upstream-errors > :not(summary) { padding-inline: 16px; }
-#route-recovery:not(:empty) { margin-bottom: 8px; }
+#upstream-errors > summary:hover, #gateway-rejections > summary:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); color: var(--fg); }
+#upstream-errors[open], #gateway-rejections[open] { padding-bottom: 14px; }
+#upstream-errors[open] > summary, #gateway-rejections[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0; margin-bottom: 10px; }
+#upstream-errors > :not(summary), #gateway-rejections > :not(summary) { padding-inline: 16px; }
+#route-recovery:not(:empty), #gateway-rejections-totals:not(:empty) { margin-bottom: 8px; }
 #route-outcomes caption { text-align: left; font-size: 12px; color: var(--faint); margin-bottom: 6px; }
 #route-outcomes th, #route-outcomes td { padding: 8px 10px; font-size: 13px; }
-#upstream-error-list { margin: 10px 0 0; padding-left: 34px; display: grid; gap: 4px; }
-#upstream-error-list:empty { display: none; }
+#upstream-error-list, #gateway-rejection-list { margin: 10px 0 0; padding-left: 34px; display: grid; gap: 4px; }
+#upstream-error-list:empty, #gateway-rejection-list:empty { display: none; }
 
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 12px; flex-wrap: wrap; }
 .list-title { font-size: 20px; }
@@ -307,7 +307,7 @@ dialog.confirm p { color: var(--muted); margin: 8px 0 4px; overflow-wrap: anywhe
   .refresh-text { display: none; }
   .refresh-icon { margin-right: 0; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  #upstream-errors { margin-top: 8px; }
+  #upstream-errors, #gateway-rejections { margin-top: 8px; }
   .metric { padding: 12px; }
   .metric-value { font-size: 21px; }
   .toolbar { margin-top: 18px; }

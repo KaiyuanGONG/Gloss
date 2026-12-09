@@ -37,7 +37,7 @@ function loginAttempts() {
 }
 
 export function attachInviteAdmin(app, {
-  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, signingKey, openRouterStatus, modelSummary, upstreamErrors, routeHealth, pricing,
+  auth, store, publicAddress, linkAddress, issueProfile, mainlandEnabled, snapshot, trialApplications, signingKey, openRouterStatus, modelSummary, upstreamErrors, gateRejections, routeHealth, pricing,
 }) {
   const base = new URL(publicAddress);
   const secure = base.protocol === "https:";
@@ -132,6 +132,7 @@ export function attachInviteAdmin(app, {
     ...store.overview(),
     openrouter: await openRouterStatus(),
     upstreamErrors: upstreamErrors?.() ?? [],
+    gateRejections: gateRejections?.() ?? null,
     routeHealth: routeHealth?.(),
     defaultLimits: store.getAllDefaultLimits(),
     pricing: pricing?.() ?? null,

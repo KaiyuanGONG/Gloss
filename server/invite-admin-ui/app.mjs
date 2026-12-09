@@ -387,6 +387,40 @@ function renderOverview(data) {
   el("upstream-error-list").replaceChildren(...Array.from(grouped, ([label, row]) =>
     node("li", "", `${when(row.latest) ?? "最近"} · ${label} · ${row.count} 次`)));
   el("upstream-errors").hidden = !errors.length && !purposes.length;
+
+  const rejections = data?.gateRejections;
+  const rejectionEntries = rejections?.entries ?? [];
+  const rejectionTotals = rejections?.totals ?? {};
+  const rejectionTotal = Number(rejections?.total) || 0;
+  const gateNames = {
+    concurrent_limit: "单邀请并发超上限（429）",
+    rate_limit: "每分钟请求超上限（429）",
+    invite_inactive: "邀请到期或已撤销（403）",
+    INVITE_SPEECH_QUOTA_EXHAUSTED: "听写额度已用完（429）",
+    INVITE_ANSWER_QUOTA_EXHAUSTED: "普通问答额度已用完（429）",
+    INVITE_DEEP_QUOTA_EXHAUSTED: "深度问答额度已用完（429）",
+    INVITE_SEARCH_QUOTA_EXHAUSTED: "联网查询额度已用完（429）",
+    INVITE_QUOTA_EXHAUSTED: "总请求或预算额度已用完（429）",
+  };
+  const gateRoutes = { stt: "听写", chat: "对话/翻译", search: "联网", status: "状态检查" };
+  const rejectionsPanel = el("gateway-rejections");
+  if (rejectionsPanel) {
+    el("gateway-rejections-summary").textContent = rejectionTotal ? `网关限流与额度拦截（共 ${rejectionTotal} 次）` : "网关限流与额度拦截";
+    el("gateway-rejections-totals").textContent = Object.entries(rejectionTotals)
+      .filter(([, n]) => n > 0)
+      .map(([key, n]) => `${gateNames[key] ?? key} ${n} 次`)
+      .join(" · ");
+    const groupedRejections = new Map();
+    for (const r of rejectionEntries) {
+      const label = [`邀请 ${r.inviteId}`, gateRoutes[r.route] ?? r.route, gateNames[r.reason] ?? r.reason].filter(Boolean).join(" · ");
+      const row = groupedRejections.get(label) ?? { latest: r.at, count: 0 };
+      row.count++;
+      groupedRejections.set(label, row);
+    }
+    el("gateway-rejection-list").replaceChildren(...Array.from(groupedRejections, ([label, row]) =>
+      node("li", "", `${when(row.latest) ?? "最近"} · ${label} · ${row.count} 次`)));
+    rejectionsPanel.hidden = !rejectionTotal && !rejectionEntries.length;
+  }
 }
 
 // ---- Invitations -----------------------------------------------------------

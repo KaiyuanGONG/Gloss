@@ -807,6 +807,15 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
             notes: { primaryFailures: 1, skipped: 0, backupSuccesses: 1, failures: 0, clientAborted: 2, truncated: 0, reasons: {} },
           },
         },
+        gateRejections: {
+          total: 3,
+          totals: { concurrent_limit: 2, INVITE_SPEECH_QUOTA_EXHAUSTED: 1 },
+          entries: [
+            { at: now, inviteId: "a1b2c3d4e5f60718293a4b5c", route: "stt", status: 429, reason: "INVITE_SPEECH_QUOTA_EXHAUSTED" },
+            { at: now - 5000, inviteId: "a1b2c3d4e5f60718293a4b5c", route: "chat", status: 429, reason: "concurrent_limit" },
+            { at: now - 9000, inviteId: "a1b2c3d4e5f60718293a4b5c", route: "chat", status: 429, reason: "concurrent_limit" },
+          ],
+        },
       },
     });
   });
@@ -830,6 +839,18 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
 
   const cells = await page.locator("#route-outcome-list tr td").allTextContents();
   assert.deepEqual(cells, ["笔记", "1", "0", "1", "0", "2", "0", ""]);
+
+  const gatePanel = page.locator("#gateway-rejections");
+  await gatePanel.waitFor({ state: "visible" });
+  assert.equal(await page.locator("#gateway-rejections-summary").textContent(), "网关限流与额度拦截（共 3 次）");
+  const gateCollapsed = await gatePanel.boundingBox();
+  assert.ok(gateCollapsed.height <= 56, `collapsed gateway rejections bar stays compact (got ${gateCollapsed.height}px)`);
+  await gatePanel.locator("summary").click();
+  assert.equal(await page.locator("#gateway-rejections-totals").textContent(), "单邀请并发超上限（429） 2 次 · 听写额度已用完（429） 1 次");
+  const gateItems = await page.locator("#gateway-rejection-list li").allTextContents();
+  assert.equal(gateItems.length, 2);
+  assert.match(gateItems[0], /邀请 a1b2c3d4e5f60718293a4b5c · 听写 · 听写额度已用完（429） · 1 次$/);
+  assert.match(gateItems[1], /邀请 a1b2c3d4e5f60718293a4b5c · 对话\/翻译 · 单邀请并发超上限（429） · 2 次$/);
 });
 
 test("Default quotas persist per profile, live list-price cost estimates include historical averages, and application notes render safely", options, async (t) => {

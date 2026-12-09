@@ -159,6 +159,11 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
         </table></div>
         <ol id="upstream-error-list" class="hint"></ol>
       </details>
+      <details class="card" id="gateway-rejections" hidden>
+        <summary id="gateway-rejections-summary">网关限流与额度拦截</summary>
+        <p id="gateway-rejections-totals" class="hint"></p>
+        <ol id="gateway-rejection-list" class="hint"></ol>
+      </details>
       <div class="toolbar">
         ${allowApplications ? `<div class="tabs" role="tablist" aria-label="列表">
           <button type="button" role="tab" id="tab-invites" aria-selected="true" aria-controls="panel-invites">邀请</button>
