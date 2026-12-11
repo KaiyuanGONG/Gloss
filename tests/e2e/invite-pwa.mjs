@@ -1,4 +1,4 @@
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import express from "express";
@@ -12,8 +12,7 @@ export async function startInvitePwa(t) {
   await access(path.join(directory, "manifest.webmanifest"));
   const app = express();
   app.use(express.static(directory));
-  const assets = app.listen(0, "127.0.0.1");
-  await once(assets, "listening");
+  const assets = await listenSafe(app);
   t.after(() => {
     assets.closeAllConnections();
     return new Promise(resolve => assets.close(resolve));

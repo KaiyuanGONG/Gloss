@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { openAdminAuth, ADMIN_SESSION_MS } from "../server/invite-admin-auth.mjs";
@@ -31,8 +31,7 @@ test("operator login codes are single use, expire after ten minutes, and create 
 
 test("the operator signs in, issues one invitation on retry, sees its activation and revokes it", async (t) => {
   const auth = openAdminAuth(":memory:"), store = openInviteStore(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => { await new Promise(r => server.close(r)); auth.close(); store.close(); });
   const origin = "http://127.0.0.1:" + server.address().port;
   const options = { store, upstreamKey: "test", upstreams: { openai: "test-openai" },
@@ -137,8 +136,7 @@ test("the operator signs in, issues one invitation on retry, sees its activation
 
 test("Bulk deletion is session-protected and uses explicit revoked IDs across all matching pages", async (t) => {
   const auth = openAdminAuth(":memory:"), store = openInviteStore(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => { await new Promise(r => server.close(r)); auth.close(); store.close(); });
   const origin = "http://127.0.0.1:" + server.address().port;
   server.on("request", createInviteGateway({ store, upstreamKey: "test", admin: { auth, publicAddress: origin + "/v1" } }));
@@ -178,8 +176,7 @@ test("Bulk deletion is session-protected and uses explicit revoked IDs across al
 
 test("Admins can save per-profile default limits, issue up to 100,000 requests and $10 mainland budgets, and inspect list pricing", async (t) => {
   const auth = openAdminAuth(":memory:"), store = openInviteStore(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); auth.close(); store.close(); });
   const origin = "http://127.0.0.1:" + server.address().port;
   server.on("request", createInviteGateway({

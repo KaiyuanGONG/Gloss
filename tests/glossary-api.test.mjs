@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,9 +16,7 @@ writeFileSync(path.join(directory, "secrets.json"), JSON.stringify({ providers: 
 
 const { createApp } = await import("../server/app.mjs");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
-});
+const server = await listenSafe(app);
 const localBase = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 

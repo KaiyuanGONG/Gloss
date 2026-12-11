@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -206,15 +207,13 @@ test("The answer model gets numbered results to cite as [W1]", () => {
 });
 
 test("The local HTTP API redeems, searches, and reports the last search spent without a personal key", async (t) => {
-  const { once } = await import("node:events");
   const { createApp } = await import("../server/app.mjs");
   const { createInviteGateway } = await import("../server/invite-gateway.mjs");
   const { openInviteStore } = await import("../server/invite-store.mjs");
   const store = openInviteStore(":memory:");
   const invitation = store.issue("last search", "default", { limits: { requests: 9, webSearches: 1 } });
-  const gateway = createInviteGateway({ store, upstreamKey: "fixture-model", search: { kind: "tavily", key: "fixture-search" } }).listen(0, "127.0.0.1");
-  const app = createApp().listen(0, "127.0.0.1");
-  await Promise.all([once(gateway, "listening"), once(app, "listening")]);
+  const gateway = await listenSafe(createInviteGateway({ store, upstreamKey: "fixture-model", search: { kind: "tavily", key: "fixture-search" } }));
+  const app = await listenSafe(createApp());
   t.after(() => { gateway.close(); app.close(); store.close(); });
   const base = `http://127.0.0.1:${app.address().port}/api/`;
   const inviteUrl = `http://127.0.0.1:${gateway.address().port}/v1#invite=${invitation.code}`;
@@ -280,13 +279,11 @@ test("A status response cannot authorize search with a replacement lease or with
 test("Switching the search account during query generation skips the search and completes the answer", { timeout: 7000 }, async (t) => {
   const { createApp } = await import("../server/app.mjs");
   const { saveProviders, saveProviderKey } = await import("../server/config.mjs");
-  const { once } = await import("node:events");
   saveProviders([{ id: "fixture-chat", kind: "openai", name: "Fixture", baseUrl: "https://chat.example/v1", defaults: { chat: "test-model" } }],
     { inviteService: null });
   saveProviderKey("fixture-chat", "fixture-chat-key");
   setSearch({ kind: "tavily", key: "fixture-old-account" });
-  const app = createApp().listen(0, "127.0.0.1");
-  await once(app, "listening");
+  const app = await listenSafe(createApp());
   t.after(() => app.close());
   const releaseQuery = Promise.withResolvers();
   const queryStarted = Promise.withResolvers();
@@ -315,13 +312,11 @@ test("Switching the search account during query generation skips the search and 
 test("A truncated deep answer continues from its previous text and sources without spending another search", async t => {
   const { createApp } = await import("../server/app.mjs");
   const { saveProviders, saveProviderKey } = await import("../server/config.mjs");
-  const { once } = await import("node:events");
   const provider = { id: "fixture-chat", kind: "openai", name: "Fixture", baseUrl: "https://chat.example/v1", defaults: { chat: "test-model" } };
   saveProviders([provider], { inviteService: null });
   saveProviderKey(provider.id, "fixture-chat-key");
   setSearch({ kind: "tavily", key: "fixture-search-key" });
-  const app = createApp().listen(0, "127.0.0.1");
-  await once(app, "listening");
+  const app = await listenSafe(createApp());
   t.after(() => app.close());
   const ask = async body => (await (await realFetch(`http://127.0.0.1:${app.address().port}/api/ask`, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).text())

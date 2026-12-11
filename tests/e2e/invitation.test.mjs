@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import test from "node:test";
 import { createInviteGateway, defaultInviteModels } from "../../server/invite-gateway.mjs";
 import { openInviteStore } from "../../server/invite-store.mjs";
@@ -31,8 +31,7 @@ test("The distribution page, PWA and local app share one invitation, with separa
       return fetch(upstream.url + route, options);
     },
   });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   try {
     const base = "http://127.0.0.1:" + server.address().port + "/v1";
     const url = base + "#invite=" + issued.code;

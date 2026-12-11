@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -15,9 +16,7 @@ test("Disconnecting the browser aborts the upstream model; HTTP errors are expli
   process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
   const { createApp } = await import("../server/app.mjs");
   const app = createApp();
-  const server = await new Promise((resolve) => {
-    const s = app.listen(0, "127.0.0.1", () => resolve(s));
-  });
+  const server = await listenSafe(app);
   const local = `http://127.0.0.1:${server.address().port}`;
   const nativeFetch = globalThis.fetch;
   let fail = false,

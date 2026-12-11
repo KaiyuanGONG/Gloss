@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -17,9 +18,7 @@ const { compatTranscribe } = await import("../server/openai-compat.mjs");
 const { transcribeAudio } = await import("../server/llm.mjs");
 const { transcribe } = await import("../server/openrouter.mjs");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const base = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 const upstream = [];

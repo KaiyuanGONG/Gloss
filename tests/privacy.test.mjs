@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -33,14 +34,12 @@ const fakeLocal = createServer((req, res) => {
     res.end("data: [DONE]\n\n");
   });
 });
-await new Promise((resolve) => fakeLocal.listen(0, "127.0.0.1", resolve));
+await listenSafe(fakeLocal);
 const localUrl = `http://127.0.0.1:${fakeLocal.address().port}/v1`;
 
 const { createApp } = await import("../server/app.mjs");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const base = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 const cloud = [];
@@ -205,14 +204,14 @@ test("A local service that redirects is not followed, wherever the request came 
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ data: [{ id: "qwen3:8b" }] }));
   });
-  await new Promise((resolve) => target.listen(0, "127.0.0.1", resolve));
+  await listenSafe(target);
   const away = `http://127.0.0.1:${target.address().port}`;
   const redirecting = createServer((req, res) => {
     req.resume();
     res.writeHead(302, { Location: `${away}${req.url}` });
     res.end();
   });
-  await new Promise((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+  await listenSafe(redirecting);
   const hop = `http://127.0.0.1:${redirecting.address().port}/v1`;
   passThrough.push(hop, away);
   try {

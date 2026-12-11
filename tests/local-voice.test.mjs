@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -69,7 +69,7 @@ test("status, explicit preparation, and Chinese speech stay separate and report 
   };
   const engine = { async warm() {}, async speak(input) { requests.push(input); return Buffer.from("RIFF"); }, stop() {} };
   attachLocalVoice(app, { available: true, cache, engine });
-  const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = await listenSafe(app);
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const url = "http://127.0.0.1:" + server.address().port + "/api/local-voice/";
   const post = (route, input = {}) => fetch(url + route, {

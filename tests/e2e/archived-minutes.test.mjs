@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -13,7 +13,7 @@ test("archive precedes minutes, failed background work is retryable from replay,
 }, async () => {
   const provider = await fakeProvider();
   let gate = Promise.withResolvers(), entered = Promise.withResolvers(), calls = 0;
-  const proxy = createServer(async (req,res) => {
+  const proxy = await listenSafe(createServer(async (req,res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
@@ -27,8 +27,7 @@ test("archive precedes minutes, failed background work is retryable from replay,
       method:req.method, headers:{"Content-Type":"application/json"}, ...(body && {body}) });
     res.writeHead(upstream.status, {"Content-Type":upstream.headers.get("content-type")});
     res.end(Buffer.from(await upstream.arrayBuffer()));
-  }).listen(0,"127.0.0.1");
-  await once(proxy,"listening");
+  }));
   const id = "mtg_archive_minutes_01";
   const now = Date.now();
   const session = { meetingId:id, source:"mic", title:"Archive-first fixture", screens:[],

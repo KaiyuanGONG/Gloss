@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -18,8 +18,7 @@ async function gateway(t, { applications = false, ...config } = {}) {
   const auth = applications ? openAdminAuth(":memory:") : undefined;
   const windowsExe = path.join(tempDir("invite-distribution"), "Gloss-Setup.exe");
   await writeFile(windowsExe, Buffer.from([0x4d, 0x5a, 0, 1]));
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   const origin = "http://127.0.0.1:" + server.address().port;
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));

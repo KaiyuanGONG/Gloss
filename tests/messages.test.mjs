@@ -1,4 +1,5 @@
 // Server messages in English for the English interface; Chinese stays the default.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -105,9 +106,7 @@ test("The server answers in English when the English interface asks, in Chinese 
   process.env.GLOSS_DATA_DIR = dir;
   process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
   const { createApp } = await import("../server/app.mjs");
-  const server = await new Promise((resolve) => {
-    const s = createApp().listen(0, "127.0.0.1", () => resolve(s));
-  });
+  const server = await listenSafe(createApp());
   t.after(() => {
     server.close();
     rmSync(dir, { recursive: true, force: true });

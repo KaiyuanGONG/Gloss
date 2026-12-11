@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,9 +13,7 @@ process.env.GLOSS_DATA_DIR = directory;
 process.env.GLOSS_LIBRARY_DIR = path.join(directory, "library");
 const { migrateSettings } = await import("../server/config.mjs");
 const { createApp } = await import("../server/app.mjs");
-const server = await new Promise((resolve) => {
-  const listener = createApp().listen(0, "127.0.0.1", () => resolve(listener));
-});
+const server = await listenSafe(createApp());
 const local = `http://127.0.0.1:${server.address().port}`;
 test.after(async () => {
   await new Promise((resolve) => server.close(resolve));

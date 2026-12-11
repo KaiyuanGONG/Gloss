@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -29,7 +30,7 @@ const fixture = createServer(async (req, res) => {
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end('data: {"choices":[{"delta":{"content":"Transcribed table row: 72 units"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
 });
-await new Promise(r => fixture.listen(0, "127.0.0.1", r));
+await listenSafe(fixture);
 const config = {
   version: 2, onboarded: true, providers: [{ id: "local", kind: "local", name: "Fixture Vision",
     baseUrl: `http://127.0.0.1:${fixture.address().port}/v1`, defaults: { vision: "fixture-vision", embed: "fixture-embed" } }], roles: {},
@@ -41,8 +42,7 @@ const { addDocument, documents, deleteDocument, publicDocs, dropMeetingDocuments
 const { keepScanFiles, dropScanFiles, scanText } = await import("../server/document-scans.mjs");
 const { patchSettings } = await import("../server/config.mjs");
 ignoreDeveloperEnv.mock.restore();
-const app = createApp().listen(0, "127.0.0.1");
-await new Promise(r => app.once("listening", r));
+const app = await listenSafe(createApp());
 const base = `http://127.0.0.1:${app.address().port}`;
 test.after(async () => {
   for (const s of [app, fixture]) {

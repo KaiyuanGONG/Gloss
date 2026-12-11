@@ -4,7 +4,7 @@
 // edge of the screen, and every control a thumb needs must be reachable.
 // Also check first-run setup and the space left above the phone keyboard.
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -342,9 +342,8 @@ test("First-run Web App guide fits all three steps at 360×780", options, async 
   // The default build uses a local server. Run the web-only entry so step 3
   // comes from a fresh browser database and shows the online storage text.
   const { build } = await import("vite");
-  const listener = createServer().listen(0, "127.0.0.1");
+  const listener = await listenSafe(createServer());
   t.after(() => new Promise((resolve) => listener.close(resolve)));
-  await once(listener, "listening");
   const url = `http://127.0.0.1:${listener.address().port}`;
   const outDir = tempDir("mobile-web");
   await build({

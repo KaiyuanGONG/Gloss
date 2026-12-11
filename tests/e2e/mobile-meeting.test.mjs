@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -110,8 +110,7 @@ test("A phone invitation works in six touch viewports and preserves the same mee
       return stream("这次发布需要什么？");
     }
   });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); store.close(); });
   const { context, page } = await phone(t, { width: 390, height: 844 });
   let redemptions = 0;

@@ -1,6 +1,7 @@
 // The session modes through the local server: settings from earlier versions,
 // the slide that goes with a question, notes and minutes for the mode, the
 // email a lecture's notes leave out, and the presentation in the session file.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -14,9 +15,7 @@ process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
 const { createApp } = await import("../server/app.mjs");
 const { meetingFolder } = await import("../server/history.mjs");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const local = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 test.after(async () => {

@@ -2,6 +2,7 @@
 // the embedding model changes, that document is searched by keywords (vectors
 // of two models cannot be compared), the library says so, and it can be
 // indexed again.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -31,7 +32,7 @@ const fake = createServer((req, res) => {
     res.end("{}");
   });
 });
-await new Promise((resolve) => fake.listen(0, "127.0.0.1", resolve));
+await listenSafe(fake);
 const local = `http://127.0.0.1:${fake.address().port}/v1`;
 writeFileSync(
   path.join(dir, "settings.json"),
@@ -39,8 +40,7 @@ writeFileSync(
 );
 
 const { createApp } = await import("../server/app.mjs");
-const app = createApp().listen(0, "127.0.0.1");
-await new Promise((resolve) => app.once("listening", resolve));
+const app = await listenSafe(createApp());
 const base = `http://127.0.0.1:${app.address().port}`;
 test.after(async () => {
   for (const s of [app, fake]) {

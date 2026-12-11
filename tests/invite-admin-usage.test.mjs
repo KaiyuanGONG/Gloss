@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { createServer } from "node:http";
 import test from "node:test";
 import { openAdminAuth } from "../server/invite-admin-auth.mjs";
@@ -12,8 +12,7 @@ test("Admins can issue a batch, measure invite usage, and extend the same grant 
   let now = Date.parse("2026-12-01T10:00:00Z"), keyChecks = 0, rejectPayment = false;
   const store = openInviteStore(":memory:", { now: () => now });
   const auth = openAdminAuth(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

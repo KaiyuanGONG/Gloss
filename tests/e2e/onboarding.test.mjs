@@ -3,7 +3,7 @@
 // The same meeting guide is available read-only under Settings → Help.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { createInviteGateway, defaultInviteModels } from "../../server/invite-gateway.mjs";
 import { openInviteStore } from "../../server/invite-store.mjs";
 import { cleanup, fakeOpenAI, fakeProvider, launchBrowser, openApp, startGloss } from "./helpers.mjs";
@@ -313,11 +313,10 @@ test("Skipping the guide closes it for good; someone with a service is never sho
 test("a fresh user redeems a real trial in the guide without entering a personal key", { skip, timeout: 60_000 }, async t => {
   const store = openInviteStore(":memory:");
   const issued = store.issue("Onboarding test", "direct", { models: defaultInviteModels });
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "test-operator-key", directModels: defaultInviteModels, search: { kind: "tavily", key: "test-search-key" },
     upstreamFetch: async () => { throw Error("Onboarding should not call a model"); },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => { await new Promise(resolve => gateway.close(resolve)); store.close(); });
   const gloss = await startGloss(await fakeProvider(), FRESH, { key: false });
   t.after(() => gloss.stop());

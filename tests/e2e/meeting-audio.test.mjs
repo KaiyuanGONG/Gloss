@@ -5,7 +5,7 @@
 // cleared. The microphone plays a generated WAV; models are a fake provider.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { createInviteGateway } from "../../server/invite-gateway.mjs";
@@ -201,8 +201,7 @@ test("Web App (PWA): saves the recording in IndexedDB, plays from a Blob URL in 
       return fetch(upstream.url + route, options);
     },
   });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   t.after(async () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

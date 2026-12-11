@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,9 +13,7 @@ process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
 process.env.ANTHROPIC_API_KEY = "sk-ant-test-000000000000000wxyz";
 const { createApp } = await import("../server/app.mjs");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const local = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 test.after(async () => {

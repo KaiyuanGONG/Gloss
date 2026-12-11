@@ -1,3 +1,4 @@
+import { listenSafe } from "./fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -24,9 +25,7 @@ const { translateStream } = await import("../server/translation.mjs");
 const { saveProviders, saveProviderKey, settings } = await import("../server/config.mjs");
 
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const base = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 

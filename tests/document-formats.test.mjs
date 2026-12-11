@@ -1,5 +1,6 @@
 // PowerPoint, Excel, web pages and plain text, read straight from their files;
 // and the upload route that takes them.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -161,9 +162,7 @@ test("The upload route takes a PowerPoint file", async (t) => {
     if (String(url).startsWith("http://127.0.0.1")) return nativeFetch(url, options);
     throw new Error("offline");
   });
-  const server = await new Promise((resolve) => {
-    const s = createApp().listen(0, "127.0.0.1", () => resolve(s));
-  });
+  const server = await listenSafe(createApp());
   t.after(() => server.close());
   const form = new FormData();
   form.append("file", new Blob([await makePptx()]), "deck.pptx");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { createServer } from "node:http";
 import test from "node:test";
 import { openAdminAuth } from "../server/invite-admin-auth.mjs";
@@ -34,8 +34,7 @@ test("The admin page has no inline script, style or handler, and offers only the
 
 test("The admin page's policy allows its own icon, and its files are served with their types", async (t) => {
   const store = openInviteStore(":memory:"), auth = openAdminAuth(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => { server.closeAllConnections(); await new Promise((r) => server.close(r)); auth.close(); store.close(); });
   const origin = "http://127.0.0.1:" + server.address().port;
   server.on("request", createInviteGateway({ store, upstreamKey: "fixture", admin: { auth, publicAddress: origin + "/v1" } }));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -10,8 +10,7 @@ import { openInviteStore, INVITE_MS } from "../server/invite-store.mjs";
 import { createInviteGateway } from "../server/invite-gateway.mjs";
 
 async function listen(t, app) {
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   t.after(() => new Promise(resolve => server.close(resolve)));
   return "http://127.0.0.1:" + server.address().port;
 }

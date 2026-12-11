@@ -1,5 +1,6 @@
 // The local server answers only pages it served itself: not other sites, and
 // not other domain names pointed at 127.0.0.1 (DNS rebinding).
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -11,9 +12,7 @@ const dir = mkdtempSync(path.join(tmpdir(), "gloss-security-test-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
 const { createApp } = await import("../server/app.mjs");
-const server = await new Promise((resolve) => {
-  const s = createApp().listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(createApp());
 const port = server.address().port;
 test.after(() => {
   server.close();

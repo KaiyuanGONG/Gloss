@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { createServer } from "node:http";
 import { createInviteGateway } from "../server/invite-gateway.mjs";
 import { openInviteStore } from "../server/invite-store.mjs";
@@ -41,8 +41,7 @@ test("Stream outcomes distinguish stop, empty output, limits, refusal, provider 
 
 test("Direct deep answers, SSE close outcomes, Gemini cooldown, and mixed-language speech pass through the gateway", { timeout: 20_000 }, async t => {
   const store = openInviteStore(":memory:"), auth = openAdminAuth(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); auth.close(); store.close(); });
   const origin = "http://127.0.0.1:" + server.address().port;
   const token = "gls_" + "a".repeat(64), headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };

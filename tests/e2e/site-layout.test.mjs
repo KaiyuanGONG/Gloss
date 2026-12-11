@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname } from "node:path";
@@ -48,8 +48,7 @@ test.before(async () => {
       res.writeHead(404, siteHeaders).end();
     }
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenSafe(server);
   origin = `http://127.0.0.1:${server.address().port}`;
   try {
     browser = await chromium.launch();

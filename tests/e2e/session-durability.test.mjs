@@ -1,3 +1,4 @@
+import { freePort } from "../fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -40,7 +41,7 @@ for (const web of [false, true]) {
     const vite = await createServer({
       root, cacheDir, logLevel: "error", envFile: false,
       define: { "import.meta.env.VITE_WEB_ONLY": JSON.stringify(web ? "1" : "0") },
-      server: { host: "127.0.0.1", port: 0, hmr: false,
+      server: { host: "127.0.0.1", port: await freePort(), strictPort: true, hmr: false,
         proxy: { "/api": { target: gloss.url, changeOrigin: true, configure(proxy) {
           proxy.on("proxyReq", (request, source) => {
             if (source.headers.origin) request.setHeader("Origin", gloss.url);

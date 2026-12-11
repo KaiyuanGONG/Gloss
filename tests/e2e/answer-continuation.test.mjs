@@ -1,3 +1,4 @@
+import { listenSafe } from "../fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
@@ -48,7 +49,7 @@ async function continuationProvider({ firstText = partial } = {}) {
     res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") });
     res.end(Buffer.from(await upstream.arrayBuffer()));
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  await listenSafe(server);
   onExit(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const origin = `http://127.0.0.1:${server.address().port}`;
   return { url: origin + "/v1", origin, answers, searches };

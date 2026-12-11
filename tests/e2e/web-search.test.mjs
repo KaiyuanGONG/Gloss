@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { createServer } from "node:http";
 import test from "node:test";
 import { createInviteGateway } from "../../server/invite-gateway.mjs";
@@ -30,7 +30,7 @@ async function fakeSearxng() {
       }),
     );
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenSafe(server);
   onExit(
     () =>
       new Promise((resolve) => {
@@ -138,14 +138,13 @@ test("Sponsored Web follows the selected invitation in AI services and in each m
     return Response.json({ results: [{ title: "Test SLA", url: "https://acme.example/sla", snippet: "One public result." }] });
   });
   const store = openInviteStore(":memory:");
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "fixture", mainlandEnabled: true,
     search: { kind: "tavily", key: "fixture-tavily" }, mainlandSearch: { kind: "deepseek", key: "fixture-deepseek" },
     upstreamFetch: (url, init) => url.endsWith("/endpoints")
       ? Promise.resolve(Response.json({ data: { endpoints: [{ tag: "alibaba", pricing: { prompt: "0", completion: "0" } }] } }))
       : localFetch(provider.url + new URL(url).pathname.replace(/^\/api\/v1/, ""), init),
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(() => new Promise(resolve => { gateway.closeAllConnections(); gateway.close(() => { store.close(); resolve(); }); }));
   const gloss = await startGloss(provider, { search: { kind: "searxng", baseUrl: personal.url } }, { env: { GLOSS_SEARCH_API_KEY: "" } });
   const { page, close } = await openApp(browser, gloss.url);

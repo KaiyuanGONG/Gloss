@@ -2,7 +2,7 @@
 // page tests and screenshots: a clock the test can move, fakes for every
 // outside service (models, OpenRouter's key check, the mail service), and
 // optionally invitations in every state with applications and an alert.
-import { once } from "node:events";
+import { listenSafe } from "../fixtures/loopback.mjs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -31,8 +31,7 @@ export async function adminFixture({ applications = true, mainland = true, route
   const mailEvents = new Map();
   let mailFailures = failMail;
   const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenSafe(server);
   const origin = "http://127.0.0.1:" + server.address().port;
   server.on("request", createInviteGateway({
     store,

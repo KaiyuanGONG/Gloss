@@ -1,6 +1,7 @@
 // Where saved meetings are kept, meetings from before they had folders, and
 // what the server offers around them: choosing the folder, showing it in the
 // file manager, screenshots, questions about one meeting.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -42,9 +43,7 @@ writeFileSync(path.join(dir, "meetings", "notes.txt"), "not a meeting");
 const { defaultLibraryDir, isFullPath, leavesRoot, libraryDir, libraryInfo, openFolder, setLibraryDir } = await import("../server/library.mjs");
 const { getMeeting, listMeetings, migrateMeetings } = await import("../server/history.mjs");
 const { createApp } = await import("../server/app.mjs");
-const server = await new Promise((resolve) => {
-  const s = createApp().listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(createApp());
 const base = `http://127.0.0.1:${server.address().port}`;
 test.after(async () => {
   server.closeAllConnections();

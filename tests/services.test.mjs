@@ -2,6 +2,7 @@
 // kept beside the new ones, every request goes to the service its model
 // belongs to with that service's key, and checking a service asks only for
 // its model list.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -40,9 +41,7 @@ writeFileSync(file("secrets.json"), JSON.stringify(V1_SECRETS));
 
 const { migrateSettings, providerKey, keySource } = await import("../server/config.mjs");
 const { createApp } = await import("../server/app.mjs");
-const server = await new Promise((resolve) => {
-  const s = createApp().listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(createApp());
 const base = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 test.after(async () => {

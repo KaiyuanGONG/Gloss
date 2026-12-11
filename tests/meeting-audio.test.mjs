@@ -1,6 +1,7 @@
 // A meeting's recording, saved with it when asked: the local server (files in
 // the meeting's folder, streamed with Range) and the browser-only runtime
 // (blobs in IndexedDB) take the same request and keep the same description.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -16,9 +17,7 @@ const { writeSession, mergeSession } = await import("../src/lib/session-merge.mj
 const { createWebRuntime } = await import("../src/web-runtime/router.ts");
 const { createMemoryStorage } = await import("../src/web-runtime/storage.ts");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const local = `http://127.0.0.1:${server.address().port}`;
 test.after(async () => {
   server.closeAllConnections();

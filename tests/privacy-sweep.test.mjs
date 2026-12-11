@@ -2,6 +2,7 @@
 // set up (and chosen for some jobs), and their keys saved, nothing reaches
 // them once privacy mode is on. The cloud services and the local model server
 // are both real HTTP servers on this computer, so every request is counted.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -56,7 +57,7 @@ async function fakeServer() {
       res.end(JSON.stringify({ error: { message: "no such route" } }));
     });
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenSafe(server);
   return { server, requests, url: `http://127.0.0.1:${server.address().port}/v1` };
 }
 
@@ -96,8 +97,7 @@ writeFileSync(
 );
 
 const { createApp } = await import("../server/app.mjs");
-const app = createApp().listen(0, "127.0.0.1");
-await new Promise((resolve) => app.once("listening", resolve));
+const app = await listenSafe(createApp());
 const base = `http://127.0.0.1:${app.address().port}`;
 test.after(async () => {
   for (const s of [app, cloud.server, local.server]) {

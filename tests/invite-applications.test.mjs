@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -20,8 +20,7 @@ const signingKey = "a".repeat(64);
 async function fixture(t, { failOnce = false, failAllMail = false, applyOrigins, shareAddress = publicAddress, file = ":memory:", now, statusFor, beforeMail, douyinUrl, xiaohongshuUrl, upstreamFetch, search } = {}) {
   const store = openInviteStore(file, { now });
   const auth = openAdminAuth(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

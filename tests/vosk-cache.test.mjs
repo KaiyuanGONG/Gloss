@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -59,8 +59,7 @@ test("a verified desktop bundle is served directly, including legacy requests, b
   const cache = createVoskCache({ dir: path.join(dir, "cold-cache"), model, bundled, fetcher() { throw Error("offline"); } });
   const app = express();
   for (const prefix of ["/asr-preview", "/v1/web/asr-preview"]) attachVoskRoutes(app, prefix, cache);
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const origin = "http://127.0.0.1:" + server.address().port;
   for (const prefix of ["/asr-preview", "/v1/web/asr-preview"]) {

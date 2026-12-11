@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -42,14 +42,12 @@ async function fakeSearx() {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ results: [{ title: "Acme SLA", url: "https://acme.example/sla", content: "99.95% uptime." }] }));
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenSafe(server);
   return { url: `http://127.0.0.1:${server.address().port}`, queries, close: () => server.close() };
 }
 
 async function gatewayWith(store, options = {}) {
-  const server = createInviteGateway({ store, upstreamKey: "test-router", upstreamFetch: async () => new Response("data: [DONE]\n\n"), ...options }).listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createInviteGateway({ store, upstreamKey: "test-router", upstreamFetch: async () => new Response("data: [DONE]\n\n"), ...options }));
   const base = `http://127.0.0.1:${server.address().port}/v1/`;
   const search_ = (token, query) =>
     fetch(base + "search", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ query }) });

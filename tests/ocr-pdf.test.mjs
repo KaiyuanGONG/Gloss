@@ -1,6 +1,7 @@
 // Scanned PDF pages: pdf.js reads the text layer, local OCR reads the rest.
 // OCR is mocked here; the real Windows engine is tested at the end, on
 // Windows only.
+import { listenSafe } from "./fixtures/loopback.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -174,9 +175,7 @@ test("Uploading a PDF reports its scanned pages and which ones OCR read", async 
     if (String(url).startsWith("http://127.0.0.1")) return nativeFetch(url, options);
     throw new Error("offline");
   });
-  const server = await new Promise((resolve) => {
-    const s = createApp().listen(0, "127.0.0.1", () => resolve(s));
-  });
+  const server = await listenSafe(createApp());
   t.after(() => server.close());
   const form = new FormData();
   form.append("file", new Blob([mixed()], { type: "application/pdf" }), "report.pdf");
