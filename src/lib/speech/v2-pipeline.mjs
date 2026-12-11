@@ -1,5 +1,6 @@
 // Gloss v1.2.0 — v2 realtime speech pipeline coordinator (pure JS, browser + server safe).
 
+import { parseRef, supportsOpenAiSpeech } from "../providers.mjs";
 import { createSpeechBus, speechBus } from "./bus.mjs";
 import { concatInt16 } from "./chunked-engine.mjs";
 import { isDownstreamReady } from "./defaults.mjs";
@@ -13,6 +14,7 @@ import {
 } from "./engines/openai-batch.mjs";
 import {
   OPENAI_LIVE_ENGINE_ID,
+  OPENAI_LIVE_MODEL,
   OpenAiLiveEngine,
 } from "./engines/openai-live.mjs";
 import {
@@ -32,6 +34,7 @@ import {
 } from "./speaker-cluster.mjs";
 import { TranscriptAssembler } from "./assembler.mjs";
 import { TranslationService } from "./translation-service.mjs";
+import { AudioRingBuffer } from "./streaming-base.mjs";
 import { UsageGovernor } from "./usage-governor.mjs";
 
 /** @typedef {import("./contracts.ts").AudioSpan} AudioSpan */
@@ -112,6 +115,11 @@ export function normalizeLanguagesList(meetingLang, explicitLanguages) {
   return [code];
 }
 
+function resolvedSttProviderId(config) {
+  const provider = config?.resolved?.stt?.provider;
+  return typeof provider === "string" ? provider : provider?.id;
+}
+
 function detectProviders(config = {}, env = {}) {
   const privacy = Boolean(config?.privacy);
   const providers = Array.isArray(config?.providers) ? config.providers : [];
@@ -124,39 +132,19 @@ function detectProviders(config = {}, env = {}) {
     env?.mainland ?? (invite?.invite?.profile === "mainland"),
   );
 
-  const nonInviteSttId = typeof config?.resolved?.stt?.provider === "string"
-    ? config.resolved.stt.provider
-    : undefined;
+  const nonInviteSttId = resolvedSttProviderId(config);
   const resolvedProvider = nonInviteSttId
     ? providers.find((p) => p?.id === nonInviteSttId)
     : undefined;
 
-  const hasNonInviteOpenAi = providers.some(
-    (p) => !p?.inviteExpiresAt && p?.kind === "openai" && (p.usable !== false || Boolean(p.key)),
-  );
-  const hasNonInviteOpenRouter = providers.some(
-    (p) => !p?.inviteExpiresAt && p?.kind === "openrouter" && (p.usable !== false || Boolean(p.key)),
-  );
-
-  const inviteSttSource = invite?.invite?.sources?.stt;
-  const inviteHasOpenAi = Boolean(
-    invite &&
-      !mainland &&
-      (inviteSttSource === "openai" || /gpt-.*transcribe/i.test(invite?.defaults?.stt ?? "")),
-  );
-  const inviteHasOpenRouter = Boolean(
-    invite &&
-      (inviteSttSource === "openrouter" || Boolean(invite?.invite?.sources?.stt === "openrouter")),
-  );
-
-  const hasOpenAI =
-    typeof env?.hasOpenAI === "boolean"
-      ? env.hasOpenAI
-      : hasNonInviteOpenAi || inviteHasOpenAi || resolvedProvider?.kind === "openai";
-  const hasOpenRouter =
-    typeof env?.hasOpenRouter === "boolean"
-      ? env.hasOpenRouter
-      : hasNonInviteOpenRouter || inviteHasOpenRouter || resolvedProvider?.kind === "openrouter";
+  // An active invitation is its own route, independent of stored personal keys.
+  const source = invite?.invite?.sources?.stt;
+  const hasOpenAI = env?.hasOpenAI ?? (config.inviteService
+    ? Boolean(invite && !mainland && (source === "openai" || (!source && /gpt-.*transcribe/i.test(invite.defaults?.stt ?? ""))))
+    : providers.some(p => supportsOpenAiSpeech(p) && p.usable !== false));
+  const hasOpenRouter = env?.hasOpenRouter ?? (config.inviteService
+    ? Boolean(invite && !hasOpenAI)
+    : providers.some(p => !p?.inviteExpiresAt && p?.kind === "openrouter" && p.usable !== false));
   const hasLocalOnlyStt = Boolean(resolvedProvider?.kind === "local" && !hasOpenAI && !hasOpenRouter);
 
   return {
@@ -188,101 +176,20 @@ export function resolveV2SpeechPlan(config = {}, env = {}) {
   const languages = normalizeLanguagesList(meetingLang, env?.languages);
   const caps = detectProviders(config, env);
 
+  // A local-only installation must run the same Whisper preflight as privacy mode.
+  const local = caps.privacy || sttEngine === "local" || caps.hasLocalOnlyStt;
+  const stream = !local && !caps.mainland && plan !== "chunked" &&
+    (caps.hasOpenAI || (plan !== "auto" && !caps.hasOpenRouter));
+  const expectRefine = stream && (plan === "mai-hybrid" ||
+    (plan === "auto" && (farField || !["en", "fr"].includes(meetingLang))));
   /** @type {"local" | "stream" | "chunked" | "dual"} */
-  let mode = "chunked";
-  /** @type {string | null} */
-  let streamingEngine = null;
-  /** @type {string | null} */
-  let chunkedEngine = null;
-  let expectRefine = false;
-
-  if (caps.privacy || sttEngine === "local") {
-    mode = "local";
-    streamingEngine = null;
-    chunkedEngine = "local:whisper";
-    expectRefine = false;
-  } else {
-    const pickRefineEngine = () => {
-      if (caps.hasOpenRouter) return MAI_OPENROUTER_ENGINE_ID;
-      if (caps.hasOpenAI) return OPENAI_BATCH_ENGINE_ID;
-      if (caps.hasLocalOnlyStt) return "local:whisper";
-      return MAI_OPENROUTER_ENGINE_ID;
-    };
-    const pickChunkedEngine = () => (caps.mainland ? QWEN_ASR_06B_ENGINE_ID : pickRefineEngine());
-
-    if (plan === "openai-only") {
-      if (caps.hasOpenAI || !caps.hasOpenRouter) {
-        mode = "stream";
-        streamingEngine = OPENAI_LIVE_ENGINE_ID;
-        chunkedEngine = null;
-        expectRefine = false;
-      } else {
-        mode = "chunked";
-        streamingEngine = null;
-        chunkedEngine = pickChunkedEngine();
-        expectRefine = false;
-      }
-    } else if (plan === "chunked") {
-      mode = "chunked";
-      streamingEngine = null;
-      chunkedEngine = pickChunkedEngine();
-      expectRefine = false;
-    } else if (plan === "mai-hybrid") {
-      if (caps.hasOpenAI || (!caps.hasOpenAI && !caps.hasOpenRouter && !caps.hasLocalOnlyStt)) {
-        mode = "dual";
-        streamingEngine = OPENAI_LIVE_ENGINE_ID;
-        chunkedEngine = pickRefineEngine();
-        expectRefine = chunkedEngine !== "local:whisper";
-      } else {
-        mode = "chunked";
-        streamingEngine = null;
-        chunkedEngine = pickChunkedEngine();
-        expectRefine = false;
-      }
-    } else {
-      // "auto"
-      if (caps.mainland) {
-        mode = "chunked";
-        streamingEngine = null;
-        chunkedEngine = QWEN_ASR_06B_ENGINE_ID;
-        expectRefine = false;
-      } else if (farField) {
-        if (caps.hasOpenAI) {
-          mode = "dual";
-          streamingEngine = OPENAI_LIVE_ENGINE_ID;
-          chunkedEngine = caps.hasOpenRouter ? MAI_OPENROUTER_ENGINE_ID : OPENAI_BATCH_ENGINE_ID;
-          expectRefine = true;
-        } else {
-          mode = "chunked";
-          streamingEngine = null;
-          chunkedEngine = pickChunkedEngine();
-          expectRefine = false;
-        }
-      } else if (meetingLang === "en" || meetingLang === "fr") {
-        if (caps.hasOpenAI) {
-          mode = "stream";
-          streamingEngine = OPENAI_LIVE_ENGINE_ID;
-          chunkedEngine = null;
-          expectRefine = false;
-        } else {
-          mode = "chunked";
-          streamingEngine = null;
-          chunkedEngine = pickChunkedEngine();
-          expectRefine = false;
-        }
-      } else if (caps.hasOpenAI) {
-        mode = "dual";
-        streamingEngine = OPENAI_LIVE_ENGINE_ID;
-        chunkedEngine = caps.hasOpenRouter ? MAI_OPENROUTER_ENGINE_ID : OPENAI_BATCH_ENGINE_ID;
-        expectRefine = true;
-      } else {
-        mode = "chunked";
-        streamingEngine = null;
-        chunkedEngine = pickChunkedEngine();
-        expectRefine = false;
-      }
-    }
-  }
+  const mode = local ? "local" : !stream ? "chunked" : expectRefine ? "dual" : "stream";
+  const streamingEngine = stream ? OPENAI_LIVE_ENGINE_ID : null;
+  const chunkedEngine = local ? "local:whisper"
+    : mode === "stream" ? null
+    : caps.mainland ? QWEN_ASR_06B_ENGINE_ID
+    : caps.hasOpenAI && !caps.hasOpenRouter ? OPENAI_BATCH_ENGINE_ID
+    : MAI_OPENROUTER_ENGINE_ID;
 
   const streamRate = streamingEngine ? (V2_ENGINE_RATES_PER_MIN[streamingEngine] ?? 0) : 0;
   const chunkRate = chunkedEngine ? (V2_ENGINE_RATES_PER_MIN[chunkedEngine] ?? 0) : 0;
@@ -332,23 +239,39 @@ const V2_TRANSCRIBE_TARGETS = Object.freeze({
  * @returns {string | null}
  */
 export function resolveV2TranscribeRef(engineId, config = {}) {
-  if (config?.inviteService) return null;
+  if (config?.privacy || config?.inviteService) return null;
   const wanted = V2_TRANSCRIBE_TARGETS[String(engineId ?? "").trim()];
   if (!wanted) return null;
   const providers = Array.isArray(config?.providers) ? config.providers : [];
-  const preferredId = typeof config?.resolved?.stt?.provider === "string"
-    ? config.resolved.stt.provider
-    : "";
-  const match = (p) => Boolean(p && !p.inviteExpiresAt && p.kind === wanted.kind && p.usable !== false);
+  const preferredId = resolvedSttProviderId(config);
+  const match = (p) => p && !p.inviteExpiresAt && p.kind === wanted.kind && p.usable !== false &&
+    (wanted.kind !== "openai" || supportsOpenAiSpeech(p));
   const provider =
     (preferredId ? providers.find((p) => p?.id === preferredId && match(p)) : undefined) ??
     providers.find(match);
   return provider?.id ? `${provider.id}::${wanted.model}` : null;
 }
 
+/** Reuse the actual engine and batch override for preflight and the data disclosure. */
+export function v2SpeechRoutes(config) {
+  const plan = resolveV2SpeechPlan(config);
+  const providers = config.providers ?? [];
+  const selected = resolvedSttProviderId(config);
+  const role = (p, model) => p?.id && p.usable !== false && model
+    ? { provider: p.id, name: p.name, model } : null;
+  const eligible = p => p.usable !== false && supportsOpenAiSpeech(p);
+  const live = config.inviteService
+    ? providers.find(p => p.id === config.inviteService && p.inviteExpiresAt)
+    : providers.find(p => p.id === selected && eligible(p)) ?? providers.find(eligible);
+  const ref = parseRef(resolveV2TranscribeRef(plan.chunkedEngine, config));
+  const batch = role(providers.find(p => p.id === (ref?.id ?? selected)), ref?.model ?? config.resolved?.stt?.model);
+  const primary = plan.mode === "local" ? null : plan.streamingEngine ? role(live, OPENAI_LIVE_MODEL) : batch;
+  return { plan, primary, refine: plan.expectRefine ? batch : null };
+}
+
 function defaultEngineInstance(engineId, { hasStreamingPeer, governor }) {
   if (engineId === OPENAI_LIVE_ENGINE_ID) {
-    return new OpenAiLiveEngine();
+    return new OpenAiLiveEngine({ preRollMs: 0, postRollMs: 0 });
   }
   if (engineId === MAI_OPENROUTER_ENGINE_ID) {
     return createMaiOpenRouterEngine({
@@ -382,9 +305,7 @@ function defaultEngineInstance(engineId, { hasStreamingPeer, governor }) {
   throw new Error(`No factory available for speech engine: ${engineId}`);
 }
 
-function createSilentTranslationService(sourceLang, targetLang, glossary) {
-  return undefined;
-}
+let captureSeq = 0;
 
 /**
  * Instantiate the v2 realtime speech coordinator uniting gate, engines, governor,
@@ -401,7 +322,7 @@ function createSilentTranslationService(sourceLang, targetLang, glossary) {
  *   origin?: { channel: "mic" | "system", speaker: "me" | "them" },
  *   bus?: ReturnType<typeof createSpeechBus>,
  *   mirrorToGlobalBus?: boolean,
- *   createEngine?: (engineId: string, ctx: { role: "streaming" | "chunked", hasStreamingPeer: boolean, governor: UsageGovernor, plan: ReturnType<typeof resolveV2SpeechPlan> }) => SpeechEngine | null | undefined,
+ *   createEngine?: (engineId: string, ctx: { role: "streaming" | "chunked", hasStreamingPeer: boolean, governor: Pick<UsageGovernor, "setBacklog">, plan: ReturnType<typeof resolveV2SpeechPlan> }) => SpeechEngine | null | undefined,
  *   translationService?: TranslationService,
  *   translateTransport?: ConstructorParameters<typeof TranslationService>[0]["transport"],
  *   translateEnabled?: boolean,
@@ -410,6 +331,7 @@ function createSilentTranslationService(sourceLang, targetLang, glossary) {
  *   usageLimits?: Partial<UsageLimits>,
  *   now?: () => number,
  *   startedAt?: number,
+ *   wallOrigin?: number,
  *   onCaption?: (row: CaptionRow, meta: { action: "created" | "updated" | "removed", needsTranslation: boolean, reusedTranslation: boolean }) => void,
  *   onDownstreamRow?: (row: CaptionRow) => void,
  *   onSpeakerRelabel?: (relabel: SpeakerRelabel) => void,
@@ -431,6 +353,10 @@ export function createV2SpeechPipeline(options) {
   const mirrorToGlobal = Boolean(options.mirrorToGlobalBus) && bus !== speechBus;
   const now = options.now ?? (() => Date.now());
   const startedAt = options.startedAt ?? Date.now();
+  const wallOrigin = options.wallOrigin ?? startedAt;
+  // Both engines share one ID namespace per capture, even across pause/resume.
+  const captureId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++captureSeq}`;
+  const leadIn = new AudioRingBuffer();
   const isSelfMic = channel === "mic" && options.origin?.speaker === "me";
   const diarizeEnabled = config?.diarize !== false && !isSelfMic;
 
@@ -440,6 +366,8 @@ export function createV2SpeechPipeline(options) {
   let chunkedEngine = null;
   let active = false;
   let stopped = false;
+  const capture = new AbortController();
+  let draining;
   let heardAccumMs = 0;
 
   let gateSegSeq = 0;
@@ -450,6 +378,13 @@ export function createV2SpeechPipeline(options) {
 
   /** @type {Map<string, SpeechSegment>} */
   const rawSegments = new Map();
+  const failedRefines = new Set();
+  function finishWithoutRefine(id) {
+    if (!id || !assembler.expectRefine || assembler.finishLive(id)) return;
+    // The failed batch can arrive before its live counterpart.
+    failedRefines.add(id);
+    if (failedRefines.size > 400) failedRefines.delete(failedRefines.values().next().value);
+  }
   /** @type {Map<string, SpeakerRef>} */
   const segmentSpeakers = new Map();
   /** @type {Map<string, AudioSpan>} */
@@ -500,11 +435,7 @@ export function createV2SpeechPipeline(options) {
     options.translationService ??
     (translateEnabled && typeof options.translateTransport === "function"
       ? new TranslationService({ transport: options.translateTransport })
-      : createSilentTranslationService(
-          config?.meetingLang ?? "auto",
-          config?.targetLang ?? "zh",
-          options.glossary ?? [],
-        ));
+      : undefined);
 
   const assembler = new TranscriptAssembler({
     bus,
@@ -513,7 +444,8 @@ export function createV2SpeechPipeline(options) {
     targetLang: config?.targetLang ?? "zh",
     glossary: Array.isArray(options.glossary) ? options.glossary : [],
     translationService,
-    startedAt,
+    startedAt: wallOrigin,
+    idPrefix: `${captureId}-${channel}`,
     onCaption: (row, meta) => {
       options.onCaption?.(row, meta);
       if (mirrorToGlobal && meta.action !== "removed") {
@@ -551,6 +483,9 @@ export function createV2SpeechPipeline(options) {
   }
 
   async function handleGovernorAction(action, snapshot) {
+    if (stopped) return;
+    // Never leave an active microphone after dropping its only engine.
+    if (action === "degrade-engine" && streamingEngine && !chunkedEngine) action = "pause-capture";
     if (action === "drop-previews") {
       /** @type {any} */ (chunkedEngine)?.setPreviewsEnabled?.(false);
     } else if (action === "degrade-engine") {
@@ -595,7 +530,7 @@ export function createV2SpeechPipeline(options) {
    * @param {string} engineId
    */
   function handleEngineEvent(event, role, engineId) {
-    if (!event) return;
+    if (!event || capture.signal.aborted) return;
     bus.emit("engine", event);
     if (mirrorToGlobal) speechBus.emit("engine", event);
 
@@ -613,16 +548,23 @@ export function createV2SpeechPipeline(options) {
     }
 
     if (event.type === "engine-error") {
+      if (role === "chunked") finishWithoutRefine(event.segmentId);
       if (event.error?.kind === "network" || event.error?.kind === "timeout") {
         governor.recordReconnect();
       }
       options.onEngineError?.(event.error, engineId);
+      if (role === "streaming" && !chunkedEngine && !event.segmentId && !event.error?.retryable && !stopped) {
+        options.onPauseCapture?.(governor.snapshot());
+        void stop("error");
+      }
       emitMetrics();
       return;
     }
 
     if (event.type !== "partial" && event.type !== "final") return;
 
+    const prior = rawSegments.get(event.segmentId);
+    if (prior?.source === "refine" && (role === "streaming" || event.rev <= prior.rev)) return;
     const span = event.span ?? { start: 0, end: 0 };
     if (event.segmentId) {
       engineSegmentSpans.set(event.segmentId, { ...span });
@@ -639,31 +581,17 @@ export function createV2SpeechPipeline(options) {
       event.type === "final" ? event.speaker : undefined,
     );
 
+    function rejectedFinal() {
+      if (role === "chunked" && assembler.expectRefine) return finishWithoutRefine(event.segmentId);
+      return assembler.discardPartial(event.segmentId);
+    }
     if (event.type === "final") {
-      rawSegments.set(event.segmentId, {
-        id: event.segmentId,
-        channel,
-        span: { ...span },
-        wall: {
-          start: Math.round(startedAt + span.start),
-          end: Math.round(startedAt + span.end),
-        },
-        text: rawText,
-        rev: event.rev,
-        source:
-          role === "chunked" && assembler.expectRefine && event.source === "chunk"
-            ? "refine"
-            : event.source,
-        ...(event.language ? { language: event.language } : {}),
-        speakerRef,
-      });
-
       const verdict = hallucinationGuard.inspect({
         text: rawText,
         durationSec,
         lang: event.language,
       });
-      if (verdict.drop) return;
+      if (verdict.drop) return rejectedFinal();
     }
 
     const filterLang =
@@ -677,7 +605,7 @@ export function createV2SpeechPipeline(options) {
       { lang: filterLang },
     );
 
-    if (event.type === "final" && !displayText.trim()) return;
+    if (event.type === "final" && !displayText.trim()) return rejectedFinal();
 
     /** @type {EngineEvent} */
     const normalizedEvent =
@@ -696,20 +624,36 @@ export function createV2SpeechPipeline(options) {
                 : event.source,
           };
 
-    assembler.push(normalizedEvent, speakerRef, { channel });
+    if (normalizedEvent.type === "final") {
+      rawSegments.set(event.segmentId, {
+        id: event.segmentId, channel, span: { ...span },
+        wall: { start: Math.round(wallOrigin + span.start), end: Math.round(wallOrigin + span.end) },
+        text: rawText, rev: event.rev, source: normalizedEvent.source,
+        ...(event.language ? { language: event.language } : {}), speakerRef,
+      });
+    }
+    // Paired native engines share capture/channel/sequence. A delayed adjacent gate
+    // may overlap in time but must never replace a different numbered segment.
+    assembler.push(normalizedEvent, speakerRef, {
+      channel,
+      matchBySpan: !event.segmentId?.startsWith(`${captureId}:`),
+    });
+    if (event.type === "final" && failedRefines.delete(event.segmentId)) assembler.finishLive(event.segmentId);
   }
 
   /** @param {string} engineId @param {"streaming" | "chunked"} role */
   function instantiateEngine(engineId, role) {
     const hasStreamingPeer = role === "chunked" && Boolean(plan.streamingEngine);
+    // Usage is already counted once in handleEngineEvent (including fallback rates).
+    const backlog = { setBacklog: (count) => governor.setBacklog(count) };
     const custom = options.createEngine?.(engineId, {
       role,
       hasStreamingPeer,
-      governor,
+      governor: backlog,
       plan,
     });
     if (custom) return custom;
-    return defaultEngineInstance(engineId, { hasStreamingPeer, governor });
+    return defaultEngineInstance(engineId, { hasStreamingPeer, governor: backlog });
   }
 
   /** @returns {EngineConfig} */
@@ -721,6 +665,7 @@ export function createV2SpeechPipeline(options) {
         : [];
     return {
       meetingId,
+      captureId,
       channel,
       languages: plan.languages,
       keywords,
@@ -735,23 +680,22 @@ export function createV2SpeechPipeline(options) {
     const engineConfig = buildEngineConfig();
     const tasks = [];
 
-    if (plan.streamingEngine) {
-      const id = plan.streamingEngine;
-      streamingEngine = instantiateEngine(id, "streaming");
-      tasks.push(
-        streamingEngine.start(engineConfig, (ev) => handleEngineEvent(ev, "streaming", id)),
-      );
-    }
-
-    if (plan.chunkedEngine) {
-      const id = plan.chunkedEngine;
-      chunkedEngine = instantiateEngine(id, "chunked");
-      tasks.push(
-        chunkedEngine.start(engineConfig, (ev) => handleEngineEvent(ev, "chunked", id)),
-      );
-    }
-
     try {
+      if (plan.streamingEngine) {
+        const id = plan.streamingEngine;
+        streamingEngine = instantiateEngine(id, "streaming");
+        tasks.push(
+          streamingEngine.start(engineConfig, (ev) => handleEngineEvent(ev, "streaming", id)),
+        );
+      }
+
+      if (plan.chunkedEngine) {
+        const id = plan.chunkedEngine;
+        chunkedEngine = instantiateEngine(id, "chunked");
+        tasks.push(
+          chunkedEngine.start(engineConfig, (ev) => handleEngineEvent(ev, "chunked", id)),
+        );
+      }
       await Promise.all(tasks);
       emitMetrics();
     } catch (err) {
@@ -774,7 +718,16 @@ export function createV2SpeechPipeline(options) {
       emitMetrics();
     }
 
-    if (activeGateSegId && activeGateFrames.length < 1000) {
+    // Gate events arrive asynchronously from the Worker, already including pre-roll.
+    if (!activeGateSegId) {
+      leadIn.push(frame);
+      return;
+    }
+    sendFrame(frame);
+  }
+
+  function sendFrame(frame) {
+    if (diarizeEnabled && options.extractEmbedding && activeGateFrames.length < 1000) {
       activeGateFrames.push(new Int16Array(frame.samples));
     }
 
@@ -795,9 +748,13 @@ export function createV2SpeechPipeline(options) {
 
     if (event.type === "speech-start") {
       gateSegSeq++;
-      activeGateSegId = `${meetingId}:${channel}:gate-${gateSegSeq}`;
+      activeGateSegId = `${captureId}:${channel}:gate-${gateSegSeq}`;
       activeGateStartAt = event.at;
       activeGateFrames = [];
+      for (const frame of leadIn.entries()) {
+        if (frame.endAt > event.at) sendFrame({ ...frame, channel });
+      }
+      leadIn.clear();
     } else if (event.type === "speech-end" && activeGateSegId) {
       const segId = activeGateSegId;
       const span = { start: activeGateStartAt, end: Math.max(activeGateStartAt, event.at) };
@@ -825,7 +782,7 @@ export function createV2SpeechPipeline(options) {
           }),
         )
           .then((embedding) => {
-            if (!embedding || stopped) return;
+            if (!embedding || capture.signal.aborted) return;
             const res = clusterer.assign({
               embedding,
               segmentId: segId,
@@ -868,10 +825,23 @@ export function createV2SpeechPipeline(options) {
   }
 
   /** @param {"user" | "budget" | "error"} [reason] */
-  async function stop(reason = "user") {
-    if (stopped) return;
+  function stop(reason = "user") {
+    if (reason !== "user") {
+      capture.abort();
+      assembler.cancelTranslations();
+      if (draining) {
+        void streamingEngine?.stop(reason);
+        void chunkedEngine?.stop(reason);
+      }
+    }
+    return draining ??= finish(reason);
+  }
+
+  async function finish(reason) {
     stopped = true;
     active = false;
+    leadIn.clear();
+    activeGateFrames = [];
 
     if (heardAccumMs > 0) {
       const flushMs = heardAccumMs;
@@ -879,16 +849,17 @@ export function createV2SpeechPipeline(options) {
       governor.recordHeard(flushMs);
     }
 
-    const s = streamingEngine;
-    const c = chunkedEngine;
-    streamingEngine = null;
-    chunkedEngine = null;
-
     await Promise.allSettled([
-      s?.stop(reason),
-      c?.stop(reason),
+      streamingEngine?.stop(reason),
+      chunkedEngine?.stop(reason),
       ...pendingEmbeddings,
     ]);
+    streamingEngine = null;
+    chunkedEngine = null;
+    if (!capture.signal.aborted) {
+      assembler.flush(channel);
+      await assembler.drainTranslations();
+    }
     emitMetrics();
   }
 
@@ -991,6 +962,7 @@ export function createV2SpeechPipeline(options) {
     assembler,
     clusterer,
     translationService,
+    captureSignal: capture.signal,
     start,
     pushFrame,
     pushGateEvent,

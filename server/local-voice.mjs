@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dataDir } from "./config.mjs";
+import { dataDir, settings } from "./config.mjs";
+import { fetchCloudResource } from "./llm.mjs";
 import { createVoiceCache, voiceModel } from "./local-voice-cache.mjs";
 
 const require = createRequire(import.meta.url);
@@ -107,7 +108,7 @@ function voiceEngine(directory) {
 }
 
 export function attachLocalVoice(app, {
-  cache = createVoiceCache({ directory: path.join(dataDir, "models", "voice", voiceModel) }),
+  cache = createVoiceCache({ directory: path.join(dataDir, "models", "voice", voiceModel), fetcher: fetchCloudResource }),
   engine = voiceEngine(cache.directory), available = installed(),
 } = {}) {
   let preparing, error;
@@ -123,6 +124,8 @@ export function attachLocalVoice(app, {
     res.set("Cache-Control", "no-store");
     if (!available) return res.status(503).json({ ...status(), error: "本机语音引擎不可用。" });
     const cached = await cache.check().catch(() => false);
+    if (!cached && settings({ raw: true }).privacy)
+      return res.status(403).json({ ...status(), error: "隐私模式下只能使用已缓存的语音包。" });
     if (!preparing) {
       error = null;
       preparing = cache.ensure().then(() => engine.warm()).catch(() => {

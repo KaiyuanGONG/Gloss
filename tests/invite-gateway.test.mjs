@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
@@ -24,7 +24,7 @@ test("direct legacy and translation requests use an available chat target and re
   store.redeem(store.issue("test", "direct", { models, limits: { requests: 100, answers: 10, deepAnswers: 2, speechMinutes: 10, webSearches: 1 } }).code, token, { directEnabled: true });
   const calls = [], logs = [], privateText = "confidential canary from this meeting";
   let blocked = false;
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "fixture", upstreams: { openai: { key: "fixture" }, gemini: { key: "fixture" } },
     directModels: models, logUpstreamError: line => logs.push(JSON.parse(line)),
     upstreamFetch: async (url, init) => {
@@ -38,8 +38,7 @@ test("direct legacy and translation requests use an available chat target and re
         message: "User location is not supported for the API use." } }], { status: 400 });
       return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n');
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
   const send = async (model, purpose) => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -93,7 +92,7 @@ test("Only Google's official chat endpoint refusal uses the invitation's next mo
       const token = clientToken();
       store.redeem(store.issue("test", "direct").code, token, { directEnabled: true });
       const calls = [], logs = [];
-      const gateway = createInviteGateway({
+      const gateway = await listenSafe(createInviteGateway({
         store, upstreamKey: "fixture", directModels: models,
         upstreams: { openai: { key: "fixture" }, gemini: { key: "fixture", baseUrl } },
         logUpstreamError: line => logs.push(JSON.parse(line)),
@@ -102,8 +101,7 @@ test("Only Google's official chat endpoint refusal uses the invitation's next mo
           calls.push(model);
           return model === "primary" ? error() : new Response("data: [DONE]\n\n");
         },
-      }).listen(0, "127.0.0.1");
-      await once(gateway, "listening");
+      }));
       t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
       const response = await fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
         method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -147,7 +145,7 @@ test("Gemini IPv4 pilot keeps invitation routing and backoff isolated", async t 
       store.redeem(ordinary.code, ordinaryToken, { directEnabled: true });
       const calls = [];
       let pilotUnavailable = false;
-      const gateway = createInviteGateway({
+      const gateway = await listenSafe(createInviteGateway({
         store, upstreamKey: "fixture", directModels: models,
         upstreams: { openai: { key: "fixture" }, gemini: { key: "fixture", baseUrl } },
         logUpstreamError: () => {},
@@ -161,8 +159,7 @@ test("Gemini IPv4 pilot keeps invitation routing and backoff isolated", async t 
           calls.push(["default", new URL(url).hostname, model]);
           return !baseUrl && model === "primary" ? denied() : complete();
         },
-      }).listen(0, "127.0.0.1");
-      await once(gateway, "listening");
+      }));
       t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
       const send = async (token, provider, expected) => {
         calls.length = 0;
@@ -203,12 +200,11 @@ test("the web app can redeem and call the trial API across origins", async t => 
   const origin = "https://app.meetgloss.com";
   const localhost = "http://localhost:5173";
   const stream = 'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "fixture", webOrigins: ` ${origin}, ${localhost} `,
     upstreamFetch: async url => url.endsWith("/audio/transcriptions")
       ? Response.json({ text: "Bonjour." }) : new Response(stream),
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
   const base = `http://127.0.0.1:${gateway.address().port}/v1/`;
   const token = clientToken();
@@ -312,7 +308,7 @@ test("Only the mainland Qwen gateway disables default Flash thinking and forward
   store.redeem(store.issue("Qwen", "mainland").code, mainland, { mainlandEnabled: true });
   store.redeem(store.issue("Ordinary").code, ordinary);
   const bodies = [];
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, mainlandEnabled: true, upstreamKey: "fixture", models: { ...defaultInviteModels, chat: flash },
     upstreamFetch: async (target, options) => {
       if (target.endsWith("/endpoints")) return Response.json({ data: { endpoints: [{
@@ -321,8 +317,7 @@ test("Only the mainland Qwen gateway disables default Flash thinking and forward
       bodies.push(JSON.parse(options.body));
       return new Response('data: {"choices":[{"delta":{"content":"A short answer."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => { gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve)); store.close(); });
   const base = `http://127.0.0.1:${gateway.address().port}/v1/`;
   const models = async token => (await (await fetch(base + "models", { headers: { Authorization: "Bearer " + token } })).json()).data;
@@ -365,7 +360,7 @@ test("mainland invitations keep Qwen routing isolated and reserve model spend be
   assert.throws(() => store.redeem(issued.code, token), { status: 503 });
   store.redeem(issued.code, token, { mainlandEnabled: true });
   const calls = [];
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "test-router", mainlandEnabled: true,
     upstreamFetch: async (target, options) => {
       if (target.includes("/models/")) {
@@ -379,8 +374,7 @@ test("mainland invitations keep Qwen routing isolated and reserve model spend be
       return target.endsWith("/audio/transcriptions")
         ? Response.json({ text: "Good morning." }) : new Response("data: [DONE]\n\n");
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1/";
   const send = (route, body) => fetch(base + route, {
     method: "POST",
@@ -422,7 +416,7 @@ test("Qwen requests from separate invites wait in the same speech queue", { time
     return grant;
   };
   let speechCalls = 0;
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "test-operator-placeholder",
     upstreamFetch: async url => {
       if (url.endsWith("/chat/completions")) return new Response("data: [DONE]\n\n");
@@ -432,8 +426,7 @@ test("Qwen requests from separate invites wait in the same speech queue", { time
       }
       return Response.json({ text: "Ready" });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const send = (token, route, body) => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/" + route, {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -467,7 +460,7 @@ test("The invite gateway retries a short confirmed budget hold and reports a lon
   const token = clientToken();
   store.redeem(store.issue().code, token);
   let calls = 0, after = "0", limitSource = "openrouter_in_flight_budget";
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "test-operator-placeholder",
     upstreamFetch: async () => {
       if (++calls === 2 && after === "0") return Response.json({ text: "Recovered" });
@@ -475,8 +468,7 @@ test("The invite gateway retries a short confirmed budget hold and reports a lon
         message: "private meeting detail", metadata: { limit_source: limitSource, raw: "private meeting detail" },
       } }, { status: 402, headers: { "Retry-After": after } });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const send = () => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/audio/transcriptions", {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -515,7 +507,7 @@ test("An invitation with backup speech stops a stalled primary before sending th
   const clip = { ...speechClip(), language: "zh" };
   const calls = [];
   const upstreamLogs = [];
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "router-test",
     upstreams: { openai: { key: "openai-test" } },
@@ -539,8 +531,7 @@ test("An invitation with backup speech stops a stalled primary before sending th
       assert.deepEqual(JSON.parse(options.body), { ...clip, temperature: 0 });
       return Response.json({ text: "Complete caption" });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   try {
     const response = await fetch("http://127.0.0.1:" + gateway.address().port + "/v1/audio/transcriptions", {
       method: "POST",
@@ -596,8 +587,7 @@ test("The operator CLI can issue a shareable invitation and revoke it while the 
 test("Desktop redemption uses one service and one activation for root and legacy invitation links", async t => {
   const dir = mkdtempSync(path.join(tmpdir(), "gloss-invite-redeem-"));
   const store = openInviteStore(":memory:");
-  const server = createInviteGateway({ store, upstreamKey: "test" }).listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createInviteGateway({ store, upstreamKey: "test" }));
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     store.close();
@@ -696,13 +686,12 @@ test("Two clients share role quotas, and only the advertised deep-answer choices
     limits: { requests: 9, speechMinutes: 1, answers: 1, deepAnswers: 1 } });
   const tokens = [clientToken(), clientToken()];
   const calls = [];
-  const gateway = createInviteGateway({ store, upstreamKey: "router-fixture", upstreams: { openai: "direct-fixture" }, directModels, directDeepChoices: deepChoices,
+  const gateway = await listenSafe(createInviteGateway({ store, upstreamKey: "router-fixture", upstreams: { openai: "direct-fixture" }, directModels, directDeepChoices: deepChoices,
     upstreamFetch: async (url, options) => {
       calls.push(JSON.parse(options.body).model);
       return url.endsWith("/audio/transcriptions") ? Response.json({ text: "Speech" }) : new Response("data: [DONE]\n\n");
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => { await new Promise((resolve) => gateway.close(resolve)); store.close(); });
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
   const post = (route, body, token) => fetch(base + route, { method: "POST",
@@ -766,8 +755,7 @@ test("A redeemed invitation lists its models and uses meeting chat and short WAV
     if (url.endsWith("/audio/transcriptions")) return Response.json({ text: "The meeting starts now." });
     return new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n');
   } });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   const base = "http://127.0.0.1:" + server.address().port + "/v1";
   const token = clientToken();
   const post = (route, body, auth = true) => fetch(base + route, {
@@ -838,16 +826,14 @@ test("Stopping a meeting stream closes the upstream HTTP connection; an oversize
     res.write('data: {"choices":[{"delta":{"content":"hello"}}]}\n\n');
     res.once("close", notifyStopped);
   });
-  upstream.listen(0, "127.0.0.1");
-  await once(upstream, "listening");
+  await listenSafe(upstream);
   const store = openInviteStore(":memory:", { maxActive: 1 });
   const token = clientToken();
   store.redeem(store.issue().code, token);
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store, upstreamKey: "test-operator-placeholder",
     upstreamFetch: (_url, init) => fetch("http://127.0.0.1:" + upstream.address().port, init),
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const send = (signal) => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
     method: "POST", signal,
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -875,7 +861,7 @@ test("An official-mix code has its own model catalog and reports the upstream th
   const ordinary = store.issue();
   const mixed = store.issue("official trial", "direct");
   let routerBody, anthropicBody;
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "router-test",
     upstreams: { gemini: { key: "gemini-test" }, anthropic: { key: "anthropic-test" } },
@@ -893,8 +879,7 @@ test("An official-mix code has its own model catalog and reports the upstream th
       routerBody = JSON.parse(init.body);
       return new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
   const redeem = (code, token) => fetch(base + "/invites/redeem", {
     method: "POST",
@@ -939,7 +924,7 @@ test("Multi-upstream pool routes OpenAI multipart STT concurrently, Gemini chat 
   const releaseFirst = Promise.withResolvers();
   let sttCalls = 0;
   const recorded = [];
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreams: {
       openai: { key: "sk-openai-pool" },
@@ -989,8 +974,7 @@ test("Multi-upstream pool routes OpenAI multipart STT concurrently, Gemini chat 
       }
       throw new Error("Unexpected URL: " + url);
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
   const token = clientToken();
   const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
@@ -1129,7 +1113,7 @@ test("Invite gateway falls back on 504, maps Anthropic context overflow to lengt
   const bodyStarted = Promise.withResolvers();
   const allowBodyEnd = Promise.withResolvers();
   let sttCalls = 0;
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreams: {
       openrouter: { key: "sk-or" },
@@ -1170,8 +1154,7 @@ test("Invite gateway falls back on 504, maps Anthropic context overflow to lengt
       }
       throw new Error("Unexpected URL: " + url);
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
   try {
     const chat = await (await fetch(base + "/chat/completions", {
@@ -1212,7 +1195,7 @@ test("Invite gateway releases body-read slot before upstream finishes and maps g
   const allArrived = Promise.withResolvers();
   const releaseAll = Promise.withResolvers();
   let inUpstream = 0;
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreams: { openai: { key: "sk-openai-pool" } },
     models: { chat: "openai::gpt-5.1", vision: "openai::gpt-5.1", stt: "openai::gpt-4o-mini-transcribe" },
@@ -1224,8 +1207,7 @@ test("Invite gateway releases body-read slot before upstream finishes and maps g
         headers: { "Content-Type": "text/event-stream" },
       });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
   try {
     const reqs = Array.from({ length: 7 }, () =>
@@ -1263,7 +1245,7 @@ test("Direct Gemini 3.x uses minimal reasoning_effort, defaults to IPv4 for all 
 
   const calls = [];
   let mode = "ok-on-minimal";
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "sk-router-pool",
     upstreams: { openai: { key: "sk-openai-pool" }, gemini: { key: "AIza-pool" } },
@@ -1294,8 +1276,7 @@ test("Direct Gemini 3.x uses minimal reasoning_effort, defaults to IPv4 for all 
       }
       throw new Error("Official Gemini should have used geminiIpv4Fetch");
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => { gateway.closeAllConnections(); await new Promise((resolve) => gateway.close(resolve)); store.close(); });
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
   const send = (token = tokenA) => fetch(base + "/chat/completions", {
@@ -1348,7 +1329,7 @@ test("Default concurrency supports 10 simultaneous meeting streams and admin ove
   const arrived10 = Promise.withResolvers();
   const release10 = Promise.withResolvers();
   let inflight = 0;
-  const g10 = createInviteGateway({
+  const g10 = await listenSafe(createInviteGateway({
     store: defaultStore,
     upstreamKey: "sk-router",
     upstreamFetch: async () => {
@@ -1358,8 +1339,7 @@ test("Default concurrency supports 10 simultaneous meeting streams and admin ove
         headers: { "Content-Type": "text/event-stream" },
       });
     },
-  }).listen(0, "127.0.0.1");
-  await once(g10, "listening");
+  }));
   t.after(async () => {
     release10.resolve();
     g10.closeAllConnections();
@@ -1383,8 +1363,7 @@ test("Default concurrency supports 10 simultaneous meeting streams and admin ove
   // Now verify 429 concurrent_limit, rate_limit, quota_exhausted, and 403 invite_inactive show up in admin overview
   const store = openInviteStore(":memory:", { maxActive: 1, perMinute: 2, totalRequests: 10 });
   const auth = openAdminAuth(":memory:");
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(createServer());
   t.after(async () => {
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
@@ -1471,12 +1450,11 @@ test("Per-minute rate limit returns Retry-After and INVITE_RATE_LIMITED", async 
   });
   const token = clientToken();
   store.redeem(store.issue().code, token);
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "sk-router",
     upstreamFetch: async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } }),
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => {
     gateway.closeAllConnections();
     await new Promise((r) => gateway.close(r));

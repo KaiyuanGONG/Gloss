@@ -6,14 +6,16 @@ import {
   classifySpeechError,
   resolveAuthHeader,
 } from "../chunked-engine.mjs";
+import { MAX_OPENAI_KEYWORDS, sanitizeContext, sanitizeKeywords } from "../transcription-hints.mjs";
 import { registerSpeechEngine } from "../registry.mjs";
+
+export { MAX_OPENAI_KEYWORDS, sanitizeContext, sanitizeKeywords };
 
 /** @typedef {import("../contracts.ts").SpeechEngine} SpeechEngine */
 
 export const OPENAI_BATCH_ENGINE_ID = "openai:gpt-transcribe";
 export const OPENAI_BATCH_MODEL = "gpt-transcribe";
 export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
-export const MAX_OPENAI_KEYWORDS = 40;
 export const MAX_OPENAI_LANGUAGES = 4;
 
 const ISO_LANG = /^[a-z]{2,3}$/;
@@ -40,72 +42,6 @@ export function normalizeOrderedLanguages(languages, { dominant, max = MAX_OPENA
     for (const item of languages) push(item);
   }
   return out;
-}
-
-function cleanSingleLineTerm(raw, maxLength) {
-  if (typeof raw !== "string") return "";
-  return raw
-    .replace(/[\r\n\t\u0000-\u001f\u007f]+/g, " ")
-    .replace(/[<>]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLength);
-}
-
-/**
- * Sanitize glossary keywords for `gpt-transcribe`:
- * - single-line (no CR/LF or control chars)
- * - strip `<` and `>`
- * - exclude user's personal names (`myNames`) by default unless `includeNames: true`
- * - deduplicate case-insensitively while preserving order, capped at `max`
- * @param {readonly unknown[] | undefined} keywords
- * @param {{
- *   myNames?: readonly string[],
- *   includeNames?: boolean,
- *   max?: number,
- *   maxTermLength?: number,
- * }} [options]
- * @returns {string[]}
- */
-export function sanitizeKeywords(
-  keywords,
-  { myNames = [], includeNames = false, max = MAX_OPENAI_KEYWORDS, maxTermLength = 80 } = {},
-) {
-  const blockedNames = new Set();
-  if (!includeNames && Array.isArray(myNames)) {
-    for (const name of myNames) {
-      const cleaned = cleanSingleLineTerm(name, maxTermLength).toLowerCase();
-      if (cleaned) blockedNames.add(cleaned);
-    }
-  }
-  const seen = new Set();
-  const out = [];
-  const push = (raw) => {
-    if (out.length >= max) return;
-    const cleaned = cleanSingleLineTerm(raw, maxTermLength);
-    if (!cleaned || !/[\p{L}\p{N}]/u.test(cleaned)) return;
-    const key = cleaned.toLowerCase();
-    if (blockedNames.has(key) || seen.has(key)) return;
-    seen.add(key);
-    out.push(cleaned);
-  };
-  if (Array.isArray(keywords)) {
-    for (const kw of keywords) push(kw);
-  }
-  if (includeNames && Array.isArray(myNames)) {
-    for (const name of myNames) push(name);
-  }
-  return out;
-}
-
-/**
- * Sanitize one-line topic context for prompt field (max 400 chars, no `<>`, single-line).
- * @param {unknown} context
- * @param {number} [maxLength]
- * @returns {string}
- */
-export function sanitizeContext(context, maxLength = 400) {
-  return cleanSingleLineTerm(context, maxLength);
 }
 
 /**

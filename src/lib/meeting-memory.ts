@@ -47,6 +47,6 @@ export function buildMemory(
 /** Speakers the model should know by name: [{ id: "A", name: "Marc" }]. */
 export function participants(speakers: Speakers) {
   return Object.entries(speakers)
-    .filter(([, s]) => s.name)
+    .filter(([, s]) => s?.name && !("confirmed" in s && s.confirmed === false))
     .map(([id, s]) => ({ id, name: s.name! }));
 }

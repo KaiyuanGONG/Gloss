@@ -3,45 +3,14 @@ import http from "node:http";
 import https from "node:https";
 import express from "express";
 import { MAINLAND_INVITE_BUDGET_MICROS, inviteError } from "./invite-store.mjs";
+import { isCircuitFailure } from "./circuit-breaker.mjs";
 import { speechRates } from "./invite-usage.mjs";
+import { LANG_CODE, sanitizeKeywords, sanitizeTranscriptionLanguages } from "../src/lib/speech/transcription-hints.mjs";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_WS_FRAME_BYTES = 2 * 1024 * 1024;
 const TOKEN_RE = /^glrt_[a-f0-9]{48}$/;
 const ALLOWED_REALTIME_MODELS = new Set(["gpt-live-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"]);
-const REALTIME_LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/;
-
-function cleanRealtimeLanguages(value) {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of value) {
-    if (typeof raw !== "string") continue;
-    const code = raw.trim().toLowerCase().replace(/_/g, "-");
-    if (!code || code === "auto" || code === "en-fr" || !REALTIME_LANG_RE.test(code)) continue;
-    if (seen.has(code)) continue;
-    seen.add(code);
-    out.push(code);
-  }
-  return out;
-}
-
-function cleanRealtimeKeywords(value, limit = 100) {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of value) {
-    if (typeof raw !== "string") continue;
-    const cleaned = raw.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
-    if (!cleaned) continue;
-    const lower = cleaned.toLowerCase();
-    if (seen.has(lower)) continue;
-    seen.add(lower);
-    out.push(cleaned);
-    if (out.length >= limit) break;
-  }
-  return out;
-}
 
 function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -401,7 +370,7 @@ export function connectWsClient(urlString, { headers = {}, timeoutMs = 10_000 } 
 
     req.once("response", (res) => {
       res.resume();
-      fail(new Error(`Upstream WebSocket rejected upgrade (${res.statusCode}).`));
+      fail(Object.assign(new Error(`Upstream WebSocket rejected upgrade (${res.statusCode}).`), { status: res.statusCode }));
     });
     req.once("error", fail);
     req.end();
@@ -470,10 +439,8 @@ function estimateAudioMsFromClientMessage(payload, isBinary) {
   try {
     const packet = JSON.parse(payload);
     if (packet?.type === "input_audio_buffer.append" && typeof packet.audio === "string" && packet.audio.length) {
-      const pcmBytes = Math.floor((packet.audio.length * 3) / 4);
-      const sampleRate = Number.isFinite(packet.sample_rate) && packet.sample_rate > 0 ? packet.sample_rate : 24_000;
-      const bytesPerMs = (sampleRate * 2) / 1000;
-      return Math.max(0, Math.round(pcmBytes / bytesPerMs));
+      // PCM16 at 24 kHz. A client-supplied sample_rate cannot change the session clock.
+      return Buffer.byteLength(packet.audio, "base64") / 48;
     }
   } catch {
     /* ignore malformed client JSON; upstream handles protocol validation */
@@ -489,6 +456,8 @@ function estimateAudioMsFromClientMessage(payload, isBinary) {
  *   pool: Record<string, { key: string, baseUrl: string }>,
  *   upstreamFetch?: typeof fetch,
  *   authorize: import("express").RequestHandler,
+ *   reserveQuota?: Function,
+ *   limitBodyReads?: import("express").RequestHandler,
  *   allowedWebOrigins?: Set<string>,
  *   publicAddress?: string,
  *   realtime?: {
@@ -515,6 +484,8 @@ export function attachInviteRealtime(
     pool,
     upstreamFetch = fetch,
     authorize,
+    reserveQuota = store.reserve.bind(store),
+    limitBodyReads = (_req, _res, next) => next(),
     allowedWebOrigins,
     publicAddress,
     realtime = {},
@@ -522,9 +493,9 @@ export function attachInviteRealtime(
     now = realtime?.now ?? Date.now,
   },
 ) {
-  const mode = realtime.mode ?? (process.env.GLOSS_INVITE_REALTIME_MODE === "proxy" ? "proxy" : "ephemeral");
-  if (mode !== "ephemeral" && mode !== "proxy") {
-    throw new Error(`Unsupported realtime credential mode: ${mode}`);
+  const configuredMode = realtime.mode ?? process.env.GLOSS_INVITE_REALTIME_MODE;
+  if (configuredMode && configuredMode !== "ephemeral" && configuredMode !== "proxy") {
+    throw new Error(`Unsupported realtime credential mode: ${configuredMode}`);
   }
   const pinnedModel = realtime.model ?? process.env.GLOSS_INVITE_REALTIME_MODEL;
   const defaultModel = pinnedModel ?? "gpt-live-transcribe";
@@ -537,13 +508,16 @@ export function attachInviteRealtime(
   const proxyTokens = new Map();
   const activeProxies = new Set();
 
-  function pruneProxyTokens(at) {
-    for (const [hash, entry] of proxyTokens.entries()) {
-      if (entry.used || entry.expiresAt <= at) proxyTokens.delete(hash);
-    }
+  function discardTicket(hash) {
+    const entry = proxyTokens.get(hash);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    proxyTokens.delete(hash);
+    entry.lease.release();
   }
 
-  app.post("/v1/realtime/session", authorize, express.json({ limit: "4kb", inflate: false }), async (req, res) => {
+  app.post("/v1/realtime/session", authorize, limitBodyReads, express.json({ limit: "4kb", inflate: false }), async (req, res) => {
+    res.locals.releaseBodyRead?.();
     const grant = res.locals.invitation;
     const inviteToken = res.locals.inviteToken;
     const at = now();
@@ -614,26 +588,40 @@ export function attachInviteRealtime(
       throw Object.assign(inviteError(402, "Invitation realtime quota exhausted."), { code: "INVITE_QUOTA_EXHAUSTED" });
     }
 
-    const languages = cleanRealtimeLanguages(req.body?.languages);
+    const languages = sanitizeTranscriptionLanguages(req.body?.languages);
     const language =
-      !languages.length && typeof req.body?.language === "string" && REALTIME_LANG_RE.test(req.body.language.trim().toLowerCase())
+      !languages.length && typeof req.body?.language === "string" && LANG_CODE.test(req.body.language.trim().toLowerCase())
         ? req.body.language.trim().toLowerCase()
         : undefined;
-    const keywords = cleanRealtimeKeywords(req.body?.keywords);
+    const keywords = sanitizeKeywords(req.body?.keywords, { max: 100 });
     const prompt = typeof req.body?.prompt === "string" && req.body.prompt ? req.body.prompt.slice(0, 800) : undefined;
     const ttlSeconds = Math.max(1, Math.min(tokenTtlSec, maxDurationSec));
 
+    // Only the proxy can measure actual usage after a credential is issued.
+    const capped = remaining.speechMs !== undefined || remainingBudgetMicros !== null || policyRemainingUsd !== undefined;
+    const mode = capped ? "proxy" : configuredMode || "ephemeral";
+    const reserveSession = () => reserveQuota(inviteToken, grant.profile === "mainland" ? 1 : 0, {
+      purpose: "stt", leaseMs: (ttlSeconds + maxDurationSec + 10) * 1000,
+    });
+    const openai = pool?.openai;
+    if (!openai?.key && (mode === "ephemeral" || (!realtime.connectUpstream && !realtime.upstreamWsUrl))) {
+      throw inviteError(503, "Realtime transcription is unavailable.");
+    }
+    const gate = breaker?.allow("openai");
+    if (gate && !gate.allowed) {
+      throw Object.assign(
+        inviteError(503, "Realtime transcription is unavailable."),
+        gate.retryAfterMs > 0 ? { retryAfter: String(Math.ceil(gate.retryAfterMs / 1000)) } : {},
+      );
+    }
+    let lease;
+    try {
+      lease = reserveSession();
+    } finally {
+      // Upgrading the socket will recheck the breaker and own the actual probe.
+      if (gate?.probe && (!lease || mode === "proxy")) breaker.releaseProbe("openai");
+    }
     if (mode === "ephemeral") {
-      const openai = pool?.openai;
-      if (!openai?.key) throw inviteError(503, "Realtime transcription is unavailable.");
-      const gate = breaker?.allow("openai");
-      if (gate && !gate.allowed) {
-        throw Object.assign(
-          inviteError(503, "Realtime transcription is unavailable."),
-          gate.retryAfterMs > 0 ? { retryAfter: String(Math.ceil(gate.retryAfterMs / 1000)) } : {},
-        );
-      }
-
       let response;
       try {
         response = await upstreamFetch(openai.baseUrl + clientSecretsPath, {
@@ -648,6 +636,8 @@ export function attachInviteRealtime(
               type: "transcription",
               audio: {
                 input: {
+                  format: { type: "audio/pcm", rate: 24000 },
+                  turn_detection: null,
                   transcription: {
                     model: sessionModel,
                     ...(languages.length ? { languages } : language ? { language } : {}),
@@ -664,6 +654,8 @@ export function attachInviteRealtime(
       } catch {
         breaker?.recordFailure("openai");
         throw inviteError(502, "Realtime transcription is unavailable.");
+      } finally {
+        lease.release();
       }
 
       if (!response.ok) {
@@ -677,10 +669,10 @@ export function attachInviteRealtime(
         throw inviteError(status === 401 || status === 403 ? status : 502, "Realtime transcription is unavailable.");
       }
 
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
       const secret = data?.value ?? data?.client_secret?.value;
       if (typeof secret !== "string" || !secret) {
-        if (gate?.probe) breaker?.releaseProbe("openai");
+        breaker?.recordFailure("openai");
         throw inviteError(502, "Realtime transcription is unavailable.");
       }
       breaker?.recordSuccess("openai");
@@ -699,20 +691,21 @@ export function attachInviteRealtime(
       });
     }
 
-    if (!realtime.connectUpstream && !realtime.upstreamWsUrl && !pool?.openai?.key) {
-      throw inviteError(503, "Realtime transcription is unavailable.");
-    }
-    if (proxyTokens.size > 512) pruneProxyTokens(at);
     const proxyToken = "glrt_" + randomBytes(24).toString("hex");
     const expiresAt = Math.min(grant.expiresAt, at + ttlSeconds * 1000);
-    proxyTokens.set(sha256(proxyToken), {
+    const hash = sha256(proxyToken);
+    const timer = setTimeout(() => discardTicket(hash), expiresAt - at);
+    timer.unref?.();
+    proxyTokens.set(hash, {
+      lease,
+      capped,
+      timer,
       inviteId: grant.id,
       inviteToken,
       profile: grant.profile,
-      remainingSpeechMs: remaining.speechMs,
-      remainingBudgetMicros,
       createdAt: at,
-      expiresAt,
+      expiresAt, // Single-use ticket expiry only gates the WebSocket upgrade.
+      inviteExpiresAt: grant.expiresAt,
       maxDurationSec,
       maxCostUsd,
       costPerMinuteUsd: sessionCostPerMin,
@@ -761,18 +754,24 @@ export function attachInviteRealtime(
       return rejectUpgrade(socket, 401, "Unauthorized");
     }
     if (session.used || session.expiresAt <= now()) {
-      proxyTokens.delete(tokenHash);
+      discardTicket(tokenHash);
       return rejectUpgrade(socket, 403, "Forbidden");
     }
     try {
       store.authorize(session.inviteToken);
     } catch {
-      proxyTokens.delete(tokenHash);
+      discardTicket(tokenHash);
       return rejectUpgrade(socket, 403, "Forbidden");
     }
 
     session.used = true;
+    clearTimeout(session.timer);
     proxyTokens.delete(tokenHash);
+    const gate = breaker?.allow("openai");
+    if (gate && !gate.allowed) {
+      session.lease.release();
+      return rejectUpgrade(socket, 503, "Service Unavailable");
+    }
 
     let upstream;
     try {
@@ -790,11 +789,15 @@ export function attachInviteRealtime(
           },
         });
       }
-    } catch {
+    } catch (error) {
+      session.lease.release();
+      if (isCircuitFailure(error)) breaker?.recordFailure("openai");
+      else if (gate?.probe) breaker.releaseProbe("openai");
       return rejectUpgrade(socket, 502, "Bad Gateway");
     }
-
+    breaker?.recordSuccess("openai");
     if (socket.destroyed || !socket.writable) {
+      session.lease.release();
       upstream.destroy?.();
       return;
     }
@@ -826,18 +829,27 @@ export function attachInviteRealtime(
       Math.min(
         session.maxDurationSec * 1000,
         costCapMs,
-        Math.max(1, session.expiresAt - startedAt),
+        session.inviteExpiresAt - startedAt,
       ),
     );
 
-    const computeCostUsd = () => (Math.max(0, now() - startedAt, audioMs) / 60_000) * session.costPerMinuteUsd;
+    let meteredMs = 0;
+    const billable = () => Math.min(hardLimitMs, Math.round(Math.max(0, now() - startedAt, audioMs)));
+    const micros = ms => Math.round(ms * session.costPerMinuteUsd * 1_000_000 / 60_000);
+    function meter(force = false) {
+      const ms = billable();
+      if (ms === meteredMs || (!force && ms - meteredMs < 1000)) return true;
+      if (!session.lease.meterSpeech(ms, micros(ms))) return false;
+      meteredMs = ms;
+      return true;
+    }
 
-    const isOverLimit = () => {
+    const isOverLimit = (sendingAudio = false) => {
       const elapsedMs = Math.max(0, now() - startedAt);
       const maxDurationMs = session.maxDurationSec * 1000;
-      if (elapsedMs >= maxDurationMs || audioMs >= maxDurationMs) return true;
-      if (session.maxCostUsd && computeCostUsd() >= session.maxCostUsd) return true;
-      return false;
+      if (now() >= session.inviteExpiresAt || elapsedMs >= maxDurationMs) return true;
+      // Another device may spend the last milliseconds between two live frames.
+      return elapsedMs >= hardLimitMs || !meter(sendingAudio && session.capped);
     };
 
     const proxyEntry = {
@@ -868,27 +880,13 @@ export function attachInviteRealtime(
       }
 
       const durationMs = Math.max(0, now() - startedAt);
-      const billableMs = Math.max(durationMs, audioMs);
-      const costUsd = (billableMs / 60_000) * session.costPerMinuteUsd;
-      const costMicros = Math.max(0, Math.round(costUsd * 1_000_000));
-
       try {
-        const speechMs =
-          session.remainingSpeechMs !== undefined
-            ? Math.min(session.remainingSpeechMs, Math.max(0, Math.round(billableMs)))
-            : Math.max(0, Math.round(billableMs));
-        const chargeMicros =
-          session.profile === "mainland"
-            ? Math.min(Math.max(1, costMicros), Math.max(0, session.remainingBudgetMicros ?? 0))
-            : 0;
-        if (session.profile !== "mainland" || chargeMicros >= 1) {
-          const lease = store.reserve(session.inviteToken, chargeMicros, { purpose: "stt", speechMs });
-          if (costMicros > 0) lease.recordCost("estimated", costMicros);
-          lease.release();
-        }
-      } catch {
-        /* best-effort metering on close */
+        meter(true);
+        if (meteredMs > 0) session.lease.recordCost("estimated", micros(meteredMs));
+      } finally {
+        session.lease.release();
       }
+      const costUsd = micros(meteredMs) / 1_000_000;
 
       try {
         realtime.onSessionEnd?.({
@@ -906,8 +904,11 @@ export function attachInviteRealtime(
 
     client.onMessage((payload, isBinary) => {
       if (closed) return;
-      audioMs += estimateAudioMsFromClientMessage(payload, isBinary);
-      if (isOverLimit()) {
+      const frameMs = estimateAudioMsFromClientMessage(payload, isBinary);
+      if (audioMs + frameMs > hardLimitMs) return teardown(4002, "Realtime session limit reached", "limit");
+      audioMs += frameMs;
+      if (isOverLimit(frameMs > 0)) {
+        audioMs -= frameMs;
         teardown(4002, "Realtime session limit reached", "limit");
         return;
       }
@@ -933,6 +934,7 @@ export function attachInviteRealtime(
   }
 
   function closeAllActiveProxies() {
+    for (const hash of proxyTokens.keys()) discardTicket(hash);
     for (const entry of [...activeProxies]) entry.close(1001, "Gateway closing");
   }
 

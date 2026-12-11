@@ -64,6 +64,12 @@ test("On-device voice selection downloads on request, retries, previews offline 
   await voice.selectOption("gloss-local:male");
   assert.equal(await voice.locator('option[value="fixture-zh"]').count(), 0, "privacy filters the online voice");
   assert.equal(prepares, 0, "choosing a voice does not start the download");
+  await dialog.getByText("请在开启隐私模式前下载语音包。").waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "下载语音包" }).isDisabled(), true);
+  assert.equal(prepares, 0);
+  assert.ok((await page.request.put(url + "/api/config", { data: { privacy: false } })).ok());
+  await page.reload();
+  await shortcut.click();
   await dialog.getByText(/男女声共用约 30.1 MiB/).waitFor();
   const preview = dialog.getByRole("button", { name: "播放一句" });
   assert.equal(await preview.isEnabled(), false);
@@ -71,6 +77,11 @@ test("On-device voice selection downloads on request, retries, previews offline 
   await dialog.getByRole("button", { name: "重试下载" }).click();
   await dialog.getByRole("status").filter({ hasText: "50%" }).waitFor();
   Object.assign(model, { ready: true, downloading: false, bytes: total });
+  await dialog.getByText("男女声均已就绪，可离线使用。").waitFor();
+  assert.equal(prepares, 2);
+  assert.ok((await page.request.put(url + "/api/config", { data: { privacy: true } })).ok());
+  await page.reload();
+  await shortcut.click();
   await dialog.getByText("男女声均已就绪，可离线使用。").waitFor();
   const speak = page.waitForRequest("**/api/local-voice/speak");
   await preview.click();

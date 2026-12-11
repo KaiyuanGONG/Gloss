@@ -1,8 +1,11 @@
 // Gloss v1.2.0 — OpenAI Realtime streaming STT engine (`openai:gpt-live-transcribe`).
 // Pure JS (browser + server safe, zero node: imports). Outputs `source: "stream"` only.
 
+import { sanitizeKeywords, sanitizeTranscriptionLanguages } from "../transcription-hints.mjs";
 import { registerSpeechEngine } from "../registry.mjs";
 import { StreamingEngine, bytesToBase64 } from "../streaming-base.mjs";
+
+export { sanitizeTranscriptionLanguages };
 
 /** @typedef {import("../contracts.ts").EngineCaps} EngineCaps */
 /** @typedef {import("../contracts.ts").EngineConfig} EngineConfig */
@@ -26,7 +29,6 @@ export const OPENAI_LIVE_CAPS = Object.freeze({
   billing: "audio-seconds-sent",
 });
 
-const LANG_CODE = /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/;
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 function clampInt16(value) {
@@ -107,28 +109,6 @@ function int16ToPcm16leBytes(int16) {
 }
 
 /**
- * Normalize and deduplicate language hints while strictly preserving caller order
- * (dominant language first). Drops meta values `"auto"` and `"en-fr"`.
- * @param {readonly string[] | undefined} languages
- * @returns {string[]}
- */
-export function sanitizeTranscriptionLanguages(languages) {
-  if (!Array.isArray(languages)) return [];
-  const seen = new Set();
-  /** @type {string[]} */
-  const out = [];
-  for (const raw of languages) {
-    if (typeof raw !== "string") continue;
-    const code = raw.trim().toLowerCase().replace(/_/g, "-");
-    if (!code || code === "auto" || code === "en-fr" || !LANG_CODE.test(code)) continue;
-    if (seen.has(code)) continue;
-    seen.add(code);
-    out.push(code);
-  }
-  return out;
-}
-
-/**
  * Sanitize domain keywords for OpenAI Realtime transcription (single line, no `<`/`>`,
  * deduplicated, capped, and excluding participant names by default).
  * @param {readonly string[] | undefined} keywords
@@ -139,30 +119,7 @@ export function sanitizeTranscriptionKeywords(
   keywords,
   { excludeNames = [], maxKeywords = OPENAI_LIVE_CAPS.keywords } = {},
 ) {
-  if (!Array.isArray(keywords) || maxKeywords <= 0) return [];
-  const excluded = new Set(
-    (Array.isArray(excludeNames) ? excludeNames : [])
-      .map((name) => (typeof name === "string" ? name.trim().toLowerCase() : ""))
-      .filter(Boolean),
-  );
-  const seen = new Set();
-  /** @type {string[]} */
-  const out = [];
-  for (const raw of keywords) {
-    if (typeof raw !== "string") continue;
-    const cleaned = raw
-      .replace(/[\r\n]+/g, " ")
-      .replace(/[<>]/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!cleaned) continue;
-    const lower = cleaned.toLowerCase();
-    if (excluded.has(lower) || seen.has(lower)) continue;
-    seen.add(lower);
-    out.push(cleaned);
-    if (out.length >= maxKeywords) break;
-  }
-  return out;
+  return sanitizeKeywords(keywords, { myNames: excludeNames, max: maxKeywords });
 }
 
 /**
@@ -415,9 +372,9 @@ function defaultServerProxyUrl() {
   const loc = globalThis.location;
   if (loc && typeof loc.host === "string" && loc.host && /^https?:$/i.test(loc.protocol)) {
     const proto = loc.protocol.toLowerCase() === "https:" ? "wss:" : "ws:";
-    return `${proto}//${loc.host}/api/speech/realtime?provider=openai`;
+    return `${proto}//${loc.host}/api/speech/realtime`;
   }
-  return "ws://127.0.0.1:3210/api/speech/realtime?provider=openai";
+  return "ws://127.0.0.1:3210/api/speech/realtime";
 }
 
 /**
@@ -488,6 +445,7 @@ export class OpenAiLiveEngine extends StreamingEngine {
 
   /** @param {EngineConfig} config */
   async resolveConnection(config) {
+    const epoch = this._connectionEpoch;
     const creds = config.credentials;
     if (!creds || typeof creds !== "object") {
       throw makeHttpSpeechError(401, "Missing OpenAI realtime credentials.");
@@ -502,24 +460,27 @@ export class OpenAiLiveEngine extends StreamingEngine {
       if (!apiKey) {
         throw makeHttpSpeechError(401, "OpenAI API key is required for byok-browser mode.");
       }
-      if (!this._cachedByokSecret || this._wallNow() >= this._cachedByokSecret.expiresAt - 10_000) {
-        this._cachedByokSecret = await mintOpenAiClientSecret({
+      let secret = this._cachedByokSecret;
+      if (!secret || this._wallNow() >= secret.expiresAt - 10_000) {
+        secret = await mintOpenAiClientSecret({
           apiKey,
           sessionConfig: buildSessionConfig(config, this._openaiOpts),
           endpoint: this._clientSecretsUrl,
           fetch: this._fetch,
         });
+        if (!this._stopRequested && epoch === this._connectionEpoch) this._cachedByokSecret = secret;
       }
       return {
         url: this._realtimeUrl,
-        protocols: ["realtime", `openai-insecure-api-key.${this._cachedByokSecret.value}`],
+        protocols: ["realtime", `openai-insecure-api-key.${secret.value}`],
       };
     }
 
     if (creds.mode === "ephemeral") {
       if (this._gatewayUrl || this._sessionEndpoint) {
-        if (!this._cachedTrialSession || this._wallNow() >= this._cachedTrialSession.expiresAt - 10_000) {
-          this._cachedTrialSession = await requestTrialRealtimeSession({
+        let session = this._cachedTrialSession;
+        if (!session || this._wallNow() >= session.expiresAt - 10_000) {
+          session = await requestTrialRealtimeSession({
             gatewayUrl: this._gatewayUrl,
             sessionEndpoint: this._sessionEndpoint,
             inviteToken: creds.token,
@@ -532,9 +493,12 @@ export class OpenAiLiveEngine extends StreamingEngine {
             meetingId: config.meetingId,
             fetch: this._fetch,
           });
-          this._armSessionDurationLimit(this._cachedTrialSession);
+          if (!this._stopRequested && epoch === this._connectionEpoch) {
+            // A proxy ticket is consumed on the first WebSocket upgrade.
+            this._cachedTrialSession = session.mode === "proxy" ? null : session;
+            this._armSessionDurationLimit(session);
+          }
         }
-        const session = this._cachedTrialSession;
         if (session.mode === "proxy") {
           return {
             url: session.url,

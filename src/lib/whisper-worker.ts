@@ -9,7 +9,7 @@ import ortMjs from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
 import ortWasm from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 
 type Request =
-  | { id: number; type: "load"; model: string; mirror: string; wasmOnly: boolean }
+  | { id: number; type: "load"; model: string; mirror: string; offline: boolean; wasmOnly: boolean }
   | { id: number; type: "transcribe"; audio: Float32Array; language?: string };
 
 type Recognizer = (
@@ -41,6 +41,11 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           : 1;
       }
       env.remoteHost = message.mirror;
+      // Transformers checks Cache Storage before env.fetch. local_files_only
+      // alone rejects browser workers with allowLocalModels=false, even on a hit.
+      if (message.offline) env.fetch = async () => {
+        throw new Error("隐私模式只使用已缓存的语音模型。请先在关闭隐私模式时下载。 / Privacy mode needs a cached speech model. Download it before enabling privacy mode.");
+      };
       device = !message.wasmOnly && (await hasWebGpu()) ? "webgpu" : "wasm";
       const asr = await pipeline("automatic-speech-recognition", message.model, {
         device,

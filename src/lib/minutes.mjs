@@ -46,8 +46,7 @@ export function cleanMinutes(value) {
 }
 
 /** Render model speaker tokens only in derived text. Verbatim transcripts keep the original words. */
-export function speakerText(text, speakers = {}, ui = "zh") {
-  const fallback = ui === "en" ? "the other speaker" : "对方";
+export function speakerText(text, speakers = {}, ui = "zh", fallback = ui === "en" ? "the other speaker" : "对方") {
   const resolve = (rawId) => {
     const entry = speakers?.[rawId] ?? speakers?.[String(rawId).toUpperCase()];
     if (typeof entry?.name === "string" && entry.name.trim() && entry.confirmed !== false) {
@@ -55,18 +54,27 @@ export function speakerText(text, speakers = {}, ui = "zh") {
     }
     return fallback;
   };
-  return String(text ?? "")
-    .replace(/(?<![a-z0-9_])(?:THEM|SPEAKER)-([A-H]|S[1-9]\d*)(?![a-z0-9_])/gi, (_, id) => resolve(id))
-    .replace(/(?<![\p{L}\p{N}_])说话人\s*([A-H])(?![A-Za-z0-9_])/gu, (_, id) => resolve(id))
-    .replace(/(?<![a-z0-9_])Speaker\s+([A-H])(?![A-Za-z0-9_])/g, (_, id) => resolve(id));
+  // A single pass avoids interpreting a resolved name or the English fallback as another token.
+  return String(text ?? "").replace(
+    /(?:(?<![a-z0-9_])(?:THEM|SPEAKER)-([A-H]|S[1-9]\d*)|(?:说话人\s*|(?<![a-z0-9_])speaker\s+)([A-H]))(?![a-z0-9_])/gi,
+    (label, id, letter) => id || letter === letter.toUpperCase() ? resolve(id ?? letter) : label,
+  );
 }
 
-export function displayMinutes(minutes, speakers = {}, ui = "zh") {
+export function displayMinutes(minutes, speakers = {}, ui = "zh", { ownerFallback = undefined, emailUi = ui } = {}) {
   const m = cleanMinutes(minutes);
   const show = s => speakerText(s, speakers, ui);
-  const letter = e => ({ subject: show(e.subject), body: show(e.body) });
+  const letter = (e, lang) => ({ subject: speakerText(e.subject, speakers, lang), body: speakerText(e.body, speakers, lang) });
   return { ...m, title: show(m.title), summary: m.summary.map(show), decisions: m.decisions.map(show), open: m.open.map(show),
-    actions: m.actions.map(a => ({ ...a, owner: show(a.owner), task: show(a.task) })), email: letter(m.email), emailTranslation: letter(m.emailTranslation) };
+    actions: m.actions.map(a => ({ ...a, owner: speakerText(a.owner, speakers, ui, ownerFallback).trim(), task: show(a.task), dueText: show(a.dueText) })),
+    email: letter(m.email, emailUi), emailTranslation: letter(m.emailTranslation, ui) };
+}
+
+/** Resolve model-generated labels before storage or reuse. An unknown voice is not an assigned owner. */
+export function generatedMinutes(value, speakers, config) {
+  const ui = config.targetLang === "zh" ? "zh" : "en";
+  const emailUi = config.meetingLang === "auto" ? ui : config.meetingLang === "zh" ? "zh" : "en";
+  return displayMinutes(value, speakers, ui, { ownerFallback: "", emailUi });
 }
 
 export function ownerLabel(owner, ui = "zh", speakers = {}) {

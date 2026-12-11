@@ -247,6 +247,7 @@ test("Pre-meeting & Settings persist speechPipeline, sttPlan (with hourly cost),
 
   await dialog.locator("[data-setting='speechPipeline']").getByRole("radio", { name: "v2" }).click();
   await dialog.locator("[data-setting='sttPlan']").selectOption("chunked");
+  assert.match(await dialog.locator("[data-fold='speech']").innerText(), /microsoft\/mai-transcribe-2\.5/);
   await dialog.locator("[data-setting='speakerMax']").selectOption("3");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await dialog.waitFor({ state: "detached" });

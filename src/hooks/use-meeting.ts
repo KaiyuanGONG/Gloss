@@ -16,7 +16,7 @@ import { availableSearch, refreshInvitationSearch } from "@/lib/search-client";
 import type { HardWord } from "@/lib/hard-words.mjs";
 import { tr } from "@/lib/i18n";
 import { isLang, LANGUAGES, sttLanguage } from "@/lib/languages.mjs";
-import { loadLocalStt, transcribeLocally } from "@/lib/local-stt";
+import { loadLocalStt, setLocalSttPrivacy, transcribeLocally } from "@/lib/local-stt";
 import {
   describedScreen,
   isUtteranceDownstreamReady,
@@ -86,6 +86,7 @@ import { isKnownScene, minutesHeadings, normalizeScene } from "@/lib/scenes.mjs"
 import type { Email } from "@/lib/minutes.mjs";
 import {
   translateOnDeviceIfReady,
+  setTranslatorPrivacy,
   warmOnDeviceTranslator,
 } from "@/lib/on-device-translate";
 
@@ -130,7 +131,7 @@ function sttEngines(config: AiConfig | null, source: CaptureSource) {
 async function speechReady(config: AiConfig | null, engines: Engine[]) {
   if (engines.includes("local")) {
     try {
-      await loadLocalStt(config?.localStt ?? "onnx-community/whisper-base", config?.hfMirror);
+      await loadLocalStt(config?.localStt ?? "onnx-community/whisper-base", config?.hfMirror, config?.privacy);
     } catch (error) {
       throw new PreflightFailure(
         tr(
@@ -528,9 +529,8 @@ export function useMeeting() {
           let zh = "", visible = draft;
           await streamRequest(
             "/api/translate",
-            // The draft keeps the wording already read (and heard), so the passage grows rather than changes.
-            { text: inputText, source, target, preceding: labeledPreceding,
-              ...(draft && { previousTranslation: draft }) },
+            // Keep the draft visible locally while the model translates the whole source.
+            { text: inputText, source, target, preceding: labeledPreceding },
             (p) => {
               if (controller.signal.aborted || staleConfig()) {
                 controller.abort();
@@ -987,6 +987,7 @@ export function useMeeting() {
         method: "POST",
         body: JSON.stringify({
           minutes: minutes.data,
+          participants: participants(store.speakers),
           template: minutes.scene ?? store.minutesTemplate,
           notes: store.checkpoints
             .filter((c) => c.status === "ready")
@@ -1148,7 +1149,7 @@ export function useMeeting() {
     v2CheckpointAbort.current?.abort();
     v2CheckpointAbort.current = null;
     v2DownstreamHandled.current.clear();
-    for (const p of v2Pipelines.current) void p.stop("user");
+    for (const p of v2Pipelines.current) void p.stop("error");
     v2Pipelines.current.clear();
     lastV2Pipeline.current = null;
     notes.reset();
@@ -1329,7 +1330,10 @@ export function useMeeting() {
         if (engineId === OPENAI_LIVE_ENGINE_ID) {
           return new OpenAiLiveEngine({
             ...(useSessionEndpoint ? { sessionEndpoint: "/api/speech/realtime-session", fetch: apiFetch } : {}),
-            excludeNames: config.myNames,
+            excludeNames: [...config.myNames, ...Object.values(store.speakers).map(s => s.name ?? "")],
+            // Silero has already added the pre/post-roll to the gate boundaries.
+            preRollMs: 0,
+            postRollMs: 0,
           });
         }
         if (engineId === "local:whisper") {
@@ -1350,7 +1354,7 @@ export function useMeeting() {
             governor,
             transcribe: async ({ wav }) => {
               const cur = useGlossStore.getState().config ?? config;
-              const res = await transcribeLocally(wav, cur.localStt, sttLanguage(cur.meetingLang), cur.hfMirror);
+              const res = await transcribeLocally(wav, cur.localStt, sttLanguage(cur.meetingLang), cur.hfMirror, cur.privacy);
               return { text: res.text, costUsd: 0 };
             },
           });
@@ -1376,6 +1380,7 @@ export function useMeeting() {
             const planLanguages = resolveV2SpeechPlan(liveConfig).languages;
             const recentLanguages =
               liveConfig.meetingLang === "auto" ? recentStableLanguages(state.utterances) : [];
+            signal.throwIfAborted();
             const controller = new AbortController();
             const onAbort = () => controller.abort();
             signal.addEventListener("abort", onAbort, { once: true });
@@ -1430,6 +1435,7 @@ export function useMeeting() {
         let firstTokenMs: number | undefined;
 
         for (const rawSentence of sentences) {
+          signal?.throwIfAborted();
           const text = typeof rawSentence === "string" ? rawSentence : "";
           if (!text.trim()) {
             translations.push("");
@@ -1449,34 +1455,25 @@ export function useMeeting() {
               continue;
             }
           }
-          const controller = new AbortController();
-          const onAbort = () => controller.abort();
-          signal?.addEventListener("abort", onAbort, { once: true });
+          signal?.throwIfAborted();
           let zh = "";
-          try {
-            await streamRequest(
-              "/api/translate",
-              { text, source, target, preceding: runningContext.slice(-2) },
-              (p) => {
-                if (p.type === "reset") zh = "";
-                if (p.type === "delta") {
-                  zh += p.delta || "";
-                  if (firstTokenMs === undefined && p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
-                  if (p.model) model = p.model;
-                }
-                if (p.type === "done") {
-                  if (p.model) model = p.model;
-                  if (p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
-                }
-              },
-              controller.signal,
-            );
-            if (sameText(zh, text)) zh = "";
-            translations.push(zh);
-            runningContext.push(text);
-          } finally {
-            signal?.removeEventListener("abort", onAbort);
-          }
+          await streamRequest(
+            "/api/translate",
+            { text, source, target, preceding: runningContext.slice(-2).join("\n").slice(-400) },
+            (p) => {
+              if (p.type === "reset") zh = "";
+              if (p.type === "delta") zh += p.delta || "";
+              if (p.type === "delta" || p.type === "done") {
+                if (p.model) model = p.model;
+                firstTokenMs ??= p.firstTokenMs;
+                if (p.type === "done" && p.firstTokenMs !== undefined) firstTokenMs = p.firstTokenMs;
+              }
+            },
+            signal ?? new AbortController().signal,
+          );
+          if (sameText(zh, text)) zh = "";
+          translations.push(zh);
+          runningContext.push(text);
         }
         return {
           translations,
@@ -1486,6 +1483,7 @@ export function useMeeting() {
       };
 
       const pipeline = createV2SpeechPipeline({
+        wallOrigin: Date.now() - performance.now(),
         meetingId: store.meetingId,
         channel,
         config,
@@ -1617,14 +1615,32 @@ export function useMeeting() {
 
       v2Pipelines.current.add(pipeline);
       lastV2Pipeline.current = pipeline;
-      await pipeline.start();
-
-      const stopCapture = await captureAudioV2(stream, {
-        channel,
-        privacy: Boolean(config.privacy),
-        onFrame: (frame) => pipeline.pushFrame(frame),
-        onGateEvent: (event) => pipeline.pushGateEvent(event),
-      });
+      // A stop can race the WebSocket handshake or AudioWorklet initialization.
+      let stopCapture: () => Promise<void>;
+      const cancelStartup = async () => {
+        closing = true;
+        await pipeline.stop("error").catch(() => {});
+        v2Pipelines.current.delete(pipeline);
+        if (lastV2Pipeline.current === pipeline) lastV2Pipeline.current = null;
+        return true;
+      };
+      stopAudio.current.add(cancelStartup);
+      try {
+        await pipeline.start();
+        if (closing) return;
+        stopCapture = await captureAudioV2(stream, {
+          channel,
+          signal: pipeline.captureSignal,
+          privacy: Boolean(config.privacy),
+          onFrame: (frame) => pipeline.pushFrame(frame),
+          onGateEvent: (event) => pipeline.pushGateEvent(event),
+        });
+      } catch (error) {
+        await cancelStartup();
+        throw error;
+      } finally {
+        stopAudio.current.delete(cancelStartup);
+      }
 
       const finish = async () => {
         closing = true;
@@ -1637,7 +1653,7 @@ export function useMeeting() {
         return true;
       };
 
-      if (attempt !== startAttempt.current || epoch.current !== currentEpoch) {
+      if (closing || attempt !== startAttempt.current || epoch.current !== currentEpoch) {
         await finish();
       } else {
         stopAudio.current.add(finish);
@@ -1702,7 +1718,7 @@ export function useMeeting() {
         const state = useGlossStore.getState();
         const config = state.config;
         if (config && (engine === "local" || config.privacy))
-          return transcribeLocally(wav, config.localStt, sttLanguage(config.meetingLang), config.hfMirror);
+          return transcribeLocally(wav, config.localStt, sttLanguage(config.meetingLang), config.hfMirror, config.privacy);
         const recentLanguages = config?.meetingLang === "auto" ? recentStableLanguages(state.utterances) : [];
         return api<{ text: string; cost?: number; seconds?: number; local?: boolean }>("/api/transcribe", {
           method: "POST",
@@ -1984,9 +2000,9 @@ export function useMeeting() {
           ],
     });
     if (config?.localTranslate && isLang(lang))
-      void warmOnDeviceTranslator(lang, config.targetLang);
+      void warmOnDeviceTranslator(lang, config.targetLang, config.privacy);
     // The local speech model loads while the share picker is open.
-    if (config && used.includes("local")) void loadLocalStt(config.localStt, config.hfMirror).catch(() => {});
+    if (config && used.includes("local")) void loadLocalStt(config.localStt, config.hfMirror, config.privacy).catch(() => {});
     let step: PreflightItem["id"] = "audio";
     const owned: MediaStream[] = [];
     const releaseOwned = () => {
@@ -2251,7 +2267,12 @@ export function useMeeting() {
   useEffect(
     () =>
       useGlossStore.subscribe((s, prev) => {
+        if (s.config?.privacy !== prev.config?.privacy) {
+          setLocalSttPrivacy(Boolean(s.config?.privacy));
+          setTranslatorPrivacy(Boolean(s.config?.privacy));
+        }
         if (!s.config?.privacy || prev.config?.privacy || !prev.config) return;
+        for (const p of v2Pipelines.current) if (!p.plan.privacy) void p.stop("error");
         if (!wantListen.current && !s.listening && !s.starting && !recognition.current) return;
         void stopSpeech.current?.(true);
         void stop();

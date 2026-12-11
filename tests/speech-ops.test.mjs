@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -206,8 +207,7 @@ test("session store debounces writes, enforces single-flight concurrency, and wi
 
   // HTTP wiring on server/app.mjs: PUT /api/session debounces; POST /api/session/flush persists immediately.
   const app = createApp();
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const server = await listenSafe(app);
   t.after(async () => {
     app.locals.sessionStore.dispose();
     server.closeAllConnections();
@@ -325,7 +325,7 @@ test("circuit breaker transitions closed -> open -> half-open -> closed and Open
   let openAiMode = "503";
   let openRouterRaceCount = 0;
   let openAiCalls = 0;
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "sk-or-test",
     upstreams: { openai: { key: "sk-oa-test" } },
@@ -351,8 +351,7 @@ test("circuit breaker transitions closed -> open -> half-open -> closed and Open
         headers: { "Content-Type": "text/event-stream" },
       });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => {
     gateway.closeAllConnections();
     await new Promise((resolve) => gateway.close(resolve));
@@ -397,12 +396,12 @@ test("POST /v1/realtime/session issues ephemeral secret and rejects expired or o
   const store = openInviteStore(":memory:", { now: () => at });
   const token = clientToken();
   const issued = store.issue("realtime-ephemeral", "direct", {
-    limits: { requests: 5, speechMinutes: 2, answers: 5 },
+    limits: { requests: 5, answers: 5 },
   });
   store.redeem(issued.code, token, { directEnabled: true });
 
   const openAiSecretCalls = [];
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "sk-or-test",
     upstreams: { openai: { key: "sk-oa-realtime" } },
@@ -422,8 +421,7 @@ test("POST /v1/realtime/session issues ephemeral secret and rejects expired or o
         expires_at: Math.floor((at + 600_000) / 1000),
       });
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
   t.after(async () => {
     gateway.closeAllConnections();
     await new Promise((resolve) => gateway.close(resolve));
@@ -444,8 +442,21 @@ test("POST /v1/realtime/session issues ephemeral secret and rejects expired or o
   // Unauthenticated -> 401.
   assert.equal((await reqSession(null)).status, 401);
 
-  // Valid invite -> 200 with ephemeral secret capped by speechMinutes (2 min = 120s).
-  const ok = await reqSession(token, { language: "en", maxDurationSec: 900 });
+  // A capped invitation must remain metered even when the operator prefers direct credentials.
+  const capped = clientToken();
+  store.redeem(store.issue("limited", "direct", { limits: { requests: 5, speechMinutes: 2 } }).code,
+    capped, { directEnabled: true });
+  const proxied = await reqSession(capped, { language: "en", maxDurationSec: 900 });
+  assert.equal(proxied.status, 200);
+  const ticket = await proxied.json();
+  assert.equal(ticket.mode, "proxy");
+  assert.equal(ticket.maxDurationSec, 120);
+  assert.equal(ticket.expiresAt, at + 120_000);
+  assert.equal(store.remaining(capped).requests, 4);
+  assert.equal(openAiSecretCalls.length, 0);
+
+  const ok = await reqSession(token, { language: "en", maxDurationSec: 120 });
+  assert.equal(store.remaining(token).requests, 4);
   assert.equal(ok.status, 200);
   const payload = await ok.json();
   assert.equal(payload.mode, "ephemeral");
@@ -487,7 +498,8 @@ test("POST /v1/realtime/session issues ephemeral secret and rejects expired or o
 test("wss /v1/realtime/proxy forwards frames, enforces single-use token, and disconnects at limit", async (t) => {
   const store = openInviteStore(":memory:");
   const token = clientToken();
-  store.redeem(store.issue("realtime-proxy", "default", { limits: { requests: 10, speechMinutes: 10 } }).code, token);
+  const issued = store.issue("realtime-proxy", "default", { limits: { requests: 10, speechMinutes: 10 } });
+  store.redeem(issued.code, token);
 
   // Spin up a local RFC 6455 upstream WebSocket server using createWsConnection.
   const upstreamMessages = [];
@@ -513,12 +525,11 @@ test("wss /v1/realtime/proxy forwards frames, enforces single-use token, and dis
       upstreamConn.sendText(JSON.stringify({ type: "transcript.delta", text: "echo:" + (isBinary ? msg.length : msg) }));
     });
   });
-  upstreamServer.listen(0, "127.0.0.1");
-  await once(upstreamServer, "listening");
+  await listenSafe(upstreamServer);
   const upstreamWsUrl = `ws://127.0.0.1:${upstreamServer.address().port}/v1/realtime?intent=transcription`;
 
   const endedSummaries = [];
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "sk-or-test",
     upstreams: { openai: { key: "sk-oa-proxy" } },
@@ -529,8 +540,7 @@ test("wss /v1/realtime/proxy forwards frames, enforces single-use token, and dis
       upstreamWsUrl,
       onSessionEnd: (summary) => endedSummaries.push(summary),
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
 
   t.after(async () => {
     gateway.closeAllConnections();
@@ -585,6 +595,92 @@ test("wss /v1/realtime/proxy forwards frames, enforces single-use token, and dis
   assert.equal(upstreamMessages.length, 2, "over-limit frame must not reach upstream");
   assert.equal(endedSummaries.length, 1);
   assert.equal(endedSummaries[0].closeReason, "limit");
+  assert.equal(store.remaining(token).requests, 9, "closing a socket does not consume a second request");
+  const usage = store.getInvite(issued.id).usage;
+  assert.ok(usage.speechMs >= 100 && usage.speechMs < 1000, "reject oversized frames before charging");
+  assert.equal(usage.pricedRequests, 1);
+});
+
+test("live speech metering is monotone, charges a shared quota once and signals 80% without another request", t => {
+  for (const parts of [[48000], [24000, 48000], [1, 2000, 33000, 47999, 48000]]) {
+    let now = Date.now();
+    const store = openInviteStore(":memory:", { now: () => now, maxActive: 2 });
+    t.after(() => store.close());
+    const token = clientToken();
+    const issued = store.issue("meter", "default", { limits: { requests: 10, speechMinutes: 1 } });
+    store.redeem(issued.code, token);
+    const alerts = [];
+    const lease = store.reserve(token, 0, { purpose: "stt", leaseMs: 180000, onQuotaAlerts: a => alerts.push(...a) });
+    now += 121000;
+    const second = store.reserve(token, 0, { purpose: "stt" });
+    assert.throws(() => store.reserve(token), { gateReason: "concurrent_limit" });
+    for (const ms of parts) {
+      assert.equal(lease.meterSpeech(ms, ms), true);
+      assert.equal(lease.meterSpeech(ms, ms), true);
+    }
+    assert.deepEqual(alerts.map(a => a.metric), ["speechMinutes"]);
+    assert.equal(lease.meterSpeech(1, 1), false);
+    assert.equal(second.meterSpeech(12001, 0), false);
+    assert.equal(second.meterSpeech(12000, 0), true);
+    lease.release();
+    second.release();
+    assert.equal(store.remaining(token).speechMs, 0);
+    assert.equal(store.remaining(token).requests, 8);
+  }
+});
+
+test("realtime breaker rejects before charging and a final exact-length PCM frame still reaches the upstream", { timeout: 8000 }, async t => {
+  let now = Date.now();
+  const store = openInviteStore(":memory:", { now: () => now, maxActive: 1 });
+  const token = clientToken();
+  const issued = store.issue("caps", "default", { limits: { requests: 10, speechMinutes: 1 } });
+  store.redeem(issued.code, token);
+  const breaker = createCircuitBreaker({ failureThreshold: 1, cooldownMs: 2000, now: () => now });
+  breaker.recordFailure("openai");
+  const frames = [];
+  const ended = Promise.withResolvers();
+  const server = await listenSafe(createInviteGateway({
+    store, upstreamKey: "test", circuitBreaker: breaker,
+    realtime: {
+      now: () => now, maxDurationSec: 1, onSessionEnd: ended.resolve,
+      connectUpstream() {
+        return {
+          onMessage() {}, onError() {}, onClose() {}, close() {},
+          sendText(raw) { frames.push(JSON.parse(raw)); },
+        };
+      },
+    },
+  }));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  const mint = () => fetch("http://127.0.0.1:" + server.address().port + "/v1/realtime/session", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: "{}",
+  });
+  const blocked = await mint();
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.headers.get("retry-after"), "2");
+  assert.equal(store.remaining(token).requests, 10);
+  now += 2100;
+  const session = await (await mint()).json();
+  assert.equal(session.mode, "proxy");
+  const ws = new WebSocket(session.url, ["realtime", "gloss-session." + session.token]);
+  await once(ws, "open");
+  assert.equal(breaker.state("openai"), "closed");
+  assert.equal((await mint()).status, 429);
+  const frame = bytes => JSON.stringify({ type: "input_audio_buffer.append", sample_rate: 96000, audio: Buffer.alloc(bytes).toString("base64") });
+  ws.send(frame(48000));
+  ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+  ws.send(frame(4800));
+  const result = await ended.promise;
+  assert.equal(result.closeReason, "limit");
+  assert.equal(result.audioMs, 1000);
+  assert.deepEqual(frames.map(f => f.type), ["input_audio_buffer.append", "input_audio_buffer.commit"]);
+  assert.equal(store.remaining(token).speechMs, 59000);
+  assert.equal(store.remaining(token).requests, 9);
+  store.reserve(token).release();
 });
 
 test("Electron privacy guard blocks all public URLs and permits only loopback/local schemes", () => {

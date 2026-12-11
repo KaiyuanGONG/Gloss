@@ -23,7 +23,7 @@ import {
   isRef,
   makeRef,
   namedVision,
-  parseRef,
+  readProviderSettings,
   resolveRoles,
 } from "../src/lib/providers.mjs";
 import { isV1Secrets, isV1Settings, migrateV1 } from "./migrate.mjs";
@@ -297,20 +297,8 @@ export function settings({ raw = false } = {}) {
     ...defaults,
     ...stored,
     ...readMeetingPresetSettings(stored),
-    providers: Array.isArray(stored.providers) ? stored.providers : [],
-    roles: { ...defaults.roles, ...stored.roles },
+    ...readProviderSettings(stored, defaults),
   };
-  const invitations = saved.providers.filter((p) => p.inviteExpiresAt);
-  if (stored.inviteService === undefined) {
-    const previous = parseRef(saved.roles.answer)?.id;
-    saved.inviteService = invitations.find((p) => p.id === previous)?.id ?? null;
-  }
-  for (const [role, ref] of Object.entries(saved.roles)) {
-    if (invitations.some((p) => p.id === parseRef(ref)?.id)) delete saved.roles[role];
-  }
-  // Before there was a choice, "I follow the meeting's language" meant glosses.
-  if (stored.translateMode === undefined && saved.understood.includes(saved.meetingLang))
-    saved.translateMode = "gloss";
   if (raw) return saved;
   const resolved = resolveRoles({ ...saved, providers: withUsable(saved.providers) });
   const ref = (role) => resolved[role]?.ref ?? "";

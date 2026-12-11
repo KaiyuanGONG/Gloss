@@ -134,6 +134,15 @@ function stallWatch(options, local) {
 }
 const STREAMS = { openrouter: chatStream, openai: compatChatStream, anthropic: anthropicStream, local: localStream };
 const activeCloud = new Set();
+let resourceAbort = new AbortController();
+
+// Check at the network boundary, after any asynchronous cache lookup. Keep the
+// signal live until response bodies finish streaming, including model downloads.
+export async function fetchCloudResource(url, init = {}) {
+  if (settings({ raw: true }).privacy) throw fail("config", PRIVATE_MESSAGE);
+  const signal = init.signal ? AbortSignal.any([resourceAbort.signal, init.signal]) : resourceAbort.signal;
+  return fetch(url, { ...init, signal });
+}
 
 /** Registers an abort controller for a cloud request so privacy mode cancels it immediately. */
 export function registerCloudAbort(signal) {
@@ -147,6 +156,8 @@ export function registerCloudAbort(signal) {
 
 /** Cancels all in-flight cloud model requests (e.g. when switching to privacy mode). */
 export function abortCloudRequests() {
+  resourceAbort.abort(fail("config", PRIVATE_MESSAGE));
+  resourceAbort = new AbortController();
   for (const controller of activeCloud) controller.abort(fail("config", PRIVATE_MESSAGE));
   activeCloud.clear();
 }

@@ -52,7 +52,8 @@ test("A confirmed caption keeps the visible draft while its final translation is
     await page.getByText(expected, { exact: true }).waitFor();
     await page.evaluate(() => window.feedSpeech("We have fifteen slots, and cannot add more.", true));
     const request = await finalStarted.promise;
-    assert.equal(request.previousTranslation, expected);
+    assert.equal(request.text, "We have fifteen slots, and cannot add more.");
+    assert.doesNotMatch(JSON.stringify(request), /previous_?translation|我们有十五个名额/i);
     const row = page.locator("[data-utterance]").filter({ hasText: "We have fifteen slots" });
     await row.getByText(expected, { exact: true }).waitFor();
     release.resolve();
@@ -175,9 +176,9 @@ for (const fixture of [
     const result = {
       from, to, firstTranslationMs: Math.round(times.first - times.start), finalTranslationMs: Math.round(times.finished - times.confirmed),
       previews: requests.filter(r => r.preview).length, finals: requests.filter(r => !r.preview).length,
-      revisionRate: translationRevisionRate(times.history), previousDraftForwarded: requests.at(-1).previousTranslation === x,
+      revisionRate: translationRevisionRate(times.history), previousDraftForwarded: requests.some(r => /previous_?translation/i.test(JSON.stringify(r)) || JSON.stringify(r).includes(x)),
     };
-    assert.deepEqual([result.previews, result.finals, result.previousDraftForwarded], [1, 1, true]);
+    assert.deepEqual([result.previews, result.finals, result.previousDraftForwarded], [1, 1, false]);
     assert.ok(result.revisionRate < 0.1);
     console.log("Translation metrics:", JSON.stringify(result));
     if (process.env.GLOSS_TRANSLATION_METRICS) {
@@ -250,8 +251,8 @@ test("An unfinished sentence and its continuation share one translation, shown o
     await shown(partial).waitFor();
     await page.evaluate(text => window.feedSpeech(text, true), rest);
     const request = await joined.promise;
-    // The model sees the wording already on screen, so the passage grows rather than changes.
-    assert.equal(request.previousTranslation, partial);
+    assert.equal(request.text, `${first} ${rest}`);
+    assert.doesNotMatch(JSON.stringify(request), /previous_?translation|然后我们把结果与/i);
     const second = page.locator("[data-utterance]").filter({ hasText: rest });
     // While the passage is retranslated, the first line's translation already sits under the second, once.
     await second.getByText(partial, { exact: true }).waitFor();

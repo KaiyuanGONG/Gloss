@@ -27,6 +27,7 @@ import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
 import { isElectron, screenCaptureSupported } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
+import { v2SpeechRoutes } from "@/lib/speech/v2-pipeline.mjs";
 import { SCENE_IDS, normalizeScene, sceneDefaults, sceneHint, sceneLabel, sceneSubtitle } from "@/lib/scenes.mjs";
 import { speechSupported } from "@/lib/speech";
 import { openSettings, useGlossStore, type CaptureSource, type MeetingSetup } from "@/lib/store";
@@ -78,6 +79,14 @@ function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
       "一场预设的英文销售会议和 5 页幻灯片。翻译、读屏和问答都是真实请求（一次约 1 美分）。",
       "A scripted English sales call with 5 slides. Translation, screen reading and answers are real requests (about 1 cent).",
     );
+  if (config.speechPipeline === "v2") {
+    const { plan, primary, refine } = v2SpeechRoutes(config);
+    if (plan.mode === "local") return t("Whisper 在本机识别，不上传音频。", "Whisper recognizes speech on this device. No audio is uploaded.");
+    if (!primary) return t("请先在设置中选择可用的听写服务。", "Choose an available speech service in Settings.");
+    return refine
+      ? t(`麦克风音频发给 ${primary.name} 生成草稿，再分段发给 ${refine.name} 定稿。`, `Microphone audio goes to ${primary.name} for drafts and to ${refine.name} in clips for refinement.`)
+      : t(`麦克风音频发给 ${primary.name} 识别。`, `Microphone audio goes to ${primary.name} for transcription.`);
+  }
   const { mic } = pickSttEngine({
     setting: config.sttEngine,
     privacy: config.privacy,

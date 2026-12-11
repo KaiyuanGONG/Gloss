@@ -11,6 +11,7 @@ import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
+import { fetchCloudResource } from "./llm.mjs";
 import { dataDir, settings } from "./config.mjs";
 import { fail, withKind } from "./errors.mjs";
 
@@ -76,7 +77,7 @@ async function download(file, dir, mirror) {
   const target = path.join(dir, file.name);
   const partial = `${target}.part-${process.pid}`;
   try {
-    const res = await fetch(modelUrl(file, mirror), { redirect: "follow", signal: AbortSignal.timeout(15 * 60_000) });
+    const res = await fetchCloudResource(modelUrl(file, mirror), { redirect: "follow", signal: AbortSignal.timeout(15 * 60_000) });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     const hash = createHash("sha256");
     const out = createWriteStream(partial);
@@ -102,6 +103,8 @@ let downloading = null;
  */
 export function ensureLocalOcrModel({ mirror = settings({ raw: true }).hfMirror, files = LOCAL_OCR_MODEL.files, dir = localOcrDir() } = {}) {
   if (localOcrDownloaded(dir, files)) return Promise.resolve(false);
+  if (settings({ raw: true }).privacy)
+    return Promise.reject(fail("config", "隐私模式下只能使用已缓存的本机文字识别模型。"));
   downloading ??= (async () => {
     mkdirSync(dir, { recursive: true });
     for (const file of files) {

@@ -46,7 +46,7 @@ import {
   type SttEngine,
   type SttPlan,
 } from "@/lib/ai";
-import { STT_PLAN_OPTIONS, estimateSttPlanHourlyUsd } from "@/lib/speech/v2-pipeline.mjs";
+import { STT_PLAN_OPTIONS, estimateSttPlanHourlyUsd, v2SpeechRoutes } from "@/lib/speech/v2-pipeline.mjs";
 import { CAPTION_SCALES, useAppearance, type ThemePref, type UiLangPref } from "@/lib/appearance";
 import { chime, flashTitle } from "@/lib/attention";
 import { useInviteUsage } from "@/lib/route-env";
@@ -387,7 +387,9 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
     source: source === "demo" ? "mic" : source,
     lang: draft.meetingLang,
   });
-  const engine = engines.system ?? engines.mic ?? "local";
+  const v2 = draft.speechPipeline === "v2" ? v2SpeechRoutes({ ...draft, resolved: shownView }) : null;
+  const engine = v2 ? (v2.plan.mode === "local" ? "local" : "cloud") : engines.system ?? engines.mic ?? "local";
+  const v2Models = v2 && [v2.primary, v2.refine].filter(Boolean).map(r => r!.model).join(" + ");
   const engineLabel = (e: string) =>
     e === "cloud" ? t("云端模型", "Cloud model") : e === "browser" ? t("浏览器自带", "Built into the browser") : t("本机 Whisper", "On-device Whisper");
   const JOBS: Record<Role, { cap: keyof ProviderCaps; options: ModelOption[]; note: string }> = {
@@ -404,7 +406,10 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
    * models that can do it. `follows` names what an optional job uses when unset.
    */
   const job = (role: Role, label: string, opts: { missing: string; test?: TestKind; extra?: ReactNode; follows?: string }) => {
-    const found = shown[role];
+    const found = role === "stt" && v2
+      ? v2.plan.mode === "local" ? { provider: { name: "Whisper" }, model: draft.localStt }
+        : v2.primary && { provider: { name: [v2.primary.name, v2.refine?.name].filter(Boolean).join(" + ") }, model: v2Models }
+      : shown[role];
     const value = draft.roles[role] ?? "auto";
     const spec = JOBS[role];
     const available = new Set(pool.filter((provider) => provider.usable !== false && provider.caps[spec.cap]).map((provider) => provider.id));
@@ -487,7 +492,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
     ) : null;
   const sttService = draft.providers.find((p) => p.id === shown.stt?.provider.id);
   // OpenRouter swaps a model that cannot hear the meeting's language.
-  const effectiveStt = shown.stt ? (sttService?.kind === "openrouter" ? sttModelFor(draft.meetingLang, shown.stt.model) : shown.stt.model) : "";
+  const effectiveStt = v2 ? v2Models : shown.stt ? (sttService?.kind === "openrouter" ? sttModelFor(draft.meetingLang, shown.stt.model) : shown.stt.model) : "";
   const deepSeparate = !!draft.roles.deep;
   const mirrorOn = !!draft.hfMirror;
 
@@ -632,10 +637,10 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
                 extra: (
                   <span className="text-[13px] leading-[1.45] text-faint" data-stt-engine={engine}>
                     {t("当前方式：", "How it listens now: ")}
-                    {engines.mic && engines.system && engines.mic !== engines.system
+                    {!v2 && engines.mic && engines.system && engines.mic !== engines.system
                       ? t(`麦克风用${engineLabel(engines.mic)}，电脑声音用${engineLabel(engines.system)}`, `microphone: ${engineLabel(engines.mic)}; computer audio: ${engineLabel(engines.system)}`)
                       : engineLabel(engine)}
-                    {shown.stt && effectiveStt !== shown.stt.model ? t(`（这场会的语言改用 ${effectiveStt}）`, ` (${effectiveStt} for this meeting's language)`) : ""}
+                    {!v2 && shown.stt && effectiveStt !== shown.stt.model ? t(`（这场会的语言改用 ${effectiveStt}）`, ` (${effectiveStt} for this meeting's language)`) : ""}
                   </span>
                 ),
               })}
@@ -797,7 +802,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
                   const hourly = estimateSttPlanHourlyUsd(chosenPlan, draft);
                   return (
                     <>
-                      <span>{lang === "en" ? option.hint[1] : option.hint[0]}</span>{" "}
+                      <span>{draft.privacy ? t("只使用已缓存的本机语音模型。", "Only cached on-device speech models are used.") : lang === "en" ? option.hint[1] : option.hint[0]}</span>{" "}
                       <span data-stt-plan-cost className="font-medium text-fg tabular-nums">
                         {draft.privacy || hourly === 0
                           ? t("预估本机 $0/小时", "Est. on-device $0/hr")
@@ -832,11 +837,13 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
                   onCheckedChange={(checked) => {
                     set({ localTranslate: checked });
                     if (checked && draft.meetingLang !== "auto")
-                      void warmOnDeviceTranslator(draft.meetingLang, draft.targetLang).then((ready) =>
+                      void warmOnDeviceTranslator(draft.meetingLang, draft.targetLang, draft.privacy || config?.privacy).then((ready) =>
                         toast.message(
                           ready
                             ? t("浏览器本地翻译已就绪", "On-device translation is ready")
-                            : t("本地翻译暂不可用，会自动用云端模型", "On-device translation isn't available; the cloud model is used"),
+                            : draft.privacy || config?.privacy
+                              ? t("浏览器缺少已安装的翻译模型。", "No installed translation model is available for this language pair.")
+                              : t("本机翻译暂不可用，会自动用云端模型", "On-device translation isn't available. The cloud model will be used."),
                         ),
                       );
                   }}
@@ -869,6 +876,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
                 hint={
                   engine !== "cloud"
                     ? t("本机 Whisper 的模型在「隐私」里选。", "Choose the on-device Whisper model under Privacy.")
+                    : v2 ? t("识别方案决定实时听写和分段定稿使用的模型。", "The recognition plan selects the models for live speech and refinement.")
                     : shown.stt && effectiveStt !== shown.stt.model
                       ? t("所选模型听不懂现在的会议语言，这场会自动换成它。", "The chosen model can't hear the current meeting language, so this one is used for it.")
                       : t("在「AI 服务 → 用途 → 听写」里更改模型。", "Change the model under AI services → Jobs → Listening.")
@@ -1003,7 +1011,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
           </Fold>
           {(naturalVoiceCapable || "speechSynthesis" in window) && (
             <Fold id="interpreter" initiallyOpen={requested === "interpreter"} title={t("同传朗读", "Spoken translation")} summary={t("音色、语速和试听", "Voice, speed and preview")}>
-              <InterpreterSettings targetLang={draft.targetLang} />
+              <InterpreterSettings targetLang={draft.targetLang} draftPrivacy={draft.privacy} />
             </Fold>
           )}
           <Fold id="endpoints" title={t("资料搜索与下载", "Document search & downloads")} summary={t("向量模型、下载镜像", "Embedding model, download mirror")}>
@@ -1241,14 +1249,17 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
   const chosen = models.find((m) => m.id === localModel);
 
   // Speech: Whisper in the browser.
+  const offline = draft.privacy || !!saved?.privacy;
+  const checkSpeech = () => void loadLocalStt(draft.localStt, draft.hfMirror, offline).catch((e) => toast.error(e.message));
   const sttReady = stt.status === "ready" && stt.model === draft.localStt;
   const sttText = sttReady
     ? t(`已就绪 · ${stt.device === "webgpu" ? "显卡（WebGPU）" : "CPU"}`, `Ready · ${stt.device === "webgpu" ? "graphics card (WebGPU)" : "CPU"}`)
     : stt.status === "loading"
-      ? t(`正在下载并加载 ${stt.progress}%`, `Downloading and loading ${stt.progress}%`)
+      ? offline ? t("正在加载缓存…", "Loading from cache…") : t(`正在下载并加载 ${stt.progress}%`, `Downloading and loading ${stt.progress}%`)
       : stt.status === "error"
         ? stt.error
-        : t("本机语音模型还没有下载。点「检测」下载并加载。", "The local speech model is not downloaded yet. Check downloads and loads it.");
+        : offline ? t("点「检测」加载已缓存的语音模型。", "Check loads the cached speech model.")
+          : t("本机语音模型还没有下载。点「检测」下载并加载。", "The local speech model is not downloaded yet. Check downloads and loads it.");
   // Translation and answers: the local model server and a model on it.
   const chatReady = !status ? null : status.reachable && !!chosen;
   const chatText = !status
@@ -1301,7 +1312,7 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
           ready={stt.status === "loading" ? null : sttReady}
           text={sttText}
           busy={stt.status === "loading"}
-          onCheck={() => void loadLocalStt(draft.localStt, draft.hfMirror).catch((e) => toast.error(e.message))}
+          onCheck={checkSpeech}
         />
         <Readiness label={t("翻译和回答", "Translation & answers")} ready={chatReady} text={chatText} busy={checking === "server"} onCheck={() => void check("server")} />
         <Readiness label={t("读屏", "Screens")} ready={screenReady} text={screenText} busy={checking === "screen"} onCheck={() => void check("screen")} />
@@ -1351,7 +1362,7 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
       </Group>
       <Group
         title={t("本机语音模型", "Local speech model")}
-        footer={t("第一次使用时下载并缓存在浏览器里，之后断网也能用。隐私模式之外，没有能听写的服务时也用它。下载慢可以在「高级 → 资料搜索与下载」里打开镜像。", "Downloaded on first use and cached in the browser, so it works offline afterwards. Outside privacy mode it is also used when no service can transcribe. If it is slow, turn on the mirror under Advanced → Document search & downloads.")}
+        footer={t("请在开启隐私模式前下载语音模型。隐私模式只加载浏览器已缓存的模型。", "Download the speech model before enabling privacy mode. Privacy mode only loads models cached in the browser.")}
       >
         <Row stack label={t("模型", "Model")}>
           <div className="flex flex-wrap gap-2">
@@ -1372,10 +1383,10 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
               size="sm"
               className="h-9"
               disabled={stt.status === "loading"}
-              onClick={() => void loadLocalStt(draft.localStt, draft.hfMirror).catch((e) => toast.error(e.message))}
+              onClick={checkSpeech}
             >
               {stt.status === "loading" && <LoaderCircle className="animate-spin" />}
-              {sttReady ? t("已就绪", "Ready") : t("下载并加载", "Download and load")}
+              {sttReady ? t("已就绪", "Ready") : offline ? t("加载缓存", "Load from cache") : t("下载并加载", "Download and load")}
             </Button>
           </div>
           {stt.status === "loading" && (
@@ -1391,7 +1402,7 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
 }
 
 /** Headphone interpretation: voice, speed, whose sentences. Kept in this browser. */
-function InterpreterSettings({ targetLang }: { targetLang: string }) {
+function InterpreterSettings({ targetLang, draftPrivacy }: { targetLang: string; draftPrivacy: boolean }) {
   const { lang, tr: t } = useTr();
   const prefs = useInterpreter();
   const privacy = useGlossStore((s) => !!s.config?.privacy);
@@ -1448,12 +1459,13 @@ function InterpreterSettings({ targetLang }: { targetLang: string }) {
       {localOffered && (localSelected || model.downloading) && (
         <Row stack label={t("本机语音包", "On-device voice pack")} hint={model.ready
           ? t("男女声均已就绪，可离线使用。", "Both voices are ready for offline use.")
+          : privacy || draftPrivacy ? t("请在开启隐私模式前下载语音包。", "Download the voice pack before enabling privacy mode.")
           : t(`男女声共用约 ${downloadMiB} MiB。首次下载后可离线朗读，开启所选音色也会开始下载。`, `Both voices share a ${downloadMiB} MiB download. Enabling the selected voice also starts the download. After that, reading works offline.`)}>
           {model.downloading ? <div role="status" className="grid gap-1">
             <span className="text-[13px] text-muted">{t("正在下载语音包", "Downloading voice pack")}{percentage !== undefined && ` · ${percentage}%`}</span>
             <progress aria-label={t("下载进度", "Download progress")} max={100} value={percentage} className="h-1 w-full accent-brand" />
           </div> : !model.ready && <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => void prepareLocalVoice()}>{model.error ? t("重试下载", "Retry download") : t("下载语音包", "Download voice pack")}</Button>
+            <Button size="sm" variant="secondary" disabled={privacy || draftPrivacy} onClick={() => void prepareLocalVoice()}>{model.error ? t("重试下载", "Retry download") : t("下载语音包", "Download voice pack")}</Button>
             {model.error && <span role="alert" className="text-[13px] text-danger">{t("未能下载。请检查网络或下载镜像。", "Download failed. Check your connection or download mirror.")}</span>}
           </div>}
         </Row>

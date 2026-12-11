@@ -26,7 +26,7 @@ const harness = `<!doctype html><script type="module">
   import { api } from "/src/lib/ai.ts";
   import { enterSample, showSample, leaveSample } from "/src/lib/sample-meeting.ts";
   await hydrateGlossStore();
-  watchGlossStore();
+  if (location.search !== "?rows") watchGlossStore();
   window.meetingTest = { store: useGlossStore, saveMeetingToHistory, meetingMarkdown, api, enterSample, showSample, leaveSample };
 </script>`;
 
@@ -58,6 +58,33 @@ for (const web of [false, true]) {
     const context = await browser.newContext();
     t.after(async () => { await context.close(); await vite.close(); await gloss.stop(); });
     const url = `http://127.0.0.1:${vite.httpServer.address().port}/meeting-test`;
+    // Exercise the real store before opening the two concurrent writers. Keep these
+    // permutations in a separate tab with no persistence subscriber.
+    const rows = await context.newPage();
+    await rows.goto(url + "?rows");
+    await rows.waitForFunction(() => !!window.meetingTest);
+    const permutations = await rows.evaluate(() => {
+      const { store } = window.meetingTest;
+      const permutations = [];
+      for (const order of ["abc", "acb", "bac", "bca", "cab", "cba"]) {
+        store.setState({ utterances: [], speakers: { A: { name: "Guess", confirmed: false } } });
+        const add = (id, start, final = false) => store.getState().upsertV2CaptionRow({
+          id, wall: { start, end: start + 80 }, segmentIds: [id],
+          speakerRef: { id: "S1", name: "Suggestion", confirmed: false },
+          text: final ? "请在会议后回复。" : "This is the first line.",
+          status: final ? "final" : "partial", textSource: final ? "refine" : "stream",
+        }, { lang: "auto", origin: { channel: id === "b" ? "mic" : "system" } });
+        for (const id of order) add(id, { a: 300, b: 200, c: 400 }[id]);
+        add("c", 100, true);
+        add("c", 100, true);
+        const { utterances } = store.getState();
+        permutations.push([utterances.map(u => u.id).join(""), utterances[0].lang,
+          utterances.some(u => u.speakerRef?.name || u.speakerRef?.confirmed)]);
+      }
+      return permutations;
+    });
+    assert.deepEqual(permutations, Array.from({ length: 6 }, () => ["cba", "zh", false]));
+    await rows.close();
     const pages = await Promise.all([context.newPage(), context.newPage()]);
     await Promise.all(pages.map(async page => {
       await page.goto(url);

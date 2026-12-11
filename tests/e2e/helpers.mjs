@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createTcpServer } from "node:net";
+import { freePort, listenSafe } from "../fixtures/loopback.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,66 +25,6 @@ export function tempDir(name) {
   const dir = mkdtempSync(path.join(tmpdir(), `gloss-e2e-${name}-`));
   onExit(async () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return dir;
-}
-
-// Ports >= 1024 rejected by WHATWG Fetch (Node's undici) and Chromium (ERR_UNSAFE_PORT).
-// Windows dynamic TCP range can start at 1024 and randomly hand these out.
-const BLOCKED_PORTS = new Set([
-  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
-  6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080,
-]);
-const isSafePort = (port) => port >= 1024 && !BLOCKED_PORTS.has(port);
-
-async function listenSafe(server) {
-  const held = [];
-  try {
-    for (let attempt = 0; attempt < 25; attempt++) {
-      await new Promise((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", () => {
-          server.off("error", reject);
-          resolve();
-        });
-      });
-      const { port } = server.address();
-      if (isSafePort(port)) return port;
-      const blocker = createTcpServer();
-      await new Promise((resolve) => server.close(resolve));
-      await new Promise((resolve) => {
-        blocker.once("error", resolve);
-        blocker.listen(port, "127.0.0.1", resolve);
-      });
-      held.push(blocker);
-    }
-    throw new Error("Could not allocate a Fetch-safe loopback port.");
-  } finally {
-    await Promise.all(held.map((s) => (s.listening ? new Promise((resolve) => s.close(resolve)) : undefined)));
-  }
-}
-
-async function freePort() {
-  const held = [];
-  try {
-    for (let attempt = 0; attempt < 25; attempt++) {
-      const probe = createTcpServer();
-      await new Promise((resolve, reject) => {
-        probe.once("error", reject);
-        probe.listen(0, "127.0.0.1", () => {
-          probe.off("error", reject);
-          resolve();
-        });
-      });
-      const { port } = probe.address();
-      if (isSafePort(port)) {
-        await new Promise((resolve) => probe.close(resolve));
-        return port;
-      }
-      held.push(probe);
-    }
-    throw new Error("Could not allocate a Fetch-safe loopback port.");
-  } finally {
-    await Promise.all(held.map((s) => (s.listening ? new Promise((resolve) => s.close(resolve)) : undefined)));
-  }
 }
 
 /**

@@ -1,6 +1,6 @@
 import { screenSystem, screenUser } from "../../server/prompts.mjs";
 import type { AiConfig } from "../lib/ai.ts";
-import { localScreen, ocrRows, ocrText } from "../lib/ocr-text.mjs";
+import { localScreen, ocrPrompt, ocrRows, ocrText, screenRoute } from "../lib/ocr-text.mjs";
 import { namedVision, parseRef } from "../lib/providers.mjs";
 import { blobToBase64, decodeBase64, imageContent, localized, runChat, text, type Send, type Ui } from "./ai-shared.ts";
 import { apiError } from "./http.ts";
@@ -90,32 +90,54 @@ export async function inspectScreen(image: Blob, localOnly: boolean, signal: Abo
 }
 
 export async function describeScreen(
-  providers: BrowserProviders, config: AiConfig, input: { image?: unknown; previous?: unknown },
+  providers: BrowserProviders, config: AiConfig, input: { image?: unknown; previous?: unknown; colors?: unknown },
   image: Blob, send: Send, signal: AbortSignal, ui: Ui, model?: string,
 ) {
   const ref = parseRef(model ?? config.resolved.screen?.ref);
   const service = config.providers.find(provider => provider.id === ref?.id);
   const localVision = !!(service?.kind === "local" && ref &&
     (service.defaults.vision === ref.model || namedVision(ref.model, "local")));
-  if (config.screenMode === "local" || (config.privacy && !localVision)) {
+  const previous = Array.isArray(input.previous) ? input.previous.slice(-3).map(item => text(item, 200)).filter(Boolean) : [];
+  const mustRead = config.screenMode === "local" || (config.privacy && !localVision);
+  if (mustRead || (config.screenMode === "smart" && screenOcrAvailable())) {
     if (!screenOcrAvailable()) throw ocrUnavailable(ui);
     const started = performance.now();
     const bitmap = await createImageBitmap(image);
     try {
-      const rows = ocrRows(await readText(bitmap).catch(() => { throw ocrUnavailable(ui); }));
-      signal.throwIfAborted();
-      const totalMs = Math.round(performance.now() - started);
-      send({
-        type: "ocr", route: "local", ocr: ocrText(rows).slice(0, 4000), ocrMs: totalMs,
-        reason: localized(ui, "本机文字识别。", "On-device text recognition."),
+      const lines = await readText(bitmap).catch(() => {
+        if (mustRead) throw ocrUnavailable(ui);
+        return [];
       });
-      const info = { model: "TextDetector", firstTokenMs: totalMs, totalMs };
-      send({ type: "delta", delta: localScreen(rows, bitmap.height), ...info });
-      send({ type: "done", ...info });
-    } finally {
-      bitmap.close();
-    }
-    return;
+      signal.throwIfAborted();
+      const { width, height } = bitmap;
+      let colors: Uint8Array | undefined;
+      if (typeof input.colors === "string" && input.colors.length <= 16_000) {
+        try { colors = Uint8Array.from(atob(input.colors), c => c.charCodeAt(0)); }
+        catch { /* Missing color information is optional. */ }
+      }
+      const rows = ocrRows(lines);
+      let { route } = screenRoute({ lines, width, height, colors, mode: config.screenMode });
+      if (route === "image" && mustRead) route = rows.length && ref ? "text" : "local";
+      if (route !== "image") {
+        const totalMs = Math.round(performance.now() - started);
+        const local = route === "local";
+        send({ type: "ocr", route: local ? "local" : "text", ocr: ocrText(rows).slice(0, 4000), ocrMs: totalMs,
+          reason: local ? localized(ui, "本机文字识别。", "On-device text recognition.")
+            : localized(ui, "画面以文字为主。", "The screen is mostly text.") });
+        if (local) {
+          const info = { model: "TextDetector", firstTokenMs: totalMs, totalMs };
+          send({ type: "delta", delta: localScreen(rows, height), ...info });
+          send({ type: "done", ...info });
+        } else {
+          const { text: _, ...timing } = await runChat(providers, config, "screen", screenSystem(config.targetLang, "text"),
+            [{ type: "text", text: screenUser(previous) + "\n\nSCREEN TEXT:\n" + ocrPrompt(rows, height) }],
+            { purpose: "screen", model, maxTokens: 700, send, signal, lang: ui, started,
+              ...(model ? {} : { expectedRef: config.resolved.screen?.ref, expectedScreenMode: config.screenMode }) });
+          send({ type: "done", ...timing });
+        }
+        return;
+      }
+    } finally { bitmap.close(); }
   }
   let encoded = typeof input.image === "string" ? input.image : "";
   if (service?.inviteExpiresAt && image.size > INVITE_IMAGE_BYTES) {
@@ -125,7 +147,6 @@ export async function describeScreen(
       "截图超过邀请服务的大小限制。", "The screenshot exceeds the invitation's image limit."));
     encoded = await blobToBase64(resized);
   }
-  const previous = Array.isArray(input.previous) ? input.previous.slice(-3).map(item => text(item, 200)).filter(Boolean) : [];
   send({ type: "ocr", route: "image", reason: localized(ui, "浏览器视觉模型。", "Browser vision model.") });
   const { text: _, ...timing } = await runChat(providers, config, "screen", screenSystem(config.targetLang), [
     imageContent(encoded),

@@ -3,6 +3,7 @@
 // (when to write one, how to show it) and the server (memory for answers).
 
 import { parseScreen } from "./screen-format.mjs";
+import { speakerText } from "./minutes.mjs";
 
 /**
  * @typedef {{ id: string, n: number, from: number, to: number, at: number,
@@ -12,9 +13,27 @@ import { parseScreen } from "./screen-format.mjs";
  */
 
 /** Notes stream as "TITLE: …" then "- point" lines, or SKIP. */
-export function parseCheckpoint(raw) {
-  const { skip, title, summary, points } = parseScreen(raw);
+export function parseCheckpoint(raw, speakers = {}, ui = "zh") {
+  const { skip, title, summary, points } = parseScreen(speakerText(raw, speakers, ui));
   return { skip, title, points: summary ? [summary, ...points] : points };
+}
+
+/** Hold only the last unfinished token so a label split across SSE packets never reaches the UI. */
+export function checkpointStream(send, speakers, ui) {
+  let tail = "", last;
+  return packet => {
+    if (packet.type === "delta") {
+      const text = tail + (packet.delta ?? "");
+      last = packet;
+      tail = text.match(/(?:(?<![a-z0-9_])(?:speaker\s+[a-z0-9_-]*|[a-z0-9_-]+)|说(?:话(?:人\s*[a-z0-9_-]*)?)?)$/i)?.[0] ?? "";
+      const delta = speakerText(text.slice(0, text.length - tail.length), speakers, ui);
+      if (delta) send({ ...packet, delta });
+      return;
+    }
+    if (packet.type === "done" && tail) send({ ...last, delta: speakerText(tail, speakers, ui) });
+    if (packet.type === "done" || packet.type === "reset" || packet.type === "error") tail = "";
+    send(packet);
+  };
 }
 
 /** One note as a line of the meeting memory. */
@@ -26,8 +45,8 @@ const clock = (at) =>
   new Date(at).toLocaleTimeString("en-GB", { hour12: false }).slice(0, 5);
 
 /** "10:02–10:06 「Pricing」 point; point" for the model. */
-export function checkpointLine(c) {
-  return `[${clock(c.from)}–${clock(c.to)}] NOTES: ${checkpointText(c)}`;
+export function checkpointLine(c, speakers = {}) {
+  return `[${clock(c.from)}–${clock(c.to)}] NOTES: ${speakerText(checkpointText(c), speakers, "en")}`;
 }
 
 const MIN_GAP = 45_000;

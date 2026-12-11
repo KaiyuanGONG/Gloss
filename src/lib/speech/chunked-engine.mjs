@@ -471,7 +471,7 @@ export class ChunkedEngine {
 
     if (event.type === "speech-start") {
       if (this._activeSegment) return;
-      const segmentId = `${this._config.meetingId}:${this._config.channel}:${++this._seq}`;
+      const segmentId = `${this._config.captureId ?? this._config.meetingId}:${this._config.channel}:${++this._seq}`;
       this._activeSegment = {
         id: segmentId,
         startAt: event.at,
@@ -545,7 +545,7 @@ export class ChunkedEngine {
 
   /** @param {"user" | "budget" | "error"} reason */
   async stop(reason) {
-    if (this._stopped) {
+    if (this._stopped && reason === "user") {
       await Promise.allSettled([...this._inFlight]);
       return;
     }
@@ -682,7 +682,7 @@ export class ChunkedEngine {
         }
 
         job.segment.finalEmitted = true;
-        if (text || job.segment.rev > 0) {
+        if (text || job.segment.rev > 0 || this.hasStreamingPeer) {
           this._finalCount++;
           this._emitEvent({
             type: "final",

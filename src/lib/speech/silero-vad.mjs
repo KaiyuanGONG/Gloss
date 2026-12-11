@@ -306,6 +306,7 @@ async function readBoundedResponse(response, maxBytes) {
  *   expectedSha256?: string | null,
  *   maxBytes?: number | null,
  *   timeoutMs?: number,
+ *   signal?: AbortSignal,
  * }} [options]
  * @returns {Promise<Uint8Array>}
  */
@@ -353,15 +354,19 @@ export async function loadSileroModelBytes(options = {}) {
     inflightByCache.set(dedupeBucketKey, bucket);
   }
   const jobKey = `${cacheKey}|${url}`;
-  const existing = !options.fetcher ? bucket.get(jobKey) : undefined;
+  // A gate may cancel its own download without cancelling other consumers.
+  const share = !options.fetcher && !options.signal;
+  const existing = share ? bucket.get(jobKey) : undefined;
   if (existing) return existing;
 
   const downloadPromise = (async () => {
     const safeUrl = validateDownloadUrl(url);
     const timeoutMs = options.timeoutMs ?? 60_000;
-    const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    options.signal?.throwIfAborted();
+    const timeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
       ? AbortSignal.timeout(timeoutMs)
       : undefined;
+    const signal = options.signal && timeout ? AbortSignal.any([options.signal, timeout]) : options.signal ?? timeout;
     const response = await fetcher(safeUrl, signal ? { signal } : undefined);
     if (!response || !response.ok) {
       await response?.body?.cancel?.().catch(() => {});
@@ -376,7 +381,7 @@ export async function loadSileroModelBytes(options = {}) {
     return bytes;
   })();
 
-  if (!options.fetcher) {
+  if (share) {
     bucket.set(jobKey, downloadPromise);
     downloadPromise.finally(() => {
       if (bucket.get(jobKey) === downloadPromise) bucket.delete(jobKey);
@@ -491,13 +496,9 @@ export async function createSileroSession(options) {
 
     const inputTensor = new runtime.Tensor("float32", inputBuf, [1, SILERO_INPUT_SAMPLES]);
     const stateTensor = new runtime.Tensor("float32", stateData, SILERO_STATE_SHAPE);
-    const outputs = await session.run({
-      input: inputTensor,
-      state: stateTensor,
-      sr: srTensor,
-    });
-
+    let outputs;
     try {
+      outputs = await session.run({ input: inputTensor, state: stateTensor, sr: srTensor });
       const prob = Number(outputs?.output?.data?.[0]);
       const nextState = outputs?.stateN?.data;
       if (!Number.isFinite(prob) || !nextState || nextState.length !== SILERO_STATE_SIZE) {
@@ -565,6 +566,7 @@ export function createVadGate(options = {}) {
   let initialized = false;
   /** @type {Promise<{ vad: "silero" | "energy", fallbackReason: string | null }> | null} */
   let initPromise = null;
+  const download = new AbortController();
   let disposed = false;
 
   let pending = new Float32Array(0);
@@ -578,6 +580,7 @@ export function createVadGate(options = {}) {
    * @param {GateEvent[]} [bucket]
    */
   function publish(event, bucket) {
+    if (disposed) return;
     bus?.emit("gate", event);
     onEvent?.(event);
     bucket?.push(event);
@@ -590,7 +593,7 @@ export function createVadGate(options = {}) {
   }
 
   async function init() {
-    if (initialized) return { vad: activeVad, fallbackReason };
+    if (initialized || disposed) return { vad: activeVad, fallbackReason };
     if (initPromise) return initPromise;
     initPromise = (async () => {
       try {
@@ -601,6 +604,7 @@ export function createVadGate(options = {}) {
           privacy: Boolean(options.privacy),
           cache: options.cache,
           fetcher: options.fetcher,
+          signal: download.signal,
         });
         if (disposed) return { vad: activeVad, fallbackReason };
         session = await createSileroSession({
@@ -639,7 +643,19 @@ export function createVadGate(options = {}) {
   function pushFrame(frame) {
     return enqueue(async () => {
       if (disposed) return [];
-      await init();
+      // Worker init runs independently. Gate audio immediately with energy until
+      // the session becomes ready; never queue live PCM behind a model download.
+      if (!initPromise) {
+        // A standalone caller may push without init(). Give a warm cache a
+        // bounded head start for its first window, then use the same fallback.
+        let timer;
+        try {
+          await Promise.race([init(), new Promise(resolve => { timer = setTimeout(resolve, 100); })]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (disposed) return [];
       const floatSamples = toFloat32Pcm(frame.samples);
       if (!floatSamples.length) return [];
 
@@ -745,6 +761,7 @@ export function createVadGate(options = {}) {
 
   async function dispose() {
     disposed = true;
+    download.abort();
     await enqueue(async () => {
       gate.reset(channel);
       pending = new Float32Array(0);

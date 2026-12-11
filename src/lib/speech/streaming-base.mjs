@@ -523,7 +523,7 @@ export class StreamingEngine {
       if (this._activeSegment) {
         this._commitSegment(this._activeSegment);
       }
-      const id = `${this._config.meetingId}:${this._config.channel}:${++this._segmentSeq}`;
+      const id = `${this._config.captureId ?? this._config.meetingId}:${this._config.channel}:${++this._segmentSeq}`;
       /** @type {SegmentRecord} */
       const segment = {
         id,
@@ -604,6 +604,7 @@ export class StreamingEngine {
    * @returns {SegmentRecord | null}
    */
   bindItemId(itemId, { fromCommit = false } = {}) {
+    if (itemId && this._completedItemIds.has(itemId)) return null;
     if (itemId && this._itemToSegment.has(itemId)) {
       const existing = this._itemToSegment.get(itemId) ?? null;
       if (existing && fromCommit) existing.committedAck = true;
@@ -865,7 +866,7 @@ export class StreamingEngine {
         message: reason || "Streaming authentication rejected.",
       };
     }
-    if (code === 4402) {
+    if (code === 4402 || code === 4002) {
       return {
         kind: "quota",
         retryable: false,
@@ -1017,7 +1018,7 @@ export class StreamingEngine {
         }
       };
 
-      this._wsCleanup = this._bindSocketEvents(ws, {
+      const unbind = this._bindSocketEvents(ws, {
         onOpen: handleOpen,
         onMessage: (data) => {
           if (epoch !== this._connectionEpoch) return;
@@ -1054,6 +1055,11 @@ export class StreamingEngine {
         },
       });
 
+      this._wsCleanup = () => {
+        unbind();
+        // stop() can remove the open/close listeners before either has fired.
+        settle(resolve);
+      };
       if (ws.readyState === 1) {
         void handleOpen();
       }
@@ -1183,12 +1189,7 @@ export class StreamingEngine {
     if (buffered > this._backpressureLowWaterBytes) return;
 
     this._backpressured = false;
-    for (const entry of this._ringBuffer.entries()) {
-      if (!entry.segmentId || entry.sentOnEpoch === this._connectionEpoch) continue;
-      const seg = this._segmentsById.get(entry.segmentId);
-      if (!seg || seg.state === "finalized" || this._completedSegmentIds.has(seg.id)) continue;
-      if (!this._sendEntry(entry, seg)) break;
-    }
+    this._resumeBufferedAudio();
   }
 
   /**
@@ -1234,8 +1235,13 @@ export class StreamingEngine {
   }
 
   _replayAfterReconnect() {
+    // Vendor item IDs are scoped to a single socket.
+    this._itemToSegment.clear();
+    this._completedItemIds.clear();
     for (const seg of this._segmentsById.values()) {
       if (seg.state === "finalized") continue;
+      seg.itemId = null;
+      seg.committedAck = false;
       seg.audioMsSentOnEpoch = 0;
       seg.lastInputSample = null;
       if (seg.hasTranscribedPrefix) {
@@ -1245,23 +1251,29 @@ export class StreamingEngine {
     }
 
     for (const entry of this._ringBuffer.entries()) {
-      if (!entry.segmentId) continue;
-      const seg = this._segmentsById.get(entry.segmentId);
-      if (!seg || seg.state === "finalized" || this._completedSegmentIds.has(seg.id)) continue;
-      if (entry.sentOnEpoch === this._connectionEpoch) continue;
-      // Already sent before disconnect AND partial text was already emitted: skip to avoid duplicate transcription.
-      if (entry.sent && seg.hasTranscribedPrefix) continue;
-      if (!this._sendEntry(entry, seg)) break;
+      if (entry.sent && this._segmentsById.get(entry.segmentId)?.hasTranscribedPrefix) {
+        entry.sentOnEpoch = this._connectionEpoch;
+      }
     }
+    this._resumeBufferedAudio();
+  }
 
-    if (this._ws && this._ws.readyState === 1 && !this._backpressured) {
-      for (const seg of this._pendingCommitQueue) {
-        if (seg.state !== "committed") continue;
-        if (seg.committedOnEpoch === this._connectionEpoch) continue;
-        if (seg.audioMsSentOnEpoch > 0) {
-          this.sendSegmentCommit(this._ws, seg);
-          seg.committedOnEpoch = this._connectionEpoch;
-        }
+  _resumeBufferedAudio() {
+    // A vendor commit consumes the whole audio buffer. Replay one segment at a time.
+    const entries = this._ringBuffer.entries();
+    for (const seg of this._segmentsById.values()) {
+      if (seg.state === "finalized" || seg.committedOnEpoch === this._connectionEpoch) continue;
+      for (const entry of entries) {
+        if (entry.segmentId === seg.id && !this._sendEntry(entry, seg)) return;
+      }
+      if (seg.state !== "committed") continue;
+      if (seg.audioMsSentOnEpoch > 0) {
+        this.sendSegmentCommit(this._ws, seg);
+        seg.committedOnEpoch = this._connectionEpoch;
+      } else {
+        // Evicted or already transcribed. Never bind a later response to this slot.
+        this._removePendingCommit(seg);
+        this._pruneFinishedSegment(seg);
       }
     }
   }

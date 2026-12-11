@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import {
   AudioRingBuffer,
   StreamingEngine,
@@ -35,7 +36,6 @@ import {
   hasSpeechEngine,
   listSpeechEngines,
 } from "../src/lib/speech/registry.mjs";
-import { acceptWebSocket } from "../server/speech-realtime-proxy.mjs";
 import { replayAudio } from "../scripts/bench/replay.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,7 +43,10 @@ const tempDir = mkdtempSync(path.join(tmpdir(), "gloss-speech-streaming-test-"))
 process.env.GLOSS_DATA_DIR = tempDir;
 process.env.GLOSS_LIBRARY_DIR = path.join(tempDir, "library");
 
+// The proxy imports config at module load. Never let this test write to the real data directory.
 const configMod = await import("../server/config.mjs");
+assert.equal(configMod.dataDir, tempDir);
+const { acceptWebSocket } = await import("../server/speech-realtime-proxy.mjs");
 const appMod = await import("../server/app.mjs");
 
 test.after(() => {
@@ -98,7 +101,7 @@ async function createMockWsServer(onConnection) {
     ws.on("close", () => connections.delete(ws));
     onConnection(ws, req);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenSafe(server);
   const addr = server.address();
   return {
     url: `ws://127.0.0.1:${addr.port}/v1/realtime?intent=transcription`,
@@ -760,7 +763,7 @@ test("reconnect limit caps at 5 per 10 minutes and emits non-retryable engine-er
   assert.match(lastErr.error.message, /Reconnect limit exceeded/i);
 });
 
-test("three credential modes: server-proxy (local Node proxy + privacy), byok-browser, and ephemeral", async () => {
+test("three credential modes: server-proxy (local Node proxy + privacy), byok-browser, and ephemeral", async t => {
   // 1) server-proxy via real createApp() HTTP server + local WS proxy + mock upstream WS
   let upstreamAuthHeader = "";
   let upstreamCount = 0;
@@ -781,7 +784,8 @@ test("three credential modes: server-proxy (local Node proxy + privacy), byok-br
       }
     });
   });
-  await new Promise((resolve) => upstreamServer.listen(0, "127.0.0.1", resolve));
+  await listenSafe(upstreamServer);
+  t.after(() => new Promise(resolve => upstreamServer.close(resolve)));
   const upstreamPort = upstreamServer.address().port;
 
   configMod.saveProviders([
@@ -797,9 +801,7 @@ test("three credential modes: server-proxy (local Node proxy + privacy), byok-br
   configMod.updateSettings({ privacy: false });
 
   const app = appMod.createApp();
-  const appServer = await new Promise((resolve) => {
-    const s = app.listen(0, "127.0.0.1", () => resolve(s));
-  });
+  const appServer = await listenSafe(app);
   const appPort = appServer.address().port;
 
   try {
@@ -917,7 +919,6 @@ test("three credential modes: server-proxy (local Node proxy + privacy), byok-br
   } finally {
     appServer.closeAllConnections();
     await new Promise((resolve) => appServer.close(resolve));
-    await new Promise((resolve) => upstreamServer.close(resolve));
   }
 
   // 2) byok-browser: mints client secret and connects with openai-insecure-api-key subprotocol

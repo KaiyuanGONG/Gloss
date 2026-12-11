@@ -7,8 +7,8 @@ import { minutesEmailSystem, minutesSystem } from "./prompts.mjs";
 import { complete, completeJson } from "./tasks.mjs";
 import { checkpointLine } from "../src/lib/checkpoints.mjs";
 import { AUTO, langName } from "../src/lib/languages.mjs";
-import { memoryLine } from "../src/lib/memory.mjs";
-import { cleanMinutes } from "../src/lib/minutes.mjs";
+import { memoryLine, speakerMapFromParticipants } from "../src/lib/memory.mjs";
+import { cleanMinutes, generatedMinutes, speakerText } from "../src/lib/minutes.mjs";
 import { isKnownScene, minutesHeadings, normalizeScene, sceneContext, sceneRules } from "../src/lib/scenes.mjs";
 
 // Bound each model request, including meetings whose entire first hour has no checkpoints.
@@ -37,10 +37,11 @@ export async function writeMeetingMinutes({ entries, notes = [], participants = 
   const rules = sceneRules(scene);
   const withEmail = !rules.emailOnDemand;
   const context = sceneContext(config.sceneNote ?? "");
-  const excerpts = entries.map(e => ({ at: e.at, kind: e.kind, line: memoryLine(e, participants) }));
+  const speakers = speakerMapFromParticipants(participants) ?? {};
+  const excerpts = entries.map(e => ({ at: e.at, kind: e.kind, line: memoryLine(e, speakers) }));
   const other = [
-    ...notes.map(n => ({ at: n.from, line: checkpointLine(n) })),
-    ...answers.filter(a => a.question && a.raw).map(a => ({ at: a.at, line: "Q&A (suggested answer): " + a.question + "\n" + a.raw })),
+    ...notes.map(n => ({ at: n.from, line: checkpointLine(n, speakers) })),
+    ...answers.filter(a => a.question && a.raw).map(a => ({ at: a.at, line: "Q&A (suggested answer): " + a.question + "\n" + speakerText(a.raw, speakers, "en") })),
   ];
   const long = [...excerpts, ...other].reduce((n, e) => n + e.line.length + 1, 0) > inputChars;
   const covered = (e) => e.kind === "speech" && notes.some(n => !n.incomplete && n.from <= e.at && e.at <= n.to && n.points?.length);
@@ -71,7 +72,7 @@ export async function writeMeetingMinutes({ entries, notes = [], participants = 
           system: request.system + " Fit the record into at most ten short bullets. Combine related facts." });
       }
       if (!summary.text?.trim()) throw new Error("模型没有返回这段会议的小结。");
-      condensed.push(summary.text.trim().slice(0, 3200));
+      condensed.push(speakerText(summary.text.trim(), speakers, "en").slice(0, 3200));
       count(summary);
     }
     parts = batches(condensed);
@@ -115,7 +116,7 @@ export async function writeMeetingMinutes({ entries, notes = [], participants = 
       result = { model: core.model, data: { ...notes, email: mail.data.email, emailTranslation: mail.data.emailTranslation } };
     }
   }
-  const data = cleanMinutes(result.data);
+  const data = generatedMinutes(result.data, speakers, config);
   if (!(data.summary.length || data.decisions.length || data.actions.length || data.open.length || data.email.body))
     throw new Error("模型没有返回可用的会后整理。");
   const usage = allUsageKnown && usages.length ? Object.fromEntries(["input", "output", "cached", "cost"].flatMap(key =>
@@ -140,20 +141,21 @@ function minutesText(data, scene) {
  * The email of minutes written without one (a lecture's email to the
  * lecturer or TA), drafted from the minutes and the running notes.
  */
-export async function writeMinutesEmail({ minutes, notes = [], config, template, signal }, run = { completeJson }) {
-  const data = cleanMinutes(minutes);
+export async function writeMinutesEmail({ minutes, notes = [], participants, config, template, signal }, run = { completeJson }) {
+  const speakers = speakerMapFromParticipants(participants) ?? {};
+  const data = generatedMinutes(minutes, speakers, config);
   if (!(data.summary.length || data.decisions.length || data.actions.length || data.open.length))
     throw new Error("还没有会后整理，请先生成。");
   const scene = minutesScene(template, config);
   const started = performance.now();
   const running = (Array.isArray(notes) ? notes : []).filter((n) => Number.isFinite(n?.from) && Number.isFinite(n?.to))
-    .map((n) => checkpointLine({ ...n, points: Array.isArray(n.points) ? n.points : [] })).join("\n").slice(-8000);
+    .map((n) => checkpointLine({ ...n, points: Array.isArray(n.points) ? n.points : [] }, speakers)).join("\n").slice(-8000);
   const result = await run.completeJson({
     model: config.minutesModel, purpose: "minutes", effort: "none", maxTokens: 2000, timeoutMs: 120_000, signal,
     system: minutesEmailSystem({ userLang: config.targetLang, meetingLang: config.meetingLang, scene, context: sceneContext(config.sceneNote ?? "") }),
     user: [`MINUTES:\n${minutesText(data, scene)}`, running && `NOTES:\n${running}`].filter(Boolean).join("\n\n"),
   });
-  const mail = cleanMinutes(result.data);
+  const mail = generatedMinutes(result.data, speakers, config);
   if (!mail.email.body) throw new Error("模型没有返回可用的邮件。");
   return {
     email: mail.email,
@@ -170,7 +172,7 @@ function sourceOf(m) {
     ...m.screens.map(s => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...(s.points ?? []), s.ocr].filter(Boolean).join("\n") })),
   ].sort((a,b) => a.at - b.at);
   return { entries, notes: m.checkpoints, answers: m.answers, participants: Object.entries(m.speakers)
-    .filter(([,p]) => p?.name).map(([id,p]) => ({ id, name:p.name })), template: m.minutesTemplate || m.scene };
+    .filter(([,p]) => p?.name && p.confirmed !== false).map(([id,p]) => ({ id, name:p.name })), template: m.minutesTemplate || m.scene };
 }
 
 const signature = source => createHash("sha256").update(JSON.stringify(source)).digest("hex");
@@ -259,7 +261,7 @@ export function attachArchivedMinutesRoutes(app) {
     res.on("close", () => controller.abort());
     const config = settings();
     const result = await writeMinutesEmail({
-      minutes: meeting.minutes, notes: meeting.checkpoints, template: meeting.minutesTemplate || meeting.scene, signal: controller.signal,
+      minutes: meeting.minutes, notes: meeting.checkpoints, participants: meeting.speakers, template: meeting.minutesTemplate || meeting.scene, signal: controller.signal,
       config: { ...config, targetLang: meeting.targetLang || meeting.utterances[0]?.tl || config.targetLang,
         meetingLang: meeting.meetingLang || meeting.utterances[0]?.lang || config.meetingLang },
     });

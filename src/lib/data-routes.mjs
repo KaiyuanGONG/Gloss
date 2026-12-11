@@ -2,7 +2,7 @@
 // has. The status bar, the "Where data goes" settings page and the tests share
 // it, so it uses no DOM and no node: modules.
 import { namedVision, pickSttEngine } from "./providers.mjs";
-import { resolveV2SpeechPlan } from "./speech/v2-pipeline.mjs";
+import { v2SpeechRoutes } from "./speech/v2-pipeline.mjs";
 
 /**
  * device: on this computer · lan: a model server on the local network ·
@@ -13,7 +13,7 @@ import { resolveV2SpeechPlan } from "./speech/v2-pipeline.mjs";
  * @typedef {"device" | "lan" | "service" | "trial" | "browser" | "off" | "none"} Place
  * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search" | "web"} Job
  * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string, gateway?: string }} Where
- * @typedef {Where & { job: Job, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
+ * @typedef {Where & { job: Job, refine?: Omit<Where, "how">, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
  * @typedef {{ source?: string, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
  *   What this computer and browser can do: `ocr` is text recognition built into
  *   the system (Windows), `browserTranslator` the browser's on-device translator.
@@ -102,44 +102,16 @@ export function dataRoutes(config, env = {}) {
   // Speech: how each stream of the meeting is heard.
   const source = env.source === "tab" || env.source === "both" ? env.source : "mic";
   if (config.speechPipeline === "v2") {
-    const v2Plan = resolveV2SpeechPlan(config, env);
-    if (v2Plan.mode === "local" || config.privacy) {
-      routes.push({
-        job: "stt",
-        place: "device",
-        how: "whisper",
-        ...(config.localStt && { model: config.localStt }),
-      });
-    } else if (v2Plan.mode === "stream" || v2Plan.mode === "dual") {
-      const inv = activeInvite(config);
-      const openaiProv = config.providers?.find((p) => !p.inviteExpiresAt && p.kind === "openai");
-      const baseWhere = inv
-        ? {
-            place: /** @type {const} */ ("trial"),
-            service: inv.name,
-            gateway: customGateway(inv),
-            upstream: "OpenAI",
-            model: v2Plan.streamingEngine ?? "gpt-live-transcribe",
-          }
-        : openaiProv
-          ? {
-              place: /** @type {const} */ ("service"),
-              service: openaiProv.name,
-              model: v2Plan.streamingEngine ?? "gpt-live-transcribe",
-            }
-          : { ...placeOf(config, "stt", r.stt), ...(v2Plan.streamingEngine ? { model: v2Plan.streamingEngine } : {}) };
-      routes.push({
-        job: "stt",
-        ...baseWhere,
-        how: v2Plan.mode === "dual" ? "v2Hybrid" : "v2Stream",
-      });
+    const { plan, primary, refine } = v2SpeechRoutes(config);
+    if (plan.mode === "local") {
+      routes.push({ job: "stt", place: "device", how: "whisper", ...(config.localStt && { model: config.localStt }) });
     } else {
-      const base = placeOf(config, "stt", r.stt);
+      const base = placeOf(config, "stt", primary);
       routes.push({
         job: "stt",
         ...base,
-        ...(v2Plan.chunkedEngine && !base.model ? { model: v2Plan.chunkedEngine } : {}),
-        how: base.place === "none" ? "none" : "cloud",
+        how: base.place === "none" ? "none" : refine ? "v2Hybrid" : plan.streamingEngine ? "v2Stream" : "cloud",
+        ...(refine && { refine: placeOf(config, "stt", refine) }),
       });
     }
   } else {
@@ -285,8 +257,8 @@ function sentence(job, w, lang) {
         );
       if (w.how === "v2Hybrid")
         return say(
-          `实时音频经 WebSocket 转发并${to}出流式草稿，同时分段定稿；开启隐私模式时禁用所有外联。`,
-          `Live audio is forwarded over WebSocket and ${to} for streaming drafts with chunked refinement; privacy mode blocks all external connections.`,
+          `实时音频通过 WebSocket ${to}生成草稿，分段音频${toWhom(w.refine, lang)}定稿。开启隐私模式后，两路外联都会停用。`,
+          `Live audio is ${to} over WebSocket for drafts. Audio clips are ${toWhom(w.refine, lang)} for refinement. Privacy mode blocks both connections.`,
         );
       return say(`声音片段${to}。`, `Audio clips are ${to}.`);
     case "translate":

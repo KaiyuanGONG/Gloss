@@ -1,6 +1,7 @@
 // The meeting glossary: terms extracted from the reference documents or added
 // by the user, used to translate terms consistently, to correct terms speech
 // recognition gets wrong, and for definitions in the transcript.
+import { sanitizeKeywords } from "../src/lib/speech/transcription-hints.mjs";
 import { randomUUID } from "node:crypto";
 import { readJson, saveJson, settings } from "./config.mjs";
 import { glossarySystem } from "./prompts.mjs";
@@ -182,8 +183,9 @@ export async function extractTerms(doc, signal, { preview = false, presetId = ""
  * Vocabulary hint for speech recognition: only Groq's Whisper reads one on
  * OpenRouter (other providers ignore options keyed for another provider).
  */
-export function sttHint(names = [], activePresetId = settings().activePresetId) {
+export function sttHint(names = [], activePresetId = settings().activePresetId, v2 = false) {
   const active = activeGlossaryEntries(glossary().entries, activePresetId);
-  const words = [...names, ...active.map((e) => e.term)].slice(0, 40);
+  const terms = active.map((e) => e.term);
+  const words = v2 ? sanitizeKeywords(terms, { myNames: names }) : [...names, ...terms].slice(0, 40);
   return words.length ? `Vocabulary: ${words.join(", ")}.` : "";
 }

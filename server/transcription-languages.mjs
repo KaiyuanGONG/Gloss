@@ -1,3 +1,18 @@
+import { sttLanguage } from "../src/lib/languages.mjs";
+import { autoLanguageHints } from "../src/lib/speech-script-guard.mjs";
+
+/** Preserve the dominant language at index zero on both runtimes. */
+export function speechLanguages(body, { meetingLang, understood, targetLang }) {
+  const hints = languageHints(body.languages);
+  const explicit = sttLanguage(body.language);
+  const languages = hints.length ? hints
+    : explicit ? [explicit]
+    : meetingLang === "en-fr" ? ["fr", "en"]
+    : meetingLang === "auto" ? autoLanguageHints({ recentLanguages: body.recentLanguages, understood, targetLang })
+    : [];
+  return { languages, language: languages.length > 1 ? undefined : languages[0] ?? sttLanguage(meetingLang) };
+}
+
 /** Accept a small list of language hints. Invalid lists fall back to auto-detection. */
 export function languageHints(value) {
   if (!Array.isArray(value) || !value.length || value.length > 4 ||

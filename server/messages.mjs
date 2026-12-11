@@ -5,6 +5,8 @@
 
 /** Messages without variable parts. */
 const EXACT = new Map([
+  ["隐私模式下只能使用已缓存的语音包。", "Privacy mode requires a cached voice pack."],
+  ["隐私模式下只能使用已缓存的本机文字识别模型。", "Privacy mode requires a cached OCR model."],
   ["模型没有返回这段会议的小结。", "The model returned no notes for this part of the meeting."],
   ["模型没有返回可用的会后整理。", "The model returned no usable minutes."],
   ["模型没有返回可用的邮件。", "The model returned no usable email."],

@@ -107,6 +107,7 @@
       "!server/invite-admin*.mjs",
       "!server/invite-admin-ui/**",
       "src/lib/*.mjs",
+      "src/lib/speech/**/*.mjs",
       "electron/**",
       "package.json",
       "LICENSE",

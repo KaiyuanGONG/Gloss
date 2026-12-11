@@ -127,6 +127,7 @@ test("browser BYOK uses Anthropic headers and image streaming, reports CORS fail
       { type: "message_stop" });
   };
   const runtime = createProviders(createMemoryStorage(), { gateway, fetch });
+  await route(runtime, "/api/config", "PUT", { screenMode: "image" });
   const config = await (await route(runtime, "/api/providers", "POST", {
     kind: "anthropic", baseUrl: "", name: "Claude", key, defaults: { chat: "claude-3", vision: "claude-3" },
   })).json();

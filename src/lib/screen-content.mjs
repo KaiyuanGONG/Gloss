@@ -3,26 +3,35 @@ import { blockDiffs, GRID_W, GRID_H } from "./frame-diff.mjs";
 // Compare the OCR of successive settled frames before asking the screen model.
 // Digits and negations carry meaning even if the rest of the slide is identical.
 const critical = /[+-]?\d+(?:[.,:/-]\d+)*%?|\b(?:no|not|never|without|cannot|neither|can't|won't|isn't|don't|pas|sans)\b|[不未无非否沒没]/giu;
-const canonical = text => String(text).normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
+const canonical = text => typeof text === "string" ? text.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim() : "";
 const criticalWords = text => (text.match(critical) || []).join(" ");
 
 function pairs(text) {
   const chars = Array.from(text.replace(/[^\p{L}\p{N}]/gu, ""));
   const counts = new Map();
+  let mask = 0;
   for (let i = 1; i < chars.length; i++) {
     const pair = chars[i - 1] + chars[i];
+    // A shared bigram always shares its final letter bit. Collisions still get the full comparison.
+    mask |= 1 << (chars[i].codePointAt(0) & 31);
     counts.set(pair, (counts.get(pair) || 0) + 1);
   }
-  return { counts, size: Math.max(0, chars.length - 1) };
+  return { mask, counts, size: Math.max(0, chars.length - 1) };
 }
 
 export function sameScreenText(previous, current) {
-  const before = canonical(previous), after = canonical(current);
+  return sameCanonical(canonical(previous), canonical(current));
+}
+
+function sameCanonical(before, after) {
   if (!before || !after) return false;
   if (before === after) return true;
   if (criticalWords(before) !== criticalWords(after)) return false;
-  const a = pairs(before), b = pairs(after);
-  if (!a.size || !b.size) return false;
+  return similarPairs(pairs(before), pairs(after));
+}
+
+function similarPairs(a, b) {
+  if (!(a.mask & b.mask)) return false;
   let intersection = 0;
   for (const [pair, count] of a.counts) intersection += Math.min(count, b.counts.get(pair) || 0);
   return 2 * intersection / (a.size + b.size) >= 0.85;
@@ -36,30 +45,59 @@ function substantiveLines(text) {
     .filter((line) => line && !PAGE_OR_LINE_NUM.test(line) && line.replace(/[^\p{L}\p{N}]/gu, "").length >= 4);
 }
 
-function matchingLineCount(sourceLines, targetLines) {
-  let matched = 0;
-  for (const line of sourceLines) {
-    if (targetLines.some((candidate) => candidate === line || sameScreenText(line, candidate))) matched++;
+// Bucket by the exact critical tokens and compute each bigram table at most once.
+// Within each bucket keep the original order, including fuzzy matches before exact ones.
+function lineFinder(lines) {
+  const groups = new Map();
+  for (const [i, line] of lines.entries()) {
+    const key = criticalWords(line);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ i, line });
   }
-  return matched;
+  return line => {
+    let source;
+    for (const candidate of groups.get(criticalWords(line)) ?? []) {
+      if (line === candidate.line) return candidate.i;
+      source ??= pairs(line);
+      candidate.bigrams ??= pairs(candidate.line);
+      if (similarPairs(source, candidate.bigrams)) return candidate.i;
+    }
+    return -1;
+  };
+}
+
+function hasCoverage(source, target, threshold) {
+  // A small scroll usually has enough exact matches to skip fuzzy work entirely.
+  const exact = new Set(target);
+  const missing = source.filter(line => !exact.has(line));
+  let matched = source.length - missing.length;
+  if (matched / source.length >= threshold) return true;
+  const find = lineFinder(target);
+  for (const [i, line] of missing.entries()) {
+    if (find(line) >= 0) matched++;
+    if (matched / source.length >= threshold) return true;
+    if ((matched + missing.length - i - 1) / source.length < threshold) return false;
+  }
+  return false;
 }
 
 function isShiftedTextViewport(prevLines, currLines) {
   if (prevLines.length < 5 || currLines.length < 5) return false;
+  const find = lineFinder(currLines);
   let shifted = 0;
   let inOrder = 0;
   let lastIdx = -1;
   for (let i = 0; i < prevLines.length; i++) {
-    const line = prevLines[i];
-    const j = currLines.findIndex((candidate) => candidate === line || sameScreenText(line, candidate));
+    const j = find(prevLines[i]);
     if (j < 0) continue;
     if (j > lastIdx) {
       inOrder++;
       lastIdx = j;
     }
     if (j !== i) shifted++;
+    if (inOrder >= 3 && shifted >= 3) return true;
   }
-  return inOrder >= 3 && shifted >= 3;
+  return false;
 }
 
 /**
@@ -70,34 +108,32 @@ function isShiftedTextViewport(prevLines, currLines) {
  * @param {string} current
  * @param {{ recentTexts?: string[], scrolled?: boolean }} [options]
  */
-export function shouldSkipAutoScreenText(previous, current, { recentTexts = [], scrolled = false } = {}) {
-  if (!canonical(previous) || !canonical(current)) return false;
-  if (sameScreenText(previous, current)) return true;
+export function shouldSkipAutoScreenText(previous, current, options = {}) {
+  const { recentTexts, scrolled = false } = options ?? {};
+  const before = canonical(previous), after = canonical(current);
+  if (!before || !after) return false;
+  if (before === after) return true;
+
+  // A short new bullet can leave the whole page above the similarity threshold.
+  // Include short CJK points even when they fall below the line length filter.
+  if (!scrolled && after.startsWith(before + " ") && /\p{L}/u.test(after.slice(before.length)) &&
+      current.trimEnd().split("\n").length > previous.trimEnd().split("\n").length) return false;
 
   const prevLines = substantiveLines(previous);
   const currLines = substantiveLines(current);
+  if (!scrolled && prevLines.length && currLines.length > prevLines.length &&
+      hasCoverage(prevLines, currLines, 0.8)) return false;
+  if (sameCanonical(before, after)) return true;
   if (!prevLines.length || !currLines.length) return false;
 
-  // Progressive PPT bullet builds retain existing lines without vertical shift and add lines.
-  if (!scrolled && currLines.length > prevLines.length) {
-    const retained = matchingLineCount(prevLines, currLines);
-    if (retained / prevLines.length >= 0.8) return false;
-  }
+  if (!scrolled && !isShiftedTextViewport(prevLines, currLines)) return false;
+  if (currLines.length >= 3 && hasCoverage(currLines, prevLines, 0.55)) return true;
 
-  const textScroll = Boolean(scrolled || isShiftedTextViewport(prevLines, currLines));
-  if (!textScroll) return false;
-
-  const sharedWithPrev = matchingLineCount(currLines, prevLines);
-  if (currLines.length >= 3 && sharedWithPrev / currLines.length >= 0.55) return true;
-
-  for (const earlier of recentTexts) {
-    if (!earlier || earlier === previous) continue;
-    if (sameScreenText(earlier, current)) return true;
+  for (const earlier of Array.isArray(recentTexts) ? recentTexts : []) {
+    if (typeof earlier !== "string" || !earlier || earlier === previous) continue;
+    if (sameCanonical(canonical(earlier), after)) return true;
     const earlierLines = substantiveLines(earlier);
-    if (currLines.length >= 3 && earlierLines.length >= 3) {
-      const sharedWithEarlier = matchingLineCount(currLines, earlierLines);
-      if (sharedWithEarlier / currLines.length >= 0.8) return true;
-    }
+    if (currLines.length >= 3 && earlierLines.length >= 3 && hasCoverage(currLines, earlierLines, 0.8)) return true;
   }
   return false;
 }

@@ -89,6 +89,26 @@ export function parseRef(ref) {
     model = ref.slice(at + 2);
   return PROVIDER_ID.test(id) && model ? { id, model } : null;
 }
+/** Read legacy invitation roles and understood-language settings without mutating storage. */
+export function readProviderSettings(stored, defaults) {
+  const providers = Array.isArray(stored.providers) ? stored.providers.filter(Boolean) : [];
+  const roles = { ...defaults.roles, ...stored.roles };
+  const invitations = new Set(providers.filter((p) => p.inviteExpiresAt).map((p) => p.id));
+  const previous = parseRef(roles.answer)?.id;
+  // Explicit null means the user switched back to personal services.
+  const inviteService = stored.inviteService === undefined
+    ? (invitations.has(previous) ? previous : null)
+    : stored.inviteService;
+  for (const [role, ref] of Object.entries(roles)) {
+    if (invitations.has(parseRef(ref)?.id)) delete roles[role];
+  }
+  const understood = Array.isArray(stored.understood) ? stored.understood : [];
+  const translateMode = stored.translateMode === undefined
+    ? (understood.includes(stored.meetingLang ?? defaults.meetingLang) ? "gloss" : defaults.translateMode)
+    : stored.translateMode;
+  return { providers, roles, inviteService, understood, translateMode };
+}
+
 export const makeRef = (id, model) => `${id}::${model}`;
 /** A reference with a well-formed service id and model id. */
 export const isRef = (ref) => {
@@ -214,7 +234,16 @@ export const namedEmbed = (model) => EMBED_HINT.test(model) && !/rerank/i.test(m
 export const namedChat = (model) => !namedStt(model) && !namedEmbed(model) && !NOT_CHAT.test(model);
 /** Lowest non-thinking reasoning_effort supported by a direct Gemini model. */
 export const geminiNoThinkingEffort = (model) =>
-  /^gemini-3(?:[.-]|$)/i.test(String(model ?? "").replace(/^google\//i, "")) ? "minimal" : "none";
+  /(?:^|\/)gemini-3(?:[.-]|$)/i.test(String(model ?? "").trim()) ? "minimal" : "none";
+
+/** Compatibility with chat completions alone does not imply OpenAI speech support. */
+export function supportsOpenAiSpeech(p) {
+  if (!p || p.kind !== "openai" || p.inviteExpiresAt) return false;
+  if (/^https:\/\/api\.openai\.com(?:\/|$)/i.test(p.baseUrl)) return true;
+  if (p.id === "openai" && !p.preset && !p.caps && isLocalUrl(p.baseUrl)) return true;
+  if (p.preset && p.preset !== "openai" && p.preset !== "custom") return false;
+  return p.caps?.stt !== false && Boolean(p.defaults?.stt || p.caps?.stt || !p.baseUrl);
+}
 
 export const STT_ENGINES = ["auto", "cloud", "browser", "local"];
 /**

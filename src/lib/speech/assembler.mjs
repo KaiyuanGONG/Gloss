@@ -696,7 +696,7 @@ export class TranscriptAssembler {
     this.#nextGroupSeq = 1;
     /** @type {CaptionRow[]} */
     this.#rows = [];
-    /** @type {Map<string, { channel: string, groupId: string, translatedSource?: string }>} */
+    /** @type {Map<string, { index: number, translatedSource?: string }>} */
     this.#rowMeta = new Map();
     /** @type {Map<string, { id: string, channel: string, groupId: string, text: string, span: AudioSpan, rev: number, stableChars: number, isEnded: boolean, isFinalSource: boolean, source: "stream" | "chunk" | "refine" | "local", speakerRef: SpeakerRef }>} */
     this.#segments = new Map();
@@ -713,6 +713,8 @@ export class TranscriptAssembler {
   #segments;
   #groups;
   #lastGroupByChannel;
+  #translations = new Map();
+  #superseded = new Set();
 
   /** @param {{ term: string, translation?: string, aliases?: string[] }[]} glossary */
   setGlossary(glossary) {
@@ -720,6 +722,7 @@ export class TranscriptAssembler {
   }
 
   reset() {
+    this.cancelTranslations();
     this.#nextRowSeq = 1;
     this.#nextGroupSeq = 1;
     this.#rows = [];
@@ -727,6 +730,7 @@ export class TranscriptAssembler {
     this.#segments.clear();
     this.#groups.clear();
     this.#lastGroupByChannel.clear();
+    this.#superseded.clear();
   }
 
   /** @returns {CaptionRow[]} */
@@ -736,7 +740,7 @@ export class TranscriptAssembler {
 
   /** @param {string} rowId @returns {CaptionRow | undefined} */
   getRow(rowId) {
-    const found = this.#rows.find((r) => r.id === rowId);
+    const found = this.#rows[this.#rowMeta.get(rowId)?.index ?? -1];
     return found ? snapshotRow(found) : undefined;
   }
 
@@ -747,12 +751,12 @@ export class TranscriptAssembler {
    * @returns {string[]}
    */
   getContext(rowId, limit = 2) {
-    const idx = this.#rows.findIndex((r) => r.id === rowId);
-    const slice = idx >= 0 ? this.#rows.slice(0, idx) : this.#rows;
+    const idx = this.#rowMeta.get(rowId)?.index ?? this.#rows.length;
     const out = [];
-    for (let i = slice.length - 1; i >= 0 && out.length < limit; i--) {
-      if (slice[i].status !== "partial" && slice[i].text.trim()) {
-        out.unshift(slice[i].text.trim());
+    for (let i = idx - 1; i >= 0 && out.length < limit; i--) {
+      const row = this.#rows[i];
+      if (row.status !== "partial" && row.text.trim()) {
+        out.unshift(row.text.trim());
       }
     }
     return out;
@@ -806,23 +810,38 @@ export class TranscriptAssembler {
           : { term: g.term },
       ),
     };
-    const snap = snapshotRow(row);
-    this.onTranslate?.(request, snap);
+    this.onTranslate?.(request, snapshotRow(row));
     if (this.translationService) {
-      void this.translationService
-        .translate(request)
+      this.#translations.get(row.id)?.controller.abort();
+      const controller = new AbortController();
+      const sourceText = row.text;
+      const task = this.translationService
+        .translate({ ...request, signal: controller.signal })
         .then((state) => {
-          this.applyTranslation(row.id, state);
+          if (!controller.signal.aborted) this.applyTranslation(row.id, state);
         })
         .catch(() => {
-          this.applyTranslation(row.id, {
+          if (!controller.signal.aborted) this.applyTranslation(row.id, {
             status: "error",
-            sourceText: row.text,
+            sourceText,
             text: "",
-            perSentence: [{ source: row.text, target: "", cached: false }],
+            perSentence: [{ source: sourceText, target: "", cached: false }],
           });
+        })
+        .finally(() => {
+          if (this.#translations.get(row.id)?.controller === controller) this.#translations.delete(row.id);
         });
+      this.#translations.set(row.id, { controller, task });
     }
+  }
+
+  cancelTranslations() {
+    for (const { controller } of this.#translations.values()) controller.abort();
+    this.#translations.clear();
+  }
+
+  drainTranslations() {
+    return Promise.allSettled(Array.from(this.#translations.values(), ({ task }) => task));
   }
 
   /**
@@ -833,9 +852,9 @@ export class TranscriptAssembler {
    * @returns {CaptionRow | null}
    */
   applyTranslation(rowId, state) {
-    const row = this.#rows.find((r) => r.id === rowId);
-    if (!row || !state) return null;
     const meta = this.#rowMeta.get(rowId);
+    const row = this.#rows[meta?.index ?? -1];
+    if (!row || !state) return null;
     if (
       state.sourceText !== row.text &&
       state.sourceText !== meta?.translatedSource
@@ -906,10 +925,10 @@ export class TranscriptAssembler {
     const emitted = [];
 
     for (const rowId of group.rowIds) {
-      const row = this.#rows.find((r) => r.id === rowId);
-      if (!row || row.status !== "partial") continue;
-      row.status = nextStatus;
       const meta = this.#rowMeta.get(rowId);
+      const row = this.#rows[meta?.index ?? -1];
+      if (!row || (row.status !== "partial" && !(forceFinal && row.status === "closed"))) continue;
+      row.status = nextStatus;
       const alreadyTranslated = meta?.translatedSource === row.text || row.translation?.sourceText === row.text;
       const needsTranslation = !alreadyTranslated && Boolean(row.text.trim());
       if (needsTranslation) {
@@ -920,8 +939,29 @@ export class TranscriptAssembler {
     return emitted;
   }
 
+  /** A failed batch must not leave a complete live sentence waiting for refinement. */
+  finishLive(segmentId) {
+    const seg = this.#segments.get(segmentId);
+    if (!seg?.isEnded || seg.source !== "stream") return false;
+    if (!seg.isFinalSource) {
+      seg.isFinalSource = true;
+      this.#reconcileGroup(this.#groups.get(seg.groupId), false);
+    }
+    return true;
+  }
+
+  /** Rejected/empty finals must not leave a preview for flush() to promote. */
+  discardPartial(segmentId) {
+    const seg = this.#segments.get(segmentId);
+    if (!seg || seg.isEnded) return;
+    seg.text = "";
+    seg.isEnded = true;
+    seg.isFinalSource = true;
+    this.#reconcileGroup(this.#groups.get(seg.groupId), true);
+  }
+
   /**
-   * Flushes any trailing `partial` rows (e.g. when capture stops).
+   * Finalize unfinished rows after both engines have drained.
    * @param {ChannelId} [channel]
    * @returns {CaptionRow[]}
    */
@@ -943,13 +983,13 @@ export class TranscriptAssembler {
   #findOverlappingGroup(channel, span) {
     for (const group of this.#groups.values()) {
       if (group.channel !== channel) continue;
-      const segs = group.segmentIds.map((id) => this.#segments.get(id)).filter(Boolean);
-      if (!segs.length || segs.every((s) => s.source === "refine")) continue;
-      const gStart = Math.min(...segs.map((s) => s.span.start));
-      const gEnd = Math.max(...segs.map((s) => s.span.end));
-      if (Math.min(span.end, gEnd) > Math.max(span.start, gStart)) {
-        return group;
-      }
+      const ids = group.segmentIds.filter((id) => {
+        const seg = this.#segments.get(id);
+        if (!seg || seg.source === "refine") return false;
+        const overlap = Math.min(span.end, seg.span.end) - Math.max(span.start, seg.span.start);
+        return overlap > 0 && overlap >= (seg.span.end - seg.span.start) / 2;
+      });
+      if (ids.length) return { group, ids };
     }
     return null;
   }
@@ -971,7 +1011,7 @@ export class TranscriptAssembler {
       return false;
     }
     const lastRowId = prevGroup.rowIds.at(-1);
-    const lastRow = lastRowId ? this.#rows.find((r) => r.id === lastRowId) : null;
+    const lastRow = lastRowId ? this.#rows[this.#rowMeta.get(lastRowId)?.index ?? -1] : null;
     const tailText = lastRow?.text ?? prevSeg.text;
     return endsWithContinuation(tailText);
   }
@@ -1007,7 +1047,7 @@ export class TranscriptAssembler {
       }
     }
 
-    if (!combined) return [];
+    if (!combined && !group.rowIds.length) return [];
 
     // Compute group-wide stable prefix and finality across concatenated segments.
     let groupStableLimit = 0;
@@ -1082,16 +1122,19 @@ export class TranscriptAssembler {
       };
     });
 
-    const oldRowIds = [...group.rowIds];
-    const oldRows = oldRowIds
-      .map((id) => this.#rows.find((r) => r.id === id))
-      .filter(Boolean);
-
-    // Find insertion anchor in `this.#rows` so rows always stay in place.
-    const firstExistingIndex = oldRowIds.length
-      ? this.#rows.findIndex((r) => r.id === oldRowIds[0])
-      : -1;
-    const insertAt = firstExistingIndex >= 0 ? firstExistingIndex : this.#rows.length;
+    // A group's rows are contiguous. Only a split or merge shifts later indices.
+    let insertAt = this.#rowMeta.get(group.rowIds[0])?.index ?? this.#rows.length;
+    // A clip missed by the live engine may first appear as a late batch final.
+    // Walk back by whole groups so a multi-sentence group always stays contiguous.
+    if (!group.rowIds.length) {
+      while (insertAt > 0) {
+        const previous = this.#segments.get(this.#rows[insertAt - 1].segmentIds[0]);
+        const prior = this.#groups.get(previous?.groupId);
+        if (!prior?.rowIds.length || this.#rows[insertAt - prior.rowIds.length].span.start <= segs[0].span.start) break;
+        insertAt -= prior.rowIds.length;
+      }
+    }
+    const oldRows = this.#rows.slice(insertAt, insertAt + group.rowIds.length);
 
     /** @type {{ oldRow: CaptionRow | null, desc: typeof descriptors[number] | null }[]} */
     let mapping;
@@ -1118,6 +1161,7 @@ export class TranscriptAssembler {
     for (const pair of mapping) {
       if (pair.oldRow && !pair.desc) {
         removedRows.push(pair.oldRow);
+        this.#translations.get(pair.oldRow.id)?.controller.abort();
         this.#rowMeta.delete(pair.oldRow.id);
         continue;
       }
@@ -1137,7 +1181,7 @@ export class TranscriptAssembler {
           wall: desc.wall,
           speakerRef: desc.speakerRef,
         };
-        this.#rowMeta.set(id, { channel: group.channel, groupId: group.id });
+        this.#rowMeta.set(id, { index: insertAt + nextGroupRows.length });
         nextGroupRows.push(created);
         pendingEmits.push({
           row: created,
@@ -1149,8 +1193,7 @@ export class TranscriptAssembler {
       }
 
       const row = pair.oldRow;
-      const meta = this.#rowMeta.get(row.id) ?? { channel: group.channel, groupId: group.id };
-      this.#rowMeta.set(row.id, meta);
+      const meta = this.#rowMeta.get(row.id);
 
       const prevText = row.text;
       const prevStatus = row.status;
@@ -1175,6 +1218,7 @@ export class TranscriptAssembler {
       let reusedTranslation = false;
 
       if (desc.status === "partial") {
+        if (textChanged) this.#translations.get(row.id)?.controller.abort();
         if (textChanged && row.translation) delete row.translation;
         if (textChanged && meta.translatedSource) delete meta.translatedSource;
       } else if (prevStatus === "partial") {
@@ -1225,12 +1269,11 @@ export class TranscriptAssembler {
       }
     }
 
-    // Splice updated group rows back into `this.#rows` cleanly without moving rows.
-    const oldSet = new Set(oldRowIds);
-    const before = this.#rows.slice(0, insertAt).filter((r) => !oldSet.has(r.id));
-    const after = this.#rows.slice(insertAt).filter((r) => !oldSet.has(r.id));
-    this.#rows = [...before, ...nextGroupRows, ...after];
-    group.rowIds = nextGroupRows.map((r) => r.id);
+    if (oldRows.length !== nextGroupRows.length || removedRows.length) {
+      this.#rows.splice(insertAt, oldRows.length, ...nextGroupRows);
+      group.rowIds = nextGroupRows.map((r) => r.id);
+      for (let i = insertAt; i < this.#rows.length; i++) this.#rowMeta.get(this.#rows[i].id).index = i;
+    }
 
     for (const removed of removedRows) {
       this.#emitCaption(removed, "removed");
@@ -1257,11 +1300,11 @@ export class TranscriptAssembler {
    * `CaptionRow`s in place.
    * @param {EngineEvent} event
    * @param {SpeakerRef} [speakerRef]
-   * @param {{ channel?: ChannelId }} [meta]
+   * @param {{ channel?: ChannelId, matchBySpan?: boolean }} [meta]
    * @returns {CaptionRow[]}
    */
   push(event, speakerRef, meta = {}) {
-    if (!event || (event.type !== "partial" && event.type !== "final")) {
+    if (!event || this.#superseded.has(event.segmentId) || (event.type !== "partial" && event.type !== "final")) {
       return [];
     }
 
@@ -1282,17 +1325,21 @@ export class TranscriptAssembler {
     let seg = this.#segments.get(event.segmentId);
     let group = seg ? this.#groups.get(seg.groupId) : undefined;
 
-    if (!seg && event.type === "final" && event.source === "refine") {
+    if (!seg && meta.matchBySpan !== false && event.type === "final" && event.source === "refine") {
       const matched = this.#findOverlappingGroup(channel, event.span);
       if (matched) {
-        for (const oldId of matched.segmentIds) {
+        const { group: target, ids } = matched;
+        const index = target.segmentIds.indexOf(ids[0]);
+        for (const oldId of ids) {
           this.#segments.delete(oldId);
+          this.#superseded.add(oldId);
         }
-        matched.segmentIds = [event.segmentId];
+        target.segmentIds = target.segmentIds.filter(id => !this.#superseded.has(id));
+        target.segmentIds.splice(index, 0, event.segmentId);
         this.#segments.set(event.segmentId, {
           id: event.segmentId,
           channel,
-          groupId: matched.id,
+          groupId: target.id,
           text,
           span: { ...event.span },
           rev: event.rev,
@@ -1302,11 +1349,13 @@ export class TranscriptAssembler {
           source: "refine",
           speakerRef: normSpeaker,
         });
-        return this.#reconcileGroup(matched, true);
+        return this.#reconcileGroup(target, true);
       }
     }
 
     if (seg) {
+      // Revisions are local to an engine. A late live result never supersedes a refine.
+      if (seg.source === "refine" && (source !== "refine" || event.rev <= seg.rev)) return [];
       // Ignore stale partial revisions or partial arriving after segment already ended.
       if (event.type === "partial" && (seg.isEnded || event.rev < seg.rev)) {
         return [];
@@ -1336,9 +1385,9 @@ export class TranscriptAssembler {
       group = prevGroup;
       group.segmentIds.push(event.segmentId);
     } else {
-      if (prevGroup) {
-        this.#closeDanglingPartial(prevGroup, false);
-      }
+      const last = this.#segments.get(prevGroup?.segmentIds.at(-1));
+      const late = last && event.span.start < last.span.start;
+      if (prevGroup && !late) this.#closeDanglingPartial(prevGroup, false);
       const groupId = `grp_${this.#nextGroupSeq++}`;
       group = {
         id: groupId,
@@ -1347,7 +1396,7 @@ export class TranscriptAssembler {
         rowIds: [],
       };
       this.#groups.set(groupId, group);
-      this.#lastGroupByChannel.set(channel, groupId);
+      if (!late) this.#lastGroupByChannel.set(channel, groupId);
     }
 
     this.#segments.set(event.segmentId, {

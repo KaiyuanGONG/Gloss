@@ -6,7 +6,7 @@ type State = {
   error: (message: string) => void;
 };
 type Reply = Progress & { id: number; type: string; text?: string; totalMs?: number; device?: string; error?: string; retryInWasm?: boolean };
-type Model = { name: string; mirror: string; ready: Promise<Worker> };
+type Model = { name: string; mirror: string; offline: boolean; generation: number; ready: Promise<Worker> };
 
 // ONNX reports backend failures separately from missing/private files and HTTP errors.
 export function isGpuInitError(error: unknown) {
@@ -28,6 +28,8 @@ export function createWhisperClient(
   let worker: Worker | undefined;
   const wasmModels = new Set<string>();
   let sequence = 0;
+  let privacy = false;
+  let generation = 0;
   let queue = Promise.resolve();
   let waiting: { id: number; reply: (message: Reply) => void; reject: (error: Error) => void } | undefined;
 
@@ -110,8 +112,9 @@ export function createWhisperClient(
     closeWorker();
     const key = JSON.stringify([model.name, model.mirror]);
     const load = async (wasmOnly: boolean) => {
+      if (model.generation !== generation) throw new Error("隐私模式已开启。 / Privacy mode is on.");
       const instance = openWorker(model);
-      const reply = await exchange(instance, { type: "load", model: model.name, mirror: model.mirror, wasmOnly }, model, [], loadTimeoutMs);
+      const reply = await exchange(instance, { type: "load", model: model.name, mirror: model.mirror, offline: model.offline, wasmOnly }, model, [], loadTimeoutMs);
       if (selected === model) state.ready(reply.device ?? "");
       return instance;
     };
@@ -128,9 +131,10 @@ export function createWhisperClient(
     }
   }
 
-  function prepare(name: string, source?: string): Model {
+  function prepare(name: string, source?: string, offline = false): Model {
+    offline ||= privacy;
     const mirror = (source?.trim() || "https://huggingface.co").replace(/\/+$/, "") + "/";
-    if (selected?.name === name && selected.mirror === mirror) return selected;
+    if (selected?.name === name && selected.mirror === mirror && selected.offline === offline) return selected;
     const ready = enqueue(async () => {
       try {
         return await initialize(model);
@@ -140,19 +144,29 @@ export function createWhisperClient(
         throw error;
       }
     });
-    const model: Model = { name, mirror, ready };
+    const model: Model = { name, mirror, offline, generation, ready };
     selected = model;
     state.loading(name);
     return model;
   }
 
   return {
-    async load(name: string, mirror?: string) {
-      await prepare(name, mirror).ready;
+    setPrivacy(enabled: boolean) {
+      if (enabled === privacy) return;
+      privacy = enabled;
+      if (!enabled) return;
+      // Cancel the current download and invalidate queued loads, including GPU retries.
+      generation++;
+      selected = undefined;
+      closeWorker();
+      waiting?.reject(new Error("隐私模式已开启。 / Privacy mode is on."));
+    },
+    async load(name: string, mirror?: string, offline = false) {
+      await prepare(name, mirror, offline).ready;
       return { text: "", totalMs: 0 };
     },
-    transcribe(name: string, mirror: string | undefined, audio: Float32Array<ArrayBuffer>, language?: string) {
-      const model = prepare(name, mirror);
+    transcribe(name: string, mirror: string | undefined, audio: Float32Array<ArrayBuffer>, language?: string, offline = false) {
+      const model = prepare(name, mirror, offline);
       return enqueue(async () => {
         const instance = await model.ready;
         if (instance !== worker) throw new Error("Local speech worker stopped");

@@ -108,18 +108,22 @@ test("Meeting context accompanies only the sentence as separate background data"
   assert.doesNotMatch(messages[0].content, /A product trial/);
 });
 
-test("The final draft is quoted data so corrected names and amounts can override it", async (t) => {
+test("Drafts never enter the prompt or replace the first sentence, even for legacy callers", async (t) => {
   let messages;
   t.mock.method(globalThis, "fetch", async (_, options) => {
     messages = JSON.parse(options.body).messages;
     return completion(["陈琳没有批准 15,000 元。"]);
   });
-  const previousTranslation = "陈玲批准了 15,000 元。";
-  await translateStream({ input: "Chen Lin did not approve 15,000 yuan.", previousTranslation,
-    model: "openrouter::test/model", send() {} });
-  assert.equal(JSON.parse(messages[1].content).previous_translation, previousTranslation);
-  assert.ok(!messages[0].content.includes(previousTranslation));
-  assert.match(messages[0].content, /names, numbers and negation/);
+  const input = "The pilot starts Monday. Chen Lin did not approve 15,000 yuan.";
+  for (const previousTranslation of ["陈玲批准了 15,000 元。", "ancienne traduction", "旧".repeat(8000)]) {
+    for (const preview of [true, false]) {
+      await translateStream({ input, previousTranslation, previous_translation: previousTranslation, preview,
+        model: "openrouter::test/model", send() {} });
+      assert.deepEqual(JSON.parse(messages[1].content), { source_text: input });
+      assert.doesNotMatch(JSON.stringify(messages), /previous_?translation/i);
+      assert.ok(!JSON.stringify(messages).includes(previousTranslation));
+    }
+  }
 });
 
 test("Normal translations need one request and cancellation never starts a fallback", async (t) => {

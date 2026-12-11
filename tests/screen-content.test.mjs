@@ -117,3 +117,79 @@ test("shouldSkipAutoScreenText suppresses small or backward doc scrolls while ac
     false,
   );
 });
+
+test("appended slide points survive whole-page similarity, including short CJK points", () => {
+  const title = "Planning agenda for the upcoming release and its documentation";
+  for (const newline of ["\n", "\r\n"]) {
+    const lines = [title, "Review recently updated translations", "Approve final design and artwork"];
+    const previous = lines.join(newline);
+    for (const point of ["• Sign off", "下一步", "• 部署", "Prévoir la suite"]) {
+      const current = previous + newline + point;
+      assert.equal(sameScreenText(previous, current), true, point);
+      assert.equal(shouldSkipAutoScreenText(previous, current), false, point);
+      assert.equal(shouldSkipAutoScreenText(previous, current, { scrolled: true }), true, point);
+    }
+    const updated = [title.replace("agenda", "agenca"), ...lines.slice(1), "Send the report"].join(newline);
+    assert.equal(sameScreenText(previous, updated), true);
+    assert.equal(shouldSkipAutoScreenText(previous, updated), false);
+    assert.equal(shouldSkipAutoScreenText(previous, previous.replace("agenda", newline + "agenda")), true);
+  }
+});
+
+test("malformed history and empty OCR never invent duplicate screens", () => {
+  for (const empty of [null, undefined, "", "  \r\n "]) {
+    assert.equal(sameScreenText(empty, empty), false);
+    assert.equal(shouldSkipAutoScreenText(empty, empty), false);
+    assert.equal(shouldSkipAutoScreenText(empty, "undefined"), false);
+    assert.equal(shouldSkipAutoScreenText("null", empty), false);
+  }
+  for (const recentTexts of [null, undefined, 7, {}, "a new page", [null, {}, false]]) {
+    assert.equal(shouldSkipAutoScreenText("page 12\nreport", "a new page", { scrolled: true, recentTexts }), false);
+  }
+  assert.equal(shouldSkipAutoScreenText("a title", "a title", null), true);
+});
+
+// Original exhaustive comparison, restricted to generated substantive lines.
+// The generated viewports never grow, so intentional slide-build fixes are excluded.
+function exhaustiveSkip(previous, current, recent, scrolled) {
+  const same = (a, b) => sameScreenText(a.join("\n"), b.join("\n"));
+  if (same(previous, current)) return true;
+  if (!scrolled) {
+    if (previous.length < 5 || current.length < 5) return false;
+    let last = -1, ordered = 0, shifted = 0;
+    for (const [i, line] of previous.entries()) {
+      const j = current.findIndex(candidate => sameScreenText(line, candidate));
+      if (j < 0) continue;
+      if (j > last) { last = j; ordered++; }
+      if (j !== i) shifted++;
+    }
+    if (ordered < 3 || shifted < 3) return false;
+  }
+  const coverage = lines => current.filter(line =>
+    lines.some(candidate => sameScreenText(line, candidate))).length / current.length;
+  return coverage(previous) >= 0.55 || same(recent, current) || coverage(recent) >= 0.8;
+}
+
+test("indexed scroll detection agrees with exhaustive fuzzy matching across mixed viewports", () => {
+  let seed = 0x5ca1e;
+  const pick = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+  const pool = [
+    "Review budget and milestones", "Review bucget and milestones", "Review budget and milestones 13",
+    "Review budget and milestones 31", "Do not approve the release", "Do approve the release",
+    "主要项目预算已通过审核", "主要项目预算未通过审核", "测试重复文字文字文字", "测试重复文字文字文宇",
+    "Résumé des échéances", "résumé des échéances", "Confirm the new date", "Review budget and milestones!",
+  ];
+  for (let trial = 0; trial < 240; trial++) {
+    const n = 5 + pick(8);
+    const viewport = () => Array.from({ length: n }, () => pool[pick(pool.length)]);
+    const previous = viewport(), recent = viewport();
+    const shift = pick(n);
+    const current = [...previous.slice(shift), ...viewport().slice(0, shift)].slice(0, n - pick(3));
+    const scrolled = trial % 2 === 0;
+    const expected = exhaustiveSkip(previous, current, recent, scrolled);
+    const actual = shouldSkipAutoScreenText(previous.join("\n"), current.join("\n"), {
+      scrolled, recentTexts: [previous.join("\n"), recent.join("\n")],
+    });
+    assert.equal(actual, expected, "trial " + trial);
+  }
+});

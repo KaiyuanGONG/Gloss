@@ -58,6 +58,7 @@ export function prepareLocalVoice(): Promise<void> {
   if (preparing) return preparing;
   preparing = (async () => {
     const state = useLocalVoice.getState();
+    if (!state.ready && useGlossStore.getState().config?.privacy) return;
     useLocalVoice.setState({ downloading: !state.ready, error: "" });
     try {
       const res = await fetch("/api/local-voice/prepare", {

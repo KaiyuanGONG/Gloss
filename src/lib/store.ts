@@ -622,11 +622,13 @@ export const useGlossStore = create<State>()((set, get) => ({
       const isMe = meta?.origin?.speaker === "me" || row.speakerRef?.id === "me";
       const spkId = row.speakerRef?.id && row.speakerRef.id !== "me" ? row.speakerRef.id : null;
       const letter = !isMe && spkId ? (speakerLetter(spkId) || undefined) : undefined;
-      const knownName = (spkId && s.speakers[spkId]?.name) || (letter && s.speakers[letter]?.name) || row.speakerRef?.name;
+      const savedSpeaker = (spkId && s.speakers[spkId]) || (letter && s.speakers[letter]);
+      const knownName = (savedSpeaker && !("confirmed" in savedSpeaker && savedSpeaker.confirmed === false) && savedSpeaker.name)
+        || (row.speakerRef?.confirmed ? row.speakerRef.name : undefined);
       const nextSpeakerRef: SpeakerRef | undefined = row.speakerRef
         ? {
             ...row.speakerRef,
-            ...(knownName ? { name: knownName, confirmed: true } : {}),
+            ...(knownName ? { name: knownName, confirmed: true } : { name: undefined }),
           }
         : undefined;
       const tStatus = row.translation?.status;
@@ -638,7 +640,8 @@ export const useGlossStore = create<State>()((set, get) => ({
             : tStatus === "incomplete"
               ? "incomplete"
               : "final";
-      const idx = s.utterances.findIndex((u) => u.id === row.id);
+      let idx = s.utterances.length - 1;
+      while (idx >= 0 && s.utterances[idx].id !== row.id) idx--;
       const existing = idx >= 0 ? s.utterances[idx] : undefined;
       const nextZh = row.translation?.text
         ? row.translation.text
@@ -652,6 +655,7 @@ export const useGlossStore = create<State>()((set, get) => ({
         ? {
             ...existing,
             en: row.text,
+            lang: captionLanguage(row.text, meetingLang),
             ...(nextZh !== undefined ? { zh: nextZh } : { zh: undefined }),
             status: uttStatus,
             captionStatus: row.status,
@@ -664,7 +668,7 @@ export const useGlossStore = create<State>()((set, get) => ({
             ...(row.translation?.firstTokenMs !== undefined ? { firstTokenMs: row.translation.firstTokenMs } : {}),
             ...(row.translation?.totalMs !== undefined ? { totalMs: row.translation.totalMs } : {}),
             ...(row.translation?.model !== undefined ? { model: row.translation.model } : {}),
-            ...(row.wall?.start ? { spokenAt: existing.spokenAt ?? row.wall.start } : {}),
+            ...(row.wall?.start ? { spokenAt: row.wall.start, at: row.wall.start } : {}),
             ...(row.wall?.end ? { heardAt: row.wall.end } : {}),
           }
         : {
@@ -688,9 +692,16 @@ export const useGlossStore = create<State>()((set, get) => ({
             ...(letter && !isMe ? { spk: letter } : {}),
           };
 
-      const nextUtterances = existing
-        ? s.utterances.map((u, i) => (i === idx ? updated : u))
-        : [...s.utterances, updated].slice(-3000);
+      // Concurrent channels and refinement can deliver earlier speech after a later row.
+      const nextUtterances = s.utterances.slice();
+      if (existing && existing.at === updated.at) nextUtterances[idx] = updated;
+      else {
+        if (existing) nextUtterances.splice(idx, 1);
+        let after = nextUtterances.length - 1;
+        while (after >= 0 && nextUtterances[after].at > updated.at) after--;
+        nextUtterances.splice(after + 1, 0, updated);
+        if (nextUtterances.length > 3000) nextUtterances.shift();
+      }
 
       let nextSpeakers = s.speakers;
       if (letter && !isMe && !s.speakers[letter]) {

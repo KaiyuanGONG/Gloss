@@ -1,3 +1,6 @@
+import { v2SpeechRoutes } from "../lib/speech/v2-pipeline.mjs";
+import { sanitizeKeywords, toRealtimeUrl } from "../lib/speech/transcription-hints.mjs";
+import { supportsOpenAiSpeech } from "../lib/providers.mjs";
 import { sttModelFor } from "../lib/languages.mjs";
 import {
   isLocalUrl, makeRef, namedVision, OPENROUTER_MODELS, parseRef, presetOf, resolveRoles,
@@ -362,9 +365,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     const languages = Array.isArray(body.languages)
       ? body.languages.filter((item): item is string => typeof item === "string")
       : [];
-    const keywords = Array.isArray(body.keywords)
-      ? body.keywords.filter((item): item is string => typeof item === "string")
-      : [];
+    const keywords = sanitizeKeywords(Array.isArray(body.keywords) ? body.keywords : [], { myNames: snap.saved.myNames, max: 100 });
     const context = str(body.context) || undefined;
     const meetingId = str(body.meetingId) || undefined;
     const fetchViaSend = (url: RequestInfo | URL, init?: RequestInit) =>
@@ -390,7 +391,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
 
       const sttRoleId = parseRef(snap.saved.roles?.stt)?.id;
       const isUsableOpenAi = (p: SavedProvider) =>
-        !p.inviteExpiresAt && p.kind === "openai" && Boolean(snap.providers.find((v) => v.id === p.id)?.usable);
+        supportsOpenAiSpeech(p) && Boolean(snap.providers.find((v) => v.id === p.id)?.usable);
       const oa =
         (sttRoleId ? snap.saved.providers.find((p) => p.id === sttRoleId && isUsableOpenAi(p)) : undefined) ??
         snap.saved.providers.find(isUsableOpenAi);
@@ -407,6 +408,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       return {
         mode: "ephemeral" as const,
         token: secret.value,
+        url: toRealtimeUrl(oa.baseUrl),
         expiresAt: secret.expiresAt,
         maxDurationSec: 1800,
       };
@@ -597,7 +599,9 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
   async function preflight(lang?: string) {
     const current = await config();
     if (current.privacy) return { ok: true, engine: "local" };
-    const stt = current.resolved.stt;
+    const v2 = current.speechPipeline === "v2" ? v2SpeechRoutes(current) : null;
+    if (v2?.plan.mode === "local") return { ok: true, engine: "local" };
+    const stt = v2 ? v2.primary : current.resolved.stt;
     const provider = current.providers.find((p) => p.id === stt?.provider);
     if (!stt || !provider?.usable)
       return { ok: false, engine: "cloud", reason: localize(lang, "没有可用的云端听写服务。", "No cloud transcription service is available."), fix: "keys" };

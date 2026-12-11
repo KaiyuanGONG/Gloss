@@ -1,4 +1,5 @@
 import test from "node:test";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,9 +15,7 @@ process.env.OPENROUTER_API_KEY = "sk-or-test-0000000000000000abcd";
 const { createApp } = await import("../server/app.mjs");
 const { describeError, errorKind, fail } = await import("../server/errors.mjs");
 const app = createApp();
-const server = await new Promise((resolve) => {
-  const s = app.listen(0, "127.0.0.1", () => resolve(s));
-});
+const server = await listenSafe(app);
 const base = `http://127.0.0.1:${server.address().port}`;
 const nativeFetch = globalThis.fetch;
 let upstream = async () => Response.json({ text: "ok" });

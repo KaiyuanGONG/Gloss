@@ -34,6 +34,7 @@ export type CaptureAudioOptions = {
   channel?: ChannelId;
   policy?: Partial<GatePolicy>;
   privacy?: boolean;
+  signal?: AbortSignal;
   modelUrl?: string;
   onFrame?: (frame: PcmFrame) => void;
   onGateEvent?: (event: GateEvent) => void;
@@ -260,6 +261,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       }),
     ]);
     clearTimeout(prepTimer);
+    options.signal?.throwIfAborted();
 
     const source = context.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
     const worklet = new AudioWorkletNode(context, "gloss-pcm-frame-v2");
@@ -323,16 +325,19 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       return fallbackGate;
     };
 
+    let closed = false;
     let workerClosed = false;
     let flushCounter = 0;
     const pendingFlushes = new Map<number, () => void>();
 
+    const wasmPaths = await resolveOrtWasmPaths();
+    // Privacy may have changed during worklet or WASM initialization.
+    options.signal?.throwIfAborted();
     try {
-      const wasmPaths = await resolveOrtWasmPaths();
       worker = new Worker(new URL("./speech/gate-worker.mjs", import.meta.url), { type: "module" });
       worker.onmessage = (event) => {
         const msg = event.data;
-        if (!msg || typeof msg !== "object") return;
+        if (workerClosed || !msg || typeof msg !== "object") return;
         if (msg.type === "gate" && msg.event) {
           forwardGateEvent(msg.event as GateEvent);
         } else if (msg.type === "flushed" && typeof msg.id === "number") {
@@ -350,7 +355,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
         worker = undefined;
         for (const resolve of pendingFlushes.values()) resolve();
         pendingFlushes.clear();
-        startFallbackGate();
+        if (!closed) startFallbackGate();
       };
       worker.postMessage({
         type: "init",
@@ -362,12 +367,12 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       });
     } catch {
       workerClosed = true;
+      worker?.terminate();
       worker = undefined;
       startFallbackGate();
     }
 
     let stopped = false;
-    let closed = false;
     let mainFlushed = false;
     let rawFlushed = !rawWorklet;
     let flushed!: () => void;
@@ -400,13 +405,14 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
           }
         });
         workerClosed = true;
-        worker.terminate();
+        worker?.terminate();
         worker = undefined;
       } else if (fallbackGate) {
         await fallbackGate.flush(stopAt).catch(() => {});
         await fallbackGate.dispose().catch(() => {});
       }
 
+      options.signal?.removeEventListener("abort", abort);
       if (recorder) {
         const recording = recorder.snapshot();
         latestDualTrackDebug = recording;
@@ -471,7 +477,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       };
     }
 
-    return () => {
+    const stop = () => {
       if (stopped) return finished;
       stopped = true;
       try {
@@ -485,6 +491,18 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       }
       return finished;
     };
+    // A privacy change also interrupts an ordinary stop waiting for a flush.
+    const abort = () => {
+      workerClosed = true;
+      worker?.terminate();
+      worker = undefined;
+      for (const resolve of pendingFlushes.values()) resolve();
+      pendingFlushes.clear();
+      void stop();
+      void finish();
+    };
+    options.signal?.addEventListener("abort", abort, { once: true });
+    return stop;
   } catch (error) {
     clearTimeout(prepTimer);
     worker?.terminate();

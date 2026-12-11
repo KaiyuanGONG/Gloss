@@ -17,6 +17,7 @@ import {
 import { createSessionStore } from "./session-journal.mjs";
 import {
   abortCloudRequests,
+  fetchCloudResource,
   chat,
   invalidateCatalog,
   modelCatalog,
@@ -41,7 +42,7 @@ import {
   mintOpenAiClientSecret,
   requestTrialRealtimeSession,
 } from "../src/lib/speech/engines/openai-live.mjs";
-import { resolveV2TranscribeRef } from "../src/lib/speech/v2-pipeline.mjs";
+import { resolveV2TranscribeRef, v2SpeechRoutes } from "../src/lib/speech/v2-pipeline.mjs";
 import {
   askParts,
   askSystem,
@@ -101,7 +102,7 @@ import {
   validScreenId,
 } from "./screens.mjs";
 import { previewOf, screenInspector, screenOcrInfo } from "./screen-inspection.mjs";
-import { attachVoskRoutes } from "./vosk-model.mjs";
+import { attachVoskRoutes, createVoskCache } from "./vosk-model.mjs";
 import { importDocumentFile, mountDocumentRefinement } from "./document-refinement.mjs";
 import { englishBody, wantsEnglish } from "./messages.mjs";
 import { describeError, fail, redact } from "./errors.mjs";
@@ -125,11 +126,14 @@ import {
   sttHint,
 } from "./glossary.mjs";
 import { activeGlossaryEntries, glossaryInstructions, termKey } from "../src/lib/glossary.mjs";
-import { memoryChunks, memoryLine } from "../src/lib/memory.mjs";
+import { memoryChunks, memoryLine, speakerMapFromParticipants } from "../src/lib/memory.mjs";
+import { checkpointStream } from "../src/lib/checkpoints.mjs";
+import { speakerText } from "../src/lib/minutes.mjs";
 import { cleanSpeakerRef } from "../src/lib/meeting-format.mjs";
-import { isLang, isMeetingLang, sttLanguage } from "../src/lib/languages.mjs";
-import { languageHints } from "./transcription-languages.mjs";
-import { autoLanguageHints } from "../src/lib/speech-script-guard.mjs";
+import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
+import { supportsOpenAiSpeech } from "../src/lib/providers.mjs";
+import { sanitizeKeywords, toRealtimeUrl } from "../src/lib/speech/transcription-hints.mjs";
+import { speechLanguages } from "./transcription-languages.mjs";
 import { answerContinuation, answerBudget } from "./answer-continuation.mjs";
 
 const upload = multer({
@@ -333,7 +337,7 @@ export function createApp() {
   });
   app.use(express.json({ limit: "16mb" }));
   attachLocalVoice(app);
-  attachVoskRoutes(app, "/asr-preview");
+  attachVoskRoutes(app, "/asr-preview", createVoskCache({ fetcher: fetchCloudResource }));
   app.get("/api/health", (_, res) =>
     res.json({ app: "gloss-local", ready: true }),
   );
@@ -401,9 +405,8 @@ export function createApp() {
         config.sceneNote?.trim().slice(0, 800),
       ].filter(Boolean).join("\n");
       const preview = body.preview === true;
-      const previousTranslation = preview ? "" : text(body.previousTranslation, 8000);
       const preceding = preview ? "" : text(body.preceding, 400);
-      const cacheKey = JSON.stringify([model, source, target, extra, context, input, preview, previousTranslation, preceding]);
+      const cacheKey = JSON.stringify([model, source, target, extra, context, input, preview, preceding]);
       const hit = translations.get(cacheKey);
       if (hit) {
         send({
@@ -429,7 +432,6 @@ export function createApp() {
         extra,
         context,
         preview,
-        previousTranslation,
         preceding,
         signal,
         send,
@@ -642,6 +644,7 @@ export function createApp() {
   app.post("/api/minutes/email", async (req, res) => {
     res.json(await writeMinutesEmail({
       minutes: req.body?.minutes, notes: parseNotes(req.body?.notes), config: settings(),
+      participants: req.body?.participants,
       template: req.body?.template, signal: requestSignal(res),
     }));
   });
@@ -652,22 +655,24 @@ export function createApp() {
     streamRoute(async (body, send, signal) => {
       const entries = parseMemory(body.entries);
       if (!entries.length) throw new Error("这段时间没有可以小结的内容。");
-      const previous = Array.isArray(body.previous)
-        ? body.previous.slice(-2).map((p) => text(p, 800)).filter(Boolean)
-        : [];
       const config = settings();
+      const speakers = speakerMapFromParticipants(body.participants) ?? {};
+      const emit = checkpointStream(send, speakers, config.targetLang === "zh" ? "zh" : "en");
+      const previous = Array.isArray(body.previous)
+        ? body.previous.slice(-2).map((p) => speakerText(text(p, 800), speakers, "en")).filter(Boolean)
+        : [];
       const result = await writeCheckpoint({
         model: config.notesModel,
         purpose: "notes",
         priority: "background",
         system: checkpointSystem(config.targetLang, config.scene),
         // After failed notes the next window spans their stretch too: keep its newest part, as the web version does.
-        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map((e) => memoryLine(e, body.participants)).join("\n").slice(-44_000)}`.trim(),
+        user: `${participantsLine(body.participants)}\nEARLIER NOTES:\n${previous.join("\n") || "(none)"}\n\nNEW TRANSCRIPT:\n${entries.map((e) => memoryLine(e, speakers)).join("\n").slice(-44_000)}`.trim(),
         maxTokens: 450,
         signal,
-        onDelta: (delta, info) => send({ type: "delta", delta, ...info }),
+        onDelta: (delta, info) => emit({ type: "delta", delta, ...info }),
       }, entries, config.targetLang === "zh" ? "原文摘录" : "Transcript excerpts");
-      send({ type: "done", ...result, text: undefined });
+      emit({ type: "done", ...result, text: undefined });
     }),
   );
 
@@ -824,7 +829,7 @@ export function createApp() {
     if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio))
       throw new Error("无效的音频数据。");
     const cfg = settings();
-    const { meetingLang, targetLang, understood, sttModel, myNames, privacy, activePresetId } = cfg;
+    const { meetingLang, sttModel, myNames, privacy, activePresetId } = cfg;
     if (privacy)
       throw fail("config", "本地隐私模式下语音在浏览器里识别，不会上传。请刷新页面后重试。");
     const isV2 = req.body.pipeline === "v2";
@@ -837,29 +842,14 @@ export function createApp() {
       : null;
     const modelRef = v2Ref || sttModel;
     if (!modelRef) throw fail("config", NO_STT_MESSAGE);
-    const explicitLanguages = languageHints(req.body.languages);
-    const explicitLanguage = sttLanguage(req.body.language);
-    const languages = explicitLanguages.length
-      ? explicitLanguages
-      : meetingLang === "en-fr"
-        ? ["fr", "en"]
-        : meetingLang === "auto" && !explicitLanguage
-          ? autoLanguageHints({
-              recentLanguages: req.body.recentLanguages,
-              understood,
-              targetLang,
-            })
-          : [];
-    const language = languages.length > 1
-      ? undefined
-      : languages[0] ?? explicitLanguage ?? sttLanguage(meetingLang);
+    const { language, languages } = speechLanguages(req.body, cfg);
     res.json(
       await transcribeAudio(
         audio,
         modelRef,
         requestSignal(res),
         language,
-        sttHint(isV2 ? [] : myNames, activePresetId),
+        sttHint(myNames, activePresetId, isV2),
         meetingLang,
         languages,
       ),
@@ -876,12 +866,11 @@ export function createApp() {
     const languages = Array.isArray(body.languages)
       ? body.languages.filter((item) => typeof item === "string")
       : [];
-    const keywords = Array.isArray(body.keywords)
-      ? body.keywords.filter((item) => typeof item === "string")
-      : [];
+    const keywords = sanitizeKeywords(body.keywords, { myNames: raw.myNames, max: 100 });
     const context = text(body.context, 400) || undefined;
     const meetingId = text(body.meetingId, 120) || undefined;
 
+    const fetchSession = (url, init) => fetchCloudResource(url, { ...init, signal: requestSignal(res) });
     const wrapSpeechError = (err) => {
       const spKind = err?.speechError?.kind;
       if (spKind === "auth" || spKind === "quota") return Object.assign(err, { kind: "config" });
@@ -898,6 +887,7 @@ export function createApp() {
       try {
         const session = await requestTrialRealtimeSession({
           gatewayUrl: invite.baseUrl,
+          fetch: fetchSession,
           inviteToken,
           engine,
           model,
@@ -919,10 +909,10 @@ export function createApp() {
     const oa =
       (sttRoleId
         ? raw.providers.find(
-            (p) => p.id === sttRoleId && !p.inviteExpiresAt && p.kind === "openai" && providerUsable(p),
+            (p) => p.id === sttRoleId && supportsOpenAiSpeech(p) && providerUsable(p),
           )
         : null) ??
-      raw.providers.find((p) => !p.inviteExpiresAt && p.kind === "openai" && providerUsable(p));
+      raw.providers.find((p) => supportsOpenAiSpeech(p) && providerUsable(p));
     if (!oa) throw fail("config", NO_STT_MESSAGE);
     const apiKey = providerKey(oa.id, oa);
     const endpoint = `${oa.baseUrl.replace(/\/+$/, "")}/realtime/client_secrets`;
@@ -931,10 +921,11 @@ export function createApp() {
       { model, excludeNames: raw.myNames },
     );
     try {
-      const secret = await mintOpenAiClientSecret({ apiKey, sessionConfig, endpoint });
+      const secret = await mintOpenAiClientSecret({ apiKey, sessionConfig, endpoint, fetch: fetchSession });
       res.json({
         mode: "ephemeral",
         token: secret.value,
+        url: toRealtimeUrl(oa.baseUrl),
         expiresAt: secret.expiresAt,
         maxDurationSec: 1800,
       });
@@ -949,6 +940,12 @@ export function createApp() {
     const config = settings();
     if (config.privacy) return res.json({ ok: true, engine: "local" });
     const no = (reason, fix, model) => res.json({ ok: false, engine: "cloud", model, reason, fix });
+    if (config.speechPipeline === "v2") {
+      const { plan, primary } = v2SpeechRoutes(publicConfig());
+      if (plan.mode === "local") return res.json({ ok: true, engine: "local" });
+      if (!primary) return no(NO_STT_MESSAGE, "keys");
+      return res.json({ ok: true, engine: "cloud", model: primary.model, service: primary.name });
+    }
     if (!config.sttModel) {
       // A service that would transcribe, were its key or address filled in.
       const waiting = config.providers.find((p) => !providerUsable(p) && roleDefault(p, "stt"));

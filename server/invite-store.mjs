@@ -235,6 +235,14 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
     WHERE c.invite_id=? AND a.until_ms>? LIMIT 1`);
   const openRequest = db.prepare("INSERT INTO active_requests(id,token_hash,until_ms) VALUES(?,?,?)");
   const finishRequest = db.prepare("DELETE FROM active_requests WHERE id=?");
+  // A live session reserves one request. Accrue only the additional audio
+  // under the same lease, even when another device is using the invitation.
+  const accrueSpeech = db.prepare(`
+    UPDATE invitations SET speech_ms=speech_ms+?, reserved_micros=reserved_micros+?
+    WHERE id=? AND revoked=0 AND speech_ms+?<=? AND reserved_micros+?<=?
+      AND EXISTS (SELECT 1 FROM active_requests WHERE id=?)
+    RETURNING speech_ms, reserved_micros
+  `);
   const charge = db.prepare(`
     UPDATE invitations SET requests=requests+1,
       minute_requests=CASE WHEN minute=? THEN minute_requests+1 ELSE 1 END, minute=?, reserved_micros=reserved_micros+?,
@@ -731,7 +739,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
         ...(limits?.webSearches !== undefined ? { webSearches: Math.max(0, Math.min(affordableSearches, limits.webSearches - row.web_searches)) } : {}),
       };
     },
-    reserve(token, costMicros = 0, { purpose, speechMs = 0 } = {}) {
+    reserve(token, costMicros = 0, { purpose, speechMs = 0, leaseMs = 120_000, onQuotaAlerts } = {}) {
       // A running request is leased until its upstream timeout. An unclean
       // shutdown therefore cannot permanently consume an invite's concurrency.
       db.exec("BEGIN IMMEDIATE");
@@ -770,7 +778,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
               });
         }
         const id = randomBytes(16).toString("hex");
-        const until = Math.min(row.expires_at, at + 120_000);
+        const until = Math.min(row.expires_at, at + leaseMs);
         openRequest.run(id, tokenHash, until);
         const quotaChecks = [
           ["speechMinutes", row.speech_ms + speechMs, limits?.speechMinutes > 0 ? limits.speechMinutes * 60_000 : 0],
@@ -782,16 +790,40 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
             ? [["budgetMicros", row.reserved_micros + reserved, policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS]]
             : []),
         ];
-        const quotaAlerts = [];
-        for (const [metric, used, limit] of quotaChecks) {
-          if (!(limit > 0) || used * 5 < limit * 4) continue;
-          if (recordQuotaAlert.run(row.id, metric, at).changes) {
-            quotaAlerts.push({ inviteId: row.id, profile: row.profile, metric, used, limit, ratio: used / limit });
+        const checkAlerts = (checks) => {
+          const alerts = [];
+          for (const [metric, used, limit] of checks) {
+            if (!(limit > 0) || used * 5 < limit * 4) continue;
+            if (recordQuotaAlert.run(row.id, metric, now()).changes)
+              alerts.push({ inviteId: row.id, profile: row.profile, metric, used, limit, ratio: used / limit });
           }
-        }
+          return alerts;
+        };
+        const quotaAlerts = checkAlerts(quotaChecks);
         db.exec("COMMIT");
         let recorded = false;
+        let meteredMs = speechMs;
+        let meteredCost = reserved;
         return {
+          meterSpeech(totalMs, totalMicros) {
+            if (purpose !== "stt" || !Number.isSafeInteger(totalMs) || totalMs < meteredMs ||
+                !Number.isSafeInteger(totalMicros) || totalMicros < 0) return false;
+            const delta = totalMs - meteredMs;
+            if (!delta) return true;
+            const price = row.profile === "mainland" ? Math.max(0, totalMicros - meteredCost) : 0;
+            const cap = limits?.speechMinutes === undefined ? Number.MAX_SAFE_INTEGER : limits.speechMinutes * 60_000;
+            const budget = policy?.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS;
+            const updated = accrueSpeech.get(delta, price, row.id, delta, cap, price, budget, id);
+            if (!updated) return false;
+            const alerts = checkAlerts([
+              ["speechMinutes", updated.speech_ms, cap],
+              ["budgetMicros", updated.reserved_micros, row.profile === "mainland" ? budget : 0],
+            ]);
+            if (alerts.length) onQuotaAlerts?.(alerts);
+            meteredMs = totalMs;
+            meteredCost += price;
+            return true;
+          },
           timeoutMs: Math.max(1, until - at),
           quotaAlerts,
           release: () => { finishRequest.run(id); },

@@ -5,12 +5,13 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { envKey, providerKey, settings } from "./config.mjs";
 import { redact } from "./errors.mjs";
+import { isLocalUrl, supportsOpenAiSpeech } from "../src/lib/providers.mjs";
 import { registerCloudAbort } from "./llm.mjs";
-import { isLocalUrl } from "../src/lib/providers.mjs";
+import { toRealtimeUrl } from "../src/lib/speech/transcription-hints.mjs";
 import { safeCloseCode } from "../src/lib/speech/streaming-base.mjs";
 
 export const SPEECH_REALTIME_PROXY_PATH = "/api/speech/realtime";
-export const DEFAULT_OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime?intent=transcription";
+export const DEFAULT_OPENAI_REALTIME_URL = toRealtimeUrl();
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -42,21 +43,6 @@ export function isAllowedLocalUpgrade(req) {
     (site === undefined || site === "same-origin" || site === "none") &&
     (origin === undefined || sameOrigin(origin, host))
   );
-}
-
-/**
- * Convert an HTTP(S) base URL into a WebSocket URL and append `/realtime?intent=transcription` if needed.
- * @param {string} baseUrl
- * @returns {string}
- */
-function toRealtimeUrl(baseUrl) {
-  const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
-  if (!clean) return DEFAULT_OPENAI_REALTIME_URL;
-  const wsBase = clean.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
-  if (/\/realtime(?:\?|$)/i.test(wsBase)) {
-    return wsBase.includes("?") ? wsBase : `${wsBase}?intent=transcription`;
-  }
-  return `${wsBase}/realtime?intent=transcription`;
 }
 
 /**
@@ -95,18 +81,12 @@ export function resolveOpenAiRealtimeUpstream({
     ? raw.roles.stt.slice(0, raw.roles.stt.indexOf("::"))
     : null;
 
-  const provider =
-    (requestedId ? providers.find((p) => p.id === requestedId && !p.inviteExpiresAt) : null) ??
-    (sttRoleId
-      ? providers.find((p) => p.id === sttRoleId && p.kind === "openai" && !p.inviteExpiresAt)
-      : null) ??
-    providers.find((p) => p.id === "openai" && !p.inviteExpiresAt) ??
-    providers.find((p) => p.kind === "openai" && /api\.openai\.com/i.test(p.baseUrl || "") && !p.inviteExpiresAt) ??
-    null;
-
   const keyLookup = getProviderKey ?? providerKey;
   const envLookup = getEnvKey ?? envKey;
-  const apiKey = String((provider ? keyLookup(provider.id, provider) : "") || envLookup("openai") || "").trim();
+  const available = providers.filter(p => supportsOpenAiSpeech(p) && keyLookup(p.id, p));
+  const provider = available.find(p => p.id === requestedId)
+    ?? available.find(p => p.id === sttRoleId) ?? available[0] ?? null;
+  const apiKey = String(provider ? keyLookup(provider.id, provider) : envLookup("openai") || "").trim();
 
   const url = upstreamUrl || (provider?.baseUrl ? toRealtimeUrl(provider.baseUrl) : DEFAULT_OPENAI_REALTIME_URL);
   const isLocal = isLocalWsUrl(url);

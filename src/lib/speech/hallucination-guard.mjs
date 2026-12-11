@@ -201,11 +201,12 @@ export function isRepetitionLoop(text, { minRepeats = 3 } = {}) {
     .map(normalizePhrase)
     .filter((c) => c.length >= 2);
   if (clauses.length >= threshold) {
+    const total = clauses.reduce((sum, clause) => sum + clause.length, 0);
     let run = 1;
     for (let i = 1; i < clauses.length; i++) {
       if (clauses[i] === clauses[i - 1]) {
         run++;
-        if (run >= threshold) {
+        if (run >= threshold && 2 * run * clauses[i].length >= total) {
           // Allow 3 short backchannels followed by real speech ("No, no, no, wait a minute").
           const isBackchannel = BACKCHANNEL_WORDS.has(clauses[i]) && clauses.length > run;
           if (!isBackchannel || run >= 5) return true;
@@ -216,61 +217,30 @@ export function isRepetitionLoop(text, { minRepeats = 3 } = {}) {
     }
   }
 
-  // 2. Word n-gram repeats (for spaced scripts).
-  const words = (trimmed.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || []);
-  const maxN = Math.min(12, Math.floor(words.length / threshold));
-  for (let n = 1; n <= maxN; n++) {
-    for (let i = 0; i <= words.length - n * threshold; i++) {
-      let matches = true;
-      for (let rep = 1; rep < threshold && matches; rep++) {
-        const base = i + rep * n;
-        for (let k = 0; k < n; k++) {
-          if (words[i + k] !== words[base + k]) {
-            matches = false;
-            break;
-          }
-        }
-      }
-      if (!matches) continue;
-      if (n >= 2) return true;
-
-      // Single-word repeats: count full consecutive run length.
-      let run = threshold;
-      while (i + run < words.length && words[i + run] === words[i]) run++;
-      const word = words[i];
-      const coverage = run / words.length;
-      if (BACKCHANNEL_WORDS.has(word)) {
-        if (run >= 5 || coverage >= 0.9) return true;
-      } else if (run >= 4 || (run >= threshold && coverage >= 0.6)) {
-        return true;
+  // A local stutter is not grounds to discard the rest of the turn. Only
+  // reject runs that cover at least half the words (or CJK characters).
+  function dominates(units, maxWidth, cjk) {
+    const length = units.length;
+    for (let width = 1; width <= maxWidth && width * threshold <= length; width++) {
+      const repeats = cjk && width === 1 ? Math.max(6, threshold * 2) : threshold;
+      const required = Math.max(repeats, Math.ceil(length / (2 * width))) * width;
+      let matching = 0;
+      for (let i = width; i < length; i++) {
+        matching = units[i] === units[i - width] ? matching + 1 : 0;
+        const run = width + matching;
+        if (run < required) continue;
+        if (cjk || width > 1) return true;
+        if (BACKCHANNEL_WORDS.has(units[i]) ? run >= 5 || run / length >= 0.9 : run >= 4 || run / length >= 0.6)
+          return true;
       }
     }
+    return false;
   }
-
-  // 3. CJK character-run repetition (no whitespace between words).
-  const compactCjk = trimmed.replace(/[\s\p{P}\p{S}]+/gu, "");
-  if (
-    compactCjk.length >= threshold * 2 &&
-    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(compactCjk)
-  ) {
-    const maxLen = Math.min(20, Math.floor(compactCjk.length / threshold));
-    for (let k = 1; k <= maxLen; k++) {
-      const minCjkRepeats = k === 1 ? Math.max(6, threshold * 2) : threshold;
-      for (let i = 0; i <= compactCjk.length - k * minCjkRepeats; i++) {
-        const chunk = compactCjk.slice(i, i + k);
-        let ok = true;
-        for (let r = 1; r < minCjkRepeats; r++) {
-          if (compactCjk.slice(i + r * k, i + (r + 1) * k) !== chunk) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) return true;
-      }
-    }
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(trimmed)) {
+    return dominates(Array.from(trimmed.replace(/[\s\p{P}\p{S}]+/gu, "")), 20, true);
   }
-
-  return false;
+  const words = trimmed.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || [];
+  return dominates(words, 12, false);
 }
 
 /**

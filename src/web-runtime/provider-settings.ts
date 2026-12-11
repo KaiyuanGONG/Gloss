@@ -1,7 +1,7 @@
 import { cleanNames } from "../lib/addressed.mjs";
 import { isLang, isMeetingLang } from "../lib/languages.mjs";
 import {
-  capsOf, isLocalUrl, isRef, KINDS, namedVision, parseRef, presetOf, REQUIRED_ROLES, ROLES, STT_ENGINES,
+  capsOf, isLocalUrl, isRef, KINDS, namedVision, parseRef, presetOf, readProviderSettings, REQUIRED_ROLES, ROLES, STT_ENGINES,
 } from "../lib/providers.mjs";
 import { DEFAULT_REPLY_STYLE, patchMeetingPresetSettings, readMeetingPresetSettings } from "../lib/meeting-presets.mjs";
 import { SPEECH_PIPELINES, STT_PLANS } from "../lib/speech/defaults.mjs";
@@ -37,7 +37,7 @@ const defaults: Settings = {
   inviteService: null, inviteDeepModel: "",
   sttEngine: "auto", speechPipeline: "v1", sttPlan: "auto", farField: false, onboarded: false, saveScreens: false, saveAudio: false,
   qaEffort: "none", deepEffort: "medium", meetingLang: "en", targetLang: "zh",
-  translateMode: "full", localTranslate: false, screenSensitivity: "normal", screenMode: "image",
+  translateMode: "full", localTranslate: false, screenSensitivity: "normal", screenMode: "smart",
   myNames: [], alertOn: true, alertScope: "view", alertSound: false,
   autoGlossary: true, checkpoints: true, checkpointMinutes: 2, autoMinutes: true,
   understood: [], annotateLevel: "fewer", diarize: true, speakerMax: 0, separation: "normal",
@@ -73,7 +73,7 @@ export async function settings(db: WebStorage): Promise<Settings> {
   const targetLang = isLang(browserLang) ? browserLang : defaults.targetLang;
   return {
     ...defaults, targetLang, ...saved, ...readMeetingPresetSettings(saved ?? {}),
-    providers: [...(saved?.providers ?? [])], roles: { ...defaults.roles, ...saved?.roles },
+    ...readProviderSettings(saved ?? {}, defaults),
   };
 }
 

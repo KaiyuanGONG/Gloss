@@ -1,15 +1,15 @@
 import { minutesEmailSystem, minutesSystem } from "../../server/prompts.mjs";
 import type { AiConfig, Usage } from "../lib/ai.ts";
 import { checkpointLine } from "../lib/checkpoints.mjs";
-import { memoryLine } from "../lib/memory.mjs";
-import { cleanMinutes, type MinutesData } from "../lib/minutes.mjs";
+import { memoryLine, speakerMapFromParticipants } from "../lib/memory.mjs";
+import { generatedMinutes, speakerText, type MinutesData } from "../lib/minutes.mjs";
 import { emailOnDemand, isKnownScene, minutesHeadings, normalizeScene, sceneContext, sceneRules } from "../lib/scenes.mjs";
 import { localized, outputLimit, parseMemory, parseNotes, participantsLine, runChat, runJson, text, totalUsage, type Ui } from "./ai-shared.ts";
 import { apiError } from "./http.ts";
 import type { BrowserProviders } from "./providers.ts";
 
 type MinutesBody = { memory?: unknown; entries?: unknown; notes?: unknown; answers?: unknown; participants?: unknown; template?: unknown };
-type EmailBody = { minutes?: unknown; notes?: unknown; template?: unknown };
+type EmailBody = { minutes?: unknown; participants?: unknown; notes?: unknown; template?: unknown };
 const INPUT_CHARS = 12_000;
 const minutesPrompt = minutesSystem as unknown as (input: {
   userLang: string; meetingLang: string; names: string[]; date: number; scene: string; context: string; email: boolean;
@@ -39,11 +39,12 @@ const hasNotes = (data: MinutesData) =>
 export async function makeMinutes(
   providers: BrowserProviders, config: AiConfig, body: MinutesBody, signal?: AbortSignal, ui: Ui = "zh",
 ) {
+  const speakers = speakerMapFromParticipants(body.participants) ?? {};
   const entries = parseMemory(body.memory ?? body.entries);
   const notes = parseNotes(body.notes);
   const answers: { at: number; line: string }[] = Array.isArray(body.answers) ? body.answers.slice(-300).flatMap(answer => {
     const question = text(answer?.question, 1000);
-    const reply = text(answer?.raw, 1800);
+    const reply = speakerText(text(answer?.raw, 1800), speakers, "en");
     return Number.isFinite(answer?.at) && question && reply
       ? [{ at: answer.at, line: `Q&A (suggested answer): ${question}\n${reply}` }]
       : [];
@@ -54,8 +55,8 @@ export async function makeMinutes(
   const started = performance.now();
   const scene = minutesScene(body.template, config);
   const context = sceneContext(config.sceneNote);
-  const excerpts = entries.map(entry => ({ ...entry, line: memoryLine(entry, body.participants) }));
-  const other = [...notes.map(note => ({ at: note.from, line: checkpointLine(note) })), ...answers];
+  const excerpts = entries.map(entry => ({ ...entry, line: memoryLine(entry, speakers) }));
+  const other = [...notes.map(note => ({ at: note.from, line: checkpointLine(note, speakers) })), ...answers];
   const long = [...other, ...excerpts].reduce((size, item) => size + item.line.length + 1, 0) > INPUT_CHARS;
   const covered = (entry: typeof excerpts[number]) => entry.kind === "speech" &&
     notes.some(note => !note.incomplete && note.points.length && note.from <= entry.at && entry.at <= note.to);
@@ -76,7 +77,7 @@ export async function makeMinutes(
           part, { ...shared, effort: "none", maxTokens: 1600 });
       }
       usages.push(summary.usage);
-      condensed.push(summary.text.trim().slice(0, 3200));
+      condensed.push(speakerText(summary.text.trim(), speakers, "en").slice(0, 3200));
     }
     parts = batches(condensed);
   }
@@ -96,15 +97,15 @@ export async function makeMinutes(
   try {
     result = await runJson<unknown>(providers, config, "deep", system(withEmail), user, { ...shared, maxTokens: 4000 });
     usages.push(result.usage);
-    data = cleanMinutes(result.data);
+    data = generatedMinutes(result.data, speakers, config);
   } catch (error) {
     if (!outputLimit(error) || signal?.aborted) throw error;
     result = await runJson<unknown>(providers, config, "deep", system(false), user,
       { ...shared, effort: "none", maxTokens: 4000 });
     usages.push(result.usage);
-    data = cleanMinutes(result.data);
+    data = generatedMinutes(result.data, speakers, config);
     if (withEmail && hasNotes(data)) {
-      const mail = await makeMinutesEmail(providers, config, { minutes: data, notes, template: scene }, signal, ui);
+      const mail = await makeMinutesEmail(providers, config, { minutes: data, notes, participants: speakers, template: scene }, signal, ui);
       data = { ...data, email: mail.email, emailTranslation: mail.emailTranslation };
       usages.push(mail.usage);
     }
@@ -119,7 +120,8 @@ export async function makeMinutes(
 export async function makeMinutesEmail(
   providers: BrowserProviders, config: AiConfig, body: EmailBody, signal?: AbortSignal, ui: Ui = "zh",
 ) {
-  const data = cleanMinutes(body.minutes);
+  const speakers = speakerMapFromParticipants(body.participants) ?? {};
+  const data = generatedMinutes(body.minutes, speakers, config);
   if (!hasNotes(data)) {
     throw apiError(localized(ui, "还没有会后整理，请先生成。", "Generate minutes before drafting the follow-up email."));
   }
@@ -132,12 +134,12 @@ export async function makeMinutesEmail(
   ].filter(Boolean).join(" "));
   const record = [data.title, list(head.summary, data.summary), list(head.decisions, data.decisions), list(head.actions, actions),
     list(head.open, data.open)].filter(Boolean).join("\n\n");
-  const notes = parseNotes(body.notes).map(checkpointLine).join("\n").slice(-8000);
+  const notes = parseNotes(body.notes).map(note => checkpointLine(note, speakers)).join("\n").slice(-8000);
   const result = await runJson<unknown>(providers, config, "deep", minutesEmailSystem({
     userLang: config.targetLang, meetingLang: config.meetingLang, scene, context: sceneContext(config.sceneNote),
   }), [`MINUTES:\n${record}`, notes && `NOTES:\n${notes}`].filter(Boolean).join("\n\n"),
   { purpose: "minutes", effort: "none", maxTokens: 2000, signal, lang: ui });
-  const mail = cleanMinutes(result.data);
+  const mail = generatedMinutes(result.data, speakers, config);
   if (!mail.email.body) {
     throw apiError(localized(ui, "模型没有返回可用的邮件。", "The model returned no usable email draft."), 502, "provider");
   }

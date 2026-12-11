@@ -43,6 +43,22 @@ const trim = (value: unknown, max: number) => typeof value === "string" ? value.
 const list = <T>(value: T[] | undefined): T[] => Array.isArray(value) ? value : [];
 const strings = (value: unknown, max = 60) => Array.isArray(value) ? value.filter((s): s is string => typeof s === "string").slice(0, max) : [];
 
+// Older archives predate screens, participants and document attachments.
+// Keep list/search cheap: normalize individual lines only when opening a meeting.
+function complete(m: BrowserMeeting): BrowserMeeting {
+  const startedAt = Number.isFinite(m.startedAt) ? m.startedAt : 0;
+  return {
+    ...m,
+    title: trim(m.title, 200) || (m.archiveLang === "en" ? "Meeting" : "会议"),
+    startedAt, endedAt: Number.isFinite(m.endedAt) ? m.endedAt : startedAt,
+    utterances: list(m.utterances), screens: list(m.screens), answers: list(m.answers),
+    checkpoints: list(m.checkpoints), documents: list(m.documents), returns: list(m.returns),
+    speakers: m.speakers && typeof m.speakers === "object" ? m.speakers : {},
+    minutes: m.minutes && typeof m.minutes === "object" ? m.minutes : null,
+    audio: cleanAudio(m.audio),
+  };
+}
+
 function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
   const utterances = list(s.utterances)
     .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
@@ -155,10 +171,10 @@ function passages(m: BrowserMeeting) {
   }
   for (const s of m.screens) out.push({
     kind: "screen", at: s.at, who: `Screen ${s.n}`, n: s.n, extra: s.ocr,
-    text: [s.title, s.summary, ...s.points].filter(Boolean).join(" · ") || s.ocr || "",
+    text: [s.title, s.summary, ...list(s.points)].filter(Boolean).join(" · ") || s.ocr || "",
   });
   for (const c of m.checkpoints) out.push({
-    kind: "note", at: c.from, who: "Checkpoint", text: speakerText([c.title, ...c.points].join(" · "), m.speakers, m.archiveLang),
+    kind: "note", at: c.from, who: "Checkpoint", text: speakerText([c.title, ...list(c.points)].join(" · "), m.speakers, m.archiveLang),
   });
   const minutes = m.minutes && displayMinutes(m.minutes, m.speakers, m.archiveLang);
   for (const text of minutes?.summary ?? []) out.push({ kind: "note", at: m.endedAt, who: "Minutes", text });
@@ -182,11 +198,12 @@ function tokenize(value: string) {
 function minutesInput(m: BrowserMeeting) {
   const entries = [
     ...m.utterances.map((u) => ({ at: u.at, kind: "speech", who: u.speaker, spk: u.spk, text: u.en })),
-    ...m.screens.map((s) => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...s.points, s.ocr].filter(Boolean).join("\n") })),
+    ...m.screens.map((s) => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...list(s.points), s.ocr].filter(Boolean).join("\n") })),
   ].sort((a, b) => a.at - b.at);
   return {
     entries, notes: m.checkpoints, answers: m.answers, template: m.minutesTemplate || m.scene,
-    participants: Object.entries(m.speakers).filter(([, p]) => p?.name).map(([id, p]) => ({ id, name: p.name })),
+    participants: Object.entries(m.speakers).filter(([, p]) => p?.name && !("confirmed" in p && p.confirmed === false))
+      .map(([id, p]) => ({ id, name: p.name })),
   };
 }
 
@@ -205,22 +222,20 @@ function minutesConfig(m: BrowserMeeting) {
 
 export function createMeetings(db: WebStorage, documents: WebDocuments) {
   const jobs = new Map<string, string>();
-  const get = (id: string) => db.get<BrowserMeeting>("meetings", id);
+  const allMeetings = async () => (await db.all<BrowserMeeting>("meetings")).map(complete);
   const missing = () => apiError("这场会议不存在。 / Meeting not found.", 404);
   async function requireMeeting(id: string) {
-    const meeting = await get(id);
+    const meeting = await db.get<BrowserMeeting>("meetings", id);
     if (!meeting) throw missing();
-    if (!Array.isArray(meeting.utterances)) return meeting;
-    return {
-      ...meeting,
-      utterances: meeting.utterances.map((line) => normalizeSavedLine(line, meeting.speakers)),
-    };
+    const saved = complete(meeting);
+    saved.utterances = saved.utterances.map((line) => normalizeSavedLine(line, saved.speakers));
+    return saved;
   }
 
   async function historyHits(query: string, { limit = 20, meetingId, includeCurrent = false, ui = "zh" }: HitOptions = {}): Promise<HistoryHit[]> {
     const terms = [...new Set(tokenize(query.slice(0, 2000)))];
     if (!terms.length) return [];
-    const meetings: (BrowserMeeting & { current?: boolean })[] = meetingId ? [await requireMeeting(meetingId)] : await db.all("meetings");
+    const meetings: (BrowserMeeting & { current?: boolean })[] = meetingId ? [await requireMeeting(meetingId)] : await allMeetings();
     if (includeCurrent && !meetingId) {
       const active = await db.get<Snapshot>("session", "active");
       if (active && !meetings.some((m) => m.id === active.meetingId))
@@ -243,7 +258,8 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     const { id } = body;
     if (!validId(id)) throw apiError("无效的会议编号。 / Invalid meeting ID.");
     const active = mergeActive ? await tx.get<Snapshot>("session", "active") : undefined;
-    const prior = await tx.get<BrowserMeeting>("meetings", id);
+    const existing = await tx.get<BrowserMeeting>("meetings", id);
+    const prior = existing && complete(existing);
     const snapshot = archiveInput(active, id, body.session ?? {}, body.draftWrite);
     if (body.allowEmpty && !hasArchiveContent(snapshot)) {
       if (active?.meetingId === id && !body.checkpointOnly)
@@ -314,7 +330,7 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     const persist = (patch: Partial<BrowserMeeting>) => db.update(["meetings"], async (tx) => {
       const latest = await tx.get<BrowserMeeting>("meetings", m.id);
       if (latest?.minutesPending !== token) return;
-      const sourceIsCurrent = JSON.stringify(minutesInput(latest)) === JSON.stringify(input);
+      const sourceIsCurrent = JSON.stringify(minutesInput(complete(latest))) === JSON.stringify(input);
       await tx.put("meetings", m.id, { ...latest, ...(sourceIsCurrent ? patch : { minutesPending: undefined }) });
     });
     try {
@@ -402,7 +418,7 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     const method = request.method;
     const ui = request.headers.get("X-Gloss-Lang") === "en" ? "en" : "zh";
     if (path === "/api/meetings") {
-      if (method === "GET") return json((await db.all<BrowserMeeting>("meetings")).map(summary).sort((a, b) => b.startedAt - a.startedAt));
+      if (method === "GET") return json((await allMeetings()).map(summary).sort((a, b) => b.startedAt - a.startedAt));
       if (method === "POST") {
         const body = await request.json();
         if (!body || typeof body !== "object" || Array.isArray(body))
@@ -445,7 +461,7 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     if (endpoint === "minutes/email" && method === "POST") {
       const m = await requireMeeting(id);
       if (!m.minutes) throw apiError("请先生成纪要。 / Generate the minutes first.");
-      const result = await ai.writeMinutesEmail({ minutes: m.minutes, notes: m.checkpoints, template: m.minutesTemplate || m.scene },
+      const result = await ai.writeMinutesEmail({ minutes: m.minutes, notes: m.checkpoints, participants: m.speakers, template: m.minutesTemplate || m.scene },
         request.signal, minutesConfig(m), ui);
       const minutes = await db.update(["meetings"], async (tx) => {
         const latest = await tx.get<BrowserMeeting>("meetings", id);

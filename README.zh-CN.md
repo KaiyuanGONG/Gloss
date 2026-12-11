@@ -225,7 +225,7 @@ npm test
 | `GLOSS_DATA_DIR` | 数据目录，本机服务默认 `./data` |
 | `GLOSS_LIBRARY_DIR` | 会议库位置，默认是「文档」下的 `Gloss` 文件夹 |
 
-**离线配置。** 安装 [Ollama](https://ollama.com/) 或 LM Studio，下载本机模型，在 **设置 → 隐私** 里选择模型并下载 Whisper。[隐私模式指南](docs/guide.zh-CN.md#本地隐私模式)
+**离线配置。** 安装 [Ollama](https://ollama.com/) 或 LM Studio，下载本机模型，在 **设置 → 隐私** 里选择模型，先下载 Whisper，再开启隐私模式。[隐私模式指南](docs/guide.zh-CN.md#本地隐私模式)
 
 **邀请。** 在首次启动时粘贴邀请链接，也可到 **设置 → AI 服务 → 添加服务 → 使用邀请码** 添加。[网关运营说明](docs/invite-gateway.zh-CN.md)
 

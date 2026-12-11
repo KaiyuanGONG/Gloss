@@ -73,6 +73,9 @@ function stallError(stalled: "first" | "gap", lang?: string) {
       "provider", 504, "STALL_GAP");
 }
 
+// Keep only a recognized compatibility hint, never a provider's raw error text.
+const rejectedParameter = new WeakMap<ProviderError, "languages" | "effort">();
+
 export function outbound(fetcher: typeof fetch): Send {
   return async (url, init = {}, lang, timeout = 30_000) => {
     const timer = AbortSignal.timeout(timeout);
@@ -94,7 +97,8 @@ export function outbound(fetcher: typeof fetch): Send {
       // The response can contain upstream credentials, including the credentials
       // of the invitation operator. Derive a user-facing error from the status.
       const body = await response.json().catch(() => null);
-      const code = str(fields(fields(body).error).code);
+      const info = fields(fields(Array.isArray(body) ? body[0] : body).error);
+      const code = str(info.code);
       if (code === "INVITE_UPSTREAM_ACCESS" || code === "INVITE_UPSTREAM_BILLING")
         throw new ProviderError(localize(lang, "邀请网关的模型服务无法使用，请联系邀请方。",
           "The invitation gateway could not access its model service. Please contact the inviter."), "provider", response.status, code);
@@ -112,7 +116,16 @@ export function outbound(fetcher: typeof fetch): Send {
       const message = authCode(response.status) ? localize(lang, "服务拒绝访问，请检查凭证或邀请是否到期。", "The service denied access. Check the key or whether your invitation expired.")
         : response.status === 429 ? localize(lang, "请求过于频繁或额度用完，请稍后重试或检查额度。", "The service rate limit or quota was reached. Try again later or check your quota.")
         : localize(lang, `服务请求失败（${response.status}）。`, `The service request failed (${response.status}).`);
-      throw new ProviderError(message, authCode(response.status) ? "config" : "provider", response.status, /^INVITE_[A-Z_]{1,65}$/.test(code) ? code : undefined);
+      const error = new ProviderError(message, authCode(response.status) ? "config" : "provider", response.status, /^INVITE_[A-Z_]{1,65}$/.test(code) ? code : undefined);
+      if (response.status === 400) {
+        const param = str(info.param);
+        if (["languages", "languages[]"].includes(param) &&
+            ["unknown_parameter", "unsupported_parameter", "invalid_parameter", "unsupported_value"].includes(code))
+          rejectedParameter.set(error, "languages");
+        else if (param === "reasoning_effort" || (!param && (info.status === "INVALID_ARGUMENT" || /reasoning_effort|thinking|INVALID_ARGUMENT/i.test(str(info.message)))))
+          rejectedParameter.set(error, "effort");
+      }
+      throw error;
     }
     return response;
   };
@@ -221,12 +234,14 @@ function anthropicBody(model: string, messages: ChatMessage[], opts: ChatOptions
   };
 }
 
+const isGemini = (target: Target, model: string) => target.provider.kind === "openai"
+  && new URL(target.provider.baseUrl).hostname === "generativelanguage.googleapis.com" && /gemini-(?:2\.5|3)/i.test(model);
+
 function openAIBody(target: Target, model: string, messages: ChatMessage[], opts: ChatOptions, maxTokens: number, purpose?: string) {
   const effort = opts.effort ?? "none";
   const gpt5 = /^gpt-5(?:$|[-.])(?!chat)/i.test(model);
   const openAI = target.provider.kind === "openai" && (gpt5 || /^o[134](?:[-.]|$)/i.test(model));
-  const gemini = target.provider.kind === "openai" && new URL(target.provider.baseUrl).hostname === "generativelanguage.googleapis.com"
-    && /gemini-(?:2\.5|3)/i.test(model);
+  const gemini = isGemini(target, model);
   const geminiEffort = gemini ? (effort === "none" ? geminiNoThinkingEffort(model) : effort) : effort;
   const reasoning = openAI ? {
     max_completion_tokens: maxTokens + THINKING_TOKENS[effort] + (!gpt5 && effort === "none" ? 1024 : 0),
@@ -235,7 +250,7 @@ function openAIBody(target: Target, model: string, messages: ChatMessage[], opts
   } : {
     max_tokens: maxTokens + (gemini ? THINKING_TOKENS[effort] : 0),
     ...(!gemini || effort === "none" ? { temperature: opts.temperature ?? 0 } : {}),
-    ...(gemini && (effort !== "none" || geminiEffort !== "none") ? { reasoning_effort: geminiEffort } : {}),
+    ...(gemini ? { reasoning_effort: geminiEffort } : {}),
   };
   return {
     model, stream: true, messages, ...reasoning,
@@ -267,7 +282,12 @@ export async function* chatStream(send: Send, target: Target, model: string, mes
   let sse: AsyncGenerator<string> | undefined;
   let onAbort: (() => void) | undefined;
   try {
-    const response = await send(apiBase(target) + (anthropic ? "/messages" : "/chat/completions"), jsonPost(payload, attemptSignal, auth(target)), opts.lang, capMs);
+    const post = (body: unknown) => send(apiBase(target) + (anthropic ? "/messages" : "/chat/completions"), jsonPost(body, attemptSignal, auth(target)), opts.lang, capMs);
+    const response = await post(payload).catch(error => {
+      if (rejectedParameter.get(error) !== "effort" || effort !== "none" || !isGemini(target, model)) throw error;
+      attemptSignal.throwIfAborted();
+      return post(openAIBody(target, model, messages, { ...opts, effort: "low" }, maxTokens, purpose));
+    });
     if (!response.body) throw new ProviderError(localize(opts.lang, "模型未返回内容。", "The model returned no response body."), "provider", 502);
     const type = response.headers.get("Content-Type") ?? "";
     if (type.includes("application/json")) {
@@ -385,7 +405,13 @@ export async function transcribeAudio(send: Send, target: Target, model: string,
     if (opts.prompt) form.append("prompt", opts.prompt.slice(0, 800));
     init = { method: "POST", headers: auth(target), body: form, signal: opts.signal };
   }
-  const response = await send(apiBase(target) + "/audio/transcriptions", init, opts.lang, 25_000);
+  const post = () => send(apiBase(target) + "/audio/transcriptions", init, opts.lang, 25_000);
+  const response = await post().catch(error => {
+    if (rejectedParameter.get(error) !== "languages" || !(init.body instanceof FormData) || !init.body.has("languages[]")) throw error;
+    opts.signal?.throwIfAborted();
+    init.body.delete("languages[]");
+    return post();
+  });
   const data = await responseData(response, opts.lang);
   if (typeof data.text !== "string")
     throw new ProviderError(localize(opts.lang, "语音转写返回格式异常。", "The transcription response had an invalid format."), "provider", 502);

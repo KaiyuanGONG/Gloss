@@ -71,15 +71,20 @@ const localStt = createWhisperClient(
   },
 );
 
-/** Downloads (first time) and loads the model, reporting progress in useLocalStt. */
-export function loadLocalStt(model: string, mirror?: string) {
-  return localStt.load(model, mirror);
+export function setLocalSttPrivacy(enabled: boolean) {
+  localStt.setPrivacy(enabled);
+  if (enabled) useLocalStt.setState({ status: "idle", model: "", progress: 0, device: "", error: "" });
+}
+
+/** Load a cached model, downloading on first use only outside privacy mode. */
+export function loadLocalStt(model: string, mirror?: string, offline = false) {
+  return localStt.load(model, mirror, offline);
 }
 
 /** Text of one speech segment (a 16-bit WAV). */
-export async function transcribeLocally(wav: ArrayBuffer, model: string, lang?: string, mirror?: string) {
+export async function transcribeLocally(wav: ArrayBuffer, model: string, lang?: string, mirror?: string, offline = false) {
   const parsed = wavSamples(wav);
   if (!parsed) return { text: "", totalMs: 0 };
   const audio = to16k(parsed.samples, parsed.rate);
-  return localStt.transcribe(model, mirror, audio, lang ? WHISPER_LANG[lang] : undefined);
+  return localStt.transcribe(model, mirror, audio, lang ? WHISPER_LANG[lang] : undefined, offline);
 }

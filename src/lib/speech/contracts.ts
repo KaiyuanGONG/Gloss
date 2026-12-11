@@ -88,6 +88,8 @@ export type SpeechEngineFactory = () => SpeechEngine;
 
 export interface EngineConfig {
   meetingId: string;
+  /** Shared by paired engines for one capture only. Never replaces the meeting ID on the wire. */
+  captureId?: string;
   channel: ChannelId;
   /** Ordered by expected share of speech, dominant first. Never ["en","fr"]
    *  for a French-led meeting: gpt-transcribe answers in the first language. */
@@ -104,7 +106,7 @@ export type EngineCredentials =
 // --------------------------------------------------------- transcript ----
 /** One speech segment as the gate cut it; the unit of STT and speaker id. */
 export interface SpeechSegment {
-  id: string;                       // `${meetingId}:${channel}:${seq}`
+  id: string;                       // `${captureId ?? meetingId}:${channel}:${seq}`
   channel: ChannelId;
   span: AudioSpan;
   wall: { start: WallMs; end: WallMs };

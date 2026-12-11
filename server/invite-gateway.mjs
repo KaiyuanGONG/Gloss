@@ -587,8 +587,9 @@ export function createInviteGateway({
     next();
   }
   function reserveQuota(token, cost, options) {
-    const grant = store.reserve(token, cost, options);
-    if (grant.quotaAlerts?.length && trialApplications) void trialApplications.notifyQuotaAlerts(grant.quotaAlerts);
+    const onQuotaAlerts = alerts => { if (trialApplications) void trialApplications.notifyQuotaAlerts(alerts); };
+    const grant = store.reserve(token, cost, { ...options, onQuotaAlerts });
+    if (grant.quotaAlerts?.length) onQuotaAlerts(grant.quotaAlerts);
     return grant;
   }
   app.get("/v1/models", authorize, (req, res) =>
@@ -893,6 +894,8 @@ export function createInviteGateway({
     pool,
     upstreamFetch,
     authorize,
+    reserveQuota,
+    limitBodyReads,
     allowedWebOrigins,
     publicAddress: admin?.publicAddress,
     realtime,
@@ -904,7 +907,7 @@ export function createInviteGateway({
     const gateReason = error.gateReason ?? (typeof error.code === "string" && error.code.endsWith("_QUOTA_EXHAUSTED") ? error.code : null);
     const inviteId = res.locals?.invitation?.id ?? error.inviteId;
     if (gateReason && inviteId) {
-      const route = req.path === "/v1/audio/transcriptions" ? "stt"
+      const route = req.path === "/v1/audio/transcriptions" || req.path === "/v1/realtime/session" ? "stt"
         : req.path === "/v1/chat/completions" ? "chat"
         : req.path === "/v1/search" ? "search"
         : "status";

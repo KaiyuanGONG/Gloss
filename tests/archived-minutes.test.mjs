@@ -6,7 +6,7 @@ import test from "node:test";
 const root = mkdtempSync(path.join(tmpdir(), "gloss-minutes-test-"));
 process.env.GLOSS_DATA_DIR = root;
 process.env.GLOSS_LIBRARY_DIR = path.join(root, "library");
-const { writeMeetingMinutes, minutesFailureReason } = await import("../server/archived-minutes.mjs");
+const { writeMeetingMinutes, writeMinutesEmail, minutesFailureReason } = await import("../server/archived-minutes.mjs");
 const { meetingMarkdown, meetingFiles } = await import("../src/lib/meeting-markdown.mjs");
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -37,7 +37,7 @@ test("a full JSON response hitting its output limit is regenerated as separate n
   } });
   assert.equal(requests.length, 3);
   assert.equal(result.data.summary[0], "周一发布");
-  assert.equal(result.data.actions[0].owner, "THEM-B");
+  assert.equal(result.data.actions[0].owner, "", "an unconfirmed voice is not an assigned owner");
   assert.equal(result.data.email.body, "Let's ship on Monday.");
   assert.equal(result.data.emailTranslation.body, "周一发布。");
   assert.equal(result.usage, undefined);
@@ -85,4 +85,29 @@ test("exports resolve speaker references in notes, actions and email, keeping bo
     assert.match(text,/no company.*sorry, a nonprofit.*合译后的完整句/s);
     assert.doesNotMatch(text,/旧译文|THEM-B|SPEAKER-C|说话人 [A-H]/);
   }
+});
+
+test("generated minutes, intermediate summaries and email use only confirmed participant names", async () => {
+  const participants = [{ id:"B", name:"Lin", confirmed:true }, { id:"C", name:"unused", confirmed:false }];
+  const notes = [{ from:1, to:2, title:"THEM-B", points:["说话人 C"] }];
+  const entries = Array.from({ length:8 }, (_, i) => ({
+    at:100 + i, kind:"speech", who:"them", spk:"B", text:"Hello " + "x".repeat(2500),
+  }));
+  const data = { title:"THEM-B", summary:["今天说话人 C同意"], decisions:["SPEAKER-B"], open:["SPEAKER-C"],
+    actions:[{ owner:"THEM-B", task:"SPEAKER-C review", dueText:"THEM-A" }, { owner:"SPEAKER-C", task:"Review" }],
+    email:{ subject:"THEM-B", body:"SPEAKER-C replies" }, emailTranslation:{ body:"说话人 B" } };
+  const prompts = [];
+  const run = {
+    async complete({ user }) { prompts.push(user); return { text:"THEM-B condensed, SPEAKER-C" }; },
+    async completeJson({ user }) { prompts.push(user); return { data }; },
+  };
+  const result = await writeMeetingMinutes({ ...shortMeeting, entries, participants, notes }, run);
+  const mail = await writeMinutesEmail({ config:shortMeeting.config, minutes:data, participants, notes }, run);
+  assert.ok(prompts.length >= 4);
+  assert.match(prompts.at(-2), /Lin condensed/);
+  assert.equal(result.data.actions[0].owner, "Lin");
+  assert.equal(result.data.actions[1].owner, "");
+  assert.equal(mail.email.subject, "Lin");
+  assert.equal(mail.emailTranslation.body, "Lin");
+  assert.doesNotMatch(JSON.stringify({ prompts, result, mail }), /THEM-[A-H]|SPEAKER-[A-H]|说话人\s*[A-H]|unused/);
 });

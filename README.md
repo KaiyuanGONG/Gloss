@@ -225,7 +225,7 @@ Copy [`.env.example`](.env.example) to `.env` to configure the local server. API
 | `GLOSS_DATA_DIR` | Data directory, default `./data` for the local server |
 | `GLOSS_LIBRARY_DIR` | Meeting library directory, default `Gloss` under Documents |
 
-**Offline setup.** Install [Ollama](https://ollama.com/) or LM Studio, download a local model, then select it under **Settings → Privacy** and download a Whisper model. See the [privacy mode guide](docs/guide.md#privacy-mode).
+**Offline setup.** Install [Ollama](https://ollama.com/) or LM Studio, download a local model, then select it under **Settings → Privacy** and download a Whisper model before enabling privacy mode. See the [privacy mode guide](docs/guide.md#privacy-mode).
 
 **Invitations.** Paste the invitation link during setup or use **Settings → AI services → Add service → Use invitation code**. [Gateway operator instructions](docs/invite-gateway.zh-CN.md) (Chinese)
 

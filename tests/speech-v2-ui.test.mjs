@@ -359,6 +359,13 @@ test("data-routes.mjs reflects v2 WebSocket routes and blocks external connectio
   assert.equal(cloud.routes.length, 8);
   const sttCloud = cloud.routes.find((r) => r.job === "stt");
   assert.equal(sttCloud?.how, "v2Hybrid");
+  assert.equal(sttCloud.model, "gpt-live-transcribe");
+  assert.equal(sttCloud.refine.service, orProv.name);
+  assert.equal(sttCloud.refine.model, "microsoft/mai-transcribe-2.5");
+  for (const lang of ["zh", "en"]) {
+    assert.match(describeRoute(sttCloud, lang), /OpenRouter/);
+    assert.match(describeRoute(sttCloud, lang), /mai-transcribe-2\.5/);
+  }
   assert.match(describeRoute(sttCloud, "zh"), /WebSocket/);
   assert.match(describeRoute(sttCloud, "en"), /WebSocket/);
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
+import { listenSafe } from "./fixtures/loopback.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -79,11 +79,10 @@ test("T2 OpenAiLiveEngine integrates end-to-end with T6 gateway proxy (gloss-ses
       }
     });
   });
-  upstreamServer.listen(0, "127.0.0.1");
-  await once(upstreamServer, "listening");
+  await listenSafe(upstreamServer);
   const upstreamWsUrl = `ws://127.0.0.1:${upstreamServer.address().port}/v1/realtime?intent=transcription`;
 
-  const gateway = createInviteGateway({
+  const gateway = await listenSafe(createInviteGateway({
     store,
     upstreamKey: "sk-or-test",
     upstreams: { openai: { key: "sk-oa-proxy" } },
@@ -92,8 +91,7 @@ test("T2 OpenAiLiveEngine integrates end-to-end with T6 gateway proxy (gloss-ses
       mode: "proxy",
       upstreamWsUrl,
     },
-  }).listen(0, "127.0.0.1");
-  await once(gateway, "listening");
+  }));
 
   t.after(async () => {
     gateway.closeAllConnections();
@@ -149,11 +147,11 @@ test("T2 OpenAiLiveEngine integrates end-to-end with T6 gateway proxy (gloss-ses
   const ephStore = openInviteStore(":memory:");
   const ephToken = clientToken();
   ephStore.redeem(
-    ephStore.issue("wave1-eph", "direct", { limits: { requests: 10, speechMinutes: 5, answers: 5 } }).code,
+    ephStore.issue("wave1-eph", "direct", { limits: { requests: 10, answers: 5 } }).code,
     ephToken,
     { directEnabled: true },
   );
-  const ephGateway = createInviteGateway({
+  const ephGateway = await listenSafe(createInviteGateway({
     store: ephStore,
     upstreamKey: "sk-or-test",
     upstreams: { openai: { key: "sk-oa-eph" } },
@@ -163,8 +161,7 @@ test("T2 OpenAiLiveEngine integrates end-to-end with T6 gateway proxy (gloss-ses
       secretCalls.push({ url: String(url), body: JSON.parse(init.body) });
       return Response.json({ value: "ek_wave1_123", expires_at: Math.floor(Date.now() / 1000) + 120 });
     },
-  }).listen(0, "127.0.0.1");
-  await once(ephGateway, "listening");
+  }));
   t.after(async () => {
     ephGateway.closeAllConnections();
     await new Promise((resolve) => ephGateway.close(resolve));
@@ -185,7 +182,7 @@ test("T2 OpenAiLiveEngine integrates end-to-end with T6 gateway proxy (gloss-ses
 
 test("T5 dual-runtime routes resolve confirmed participants while hiding unconfirmed speaker codes", async (t) => {
   const capturedBodies = [];
-  const fakeLlm = createServer(async (req, res) => {
+  const fakeLlm = await listenSafe(createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     if (req.url === "/v1/models") {
@@ -197,8 +194,7 @@ test("T5 dual-runtime routes resolve confirmed participants while hiding unconfi
     capturedBodies.push({ url: req.url, body });
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end('data: {"choices":[{"delta":{"content":"TITLE: Sync\\n- Point 1"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
-  }).listen(0, "127.0.0.1");
-  await once(fakeLlm, "listening");
+  }));
   const llmBase = `http://127.0.0.1:${fakeLlm.address().port}/v1`;
   t.after(async () => {
     fakeLlm.closeAllConnections();
@@ -207,8 +203,7 @@ test("T5 dual-runtime routes resolve confirmed participants while hiding unconfi
 
   // Server runtime: configure local loopback provider so ask/checkpoint routes succeed
   const app = createApp();
-  const srv = app.listen(0, "127.0.0.1");
-  await once(srv, "listening");
+  const srv = await listenSafe(app);
   t.after(async () => {
     app.locals.sessionStore.dispose();
     srv.closeAllConnections();
@@ -318,7 +313,7 @@ test("T5 dual-runtime routes resolve confirmed participants while hiding unconfi
 
 test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MAI refine, and omit myNames on v2", async (t) => {
   const upstreamCalls = [];
-  const fakeUpstream = createServer(async (req, res) => {
+  const fakeUpstream = await listenSafe(createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const rawBody = Buffer.concat(chunks).toString();
@@ -343,8 +338,7 @@ test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MA
       return;
     }
     res.writeHead(404).end();
-  }).listen(0, "127.0.0.1");
-  await once(fakeUpstream, "listening");
+  }));
   const upstreamBase = `http://127.0.0.1:${fakeUpstream.address().port}/v1`;
   t.after(async () => {
     fakeUpstream.closeAllConnections();
@@ -369,8 +363,7 @@ test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MA
   // 1. Server runtime: BYOK OpenAI + OpenRouter
   const { saveProviders, saveProviderKey } = await import("../server/config.mjs");
   const srvApp = createApp();
-  const srv = srvApp.listen(0, "127.0.0.1");
-  await once(srv, "listening");
+  const srv = await listenSafe(srvApp);
   t.after(async () => {
     srvApp.locals.sessionStore.dispose();
     srv.closeAllConnections();
