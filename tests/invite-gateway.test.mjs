@@ -514,11 +514,13 @@ test("An invitation with backup speech stops a stalled primary before sending th
   store.redeem(store.issue().code, token);
   const clip = { ...speechClip(), language: "zh" };
   const calls = [];
+  const upstreamLogs = [];
   const gateway = createInviteGateway({
     store,
     upstreamKey: "router-test",
     upstreams: { openai: { key: "openai-test" } },
     models: { ...defaultInviteModels, stt: "openai::gpt-transcribe,openrouter::" + clip.model },
+    logUpstreamError: line => upstreamLogs.push(JSON.parse(line)),
     upstreamFetch: async (url, options) => {
       if (new URL(url).hostname === "api.openai.com") {
         calls.push("primary");
@@ -550,6 +552,9 @@ test("An invitation with backup speech stops a stalled primary before sending th
     assert.match(response.headers.get("Server-Timing"), /^vps;dur=\d+(?:\.\d+)?, queue;dur=\d+(?:\.\d+)?, upstream;dur=\d+(?:\.\d+)?$/);
     assert.deepEqual(await response.json(), { text: "Complete caption" });
     assert.deepEqual(calls, ["primary", "aborted", "backup"]);
+    assert.deepEqual(upstreamLogs.map(({ provider, model, status, reason }) => ({ provider, model, status, reason })), [
+      { provider: "openai", model: "gpt-transcribe", status: 0, reason: "primary_timeout" },
+    ]);
   } finally {
     gateway.closeAllConnections();
     await new Promise(resolve => gateway.close(resolve));
@@ -672,7 +677,7 @@ test("Usage reservations share a persistent per-invitation lifetime limit across
     const token = clientToken();
     store.redeem(store.issue().code, token);
     store.reserve(token);
-    assert.throws(() => store.reserve(token), { status: 429 });
+    assert.throws(() => store.reserve(token), { status: 429, code: "INVITE_RATE_LIMITED", retryAfter: "1" });
     at += 60_000;
     store.reserve(token);
     at += 60_000;
@@ -1457,4 +1462,36 @@ test("Default concurrency supports 10 simultaneous meeting streams and admin ove
   assert.ok(!serialized.includes(inv.code), "overview must not expose invite code");
   assert.ok(!serialized.includes("机密用户姓名"), "gateRejections entries carry only inviteId, not label");
   assert.ok(!serialized.includes("Secret meeting text"), "overview must never expose request text");
+});
+
+test("Per-minute rate limit returns Retry-After and INVITE_RATE_LIMITED", async (t) => {
+  const store = openInviteStore(":memory:", {
+    now: () => Date.UTC(2026, 11, 11, 12, 0, 15),
+    perMinute: 1,
+  });
+  const token = clientToken();
+  store.redeem(store.issue().code, token);
+  const gateway = createInviteGateway({
+    store,
+    upstreamKey: "sk-router",
+    upstreamFetch: async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } }),
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => {
+    gateway.closeAllConnections();
+    await new Promise((r) => gateway.close(r));
+    store.close();
+  });
+  const send = () => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: defaultInviteModels.chat, max_tokens: 32, messages: [{ role: "user", content: "Hi" }] }),
+  });
+  const first = await send();
+  assert.equal(first.status, 200);
+  await first.text();
+  const second = await send();
+  assert.equal(second.status, 429);
+  assert.equal(second.headers.get("retry-after"), "45");
+  assert.equal((await second.json()).error.code, "INVITE_RATE_LIMITED");
 });

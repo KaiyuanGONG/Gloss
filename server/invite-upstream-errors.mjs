@@ -54,17 +54,19 @@ const GATE_REASONS = new Set([
   "INVITE_SEARCH_QUOTA_EXHAUSTED",
 ]);
 
-export function recentGateRejections(now = Date.now) {
+export function recentGateRejections(now = Date.now, write = line => console.warn(line)) {
   const entries = [];
   const totals = {};
   let total = 0;
   return {
     record({ inviteId, route, status, reason }) {
       if (!inviteId || !GATE_REASONS.has(reason)) return;
+      const at = now();
       total++;
       totals[reason] = (totals[reason] ?? 0) + 1;
-      entries.push({ at: now(), inviteId, route, status, reason });
+      entries.push({ at, inviteId, route, status, reason });
       if (entries.length > 50) entries.shift();
+      write(JSON.stringify({ gate: reason, at, inviteId, route, status }));
     },
     summary: () => ({ total, totals: { ...totals }, entries: [...entries].reverse() }),
   };

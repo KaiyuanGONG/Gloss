@@ -158,6 +158,7 @@ test("Direct deep answers, SSE close outcomes, Gemini cooldown, and mixed-langua
 });
 
 test("Gemini front-door refusals back off exponentially (60s -> 5m -> 15m -> 60m) and reset on success", () => {
+  assert.equal(routeHealth(() => 1234).summary().startedAt, 1234);
   let time = 1_000_000;
   const health = routeHealth(() => time);
   const expectedDelays = [60_000, 300_000, 900_000, 3_600_000, 3_600_000];

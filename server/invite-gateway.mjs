@@ -754,6 +754,8 @@ export function createInviteGateway({
         try {
           return await invokeUpstream(target, payload, route, attemptSignal, purpose, useGeminiIpv4);
         } catch (error) {
+          if (!signal.aborted && !Number.isInteger(error?.status) && !error?.upstreamInfo)
+            upstreamErrors.record(target, 0, { reason: deadline?.signal.aborted ? "primary_timeout" : "network_error" });
           if ((error.status === 402 && error.code !== OPENROUTER_IN_FLIGHT_BUDGET) || error.payment) {
             try { store.noteUpstreamPayment(target.provider); } catch { /* Monitoring must not prevent fallback. */ }
           }
@@ -885,7 +887,7 @@ export function createInviteGateway({
     if (res.headersSent) return res.destroy();
     // In particular, never echo parse errors containing request text, codes or credentials.
     const message = error.type ? "Invalid meeting request." : error.status ? error.message : "The meeting gateway could not complete this request.";
-    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_ISSUE_DELETED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
+    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_RATE_LIMITED", "INVITE_ISSUE_DELETED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
     const retryAfterSeconds = code === OPENROUTER_IN_FLIGHT_BUDGET && error.retryAfterMs > 0
       ? Math.ceil(error.retryAfterMs / 1000) : undefined;
     if (error.retryAfter) res.set("Retry-After", error.retryAfter);

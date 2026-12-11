@@ -88,7 +88,7 @@ function invitationFilters(q, profile, status = "") {
   return { $search: q.trim(), $profile: profile };
 }
 
-export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRequests = 6000, maxActive = 12 } = {}) {
+export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRequests = 6000, maxActive = 12 } = {}) {
   if (![perMinute, totalRequests, maxActive].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new Error("Invitation request limits must be positive integers.");
   if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -763,7 +763,11 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         if (!accepted.changes) {
           throw row.requests >= requestLimit
             ? quotaError()
-            : Object.assign(inviteError(429, "Invitation request limit reached."), { gateReason: "rate_limit" });
+            : Object.assign(inviteError(429, "Invitation request limit reached."), {
+                gateReason: "rate_limit",
+                code: "INVITE_RATE_LIMITED",
+                retryAfter: String(Math.max(1, 60 - Math.floor((at % 60_000) / 1000))),
+              });
         }
         const id = randomBytes(16).toString("hex");
         const until = Math.min(row.expires_at, at + 120_000);

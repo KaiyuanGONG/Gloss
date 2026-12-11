@@ -794,14 +794,18 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
     const response = await route.fetch();
     const overview = await response.json();
     const now = Date.now();
+    const midday = Date.UTC(2026, 11, 9, 11, 5, 0);
     await route.fulfill({
       response,
       json: {
         ...overview,
         upstreamErrors: [
           { at: now, provider: "gemini", model: "gemini-3.5-flash-lite", status: 403, reason: "provider_endpoint_unavailable" },
+          { at: midday, provider: "openai", model: "gpt-transcribe", status: 0, reason: "primary_timeout" },
+          { at: midday - 60_000, provider: "openai", model: "gpt-transcribe", status: 0, reason: "primary_timeout" },
         ],
         routeHealth: {
+          startedAt: now - 3_600_000,
           geminiRetryAt: now + 60_000,
           purposes: {
             notes: { primaryFailures: 1, skipped: 0, backupSuccesses: 1, failures: 0, clientAborted: 2, truncated: 0, reasons: {} },
@@ -833,9 +837,13 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
   assert.match(recovery, /^Gemini 端点暂时不可用，将在 \d{4}年\d{1,2}月\d{1,2}日.*\d{1,2}:\d{2} 后重试。$/);
   assert.doesNotMatch(recovery, /null/);
 
-  const errorItem = await page.locator("#upstream-error-list li").textContent();
+  assert.match(await page.locator("#route-since").textContent(), /^自 \d{4}年\d{1,2}月\d{1,2}日.*\d{1,2}:\d{2} 网关启动以来$/);
+  const errorItems = page.locator("#upstream-error-list li");
+  const errorItem = await errorItems.filter({ hasText: "Gemini" }).textContent();
   assert.match(errorItem, /^\d{4}年\d{1,2}月\d{1,2}日.*\d{1,2}:\d{2} · Gemini · gemini-3\.5-flash-lite · 403 · provider_endpoint_unavailable · 1 次$/);
   assert.doesNotMatch(errorItem, /null/);
+  const timeoutItem = await errorItems.filter({ hasText: "OpenAI" }).textContent();
+  assert.match(timeoutItem, /–\d{1,2}:\d{2} · OpenAI · gpt-transcribe · 首选 3\.5 秒未响应，已切备用 · 2 次$/);
 
   const cells = await page.locator("#route-outcome-list tr td").allTextContents();
   assert.deepEqual(cells, ["笔记", "1", "0", "1", "0", "2", "0", ""]);
@@ -846,6 +854,7 @@ test("Recent upstream errors and Gemini recovery time format numeric timestamps 
   const gateCollapsed = await gatePanel.boundingBox();
   assert.ok(gateCollapsed.height <= 56, `collapsed gateway rejections bar stays compact (got ${gateCollapsed.height}px)`);
   await gatePanel.locator("summary").click();
+  assert.match(await page.locator("#gateway-rejections-since").textContent(), /^自 \d{4}年\d{1,2}月\d{1,2}日.*\d{1,2}:\d{2} 网关启动以来$/);
   assert.equal(await page.locator("#gateway-rejections-totals").textContent(), "单邀请并发超上限（429） 2 次 · 听写额度已用完（429） 1 次");
   const gateItems = await page.locator("#gateway-rejection-list li").allTextContents();
   assert.equal(gateItems.length, 2);

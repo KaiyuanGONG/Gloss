@@ -153,7 +153,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       <details class="card" id="upstream-errors" hidden>
         <summary>最近的上游错误</summary>
         <p id="route-recovery" class="hint"></p>
-        <div class="route-table-scroll"><table id="route-outcomes"><caption>本次网关启动以来</caption>
+        <div class="route-table-scroll"><table id="route-outcomes"><caption id="route-since">本次网关启动以来</caption>
           <thead><tr><th>用途</th><th>首选失败</th><th>暂跳首选</th><th>备用成功</th><th>最终失败</th><th>客户端取消</th><th>输出截断</th><th>结束原因</th></tr></thead>
           <tbody id="route-outcome-list"></tbody>
         </table></div>
@@ -161,6 +161,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       </details>
       <details class="card" id="gateway-rejections" hidden>
         <summary id="gateway-rejections-summary">网关限流与额度拦截</summary>
+        <p id="gateway-rejections-since" class="hint"></p>
         <p id="gateway-rejections-totals" class="hint"></p>
         <ol id="gateway-rejection-list" class="hint"></ol>
       </details>

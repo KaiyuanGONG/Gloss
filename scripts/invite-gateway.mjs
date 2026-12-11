@@ -54,7 +54,7 @@ function run() {
   const file = path.resolve(env.GLOSS_INVITE_DB || "data/invite-gateway/access.sqlite");
   if ((command === "login" || env.GLOSS_INVITE_ADMIN === "1") && !address) throw new Error("Set GLOSS_INVITE_GATEWAY for the admin page.");
   const store = openInviteStore(file, {
-    perMinute: positive(env.GLOSS_INVITE_PER_MINUTE, 120, "GLOSS_INVITE_PER_MINUTE"),
+    perMinute: positive(env.GLOSS_INVITE_PER_MINUTE, 600, "GLOSS_INVITE_PER_MINUTE"),
     totalRequests: positive(env.GLOSS_INVITE_REQUESTS, 6000, "GLOSS_INVITE_REQUESTS"),
     maxActive: positive(env.GLOSS_INVITE_MAX_ACTIVE, 12, "GLOSS_INVITE_MAX_ACTIVE"),
   });
