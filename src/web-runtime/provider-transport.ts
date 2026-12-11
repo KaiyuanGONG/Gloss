@@ -98,6 +98,17 @@ export function outbound(fetcher: typeof fetch): Send {
       if (code === "INVITE_UPSTREAM_ACCESS" || code === "INVITE_UPSTREAM_BILLING")
         throw new ProviderError(localize(lang, "邀请网关的模型服务无法使用，请联系邀请方。",
           "The invitation gateway could not access its model service. Please contact the inviter."), "provider", response.status, code);
+      const trialQuotaMessages: Record<string, [string, string]> = {
+        INVITE_QUOTA_EXHAUSTED: ["这份邀请的试用额度已用完。", "This invitation's trial quota has been used up."],
+        INVITE_SPEECH_QUOTA_EXHAUSTED: ["这份邀请的听写额度已用完。", "This invitation's transcription quota has been used up."],
+        INVITE_ANSWER_QUOTA_EXHAUSTED: ["这份邀请的普通问答额度已用完。", "This invitation's answer quota has been used up."],
+        INVITE_DEEP_QUOTA_EXHAUSTED: ["这份邀请的深度问答额度已用完。", "This invitation's deep-answer quota has been used up."],
+        INVITE_SEARCH_QUOTA_EXHAUSTED: ["这份邀请的联网查询额度已用完。", "This invitation's web search quota has been used up."],
+      };
+      if (Object.hasOwn(trialQuotaMessages, code)) {
+        const [zh, en] = trialQuotaMessages[code];
+        throw new ProviderError(localize(lang, zh, en), "config", response.status, code);
+      }
       const message = authCode(response.status) ? localize(lang, "服务拒绝访问，请检查凭证或邀请是否到期。", "The service denied access. Check the key or whether your invitation expired.")
         : response.status === 429 ? localize(lang, "请求过于频繁或额度用完，请稍后重试或检查额度。", "The service rate limit or quota was reached. Try again later or check your quota.")
         : localize(lang, `服务请求失败（${response.status}）。`, `The service request failed (${response.status}).`);

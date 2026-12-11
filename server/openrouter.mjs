@@ -65,6 +65,7 @@ function modelError(provider, status, upstream) {
     INVITE_SPEECH_QUOTA_EXHAUSTED: "这份邀请的听写额度已用完。",
     INVITE_ANSWER_QUOTA_EXHAUSTED: "这份邀请的普通问答额度已用完。",
     INVITE_DEEP_QUOTA_EXHAUSTED: "这份邀请的深度问答额度已用完。",
+    INVITE_SEARCH_QUOTA_EXHAUSTED: "这份邀请的联网查询额度已用完。",
   };
   if (provider.inviteExpiresAt && Object.hasOwn(trialLimits, upstream?.code))
     return fail("config", trialLimits[upstream.code], { status, code: upstream.code });

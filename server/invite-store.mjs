@@ -88,7 +88,7 @@ function invitationFilters(q, profile, status = "") {
   return { $search: q.trim(), $profile: profile };
 }
 
-export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRequests = 6000, maxActive = 6 } = {}) {
+export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRequests = 6000, maxActive = 12 } = {}) {
   if (![perMinute, totalRequests, maxActive].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new Error("Invitation request limits must be positive integers.");
   if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -378,7 +378,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
     const tokenHash = digest(token);
     const row = byToken.get(tokenHash);
     if (!row) throw inviteError(401, "Unknown invitation token.");
-    if (row.revoked || Number(row.expires_at) <= now()) throw inactive();
+    if (row.revoked || Number(row.expires_at) <= now())
+      throw Object.assign(inactive(), { inviteId: row.id, gateReason: "invite_inactive" });
     return { tokenHash, row };
   }
   function authorize(token) {
@@ -467,6 +468,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
   }
   return {
     requestLimit: totalRequests,
+    maxActive,
     getDefaultLimits: defaultLimitsFor,
     getAllDefaultLimits() {
       return {
@@ -754,12 +756,18 @@ export function openInviteStore(file, { now = Date.now, perMinute = 120, totalRe
         const minute = Math.floor(at / 60_000);
         clearExpired.run(at);
         if (Number(countActive.get(row.id).n) >= maxActive)
-          throw inviteError(429, "Too many simultaneous meeting requests.");
+          throw Object.assign(inviteError(429, "Too many simultaneous meeting requests."), { gateReason: "concurrent_limit" });
         const reserved = row.profile === "mainland" ? costMicros : 0;
         const requestLimit = limits?.requests ?? totalRequests;
         const accepted = charge.run(minute, minute, reserved, speechMs, answer, deep, search, row.id, at, requestLimit, minute, perMinute);
         if (!accepted.changes) {
-          throw row.requests >= requestLimit ? quotaError() : inviteError(429, "Invitation request limit reached.");
+          throw row.requests >= requestLimit
+            ? quotaError()
+            : Object.assign(inviteError(429, "Invitation request limit reached."), {
+                gateReason: "rate_limit",
+                code: "INVITE_RATE_LIMITED",
+                retryAfter: String(Math.max(1, 60 - Math.floor((at % 60_000) / 1000))),
+              });
         }
         const id = randomBytes(16).toString("hex");
         const until = Math.min(row.expires_at, at + 120_000);

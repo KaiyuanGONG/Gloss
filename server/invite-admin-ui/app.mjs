@@ -144,6 +144,12 @@ function when(stamp) {
   const time = typeof stamp === "number" ? stamp : stamp ? Date.parse(stamp) : NaN;
   return Number.isFinite(time) ? exact.format(time) : null;
 }
+function span(first, latest) {
+  const end = when(latest) ?? "最近";
+  if (!Number.isFinite(first) || !Number.isFinite(latest) || first === latest) return end;
+  const sameDay = new Date(first).toDateString() === new Date(latest).toDateString();
+  return `${when(first)}–${sameDay ? clock.format(latest) : end}`;
+}
 function toast(message, { tone = "ok", action, timeout } = {}) {
   const item = node("div", "toast" + (tone === "ok" ? "" : " " + tone));
   if (tone === "error") item.setAttribute("role", "alert");
@@ -359,11 +365,15 @@ function renderOverview(data) {
   banner.textContent = alerts.map(({ provider, at }) =>
     `${PROVIDERS[provider] ?? provider} 在 ${when(at) ?? "最近"} 返回了余额、额度或付款错误，新的请求可能失败，请检查这个账户。`).join(" ");
   banner.hidden = !alerts.length;
+  const startedAt = data?.routeHealth?.startedAt;
+  const sinceText = Number.isFinite(startedAt) ? `自 ${when(startedAt)} 网关启动以来` : "本次网关启动以来";
+  el("route-since").textContent = sinceText;
   const errors = data?.upstreamErrors ?? [];
   const purposes = Object.entries(data?.routeHealth?.purposes ?? {});
   const labels = { stt: "听写", answer: "问答", deep: "深度回答", translate: "翻译", screen: "读屏", minutes: "纪要", notes: "笔记", legacy: "旧客户端" };
   const reasonNames = { length: "输出上限", context_window: "上下文上限", refusal: "模型拒绝", empty: "空答案",
     incomplete: "流中断", stream_error: "流内错误", timeout: "超时", request_error: "请求失败" };
+  const upstreamReasons = { primary_timeout: "首选 3.5 秒未响应，已切备用", network_error: "连接失败" };
   const headings = [...el("route-outcomes").querySelectorAll("th")].map(th => th.textContent);
   el("route-outcomes").hidden = !purposes.length;
   el("route-outcome-list").replaceChildren(...purposes.map(([purpose, counts]) => {
@@ -379,14 +389,51 @@ function renderOverview(data) {
   el("route-recovery").textContent = retryText ? `Gemini 端点暂时不可用，将在 ${retryText} 后重试。` : "";
   const grouped = new Map();
   for (const e of errors) {
-    const label = [PROVIDERS[e.provider] ?? e.provider, e.model, e.status, e.type, e.code, e.param, e.reason].filter(Boolean).join(" · ");
-    const row = grouped.get(label) ?? { latest: e.at, count: 0 };
+    const label = [PROVIDERS[e.provider] ?? e.provider, e.model, e.status, e.type, e.code, e.param, upstreamReasons[e.reason] ?? e.reason].filter(Boolean).join(" · ");
+    const row = grouped.get(label) ?? { latest: e.at, first: e.at, count: 0 };
+    row.first = e.at;
     row.count++;
     grouped.set(label, row);
   }
   el("upstream-error-list").replaceChildren(...Array.from(grouped, ([label, row]) =>
-    node("li", "", `${when(row.latest) ?? "最近"} · ${label} · ${row.count} 次`)));
+    node("li", "", `${span(row.first, row.latest)} · ${label} · ${row.count} 次`)));
   el("upstream-errors").hidden = !errors.length && !purposes.length;
+
+  const rejections = data?.gateRejections;
+  const rejectionEntries = rejections?.entries ?? [];
+  const rejectionTotals = rejections?.totals ?? {};
+  const rejectionTotal = Number(rejections?.total) || 0;
+  const gateNames = {
+    concurrent_limit: "单邀请并发超上限（429）",
+    rate_limit: "每分钟请求超上限（429）",
+    invite_inactive: "邀请到期或已撤销（403）",
+    INVITE_SPEECH_QUOTA_EXHAUSTED: "听写额度已用完（429）",
+    INVITE_ANSWER_QUOTA_EXHAUSTED: "普通问答额度已用完（429）",
+    INVITE_DEEP_QUOTA_EXHAUSTED: "深度问答额度已用完（429）",
+    INVITE_SEARCH_QUOTA_EXHAUSTED: "联网查询额度已用完（429）",
+    INVITE_QUOTA_EXHAUSTED: "总请求或预算额度已用完（429）",
+  };
+  const gateRoutes = { stt: "听写", chat: "对话/翻译", search: "联网", status: "状态检查" };
+  const rejectionsPanel = el("gateway-rejections");
+  if (rejectionsPanel) {
+    el("gateway-rejections-summary").textContent = rejectionTotal ? `网关限流与额度拦截（共 ${rejectionTotal} 次）` : "网关限流与额度拦截";
+    el("gateway-rejections-since").textContent = sinceText + (rejectionTotal > rejectionEntries.length ? `；下方仅列出最近 ${rejectionEntries.length} 条` : "");
+    el("gateway-rejections-totals").textContent = Object.entries(rejectionTotals)
+      .filter(([, n]) => n > 0)
+      .map(([key, n]) => `${gateNames[key] ?? key} ${n} 次`)
+      .join(" · ");
+    const groupedRejections = new Map();
+    for (const r of rejectionEntries) {
+      const label = [`邀请 ${r.inviteId}`, gateRoutes[r.route] ?? r.route, gateNames[r.reason] ?? r.reason].filter(Boolean).join(" · ");
+      const row = groupedRejections.get(label) ?? { latest: r.at, first: r.at, count: 0 };
+      row.first = r.at;
+      row.count++;
+      groupedRejections.set(label, row);
+    }
+    el("gateway-rejection-list").replaceChildren(...Array.from(groupedRejections, ([label, row]) =>
+      node("li", "", `${span(row.first, row.latest)} · ${label} · ${row.count} 次`)));
+    rejectionsPanel.hidden = !rejectionTotal && !rejectionEntries.length;
+  }
 }
 
 // ---- Invitations -----------------------------------------------------------

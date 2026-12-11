@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { encodeWav } from "../src/lib/audio-segmenter.mjs";
+import { openAdminAuth } from "../server/invite-admin-auth.mjs";
 import { openInviteStore, INVITE_MS, MAINLAND_INVITE_BUDGET_MICROS } from "../server/invite-store.mjs";
 import { createInviteGateway, defaultInviteModels } from "../server/invite-gateway.mjs";
 
@@ -513,11 +514,13 @@ test("An invitation with backup speech stops a stalled primary before sending th
   store.redeem(store.issue().code, token);
   const clip = { ...speechClip(), language: "zh" };
   const calls = [];
+  const upstreamLogs = [];
   const gateway = createInviteGateway({
     store,
     upstreamKey: "router-test",
     upstreams: { openai: { key: "openai-test" } },
     models: { ...defaultInviteModels, stt: "openai::gpt-transcribe,openrouter::" + clip.model },
+    logUpstreamError: line => upstreamLogs.push(JSON.parse(line)),
     upstreamFetch: async (url, options) => {
       if (new URL(url).hostname === "api.openai.com") {
         calls.push("primary");
@@ -549,6 +552,9 @@ test("An invitation with backup speech stops a stalled primary before sending th
     assert.match(response.headers.get("Server-Timing"), /^vps;dur=\d+(?:\.\d+)?, queue;dur=\d+(?:\.\d+)?, upstream;dur=\d+(?:\.\d+)?$/);
     assert.deepEqual(await response.json(), { text: "Complete caption" });
     assert.deepEqual(calls, ["primary", "aborted", "backup"]);
+    assert.deepEqual(upstreamLogs.map(({ provider, model, status, reason }) => ({ provider, model, status, reason })), [
+      { provider: "openai", model: "gpt-transcribe", status: 0, reason: "primary_timeout" },
+    ]);
   } finally {
     gateway.closeAllConnections();
     await new Promise(resolve => gateway.close(resolve));
@@ -671,7 +677,7 @@ test("Usage reservations share a persistent per-invitation lifetime limit across
     const token = clientToken();
     store.redeem(store.issue().code, token);
     store.reserve(token);
-    assert.throws(() => store.reserve(token), { status: 429 });
+    assert.throws(() => store.reserve(token), { status: 429, code: "INVITE_RATE_LIMITED", retryAfter: "1" });
     at += 60_000;
     store.reserve(token);
     at += 60_000;
@@ -1244,15 +1250,16 @@ test("Invite gateway releases body-read slot before upstream finishes and maps g
   }
 });
 
-test("Direct Gemini 3.x uses minimal reasoning_effort and retries generic 400 INVALID_ARGUMENT before fallback", async (t) => {
+test("Direct Gemini 3.x uses minimal reasoning_effort, defaults to IPv4 for all invitations when allowlist is empty, and retries generic 400 INVALID_ARGUMENT before fallback", async (t) => {
   const store = openInviteStore(":memory:");
-  const token = clientToken();
+  const tokenA = clientToken(), tokenB = clientToken();
   const models = {
     chat: "gemini::gemini-3.5-flash-lite,openrouter::google/gemini-3.5-flash-lite",
     vision: "gemini::gemini-3.5-flash-lite,openrouter::google/gemini-3.5-flash-lite",
     stt: "openai::gpt-4o-mini-transcribe",
   };
-  store.redeem(store.issue("direct", "direct", { models, limits: { requests: 50, answers: 20 } }).code, token, { directEnabled: true });
+  store.redeem(store.issue("user-a", "direct", { models, limits: { requests: 50, answers: 20 } }).code, tokenA, { directEnabled: true });
+  store.redeem(store.issue("user-b", "direct", { models, limits: { requests: 50, answers: 20 } }).code, tokenB, { directEnabled: true });
 
   const calls = [];
   let mode = "ok-on-minimal";
@@ -1262,51 +1269,68 @@ test("Direct Gemini 3.x uses minimal reasoning_effort and retries generic 400 IN
     upstreams: { openai: { key: "sk-openai-pool" }, gemini: { key: "AIza-pool" } },
     directModels: models,
     logUpstreamError: () => {},
-    upstreamFetch: async (url, init) => {
+    geminiIpv4Fetch: async (url, init) => {
       const host = new URL(url).hostname;
       const body = JSON.parse(init.body);
-      calls.push({ host, body });
-      if (host === "openrouter.ai") {
-        return new Response('data: {"choices":[{"delta":{"content":"backup ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
-          headers: { "Content-Type": "text/event-stream" },
-        });
-      }
+      calls.push({ transport: "ipv4", host, body });
       if (mode === "retry-to-low" && body.reasoning_effort === "minimal") {
         return Response.json({ error: { status: "INVALID_ARGUMENT", code: 400, message: "Request contains an invalid argument." } }, { status: 400 });
       }
       if (mode === "fallback-router") {
         return Response.json({ error: { status: "INVALID_ARGUMENT", code: 400, message: "Request contains an invalid argument." } }, { status: 400 });
       }
-      return new Response('data: {"choices":[{"delta":{"content":"gemini ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+      return new Response('data: {"choices":[{"delta":{"content":"gemini ipv4 ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
         headers: { "Content-Type": "text/event-stream" },
       });
+    },
+    upstreamFetch: async (url, init) => {
+      const host = new URL(url).hostname;
+      const body = JSON.parse(init.body);
+      calls.push({ transport: "default", host, body });
+      if (host === "openrouter.ai") {
+        return new Response('data: {"choices":[{"delta":{"content":"backup ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      throw new Error("Official Gemini should have used geminiIpv4Fetch");
     },
   }).listen(0, "127.0.0.1");
   await once(gateway, "listening");
   t.after(async () => { gateway.closeAllConnections(); await new Promise((resolve) => gateway.close(resolve)); store.close(); });
   const base = "http://127.0.0.1:" + gateway.address().port + "/v1";
-  const send = () => fetch(base + "/chat/completions", {
+  const send = (token = tokenA) => fetch(base + "/chat/completions", {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ model: "gemini-3.5-flash-lite", max_tokens: 120, temperature: 0, reasoning: { enabled: false }, messages: [{ role: "user", content: "Hi" }] }),
   });
 
-  const res1 = await send();
-  assert.equal(res1.status, 200);
-  assert.match(await res1.text(), /gemini ok/);
-  assert.equal(calls[0].body.reasoning_effort, "minimal");
-  assert.equal(calls[0].body.temperature, 0);
+  // Both invitations route through geminiIpv4Fetch with reasoning_effort="minimal"
+  for (const tk of [tokenA, tokenB]) {
+    calls.length = 0;
+    const res = await send(tk);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("X-Gloss-Upstream"), "gemini");
+    assert.match(await res.text(), /gemini ipv4 ok/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].transport, "ipv4");
+    assert.equal(calls[0].body.reasoning_effort, "minimal");
+    assert.equal(calls[0].body.temperature, 0);
+  }
 
+  // Generic 400 INVALID_ARGUMENT retries once with reasoning_effort="low" (and no temperature) on IPv4
   mode = "retry-to-low";
   calls.length = 0;
   const res2 = await send();
   assert.equal(res2.status, 200);
-  assert.match(await res2.text(), /gemini ok/);
+  assert.match(await res2.text(), /gemini ipv4 ok/);
   assert.equal(calls.length, 2);
+  assert.equal(calls[0].transport, "ipv4");
   assert.equal(calls[0].body.reasoning_effort, "minimal");
+  assert.equal(calls[1].transport, "ipv4");
   assert.equal(calls[1].body.reasoning_effort, "low");
   assert.equal("temperature" in calls[1].body, false);
 
+  // Persistent 400 INVALID_ARGUMENT falls back seamlessly to OpenRouter
   mode = "fallback-router";
   calls.length = 0;
   const res3 = await send();
@@ -1314,4 +1338,160 @@ test("Direct Gemini 3.x uses minimal reasoning_effort and retries generic 400 IN
   assert.equal(res3.headers.get("X-Gloss-Upstream"), "openrouter");
   assert.match(await res3.text(), /backup ok/);
   assert.equal(calls.at(-1).host, "openrouter.ai");
+});
+
+test("Default concurrency supports 10 simultaneous meeting streams and admin overview records 429/403 gateway rejections by invite ID", { timeout: 8000 }, async (t) => {
+  const defaultStore = openInviteStore(":memory:");
+  assert.equal(defaultStore.maxActive, 12);
+  const tenToken = clientToken();
+  defaultStore.redeem(defaultStore.issue().code, tenToken);
+  const arrived10 = Promise.withResolvers();
+  const release10 = Promise.withResolvers();
+  let inflight = 0;
+  const g10 = createInviteGateway({
+    store: defaultStore,
+    upstreamKey: "sk-router",
+    upstreamFetch: async () => {
+      if (++inflight === 10) arrived10.resolve();
+      await release10.promise;
+      return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  }).listen(0, "127.0.0.1");
+  await once(g10, "listening");
+  t.after(async () => {
+    release10.resolve();
+    g10.closeAllConnections();
+    await new Promise((r) => g10.close(r));
+    defaultStore.close();
+  });
+  const base10 = "http://127.0.0.1:" + g10.address().port + "/v1";
+  const batch10 = Array.from({ length: 10 }, () =>
+    fetch(base10 + "/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + tenToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: defaultInviteModels.chat, max_tokens: 32, messages: [{ role: "user", content: "Hi" }] }),
+    }),
+  );
+  await arrived10.promise;
+  release10.resolve();
+  const res10 = await Promise.all(batch10);
+  assert.ok(res10.every((r) => r.status === 200), "10 simultaneous requests succeed under default maxActive=12");
+  for (const r of res10) await r.text();
+
+  // Now verify 429 concurrent_limit, rate_limit, quota_exhausted, and 403 invite_inactive show up in admin overview
+  const store = openInviteStore(":memory:", { maxActive: 1, perMinute: 2, totalRequests: 10 });
+  const auth = openAdminAuth(":memory:");
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    auth.close();
+    store.close();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const holdFirst = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  server.on("request", createInviteGateway({
+    store,
+    upstreamKey: "sk-router",
+    admin: { auth, publicAddress: origin + "/v1" },
+    upstreamFetch: async (url) => {
+      if (String(url).endsWith("/key")) return Response.json({ data: { limit: null, limit_remaining: null } });
+      firstStarted.resolve();
+      await holdFirst.promise;
+      return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  }));
+
+  const inv = store.issue("机密用户姓名", "default", { limits: { answers: 1, requests: 10 } });
+  const tk = clientToken();
+  store.redeem(inv.code, tk);
+  const sendChat = (purpose = "answer") => fetch(origin + "/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: defaultInviteModels.chat, gloss_purpose: purpose, max_tokens: 32, messages: [{ role: "user", content: "Secret meeting text" }] }),
+  });
+
+  // 1) Concurrent limit (429) while first stream is open
+  const first = sendChat("answer");
+  await firstStarted.promise;
+  const second = await sendChat("translate");
+  assert.equal(second.status, 429);
+  await second.text();
+  holdFirst.resolve();
+  assert.equal((await first).status, 200);
+  await (await first).text();
+
+  // 2) Answer quota exhausted (429 INVITE_ANSWER_QUOTA_EXHAUSTED)
+  const third = await sendChat();
+  assert.equal(third.status, 429);
+  assert.equal((await third.json()).error.code, "INVITE_ANSWER_QUOTA_EXHAUSTED");
+
+  // 3) Revoked invite attempting speech (403 invite_inactive)
+  store.revoke(inv.id);
+  const fourth = await fetch(origin + "/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" },
+    body: JSON.stringify(speechClip()),
+  });
+  assert.equal(fourth.status, 403);
+  await fourth.text();
+
+  const loginRes = await fetch(origin + "/v1/admin/api/login", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ password: auth.issueLogin().code }),
+  });
+  const cookie = loginRes.headers.get("set-cookie").split(";")[0];
+  const overview = await (await fetch(origin + "/v1/admin/api/overview", { headers: { Cookie: cookie } })).json();
+  assert.equal(overview.gateRejections.total, 3);
+  assert.deepEqual(overview.gateRejections.totals, {
+    concurrent_limit: 1,
+    INVITE_ANSWER_QUOTA_EXHAUSTED: 1,
+    invite_inactive: 1,
+  });
+  assert.equal(overview.gateRejections.entries.length, 3);
+  assert.ok(overview.gateRejections.entries.every((e) => e.inviteId === inv.id));
+  const serialized = JSON.stringify(overview.gateRejections);
+  assert.ok(!serialized.includes(tk), "overview must not expose client token");
+  assert.ok(!serialized.includes(inv.code), "overview must not expose invite code");
+  assert.ok(!serialized.includes("机密用户姓名"), "gateRejections entries carry only inviteId, not label");
+  assert.ok(!serialized.includes("Secret meeting text"), "overview must never expose request text");
+});
+
+test("Per-minute rate limit returns Retry-After and INVITE_RATE_LIMITED", async (t) => {
+  const store = openInviteStore(":memory:", {
+    now: () => Date.UTC(2026, 11, 11, 12, 0, 15),
+    perMinute: 1,
+  });
+  const token = clientToken();
+  store.redeem(store.issue().code, token);
+  const gateway = createInviteGateway({
+    store,
+    upstreamKey: "sk-router",
+    upstreamFetch: async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } }),
+  }).listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(async () => {
+    gateway.closeAllConnections();
+    await new Promise((r) => gateway.close(r));
+    store.close();
+  });
+  const send = () => fetch("http://127.0.0.1:" + gateway.address().port + "/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: defaultInviteModels.chat, max_tokens: 32, messages: [{ role: "user", content: "Hi" }] }),
+  });
+  const first = await send();
+  assert.equal(first.status, 200);
+  await first.text();
+  const second = await send();
+  assert.equal(second.status, 429);
+  assert.equal(second.headers.get("retry-after"), "45");
+  assert.equal((await second.json()).error.code, "INVITE_RATE_LIMITED");
 });

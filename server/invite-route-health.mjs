@@ -4,6 +4,7 @@ export const GEMINI_BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000];
 // denials and model policy errors do not affect other calls.
 export function routeHealth(now = Date.now, backoffMs = GEMINI_BACKOFF_MS) {
   const schedule = Array.isArray(backoffMs) ? backoffMs : [backoffMs];
+  const startedAt = now();
   let blockedUntil = 0, probing = false, streak = 0;
   const counts = new Map();
   function count(purpose, event, reason) {
@@ -35,7 +36,7 @@ export function routeHealth(now = Date.now, backoffMs = GEMINI_BACKOFF_MS) {
       }
     },
     summary() {
-      return { geminiRetryAt: blockedUntil || null, purposes: Object.fromEntries(counts) };
+      return { startedAt, geminiRetryAt: blockedUntil || null, purposes: Object.fromEntries(counts) };
     },
   };
 }

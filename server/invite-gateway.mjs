@@ -16,7 +16,7 @@ import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/
 import { OPENROUTER_MODELS, geminiNoThinkingEffort } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { SEARCH_NAMES, searchWith } from "./search-services.mjs";
-import { classifyUpstream, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
+import { classifyUpstream, recentGateRejections, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
 import { appendSpeechLanguages, languageHints } from "./transcription-languages.mjs";
 import { claudeThinking, directDeepSettings } from "./invite-deep-answer.mjs";
 import { routeHealth, streamCompletion } from "./invite-route-health.mjs";
@@ -433,11 +433,13 @@ export function createInviteGateway({
 }) {
   const allowedWebOrigins = parseWebOrigins(webOrigins);
   const upstreamErrors = recentUpstreamErrors(logUpstreamError);
+  const gateRejections = recentGateRejections();
   const health = routeHealth();
   const breaker = circuitBreaker ?? createCircuitBreaker();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
-  const ipv4Invites = new Set(geminiIpv4Fetch && pool.gemini?.baseUrl === DEFAULT_BASES.gemini ? geminiIpv4InviteIds : []);
-  // An IPv6 refusal must not cool down the pilot's IPv4 connection, or vice versa.
+  const geminiIpv4OnOfficial = Boolean(geminiIpv4Fetch && pool.gemini?.baseUrl === DEFAULT_BASES.gemini);
+  const ipv4Invites = new Set(geminiIpv4OnOfficial ? geminiIpv4InviteIds : []);
+  // An IPv6 refusal must not cool down a canary pilot's IPv4 connection, or vice versa.
   const ipv4Health = ipv4Invites.size ? routeHealth() : health;
   for (const [name, service] of [["GLOSS_INVITE_SEARCH", search], ["GLOSS_INVITE_SEARCH_MAINLAND", mainlandSearch]]) {
     if (!service) continue;
@@ -521,6 +523,7 @@ export function createInviteGateway({
     ...admin, store, issueProfile, mainlandEnabled, snapshot, trialApplications,
     signingKey: applications?.signingKey,
     upstreamErrors: upstreamErrors.list,
+    gateRejections: gateRejections.summary,
     routeHealth: health.summary,
     openRouterStatus: openRouterKeyStatus(pool.openrouter, upstreamFetch),
     pricing: () => ({
@@ -563,10 +566,12 @@ export function createInviteGateway({
     next();
   }
   const bodyInFlight = new Map();
+  const maxConcurrentReads = Math.max(1, store.maxActive ?? 12);
   function limitBodyReads(req, res, next) {
     const token = res.locals.invitation.id;
     const active = bodyInFlight.get(token) ?? 0;
-    if (active >= 6) return next(inviteError(429, "Too many concurrent requests."));
+    if (active >= maxConcurrentReads)
+      return next(Object.assign(inviteError(429, "Too many concurrent requests."), { gateReason: "concurrent_limit" }));
     bodyInFlight.set(token, active + 1);
     let released = false;
     const release = () => {
@@ -720,8 +725,8 @@ export function createInviteGateway({
       const payload = makePayload(req.body, publicModels, chatChains, res.locals.invitation.profile, purpose);
       let chain = speech ? sttChain : chatChains.get(payload.model);
       const token = res.locals.inviteToken;
-      const useGeminiIpv4 = ipv4Invites.has(res.locals.invitation.id);
-      const geminiHealth = useGeminiIpv4 ? ipv4Health : health;
+      const useGeminiIpv4 = geminiIpv4OnOfficial && (!ipv4Invites.size || ipv4Invites.has(res.locals.invitation.id));
+      const geminiHealth = ipv4Invites.size && useGeminiIpv4 ? ipv4Health : health;
       const mainland = res.locals.invitation.profile === "mainland";
       if (purpose === "translate" && !mainland && publicModels.chat !== payload.model) {
         const extra = chatChains.get(publicModels.chat).filter(t =>
@@ -753,6 +758,8 @@ export function createInviteGateway({
         try {
           return await invokeUpstream(target, payload, route, attemptSignal, purpose, useGeminiIpv4);
         } catch (error) {
+          if (!signal.aborted && !Number.isInteger(error?.status) && !error?.upstreamInfo)
+            upstreamErrors.record(target, 0, { reason: deadline?.signal.aborted ? "primary_timeout" : "network_error" });
           if ((error.status === 402 && error.code !== OPENROUTER_IN_FLIGHT_BUDGET) || error.payment) {
             try { store.noteUpstreamPayment(target.provider); } catch { /* Monitoring must not prevent fallback. */ }
           }
@@ -892,13 +899,22 @@ export function createInviteGateway({
     breaker,
   });
   app.use((_req, res) => res.status(404).json({ error: { message: "Unknown meeting endpoint." } }));
-  app.use((error, _req, res, _next) => {
+  app.use((error, req, res, _next) => {
+    const status = Number.isInteger(error.status) ? error.status : 502;
+    const gateReason = error.gateReason ?? (typeof error.code === "string" && error.code.endsWith("_QUOTA_EXHAUSTED") ? error.code : null);
+    const inviteId = res.locals?.invitation?.id ?? error.inviteId;
+    if (gateReason && inviteId) {
+      const route = req.path === "/v1/audio/transcriptions" ? "stt"
+        : req.path === "/v1/chat/completions" ? "chat"
+        : req.path === "/v1/search" ? "search"
+        : "status";
+      gateRejections.record({ inviteId, route, status, reason: gateReason });
+    }
     if (res.destroyed) return;
     if (res.headersSent) return res.destroy();
-    const status = Number.isInteger(error.status) ? error.status : 502;
     // In particular, never echo parse errors containing request text, codes or credentials.
     const message = error.type ? "Invalid meeting request." : error.status ? error.message : "The meeting gateway could not complete this request.";
-    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_ISSUE_DELETED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
+    const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_RATE_LIMITED", "INVITE_ISSUE_DELETED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
     const retryAfterSeconds = code === OPENROUTER_IN_FLIGHT_BUDGET && error.retryAfterMs > 0
       ? Math.ceil(error.retryAfterMs / 1000) : undefined;
     if (error.retryAfter) res.set("Retry-After", error.retryAfter);
