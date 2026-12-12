@@ -785,7 +785,6 @@ export function attachInviteRealtime(
         upstream = await connectWsClient(wsUrl, {
           headers: {
             ...(openai?.key ? { Authorization: "Bearer " + openai.key } : {}),
-            "OpenAI-Beta": "realtime=v1",
           },
         });
       }
