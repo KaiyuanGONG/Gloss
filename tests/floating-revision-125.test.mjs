@@ -132,3 +132,60 @@ test("A stitched label re-asks its actual source, not a neighbouring fragment", 
   view.buttons.get("Ask with revised text")();
   assert.deepEqual(view.calls, ["u1"]);
 });
+
+function splitQuestion(left, right, bindLeft = false) {
+  const at = Date.now() - 1500;
+  const head = {id:"head", at, speaker:"them", channel:"mic", isQuestion:true, en:left};
+  const tail = {...head, id:"tail", at:at + 500, isQuestion:!bindLeft, en:right};
+  const source = bindLeft ? head : tail;
+  const answer = {id:"split", at:at + 1000, status:"ready", mode:"reply", question:source.en,
+    utteranceId:source.id, sourceKey:sourceKey(source), raw:"---REPLY---\nTuesday works."};
+  return {utterances:[head,tail], answers:[answer], speakers:{}, qaMode:true};
+}
+
+test("A reply saved for one fragment cannot acquire a different neighbour as its question", () => {
+  const state = splitQuestion("If we meet on Tuesday, how would you", "get there?");
+  const saved = state.answers[0];
+  state.utterances[0].en = "If we meet on Thursday, how would you";
+  Object.assign(state, reconcileTranscript(state));
+  assert.ok(!saved.sourceRevised);
+  const view = queue(state);
+  assert.match(view.html, /data-compact-question[^>]*>get there\?/);
+  assert.doesNotMatch(view.html, /Thursday/);
+  assert.match(view.html, /Tuesday works/);
+  const suffix = splitQuestion("Can we meet on", "Tuesday?", true);
+  suffix.utterances[1].en = "Thursday?";
+  assert.doesNotMatch(queue(suffix).html, /Thursday/);
+});
+
+for (const [lang, left, right, oldQuestion, revised, newQuestion, bindLeft] of [
+  ["en","If we meet on Tuesday, how would you","get there?","If we meet on Tuesday, how would you get there?",
+    "If we meet on Thursday, how would you","If we meet on Thursday, how would you get there?",false],
+  ["zh","请确认","周二开会吗？","请确认周二开会吗？","周四开会吗？","请确认周四开会吗？",true],
+]) {
+  test("The saved complete question detects a neighbour-only correction or withdrawal · " + lang, () => {
+    const state = splitQuestion(left,right,bindLeft);
+    state.answers[0].question = oldQuestion;
+    assert.ok(queue(state,lang).html.includes(oldQuestion));
+    const neighbour = bindLeft ? 1 : 0;
+    state.utterances[neighbour].en = revised;
+    Object.assign(state, reconcileTranscript(state));
+    assert.ok(!state.answers[0].sourceRevised, "the bound fragment itself is unchanged");
+    const view = queue(state,lang);
+    assert.ok(view.html.includes(newQuestion));
+    assert.match(view.html, /data-compact-revised/);
+    assert.doesNotMatch(view.html, /Tuesday works/);
+    view.buttons.get(lang === "zh" ? "按最新原文重问" : "Ask with revised text")();
+    assert.deepEqual(view.calls,[state.answers[0].utteranceId]);
+    state.utterances.splice(neighbour,1);
+    assert.match(queue(state,lang).html, /data-compact-revised/);
+  });
+}
+
+test("Old unversioned split labels still render, while a saved full question takes priority", () => {
+  const state = splitQuestion("How would you", "plan the release?");
+  delete state.answers[0].sourceKey;
+  assert.match(queue(state).html, /How would you plan the release\?/);
+  state.answers[0].question = "How could you plan the release?";
+  assert.match(queue(state).html, /data-compact-revised/);
+});

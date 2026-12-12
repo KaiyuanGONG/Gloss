@@ -334,6 +334,8 @@ export function useMeeting() {
       const priorRow = idx > 0 ? state.utterances[idx - 1] : undefined;
       const labeledPreceding = joinedFrom ? undefined : formatPreceding(preceding, priorRow, row, state.speakers);
       const inputText = joinedFrom ? lead + " " + row.en : row.en;
+      const keepEcho = (output: string) => canKeepUnchanged(inputText, target, output,
+        activeGlossaryEntries(state.glossary, config?.activePresetId), config?.myNames);
       const startedMode = mode;
       const controller = new AbortController();
       const ownsRow = () => {
@@ -451,7 +453,7 @@ export function useMeeting() {
               settleIfTranslating();
               return;
             }
-            if (local && !isRunawayTranslation(row.en, local, target)) {
+            if (local && !isRunawayTranslation(row.en, local, target) && (!sameText(local, inputText) || keepEcho(local))) {
               const ms = Math.round(performance.now() - began);
               interpreter.translationProgress(id, local, true);
               update({
@@ -486,6 +488,7 @@ export function useMeeting() {
               }
               if (p.type === "delta") {
                 zh += p.delta || "";
+                if (row.captionStatus && sameText(zh, inputText) && !keepEcho(zh)) return;
                 interpreter.translationProgress(id, zh);
                 visible = streamedTranslation(visible, zh);
                 state.updateUtterance(id, {
@@ -496,11 +499,11 @@ export function useMeeting() {
                 });
               }
               if (p.type === "done") {
-                if (row.captionStatus && !zh.trim())
+                const untranslated = sameText(zh, inputText) && !keepEcho(zh);
+                if (row.captionStatus && (!zh.trim() || untranslated))
                   throw new Error(tr("未收到译文，请重试。", "No translation received. Please retry."));
                 interpreter.translationProgress(id, zh, true);
                 // Already in the user's language (auto-detected meetings): nothing to join either.
-                const untranslated = sameText(zh, inputText) && !canKeepUnchanged(inputText, target);
                 if (untranslated) undoJoin();
                 update({
                   status: "final",
@@ -1504,13 +1507,15 @@ export function useMeeting() {
             translations.push("");
             continue;
           }
+          const invalidEcho = (output: string) => sameText(output, text) &&
+            !canKeepUnchanged(text, target, output, glossary, liveConfig.myNames);
           if (liveConfig.localTranslate && isLang(source) && (!repair || liveConfig.privacy)) {
             const began = performance.now();
             const local = await Promise.race([
               translateOnDeviceIfReady(text, source, target),
               new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
             ]);
-            if (local && !isRunawayTranslation(text, local, target)) {
+            if (local && !invalidEcho(local) && !isRunawayTranslation(text, local, target)) {
               translations.push(local);
               model ??= tr("浏览器本地翻译", "Browser On-Device");
               firstTokenMs ??= Math.round(performance.now() - began);
@@ -1521,7 +1526,6 @@ export function useMeeting() {
           signal?.throwIfAborted();
           checkRoute();
           let zh = "";
-          const keepUnchanged = canKeepUnchanged(text, target);
           if (repair) translationIssues.repairs++;
           await streamRequest(
             "/api/translate",
@@ -1530,7 +1534,7 @@ export function useMeeting() {
               if (p.type === "reset") zh = "";
               if (p.type === "delta") zh += p.delta || "";
               if (repair !== "empty" && onProgress && sentences.length === 1 && (p.type === "reset" || p.type === "delta")) {
-                if (!signal?.aborted) onProgress(zh && (keepUnchanged || !sameText(zh, text)) && !isRunawayTranslation(text, zh, target) ? zh : "");
+                if (!signal?.aborted) onProgress(zh && !invalidEcho(zh) && !isRunawayTranslation(text, zh, target) ? zh : "");
               }
               if (p.type === "delta" || p.type === "done") {
                 if (p.model) model = p.model;
@@ -1544,12 +1548,12 @@ export function useMeeting() {
             if (error?.code === "TRANSLATION_EXPANSION") translationIssues.runaway++;
             throw error;
           });
-          const named = confirmedName(text, zh, repair);
+          const named = confirmedName(text, zh, repair, glossary);
           if (named) zh = text;
           else if (repair === "empty" && /\[\[|KEEP_NAME/i.test(zh)) zh = "";
           if (!zh.trim()) translationIssues.empty++;
           else if (isRunawayTranslation(text, zh, target)) translationIssues.runaway++;
-          else if (sameText(zh, text) && !keepUnchanged && !named) {
+          else if (!named && invalidEcho(zh)) {
             translationIssues.unchanged++;
             zh = "";
           }

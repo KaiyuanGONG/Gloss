@@ -163,6 +163,17 @@ test("A translation retry belongs to exactly one meeting, caption and source sen
   }), corrected);
   assert.equal((await read()).zh, undefined);
 
+  // An unchanged organization name can be a translation, a copied reply can't.
+  await line("Figma.", "incomplete", "");
+  await send(await click("Figma."), [delta("Figma。"), done]);
+  assert.equal((await read()).zh, "Figma。");
+  await line("Then.", "incomplete", "");
+  await send(await click("Then."), [delta("Then."), done]);
+  assert.equal((await read()).translationStatus, "error");
+  assert.equal(await retry.count(), 1);
+  await send(await click("Then."), [delta("然后。"), done]);
+  assert.equal((await read()).zh, "然后。");
+
   await line(original, "incomplete", "");
   const oldMeeting = await click(original);
   await page.evaluate(() => window.cap.store.setState({ meetingId: "another", utterances: [] }));

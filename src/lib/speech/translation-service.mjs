@@ -1,6 +1,7 @@
 // Gloss v1.2.0 — v2 sentence-aligned translation service (browser + server safe).
 
 import { isCjkLang, langName } from "../languages.mjs";
+import { retainedSpellingKey } from "../translation-guard.mjs";
 import { geminiNoThinkingEffort } from "../providers.mjs";
 import { evaluateTranslationGuard, translationLimit } from "./translation-guard-v2.mjs";
 
@@ -414,7 +415,7 @@ export class TranslationService {
       { role: /** @type {const} */ ("user"), content: user },
     ];
     const key = JSON.stringify([model, source, target, attempt, repair, payload.context, payload.glossary,
-      sentences.map(sentence => normalizeCacheSentence(sentence) || sentence)]);
+      sentences.map(sentence => [normalizeCacheSentence(sentence) || sentence, retainedSpellingKey(sentence, glossary)])]);
     let response;
     try {
       response = await this.#share(key, signal, (sharedSignal, publish) => {
@@ -555,7 +556,7 @@ export class TranslationService {
       const sig = glossarySignature(sentence, glossary);
       // These are the same cleaned, bounded context lines sent to translation.
       // Preserve their case and punctuation: a new context can change the sense.
-      const key = JSON.stringify([source, target, context, sig, norm || sentence]);
+      const key = JSON.stringify([source, target, context, sig, norm || sentence, retainedSpellingKey(sentence, glossary)]);
       const hit = norm ? this.cache.get(key) : undefined;
       if (hit !== undefined) {
         this.cache.delete(key);

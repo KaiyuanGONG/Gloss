@@ -1,6 +1,7 @@
 // Gloss v1.2.0 — v2 sentence assembler & refine aligner (browser + server safe).
 
 import { CJK_CHAR } from "../languages.mjs";
+import { retainedSpellingKey } from "../translation-guard.mjs";
 import { speechBus } from "./bus.mjs";
 import { DEFAULT_GATE_POLICY, isDownstreamReady } from "./defaults.mjs";
 
@@ -524,6 +525,7 @@ export function canReuseRowTranslation(
   newText,
   { threshold = DEFAULT_REFINE_REUSE_THRESHOLD, glossary = [] } = {},
 ) {
+  if (retainedSpellingKey(oldText, glossary) !== retainedSpellingKey(newText, glossary)) return false;
   const ratio = wordEditRatio(oldText, newText);
   if (ratio > threshold) return false;
   // The same "not" can now qualify a different object or action. Ignore

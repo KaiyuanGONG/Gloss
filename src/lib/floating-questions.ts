@@ -31,7 +31,7 @@ function joinFragments(left: string, right: string) {
   return left + space + right;
 }
 
-/** Match answers by utterance ID. Joining adjacent speech only changes its label. */
+/** Join live fragments, but never expand an answer's saved source with later speech. */
 export function floatingQuestions(rows: Utterance[], answers: AnswerCard[], auto: boolean, speakers: Speakers = {}) {
   const prompts: FloatingPrompt[] = [];
   const byRow = new Map<string, AnswerCard>();
@@ -54,14 +54,20 @@ export function floatingQuestions(rows: Utterance[], answers: AnswerCard[], auto
       question = joinFragments(question, next.en);
     const prompt: FloatingPrompt = { id: row.id, question, at: row.at };
     if (answer) {
-      // The label may stitch two rows. Compare the answer with its own
-      // source, including restored answers predating the revision flag.
+      // The key covers one row. A saved complete question may also cover
+      // neighbours whose correction or removal leaves that key unchanged.
       const source = answer.utteranceId === row.id ? row : prev;
-      const changed = answer.sourceRevised || (answer.sourceKey
-        ? sourceKey(source, speakers) !== answer.sourceKey
-        : answer.question && wordKey(answer.question) !== wordKey(source.en) && wordKey(answer.question) !== wordKey(question));
+      const saved = wordKey(answer.question);
+      const changed = answer.sourceRevised ||
+        (answer.sourceKey && sourceKey(source, speakers) !== answer.sourceKey) ||
+        (saved && saved !== wordKey(source.en) && saved !== wordKey(question));
       if (changed) prompt.revised = { utteranceId: source.id, finishedAt: answer.completedAt ?? answer.at };
-      else prompt.answer = answer;
+      else {
+        // A single-row snapshot cannot attest to an adjacent sentence. Keep
+        // exactly what was asked. Legacy unversioned rows keep their labels.
+        if (answer.sourceKey) prompt.question = saved ? answer.question : source.en;
+        prompt.answer = answer;
+      }
     }
     prompts.push(prompt);
   }
