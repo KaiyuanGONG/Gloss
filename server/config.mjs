@@ -48,7 +48,7 @@ export const defaults = {
   /** How speech is recognized: "auto", "cloud", "browser" or "local" (Whisper in the browser). */
   sttEngine: "auto",
   /** Speech pipeline generation: "v1" (legacy) or "v2" (v1.2.0 staged pipeline). */
-  speechPipeline: "v1",
+  speechPipeline: "v2",
   /** STT routing plan for v2 pipeline ("auto", "mai-hybrid", "openai-only", "chunked"). */
   sttPlan: "auto",
   /** Optimize capture/STT plan for far-field room audio. */

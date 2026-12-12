@@ -28,7 +28,7 @@ Windows 试用包未签名。若出现 SmartScreen 警告，请先确认文件�
 |---|---|
 | `GLOSS_INVITE_PUBLIC_LINK_URL` | 管理页、邮件和签发命令的访客地址。填写 HTTPS 根地址或 `/v1` 地址，省去查询参数和片段。设为 `https://try.meetgloss.com` 生成根路径链接。继续使用 `https://try.meetgloss.com/v1` 会生成旧格式链接。留空时管理页和命令行沿用 `GLOSS_INVITE_GATEWAY`，申请邮件需要显式配置。 |
 | `GLOSS_INVITE_WEBAPP_URL` | 在线网页版的 HTTPS 入口，例如 `https://app.meetgloss.com`。跨域兑换还需要下文的 `GLOSS_INVITE_WEB_ORIGINS`。 |
-| `GLOSS_INVITE_WINDOWS_EXE` | Windows 安装包或便携版 `.exe` 的路径，例如 `/opt/gloss-invite/downloads/Gloss Setup 1.1.2.exe`。下载沿用原文件名。 |
+| `GLOSS_INVITE_WINDOWS_EXE` | Windows 安装包或便携版 `.exe` 的路径，例如 `/opt/gloss-invite/downloads/Gloss Setup 1.2.0.exe`。下载沿用原文件名。 |
 | `GLOSS_INVITE_WINDOWS_ZIP` | 旧 ZIP 包路径，仅在 EXE 路径留空时生效。下载文件名为 `Gloss-Windows-x64.zip`。 |
 | `GLOSS_INVITE_SHOW_GITHUB=1` | 仓库公开后设置，在本机版卡片和页脚显示 GitHub 链接。 |
 | `GLOSS_INVITE_DOUYIN_URL` | 可选的 HTTPS 地址，配置后分发台页脚、申请提示和获批邮件显示抖音演示视频入口。 |

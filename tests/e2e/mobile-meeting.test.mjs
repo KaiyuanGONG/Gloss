@@ -200,7 +200,10 @@ test("A phone invitation works in six touch viewports and preserves the same mee
   assert.equal(await saved.count(), 1);
   await saved.locator('[data-action="open-meeting"]').tap();
   const replay = page.locator("[data-replay]").filter({ has: page.locator("[data-replay-line]") });
-  assert.match(await replay.locator("[data-replay-line]").first().innerText(), /Clip 1\./);
+  await replay.locator("[data-replay-line]").first().waitFor();
+  const replayText = (await replay.locator("[data-replay-line]").allInnerTexts()).join("\n");
+  assert.match(replayText, /What do we need for this launch\?/);
+  assert.match(replayText, /Clip 1\./);
   assert.ok(await replay.locator("[data-replay-line]").count() > offlineRows);
   assert.equal(await replay.locator("[data-replay-marker]").count(), 2);
   const pictures = replay.locator("[data-replay-marker] img");

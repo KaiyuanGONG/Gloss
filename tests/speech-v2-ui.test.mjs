@@ -31,13 +31,19 @@ const mainlandInvite = {
 };
 
 test("resolveV2SpeechPlan covers auto, farField, mainland, pure en/fr, privacy, and explicit plans", () => {
-  // Pure English / French without farField goes direct streaming when OpenAI is configured.
+  // Near-field English auto pairs OpenAI streaming drafts with gpt-transcribe batch refine.
   const enPlan = resolveV2SpeechPlan({ providers: [openaiProv, orProv], sttPlan: "auto", meetingLang: "en", farField: false });
-  assert.equal(enPlan.mode, "stream");
+  assert.equal(enPlan.mode, "dual");
   assert.equal(enPlan.streamingEngine, OPENAI_LIVE_ENGINE_ID);
-  assert.equal(enPlan.chunkedEngine, null);
-  assert.equal(enPlan.expectRefine, false);
+  assert.equal(enPlan.chunkedEngine, OPENAI_BATCH_ENGINE_ID);
+  assert.equal(enPlan.expectRefine, true);
 
+  // Near-field English with mai-hybrid also prefers openai:gpt-transcribe when OpenAI is configured.
+  const enHybrid = resolveV2SpeechPlan({ providers: [openaiProv, orProv], sttPlan: "mai-hybrid", meetingLang: "en", farField: false });
+  assert.equal(enHybrid.mode, "dual");
+  assert.equal(enHybrid.chunkedEngine, OPENAI_BATCH_ENGINE_ID);
+
+  // Near-field French goes direct streaming when OpenAI is configured.
   const frPlan = resolveV2SpeechPlan({ providers: [openaiProv, orProv], sttPlan: "auto", meetingLang: "fr", farField: false });
   assert.equal(frPlan.mode, "stream");
   assert.equal(frPlan.streamingEngine, OPENAI_LIVE_ENGINE_ID);
@@ -346,6 +352,7 @@ test("data-routes.mjs reflects v2 WebSocket routes and blocks external connectio
     sttEngine: "auto",
     speechPipeline: "v2",
     sttPlan: "mai-hybrid",
+    farField: true,
     meetingLang: "en",
     targetLang: "zh",
     translateMode: "full",

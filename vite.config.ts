@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 
 const rootDir = fileURLToPath(new URL("./", import.meta.url));
+const appVersion = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8")).version;
 const customDataDir = process.env.GLOSS_DATA_DIR?.trim();
 const relDataDir = customDataDir
   ? path.relative(rootDir, path.resolve(rootDir, customDataDir)).replace(/\\/g, "/").replace(/\/+$/, "")
@@ -36,6 +37,9 @@ function webAssets(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [
     react(), tailwindcss(),
     {

@@ -73,8 +73,8 @@ export const STT_PLAN_OPTIONS = Object.freeze([
     value: /** @type {SttPlan} */ ("auto"),
     label: ["自动", "Automatic"],
     hint: [
-      "纯英法单语直连流式；远场或混语自动流式草稿加批量定稿；中国大陆邀请优先走 Qwen 分段。",
-      "Direct streaming for English/French; streaming draft plus batch refinement for far-field or multilingual; mainland trial uses Qwen chunked.",
+      "英语、远场或混语自动流式草稿加批量定稿；近场纯法语直连流式；中国大陆邀请优先走 Qwen 分段。",
+      "Streaming draft plus batch refinement for English, far-field or multilingual; direct streaming for near-field French; mainland trial uses Qwen chunked.",
     ],
   },
   {
@@ -181,14 +181,15 @@ export function resolveV2SpeechPlan(config = {}, env = {}) {
   const stream = !local && !caps.mainland && plan !== "chunked" &&
     (caps.hasOpenAI || (plan !== "auto" && !caps.hasOpenRouter));
   const expectRefine = stream && (plan === "mai-hybrid" ||
-    (plan === "auto" && (farField || !["en", "fr"].includes(meetingLang))));
+    (plan === "auto" && (farField || meetingLang !== "fr")));
   /** @type {"local" | "stream" | "chunked" | "dual"} */
   const mode = local ? "local" : !stream ? "chunked" : expectRefine ? "dual" : "stream";
   const streamingEngine = stream ? OPENAI_LIVE_ENGINE_ID : null;
+  const preferOpenAiBatch = caps.hasOpenAI && (!caps.hasOpenRouter || (meetingLang === "en" && !farField));
   const chunkedEngine = local ? "local:whisper"
     : mode === "stream" ? null
     : caps.mainland ? QWEN_ASR_06B_ENGINE_ID
-    : caps.hasOpenAI && !caps.hasOpenRouter ? OPENAI_BATCH_ENGINE_ID
+    : preferOpenAiBatch ? OPENAI_BATCH_ENGINE_ID
     : MAI_OPENROUTER_ENGINE_ID;
 
   const streamRate = streamingEngine ? (V2_ENGINE_RATES_PER_MIN[streamingEngine] ?? 0) : 0;

@@ -53,6 +53,7 @@ test("No service: speech recognition is not ready, and the fix is to add one", a
 });
 
 test("With a service that transcribes it is ready; only the model list was asked for", async () => {
+  await put("/api/config", { speechPipeline: "v1" });
   const created = await post("/api/providers", {
     preset: "openrouter",
     kind: "openrouter",

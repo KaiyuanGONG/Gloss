@@ -96,12 +96,12 @@ test("a release-number change reuses the verified install, a missing or changed 
     process.platform === "win32" ? "@exit /b 31\r\n" : "#!/bin/sh\nexit 31\n", { mode: 0o755 });
   const env = { ...process.env, PATH: cwd + path.delimiter + process.env.PATH, PORT: "3212" };
   const ensure = () => spawnSync(process.execPath, [script, "--ensure-dependencies"], { cwd, env, encoding: "utf8" });
-  for (const version of ["1.1.1", "1.1.2"]) {
+  for (const version of ["1.1.1", "1.1.2", "1.2.0"]) {
     const expected = updateLock(version);
     assert.equal(ensure().status, 0);
     assert.equal(readFileSync(path.join(cwd, "node_modules/.gloss-lock-sha256"), "utf8").trim(), expected);
   }
-  updateLock("1.1.3");
+  updateLock("1.2.1");
   rmSync(path.join(cwd, "node_modules/vite/package.json"));
   assert.equal(ensure().status, 31);
   installed();
@@ -111,6 +111,6 @@ test("a release-number change reuses the verified install, a missing or changed 
   tree.packages["node_modules/required"] = lock.packages["node_modules/required"];
   recordTree();
   lock.packages["node_modules/vite"].integrity = "another-digest";
-  updateLock("1.1.3");
+  updateLock("1.2.1");
   assert.equal(ensure().status, 31);
 });

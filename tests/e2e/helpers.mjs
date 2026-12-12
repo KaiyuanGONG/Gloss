@@ -279,6 +279,8 @@ export async function startGloss(provider, settings = {}, { key = true, keys = {
         version: 2,
         providers: [openrouterService(provider)],
         roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto", deep: "openrouter::anthropic/claude-sonnet-5.5" },
+        // Legacy v1 E2E suite keeps v1 explicitly unless a v2 test opts into v2.
+        speechPipeline: "v1",
         // The first-run guide has its own tests.
         onboarded: true,
         ...settings,

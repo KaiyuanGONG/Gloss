@@ -88,6 +88,8 @@ const MAINLAND_RECOMMENDATIONS: Partial<Record<Role, string>> = {
 const HF_MIRROR = "https://hf-mirror.com";
 // The online version runs in this page alone: no Gloss process on the computer, no folders, no system text recognition.
 const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
+declare const __APP_VERSION__: string | undefined;
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.2.0";
 // A sentence to try the interpreter voice with, in the language it reads.
 const VOICE_SAMPLE: Record<string, string> = {
   zh: "如果价格合适，我们可以先签两百个席位。",
@@ -387,7 +389,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
     source: source === "demo" ? "mic" : source,
     lang: draft.meetingLang,
   });
-  const v2 = draft.speechPipeline === "v2" ? v2SpeechRoutes({ ...draft, resolved: shownView }) : null;
+  const v2 = (draft.speechPipeline ?? "v2") === "v2" ? v2SpeechRoutes({ ...draft, resolved: shownView }) : null;
   const engine = v2 ? (v2.plan.mode === "local" ? "local" : "cloud") : engines.system ?? engines.mic ?? "local";
   const v2Models = v2 && [v2.primary, v2.refine].filter(Boolean).map(r => r!.model).join(" + ");
   const engineLabel = (e: string) =>
@@ -784,7 +786,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
                 <div data-setting="speechPipeline" className="inline-flex">
                   <Segmented<SpeechPipeline>
                     label={t("语音管线", "Speech pipeline")}
-                    value={draft.speechPipeline ?? "v1"}
+                    value={draft.speechPipeline ?? "v2"}
                     onChange={(v) => set({ speechPipeline: v })}
                     options={[
                       { value: "v1", label: "v1" },
@@ -1081,7 +1083,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
         <aside
           ref={tabs}
           onScroll={updateMoreTabs}
-          className="flex gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:block sm:overflow-y-auto sm:border-r sm:border-line sm:bg-bg sm:px-3 sm:pt-5 sm:pb-3"
+          className="flex gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:row-span-2 sm:flex sm:flex-col sm:overflow-y-auto sm:border-r sm:border-line sm:bg-bg sm:px-3 sm:pt-5 sm:pb-3"
         >
           <DialogTitle className="hidden px-2.5 pb-3 text-[15px] sm:block">{t("设置", "Settings")}</DialogTitle>
           <DialogDescription className="sr-only">
@@ -1114,6 +1116,9 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
               ))}
             </div>
           ))}
+          <span data-app-version className="mt-auto hidden px-2.5 pt-4 font-mono text-[12px] text-faint sm:block">
+            Gloss v{APP_VERSION}
+          </span>
         </aside>
         {moreTabs && (
           <span aria-hidden data-more-tabs className="pointer-events-none absolute inset-y-0 right-12 flex w-10 items-center justify-end bg-gradient-to-l from-bg to-transparent pr-1 text-faint sm:hidden">
@@ -1688,6 +1693,9 @@ function HelpSection({ onShortcuts }: { onShortcuts: () => void }) {
         )}
         <Row label={t("快捷键", "Keyboard shortcuts")}>
           <Button size="sm" variant="secondary" onClick={onShortcuts}>{t("查看快捷键", "View shortcuts")}</Button>
+        </Row>
+        <Row label={t("当前版本", "Version")}>
+          <span data-help-version className="font-mono text-[13px] text-muted">Gloss v{APP_VERSION}</span>
         </Row>
       </Group>
     </>

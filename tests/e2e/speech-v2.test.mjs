@@ -314,3 +314,28 @@ test("v2 privacy mode blocks external speech requests and reflects local VAD/dia
   await page.waitForTimeout(400);
   assert.equal(cloudSpeechRequests.length, 0);
 });
+
+test("Fresh v1.2.0 server defaults to speechPipeline v2 and shows version inside Settings", options, async (t) => {
+  const provider = await fakeProvider();
+  const gloss = await startGloss(provider, {}, {
+    files: {
+      "settings.json": { version: 2, onboarded: true, providers: [] },
+      "secrets.json": { providers: {} },
+    },
+  });
+  const app = await openApp(browser, gloss.url);
+  t.after(async () => {
+    await app.close();
+    await gloss.stop();
+  });
+
+  const cfg = await gloss.api("/api/config");
+  assert.equal(cfg.speechPipeline, "v2");
+
+  await app.page.locator("header").getByRole("button", { name: "设置" }).click();
+  const dialog = app.page.getByRole("dialog");
+  await dialog.locator("[data-app-version]").waitFor();
+  assert.match((await dialog.locator("[data-app-version]").textContent()) ?? "", /Gloss v1\.2\.0/);
+  await dialog.locator("aside").getByRole("button", { name: "使用帮助" }).click();
+  assert.match((await dialog.locator("[data-help-version]").textContent()) ?? "", /Gloss v1\.2\.0/);
+});

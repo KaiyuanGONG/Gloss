@@ -126,22 +126,22 @@ test("speech engine registry and event bus isolate handlers safely", () => {
   assert.equal(seen.length, 3);
 });
 
-test("settings maintain dual-runtime parity with v1 default and validate v2 options", async () => {
-  assert.equal(configMod.defaults.speechPipeline, "v1");
+test("settings maintain dual-runtime parity with v2 default and allow v1 fallback", async () => {
+  assert.equal(configMod.defaults.speechPipeline, "v2");
   assert.equal(configMod.defaults.sttPlan, "auto");
   assert.equal(configMod.defaults.farField, false);
 
   const initialServer = configMod.publicConfig();
-  assert.equal(initialServer.speechPipeline, "v1");
+  assert.equal(initialServer.speechPipeline, "v2");
   assert.equal(initialServer.sttPlan, "auto");
   assert.equal(initialServer.farField, false);
 
   const updatedServer = configMod.updateSettings({
-    speechPipeline: "v2",
+    speechPipeline: "v1",
     sttPlan: "mai-hybrid",
     farField: true,
   });
-  assert.equal(updatedServer.speechPipeline, "v2");
+  assert.equal(updatedServer.speechPipeline, "v1");
   assert.equal(updatedServer.sttPlan, "mai-hybrid");
   assert.equal(updatedServer.farField, true);
 
@@ -150,21 +150,21 @@ test("settings maintain dual-runtime parity with v1 default and validate v2 opti
     sttPlan: "invalid-plan",
     farField: "yes",
   });
-  assert.equal(ignoredServer.speechPipeline, "v2");
+  assert.equal(ignoredServer.speechPipeline, "v1");
   assert.equal(ignoredServer.sttPlan, "mai-hybrid");
   assert.equal(ignoredServer.farField, true);
-  configMod.updateSettings({ speechPipeline: "v1", sttPlan: "auto", farField: false });
+  configMod.updateSettings({ speechPipeline: "v2", sttPlan: "auto", farField: false });
 
   const runtime = createWebRuntime({ db: createMemoryStorage() });
   const getInitial = await (await runtime.request("/api/config", { method: "GET" })).json();
-  assert.equal(getInitial.speechPipeline, "v1");
+  assert.equal(getInitial.speechPipeline, "v2");
   assert.equal(getInitial.sttPlan, "auto");
   assert.equal(getInitial.farField, false);
 
   await runtime.request("/api/config", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ speechPipeline: "v2", sttPlan: "openai-only", farField: true }),
+    body: JSON.stringify({ speechPipeline: "v1", sttPlan: "openai-only", farField: true }),
   });
   await runtime.request("/api/config", {
     method: "PUT",
@@ -172,7 +172,7 @@ test("settings maintain dual-runtime parity with v1 default and validate v2 opti
     body: JSON.stringify({ speechPipeline: "bogus", sttPlan: "bogus", farField: 1 }),
   });
   const getAfter = await (await runtime.request("/api/config", { method: "GET" })).json();
-  assert.equal(getAfter.speechPipeline, "v2");
+  assert.equal(getAfter.speechPipeline, "v1");
   assert.equal(getAfter.sttPlan, "openai-only");
   assert.equal(getAfter.farField, true);
 

@@ -414,7 +414,8 @@ test("Windows download links, social profiles, and explicit language work across
   await page.goto(`${origin}/?lang=en`);
   const windowsCard = page.locator("#editions .edition.featured");
   assert.equal(await windowsCard.locator("a[data-download]").isVisible(), true);
-  assert.match(await windowsCard.locator("a[data-download]").getAttribute("href"), /Gloss\.Setup\.1\.1\.2\.exe$/);
+  assert.match(await windowsCard.locator("a[data-download]").getAttribute("href"), /Gloss\.Setup\.1\.2\.0\.exe$/);
+  assert.match((await windowsCard.locator(".edition-platforms").innerText()) ?? "", /v1\.2\.0/);
   assert.equal(await windowsCard.locator("[data-download-portable]:visible").count(), 1);
   assert.equal(await windowsCard.locator('a[href="#trial"]:visible').count(), 1);
   assert.equal(await page.locator("footer [data-douyin]").isVisible(), true);

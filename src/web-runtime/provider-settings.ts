@@ -35,7 +35,7 @@ const STT_MODELS = ["tiny", "base", "small"].map((size) => "onnx-community/whisp
 const defaults: Settings = {
   providers: [], roles: { stt: "auto", translate: "auto", answer: "auto", screen: "auto" },
   inviteService: null, inviteDeepModel: "",
-  sttEngine: "auto", speechPipeline: "v1", sttPlan: "auto", farField: false, onboarded: false, saveScreens: false, saveAudio: false,
+  sttEngine: "auto", speechPipeline: "v2", sttPlan: "auto", farField: false, onboarded: false, saveScreens: false, saveAudio: false,
   qaEffort: "none", deepEffort: "medium", meetingLang: "en", targetLang: "zh",
   translateMode: "full", localTranslate: false, screenSensitivity: "normal", screenMode: "smart",
   myNames: [], alertOn: true, alertScope: "view", alertSound: false,
