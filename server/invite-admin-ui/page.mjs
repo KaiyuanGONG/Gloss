@@ -1,4 +1,5 @@
 import { DEFAULT_MAINLAND_BUDGET_CENTS, DEFAULT_TRIAL_LIMITS, MAX_TRIAL_LIMITS } from "../invite-store.mjs";
+import { adjustmentMail, diagnosticsPanel, inviteDetails, mailPanel } from "./panels.mjs";
 
 // The owl of the main app (src/components/app/gloss-mark.tsx), coloured by the stylesheet.
 const owl = `<svg class="owl" viewBox="0 0 200 120" aria-hidden="true">
@@ -129,11 +130,26 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
     </section>
     <div id="dashboard" hidden>
       <section class="metrics" aria-label="总览">
-        <div class="metric">
-          <p class="metric-label">进行中的邀请</p>
-          <p class="metric-value" id="active-count">—</p>
-          <p class="metric-note" id="issued-count"></p>
-        </div>
+        <button type="button" class="metric metric-link" id="active-metric">
+          <span class="metric-label">${t("进行中", "Active")}<span class="metric-extra">${t("的邀请", " invitations")}</span></span>
+          <span class="metric-value" id="active-count">—</span>
+          <span class="metric-note" id="issued-count"></span>
+        </button>
+        ${allowApplications ? `<button type="button" class="metric metric-link" id="applications-metric">
+          <span class="metric-label">${t("待审核", "Pending")}<span class="metric-extra">${t("申请", " applications")}</span></span>
+          <span class="metric-value" id="pending-count">—</span>
+          <span class="metric-note" id="pending-note"></span>
+        </button>` : ""}
+        <button type="button" class="metric metric-link" id="incidents-metric">
+          <span class="metric-label">${t("近", "Past ")}<span class="metric-extra">${t("一小时", "hour ")}</span><span class="metric-short">1h</span>${t("失败", "failures")}</span>
+          <span class="metric-value" id="incident-count">—</span>
+          <span class="metric-note" id="incident-note"></span>
+        </button>
+        ${allowApplications ? `<button type="button" class="metric metric-link" id="mail-metric">
+          <span class="metric-label">${t("投递问题", "Delivery issues")}</span>
+          <span class="metric-value" id="mail-count">—</span>
+          <span class="metric-note" id="mail-note"></span>
+        </button>` : ""}
         <div class="metric">
           <p class="metric-label">已记录费用</p>
           <p class="metric-value" id="total-cost">—</p>
@@ -144,12 +160,12 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
           <p class="metric-value" id="router-cap">—</p>
           <p class="metric-note" id="router-note"></p>
         </div>
-        ${allowApplications ? `<button type="button" class="metric metric-link" id="applications-metric">
-          <span class="metric-label">待审核申请</span>
-          <span class="metric-value" id="pending-count">—</span>
-          <span class="metric-note" id="pending-note"></span>
-        </button>` : ""}
       </section>
+      <button id="overview-toggle" type="button" class="link" aria-expanded="false">${t("展开总览", "Show overview")}</button>
+      <div id="overview-warning" class="notice-line" role="status" hidden>
+        <span id="overview-warning-text"></span>
+        <button type="button" id="overview-retry" class="link">${t("重新读取总览", "Reload overview")}</button>
+      </div>
       <details class="card" id="upstream-errors" hidden>
         <summary>最近的上游错误</summary>
         <p id="route-recovery" class="hint"></p>
@@ -169,7 +185,9 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
         ${allowApplications ? `<div class="tabs" role="tablist" aria-label="列表">
           <button type="button" role="tab" id="tab-invites" aria-selected="true" aria-controls="panel-invites">邀请</button>
           <button type="button" role="tab" id="tab-applications" aria-selected="false" aria-controls="panel-applications" tabindex="-1">试用申请<span id="applications-badge" class="badge" hidden></span></button>
-        </div>` : `<h1 class="list-title">邀请</h1>`}
+          <button type="button" role="tab" id="tab-diagnostics" aria-selected="false" aria-controls="panel-diagnostics" tabindex="-1">${t("服务异常", "Incidents")}</button>
+          <button type="button" role="tab" id="tab-mail" aria-selected="false" aria-controls="panel-mail" tabindex="-1">${t("邮件中心", "Email center")}</button>
+        </div>` : `<h1 class="list-title">邀请</h1><button type="button" id="toggle-diagnostics" class="link" aria-controls="panel-diagnostics" aria-expanded="false">${t("服务异常", "Incidents")}</button>`}
         <button id="open-issue" type="button" class="primary">签发邀请</button>
       </div>
       <section id="panel-invites" class="panel" ${allowApplications ? 'role="tabpanel" aria-labelledby="tab-invites"' : 'aria-label="邀请"'}>
@@ -180,6 +198,11 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
           </select></label>
           <label><span class="sr-only">状态</span><select name="status" aria-label="状态">
             <option value="">所有状态</option><option value="active">进行中</option><option value="pending">未激活</option><option value="expired">已到期</option><option value="revoked">已撤销</option>
+          </select></label>
+          <label><span class="sr-only">${t("需处理", "Needs attention")}</span><select name="attention">
+            <option value="">${t("全部提醒", "All notices")}</option>
+            <option value="expiring">${t("即将到期", "Expiring soon")}</option>
+            <option value="low">${t("额度不足", "Low allowance")}</option>
           </select></label>
           <button type="submit" class="secondary">筛选</button>
           <button type="button" id="clear-filter" class="link" hidden>清除筛选</button>
@@ -212,6 +235,8 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
         <p class="hint footnote"><span id="timezone"></span> 橙色标出的邀请 24 小时内到期，或某项额度已用掉八成以上。</p>
       </section>
       ${allowApplications ? applicationsPanel() : ""}
+      ${diagnosticsPanel(t, allowApplications)}
+      ${allowApplications ? mailPanel(t) : ""}
     </div>
   </main>
 
@@ -220,13 +245,14 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       <h2 id="issue-title">签发试用邀请</h2>
       <p class="hint">每人一份。首次激活后可用 7 天。</p>
       <div class="field-grid">
-        <label class="span-2">试用档位<select id="issue-profile">
-          <option value="">${profileName(issueProfile)}</option>
+        <label class="span-2">${t("服务方案", "Service profile")}<select id="issue-profile">
+          <option value="">${mainlandEnabled ? t("默认 · ", "Default · ") : ""}${profileName(issueProfile)}</option>
           ${mainlandEnabled ? '<option value="mainland">7 天试用 · 大陆</option>' : ""}
         </select></label>
         <label>签发份数<input id="issue-count" type="number" inputmode="numeric" min="1" max="20" value="1" required></label>
         <label class="span-3"><span>受邀者备注 <span class="muted">（选填）</span></span><input id="label" type="text" maxlength="80" autocomplete="off" placeholder="如：周一试用 · 小陈"></label>
       </div>
+      <p class="hint" id="issue-routing"></p>
       <details class="trial-limits">
         <summary>试用额度</summary>
         <div class="limit-fields">
@@ -270,6 +296,8 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
       <label>受邀者备注<input id="adjust-remark" name="label" type="text" autocomplete="off"></label>
       <p id="adjust-pending-note" class="hint" hidden>首次激活起计 7 天，激活后可延期</p>
       <div id="adjust-fields" class="limit-fields"></div>
+      <p class="hint adjustment-summary" id="adjust-summary" aria-live="polite"></p>
+      ${allowApplications ? adjustmentMail(t) : ""}
       <p id="adjust-error" class="inline-error" role="alert"></p>
       <div class="dialog-actions">
         <button id="cancel-adjust" type="button" class="secondary" data-close>取消</button>
@@ -279,6 +307,7 @@ export function renderAdminPage({ mainlandEnabled = false, issueProfile, limits 
   </dialog>
 
   ${allowApplications ? applicationDialogs(activeLimits, mainlandDefaults, maxRequests) : ""}
+  ${inviteDetails(t)}
 
   <dialog id="application-link-dialog" aria-labelledby="application-link-title">
     <h2 id="application-link-title">试用邀请链接</h2>

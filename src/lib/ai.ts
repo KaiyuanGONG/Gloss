@@ -57,7 +57,12 @@ export type Provider = {
   baseUrl: string;
   preset?: string;
   inviteExpiresAt?: string;
-  invite?: { profile: "default" | "direct" | "mainland"; sources: Partial<Record<"stt" | "chat" | "vision" | "translate" | "deep", string>>; deepChoices: { model: string; source: string }[] };
+  invite?: {
+    profile: "default" | "direct" | "mainland";
+    speech?: { mode: "realtime" | "chunked"; provider: string };
+    sources: Partial<Record<"stt" | "chat" | "vision" | "translate" | "deep", string>>;
+    deepChoices: { model: string; source: string }[];
+  };
   defaults: ProviderDefaults & { translate?: string; deep?: string };
   caps: ProviderCaps;
   key: string | null;
@@ -236,6 +241,9 @@ export type ErrorKind = "config" | "network" | "provider" | "input" | "internal"
 export class ApiError extends Error {
   kind?: ErrorKind;
   detail?: string;
+  status?: number;
+  code?: string;
+  retryAfterMs?: number;
   constructor(message: string, kind?: ErrorKind, detail?: string) {
     super(message);
     this.name = "ApiError";
@@ -298,12 +306,21 @@ export async function api<T>(
         : { "Content-Type": "application/json", ...langHeader(), ...options.headers },
   });
   const value = await res.json().catch(() => null);
-  if (!res.ok || value?.error)
-    throw new ApiError(
+  if (!res.ok || value?.error) {
+    const error = new ApiError(
       value?.error || tr(`请求失败 ${res.status}`, `Request failed (${res.status})`),
       value?.kind,
       value?.detail,
     );
+    if (!res.ok) error.status = res.status;
+    if (typeof value?.code === "string" && /^INVITE_[A-Z_]{1,65}$/.test(value.code))
+      error.code = value.code;
+    const retry = res.headers.get("Retry-After")?.trim();
+    const wait = retry && /^\d+$/.test(retry) ? Number(retry) * 1000
+      : retry && /GMT$/i.test(retry) ? Date.parse(retry) - Date.now() : value?.retryAfterMs;
+    if (Number.isFinite(wait) && wait > 0) error.retryAfterMs = wait;
+    throw error;
+  }
   return value as T;
 }
 /** A response that is a file (a recording), with the same error handling as `api`. */

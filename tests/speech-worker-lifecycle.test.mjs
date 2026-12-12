@@ -44,9 +44,11 @@ test("A cold Worker gates live frames before model readiness and switches to Sil
     const post = data => endpoint.onmessage({ data });
     const starting = post({ type: "init", channel: "mic", modelUrl: "https://example.invalid/model" });
     let completed = 0;
-    for (let i = 0; i < loadFrames; i++) void post(frame(i)).then(() => completed++);
+    for (let i = 0; i < loadFrames; i++) void post({ ...frame(i), seq: i + 1 }).then(() => completed++);
     await tick();
     assert.equal(completed, loadFrames, "no PCM backlog while the model is unavailable");
+    assert.deepEqual(messages.filter(m => m.type === "processed").map(m => m.seq),
+      Array.from({ length: Math.floor(loadFrames / 25) }, (_, i) => (i + 1) * 25));
     assert.equal(messages.filter(m => m.event?.type === "speech-start").length, 1);
     assert.ok(messages.some(m => m.event?.vad === "energy"));
     ready.resolve(new Response(new Uint8Array([1, 2, 3])));
@@ -107,12 +109,12 @@ test("Capture cancels stale initialization and releases Worker, tracks and Web A
     if (saved[i]) Object.defineProperty(globalThis, key, saved[i]);
     else delete globalThis[key];
   }));
-  for (const fault of ["init", "flush", "during-init", "during-capture", "during-flush"]) {
+  for (const fault of ["init", "flush", "during-init", "during-capture", "during-flush", "stalled", "stalled-open", "healthy"]) {
     const controller = new AbortController();
     const ready = Promise.withResolvers();
     const events = [], messages = [];
     const releases = { worker: 0, track: 0, context: 0, worklet: 0, source: 0, gain: 0 };
-    let port;
+    let port, worker;
     globalThis.MediaStream = class {
       getTracks() { return [{ stop() { releases.track++; } }]; }
       getAudioTracks() { return this.getTracks(); }
@@ -133,8 +135,16 @@ test("Capture cancels stale initialization and releases Worker, tracks and Web A
       disconnect() { releases.worklet++; }
     };
     globalThis.Worker = class {
-      postMessage({ type }) {
+      constructor() { worker = this; }
+      postMessage({ type, seq, at }) {
         messages.push(type);
+        if (fault === "stalled-open" && seq === 1) {
+          this.onmessage({ data: { type: "gate", event: { type: "speech-start", channel: "mic", at, prob: 1 } } });
+        }
+        if ((fault === "healthy" || (fault === "stalled-open" && seq <= 25)) && seq % 25 === 0) {
+          this.onmessage({ data: { type: "processed", seq } });
+        }
+        if (fault === "healthy" && type === "flush") this.onmessage({ data: { type: "flushed", id: 1 } });
         if (type !== fault) return;
         if (fault === "init") throw new Error("Worker init post failed");
         queueMicrotask(() => this.onerror(new Error("Worker crashed while flushing")));
@@ -156,6 +166,30 @@ test("Capture cancels stale initialization and releases Worker, tracks and Web A
       continue;
     }
     const stop = await setup;
+    if (fault.startsWith("stalled") || fault === "healthy") {
+      // The first phrase is over by the time the worker timeout is reached.
+      // The fallback must recover it from unprocessed frames.
+      for (let i = 0; i < 300; i++) {
+        port.onmessage({ data: { ...frame(i, i < 50 || (i >= 160 && i < 200)), audioTimeSec: i * 0.02 } });
+      }
+      await tick();
+      if (fault === "healthy") {
+        assert.equal(releases.worker, 0);
+        assert.equal(messages.filter(m => m === "frame").length, 300);
+      } else {
+        assert.equal(releases.worker, 1);
+        const before = events.length;
+        worker.onmessage({ data: { type: "gate", event: { type: "speech-start", at: 0, channel: "mic" } } });
+        assert.equal(events.length, before, "ignore messages from the retired worker");
+        const boundaries = events.filter(e => e.type.startsWith("speech-"));
+        assert.deepEqual(boundaries.map(e => e.type), Array.from({ length: fault === "stalled" ? 2 : 3 },
+          () => ["speech-start", "speech-end"]).flat());
+        for (let i = 1; i < boundaries.length; i++) assert.ok(boundaries[i].at >= boundaries[i - 1].at);
+      }
+      await stop();
+      assert.equal(releases.worker, 1);
+      continue;
+    }
     if (fault === "during-capture" || fault === "during-flush") {
       if (fault === "during-flush") {
         void stop();

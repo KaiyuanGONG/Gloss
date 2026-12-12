@@ -10,6 +10,10 @@ import test from "node:test";
 const dir = mkdtempSync(path.join(tmpdir(), "gloss-wave1-integration-"));
 process.env.GLOSS_DATA_DIR = dir;
 process.env.GLOSS_LIBRARY_DIR = path.join(dir, "library");
+// config.mjs loads the checkout's .env even with a temporary data directory.
+// Keep migration from silently selecting a real provider before the fixture.
+for (const name of ["OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY"])
+  process.env[name] = "";
 
 const { createApp } = await import("../server/app.mjs");
 const { writeMeetingMinutes } = await import("../server/archived-minutes.mjs");
@@ -181,6 +185,12 @@ test("T2 OpenAiLiveEngine integrates end-to-end with T6 gateway proxy (gloss-ses
 });
 
 test("T5 dual-runtime routes resolve confirmed participants while hiding unconfirmed speaker codes", async (t) => {
+  const loopback = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    assert.equal(url.hostname, "127.0.0.1", "fixture requests must stay on loopback");
+    return loopback(input, { ...init, redirect: "error" });
+  });
   const capturedBodies = [];
   const fakeLlm = await listenSafe(createServer(async (req, res) => {
     const chunks = [];
@@ -313,6 +323,7 @@ test("T5 dual-runtime routes resolve confirmed participants while hiding unconfi
 
 test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MAI refine, and omit myNames on v2", async (t) => {
   const upstreamCalls = [];
+  const refusals = [401, 402, 403, 429];
   const fakeUpstream = await listenSafe(createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -327,6 +338,14 @@ test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MA
       auth: req.headers.authorization,
       body: JSON.parse(rawBody),
     });
+    if (req.url === "/v1/realtime/session") {
+      const status = refusals.shift();
+      res.writeHead(status ?? 500, { "Content-Type": "application/json", "Retry-After": "45" });
+      res.end(JSON.stringify({ error: {
+        code: status === 429 ? "INVITE_RATE_LIMITED" : status === 402 ? "INVITE_SPEECH_QUOTA_EXHAUSTED" : "INVITE_INVALID",
+      } }));
+      return;
+    }
     if (req.url === "/v1/realtime/client_secrets") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ value: "ek_wave2_secret", expires_at: Math.floor(Date.now() / 1000) + 300 }));
@@ -409,6 +428,21 @@ test("Wave-2 dual-runtime routes mint unmasked realtime credentials, route v2 MA
   assert.equal(orUpstream.auth, "Bearer sk-or-real-secret-key");
   assert.equal(orUpstream.body.model, "microsoft/mai-transcribe-2.5");
   assert.equal(orUpstream.body.provider, undefined, "myNames must not inject Vocabulary prompt on v2");
+
+  const trial = { id: "trial-rt", name: "Trial", kind: "openrouter", baseUrl: upstreamBase,
+    inviteExpiresAt: "2099-01-01T00:00:00Z", defaults: { stt: "gpt-transcribe" } };
+  saveProviders([trial], { inviteService: trial.id, roles: { stt: trial.id + "::gpt-transcribe" } });
+  saveProviderKey(trial.id, clientToken());
+  const beforeRefusals = upstreamCalls.length;
+  for (const status of [401, 402, 403, 429, 429]) {
+    const response = await fetch(srvBase + "/api/speech/realtime-session", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    const value = await response.json();
+    assert.equal(response.status, status, value.error);
+    if (status === 429) assert.match(value.error, /每分钟请求上限|per-minute/);
+  }
+  assert.equal(upstreamCalls.length - beforeRefusals, 4, "the second 429 is served from cooldown");
 
   // Privacy mode blocks /api/speech/realtime-session without outbound calls.
   const callsBeforePrivacy = upstreamCalls.length;

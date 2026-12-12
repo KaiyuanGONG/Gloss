@@ -38,6 +38,9 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let main = null;
 /** @type {BrowserWindow | null} */
 let floating = null;
+const CLICK_THROUGH_KEY = "CommandOrControl+Alt+Shift+T";
+let clickThroughKeyReady = false;
+let clickThrough = false;
 let floatingLayout = "full";
 const DEFAULT_FULL_SIZE = { width: 500, height: 640 };
 const DEFAULT_COMPACT_SIZE = { width: 500, height: 154, locked: false };
@@ -131,11 +134,22 @@ ipcMain.on("attention", () => {
   for (const win of [main, floating])
     if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true);
 });
-// Click-through: the mouse reaches the meeting app under the floating window
-// (moves still arrive, so hovering works). Ctrl+Alt+Shift+T turns it off.
-ipcMain.on("floating-click-through", (_, on) => {
-  if (floating && !floating.isDestroyed()) floating.setIgnoreMouseEvents(!!on, { forward: true });
-});
+// Never let a renderer enable click-through without a working escape key.
+// Restoring the mouse must work even when that key is no longer registered.
+function setFloatingClickThrough(on) {
+  if (!floating || floating.isDestroyed()) return false;
+  const enable = on && clickThroughKeyReady && globalShortcut.isRegistered(CLICK_THROUGH_KEY);
+  floating.setIgnoreMouseEvents(enable, { forward: true });
+  clickThrough = enable;
+  return enable;
+}
+ipcMain.handle("floating-click-through", (event, on) =>
+  event.sender === main?.webContents && setFloatingClickThrough(on === true),
+);
+function restoreFloatingMouse() {
+  setFloatingClickThrough(false);
+  if (main && !main.isDestroyed()) main.webContents.send("floating-mouse-restored");
+}
 // Choosing where saved meetings go, with the system's own folder dialog.
 ipcMain.handle("pick-folder", async (event, current) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
@@ -388,6 +402,7 @@ function createWindow(url) {
     // Typing in the meeting app's chat must not end up in Gloss.
     if (process.env.GLOSS_HIDE_WINDOWS !== "1") child.showInactive();
     floating = child;
+    clickThrough = false;
     sendFloatingState();
     let dragChangedCompactHeight = false;
     child.on("focus", () => child.flashFrame(false));
@@ -442,7 +457,10 @@ function createWindow(url) {
     }
     child.on("closed", () => {
       if (saveFloatingTimer) saveFloatingState();
-      if (floating === child) floating = null;
+      if (floating === child) {
+        floating = null;
+        clickThrough = false;
+      }
     });
   });
   main.on("focus", () => main?.flashFrame(false));
@@ -452,14 +470,13 @@ function createWindow(url) {
   void main.loadURL(url);
 }
 
-// Global shortcuts use Ctrl+Alt+Shift so they never take a key from the
-// meeting app (Teams and Zoom use Ctrl+Shift and Alt combinations).
+// Another application can already own any of these shortcuts.
 const SHORTCUTS = {
   "CommandOrControl+Alt+Shift+G": "floating",
   "CommandOrControl+Alt+Shift+H": "assist",
   "CommandOrControl+Alt+Shift+S": "capture",
   "CommandOrControl+Alt+Shift+L": "listen",
-  "CommandOrControl+Alt+Shift+T": "clickthrough",
+  [CLICK_THROUGH_KEY]: "clickthrough",
 };
 
 app.on("second-instance", () => {
@@ -474,6 +491,7 @@ app.whenReady().then(async () => {
       {
         label: "Gloss",
         submenu: [
+          { label: isZh ? "恢复悬浮窗鼠标操作" : "Restore floating window interaction", click: restoreFloatingMouse },
           ...(!app.isPackaged ? [
             { role: "reload", label: isZh ? "重新加载" : "Reload" },
             { role: "toggleDevTools", label: isZh ? "开发者工具" : "Toggle Developer Tools" },
@@ -489,9 +507,19 @@ app.whenReady().then(async () => {
   origin = new URL(url).origin;
   loadFloatingState();
   setupSession();
+  for (const [accelerator, name] of Object.entries(SHORTCUTS)) {
+    try {
+      const registered = globalShortcut.register(accelerator, () => {
+        // Recover in the main process even if the page ignores shortcut events.
+        if (name === "clickthrough" && clickThrough) return restoreFloatingMouse();
+        main?.webContents.send("shortcut", name);
+      });
+      if (name === "clickthrough") clickThroughKeyReady = registered;
+    } catch {
+      // A refused accelerator must not prevent registration of the others.
+    }
+  }
   createWindow(url);
-  for (const [accelerator, name] of Object.entries(SHORTCUTS))
-    globalShortcut.register(accelerator, () => main?.webContents.send("shortcut", name));
 });
 app.on("will-quit", () => {
   if (saveFloatingTimer) saveFloatingState();

@@ -20,6 +20,12 @@ export async function refreshInvitationSearch(config: AiConfig | null) {
   const current = useGlossStore.getState().config;
   if (!current || sequence !== searchRefresh || current.providers !== config.providers || current.privacy ||
       next.inviteService !== current.inviteService || next.search?.kind !== "trial") return;
+  const active = current.providers.find(p => p.id === current.inviteService);
+  const refreshed = next.providers.find(p => p.id === next.inviteService);
+  if (active && refreshed && (active.inviteExpiresAt !== refreshed.inviteExpiresAt || active.usable !== refreshed.usable)) {
+    useGlossStore.setState({ config: next, aiAvailable: next.available });
+    return;
+  }
   if (next.search.status !== current.search?.status || next.search.provider !== current.search?.provider ||
       next.search.usable !== current.search?.usable || next.search.name !== current.search?.name)
     useGlossStore.setState({ config: { ...current, search: next.search } });

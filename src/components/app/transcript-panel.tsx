@@ -2,18 +2,25 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ArrowDown,
   AudioLines,
+  Check,
   ChevronDown,
   ChevronRight,
   Headphones,
   Languages,
   ListChecks,
+  Maximize2,
   MessageSquareQuote,
+  Minimize2,
   MonitorPlay,
   RotateCcw,
   ArrowUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/components/ui/segmented";
 import { IconButton } from "./icon-button";
 import { SpeakerChip } from "./speaker-chip";
@@ -26,6 +33,8 @@ import { CAPTION_SCALES, useAppearance, type DisplayMode } from "@/lib/appearanc
 import { useInterpreter } from "@/lib/interpreter";
 import { interpretationBlocked, naturalVoiceCapable, refreshLocalVoice, unlockInterpreterAudio, warmInterpreterVoice } from "@/lib/interpreter-playback";
 import { formatCost } from "@/lib/ai";
+import { dataRoutes } from "@/lib/data-routes.mjs";
+import { useRouteEnv } from "@/lib/route-env";
 import { speakerText } from "@/lib/minutes.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
@@ -34,9 +43,12 @@ import type { SpeakerRef } from "@/lib/speech/contracts.ts";
 import { formatSpeakerDisplay } from "@/lib/speech/speaker-cluster.mjs";
 import {
   describedScreen,
+  isUtteranceDownstreamReady,
   openSettings,
   showScreens,
   useGlossStore,
+  useTranslationDrafts,
+  useInputLag,
   type Checkpoint,
   type ScreenCard,
   type Utterance,
@@ -69,7 +81,7 @@ function CaptionSize() {
       <IconButton
         label={t("字幕小一号", "Smaller captions")}
         size="icon-xs"
-        className="h-7 w-8 rounded-[7px]"
+        className="h-7 w-8 rounded-[7px] one:h-8"
         disabled={at === 0}
         onClick={() => step(-1)}
       >
@@ -78,7 +90,7 @@ function CaptionSize() {
       <IconButton
         label={t("字幕大一号", "Larger captions")}
         size="icon-xs"
-        className="h-7 w-8 rounded-[7px]"
+        className="h-7 w-8 rounded-[7px] one:h-8"
         disabled={at === CAPTION_SCALES.length - 1}
         onClick={() => step(1)}
       >
@@ -94,21 +106,82 @@ type Row =
   | { kind: "note"; at: number; c: Checkpoint };
 
 const voiceKey = (u: Utterance) => u.spk ?? u.speaker ?? "";
+// Keep the 2px caret and its 2px gap outside the text's measured width.
+// Otherwise the caret alone can wrap, then collapse the row on finalization.
+const captionCaret = "caret after:-mr-[4px]";
 
-export function TranscriptPanel() {
+function CaptureNotice() {
+  const { tr: t } = useTr();
+  const { mic, system } = useInputLag();
+  if (!mic && !system) return null;
+  const describe = (name: string, cause: "stalled" | "slow") => cause === "slow"
+    ? t(`${name}收音慢，可能有遗漏`, `${name} lagging. Some speech may be missing.`)
+    : t(`${name}暂时中断，正在恢复`, `${name} interrupted. Reconnecting…`);
+  return (
+    <p role="status" data-capture-notice className="mx-auto max-w-[836px] pb-1 text-[13px] leading-4 text-rec">
+      {[mic && describe(t("麦克风", "Mic"), mic.cause), system && describe(t("电脑声音", "Computer audio"), system.cause)]
+        .filter(Boolean).join(" · ")}
+    </p>
+  );
+}
+
+// The active pipeline can fall back to clips mid-meeting. A hybrid stream
+// also sends clips for revision, but already shows the first words live.
+const SpeechTiming = memo(function SpeechTiming() {
+  const { tr: t } = useTr();
+  const config = useGlossStore((s) => s.config);
+  const mode = useGlossStore((s) => s.v2Metrics?.active ? s.v2Metrics.mode : undefined);
+  const env = useRouteEnv();
+  if (!config || env.source === "demo") return null;
+  const route = dataRoutes(config, env).routes.find((r) => r.job === "stt");
+  if (!route || route.draft) return null;
+  const mixed = route.parts?.some((part) => part.how === "browser");
+  const how = mixed ? route.parts?.find((part) => part.channel === "system")?.how : route.how;
+  const segmented = mode ? mode === "chunked" || mode === "local" : how === "cloud" || how === "whisper";
+  if (!segmented || how === "browser") return null;
+  return (
+    <p data-segmented-speech className="mx-auto w-full max-w-[836px] pb-1 text-[13px] leading-5 text-muted">
+      {mixed
+        ? t("电脑声音分段听写，停顿后显示", "Computer audio appears after a pause.")
+        : t("分段听写，停顿后显示", "Captions appear after a pause.")}
+    </p>
+  );
+});
+
+type ReadingAnchor = { row: Element; offset: number; top: number };
+
+// Find the first visible row without walking a long meeting on each swipe.
+function readingAnchor(scroller: HTMLElement): ReadingAnchor | null {
+  const rows = scroller.querySelector("ol")?.children;
+  if (!rows) return null;
+  const top = scroller.getBoundingClientRect().top;
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid].getBoundingClientRect().bottom <= top) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows[low];
+  return row ? { row, offset: row.getBoundingClientRect().top - top, top: scroller.scrollTop } : null;
+}
+
+export function TranscriptPanel({ captionFocus, toggleFocus }: { captionFocus?: boolean; toggleFocus?: () => void } = {}) {
   const { summarizeNow } = useActions();
   const { lang, tr: t } = useTr();
   const utterances = useGlossStore((s) => s.utterances);
   const screens = useGlossStore((s) => s.screens);
   const checkpoints = useGlossStore((s) => s.checkpoints);
-  const interim = useGlossStore((s) => s.cloudDraft || s.interim);
-  const interimZh = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
+  const interim = useGlossStore((s) => !!(s.cloudDraft || s.interim));
   const listening = useGlossStore((s) => s.listening);
   const config = useGlossStore((s) => s.config);
   const display = useAppearance((s) => s.display);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastFollow = useRef<{ top: number; height: number; viewport: number } | null>(null);
+  const intentUntil = useRef(0);
+  const rowsChanging = useRef(false);
+  const anchor = useRef<ReadingAnchor | null>(null);
   const [behind, setBehind] = useState(false);
   const fresh = useFresh();
 
@@ -146,67 +219,163 @@ export function TranscriptPanel() {
     return out;
   }, [utterances, screens, checkpoints, config?.farField]);
   const lastNote = checkpoints.at(-1);
-  const unsummarized = utterances.filter((u) => u.at > (lastNote?.to ?? -Infinity)).length;
+  const unsummarized = utterances.filter((u) => u.at > (lastNote?.to ?? -Infinity) && isUtteranceDownstreamReady(u)).length;
 
-  // Stays at the newest line while the list grows (rows open their space
-  // over a few frames), unless the user has scrolled up to read.
+  // Two commits can collapse and restore the same list height before the
+  // browser paints. ResizeObserver won't fire in that case, even though
+  // the intermediate layout already moved the viewport up several lines.
+  useLayoutEffect(() => {
+    if (!stick.current) return;
+    rowsChanging.current = true;
+    const frame = requestAnimationFrame(() => {
+      rowsChanging.current = false;
+      const el = scrollerRef.current;
+      if (el && stick.current && performance.now() >= intentUntil.current &&
+          el.scrollTop !== lastFollow.current?.top) followToBottom(el);
+    });
+    return () => {
+      rowsChanging.current = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [rows, display, interim]);
+
+  // Wrapping a draft changes the list. Resizing the window or opening the
+  // on-screen keyboard can change only the viewport. Follow either one.
   useLayoutEffect(() => {
     const list = listRef.current,
       scroller = scrollerRef.current;
     if (!list || !scroller) return;
     const follow = () => {
-      if (stick.current) scroller.scrollTop = scroller.scrollHeight;
+      if (stick.current) {
+        // A wheel or touch gesture can move the viewport before its scroll
+        // event. Let the reader take control, even during a late revision.
+        if (performance.now() < intentUntil.current && lastFollow.current &&
+            scroller.scrollTop < lastFollow.current.top - 1 &&
+            scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop >= 8) {
+          handleScroll();
+          return;
+        }
+        return followToBottom(scroller);
+      }
+      // Safari may not anchor a scroller when earlier translations wrap.
+      // Do not counter a swipe or a native scroll adjustment already in flight.
+      const saved = anchor.current;
+      if (!saved?.row.isConnected || Math.abs(scroller.scrollTop - saved.top) > 1) return;
+      const delta = saved.row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - saved.offset;
+      if (Math.abs(delta) > 0.75) scroller.scrollTop += delta;
     };
     follow();
     const observer = new ResizeObserver(follow);
     observer.observe(list);
+    observer.observe(scroller);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    if (!stick.current) setBehind(true);
-  }, [rows.length]);
 
   // Jump to a sentence (from an action item or a citation); it glows briefly.
   const focusId = useGlossStore((s) => s.focusUtteranceId);
   useEffect(() => {
     if (!focusId) return;
-    stick.current = false;
-    const el = scrollerRef.current?.querySelector(`[data-utterance="${focusId}"]`);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // Let onScroll suspend following only if the citation moves us away.
+    const el = scrollerRef.current?.querySelector(`[data-utterance="${CSS.escape(focusId)}"]`);
+    if (el) markReadingIntent();
+    el?.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     const timer = setTimeout(() => useGlossStore.setState({ focusUtteranceId: null }), 2400);
     return () => clearTimeout(timer);
   }, [focusId]);
 
+  function followToBottom(el: HTMLDivElement) {
+    el.scrollTop = el.scrollHeight;
+    lastFollow.current = { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
+  }
+  function markReadingIntent() {
+    intentUntil.current = performance.now() + 800;
+  }
   function handleScroll() {
     const el = scrollerRef.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (stick.current) setBehind(false);
+    // The browser queues scroll events. Another word or translation may
+    // already have wrapped by the time our own event reaches React.
+    const prior = lastFollow.current;
+    if (stick.current && prior) {
+      const resized = prior.height !== el.scrollHeight || prior.viewport !== el.clientHeight;
+      // Replacing multiple drafts first shrinks the list, which can clamp
+      // scrollTop. By the time the browser fires scroll, the replacement
+      // may already have grown. This is not a swipe into previous captions.
+      if ((resized || rowsChanging.current) && performance.now() >= intentUntil.current) return followToBottom(el);
+      if (Math.abs(prior.top - el.scrollTop) <= 1) return;
+    }
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+    lastFollow.current = stick.current ? { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight } : null;
+    anchor.current = stick.current ? null : readingAnchor(el);
+    setBehind(!stick.current);
   }
   function jumpToLatest() {
     stick.current = true;
+    intentUntil.current = 0;
+    anchor.current = null;
     setBehind(false);
-    scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight, behavior: "smooth" });
+    // A native smooth scroll emits intermediate scroll events far from the
+    // bottom, which would turn following off again as the next words arrive.
+    const el = scrollerRef.current;
+    if (el) followToBottom(el);
   }
 
   const source = config?.meetingLang ?? "en",
     target = config?.targetLang ?? "zh";
   const mode = source === target ? "off" : (config?.translateMode ?? "full");
   const empty = rows.length === 0 && !interim;
+  const phase = interim ? "partial" : utterances.at(-1)?.captionStatus;
+  const phaseLabel = phase === "partial" ? t("识别中", "Live") : phase === "closed" ? t("待校对", "Revising") : null;
+  const pair = langLabel(source, lang) + (mode === "full" ? " → " + langLabel(target, lang)
+    : mode === "gloss" ? t(" · 只标难词", " · hard words glossed") : "");
+  const shortLang = (code: string) => lang === "en" ? code === "auto" ? "Auto" : code.toUpperCase() : langLabel(code, lang);
+  const shortPair = shortLang(source) + (mode === "full" ? " → " + shortLang(target) : "");
+  const displayOptions: { value: DisplayMode; label: string }[] = [
+    { value: "both", label: t("双语", "Both") },
+    { value: "target", label: t("译文", "Translation") },
+    { value: "source", label: t("原文", "Original") },
+  ];
 
   return (
-    <section data-tour="transcript" className="flex h-full min-h-0 flex-col bg-surface" aria-label={t("实时转写", "Live transcript")}>
+    <section data-tour="transcript" data-caption-focus={captionFocus || undefined}
+      className={cn("flex h-full min-h-0 flex-col bg-surface", captionFocus && "[&>form]:hidden")}
+      aria-label={t("实时转写", "Live transcript")}>
       {/* The same gutter as the list below keeps the two in line at any width. */}
       <header className="shrink-0 overflow-hidden px-4 [scrollbar-gutter:stable] md:px-8">
        <div className="mx-auto flex h-11 w-full max-w-[836px] items-center gap-2">
-        {/* Too narrow for the languages: they wrap out of sight instead of being cut short. */}
-        <div className="flex h-11 min-w-0 flex-1 flex-wrap content-start gap-x-2 overflow-hidden">
-          <h2 className="text-[15px] leading-[44px] font-semibold">{t("转写", "Transcript")}</h2>
-          <span className="text-[13px] leading-[44px] whitespace-nowrap text-faint">
-            {langLabel(source, lang)}
-            {mode === "full" && ` → ${langLabel(target, lang)}`}
-            {mode === "gloss" && ` · ${t("只标难词", "hard words glossed")}`}
-          </span>
+        <div className="flex h-11 min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          <h2 className="sr-only two:not-sr-only two:shrink-0 two:text-[15px] two:font-semibold">{t("转写", "Transcript")}</h2>
+          <span className="hidden truncate text-[13px] text-faint two:inline" title={pair}>{pair}</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label={t("字幕显示与语言", "Caption display and languages")} title={pair}
+                className="flex h-10 min-w-0 items-center gap-1 rounded-md text-left hover:bg-surface-2 two:hidden">
+                <span className="min-w-0">
+                  <span data-caption-phase={phase} className={cn("block truncate text-[14px] leading-[19px] font-semibold", phaseLabel && "text-brand")}>
+                    {phaseLabel || (mode !== "off" && display !== "both"
+                      ? displayOptions.find((o) => o.value === display)?.label : t("转写", "Captions"))}
+                  </span>
+                  <span className="block truncate text-[12px] leading-4 text-muted">{shortPair}</span>
+                </span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuLabel>{pair}</DropdownMenuLabel>
+              {mode !== "off" && <>
+                {displayOptions.map((option) => (
+                  <DropdownMenuItem key={option.value} className="h-10" aria-current={display === option.value}
+                    onSelect={() => useAppearance.getState().set({ display: option.value })}>
+                    <Check className={cn(display !== option.value && "invisible")} />{option.label}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+              </>}
+              <DropdownMenuItem className="h-10" onSelect={() => openSettings("language")}>
+                <Languages />{t("语言设置", "Language settings")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <InterpretButton />
@@ -226,27 +395,36 @@ export function TranscriptPanel() {
           {/* Nothing is translated: there is only the original to show. */}
           {mode !== "off" && <Segmented
             size="sm"
-            className="mx-1 hidden sm:inline-flex"
+            className="mx-1 hidden two:inline-flex"
             label={t("字幕显示", "Caption display")}
             value={display}
             onChange={(v) => useAppearance.getState().set({ display: v })}
-            options={[
-              { value: "both", label: t("双语", "Both") },
-              { value: "target", label: t("译文", "Translation") },
-              { value: "source", label: t("原文", "Original") },
-            ]}
+            options={displayOptions}
           />}
           <CaptionSize />
+          {toggleFocus && (
+            <IconButton label={captionFocus ? t("退出字幕专注", "Exit caption focus") : t("专注字幕", "Focus on captions")}
+              aria-pressed={!!captionFocus} onClick={toggleFocus}
+              className={cn("size-9", captionFocus && "bg-brand/10 text-brand")}>
+              {captionFocus ? <Minimize2 /> : <Maximize2 />}
+            </IconButton>
+          )}
         </div>
        </div>
+       {listening && <CaptureNotice />}
+       {listening && config?.speechPipeline && <SpeechTiming />}
       </header>
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollerRef}
           onScroll={handleScroll}
-          className="h-full overflow-y-auto [scrollbar-gutter:stable]"
+          onWheel={markReadingIntent}
+          onTouchMove={markReadingIntent}
+          onKeyDown={markReadingIntent}
+          onPointerDown={(e) => { if (e.target === e.currentTarget) markReadingIntent(); }}
+          className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable]"
         >
-          <div ref={listRef} className="mx-auto w-full max-w-[900px] px-4 pt-1 pb-8 md:px-8">
+          <div ref={listRef} className={cn("mx-auto w-full max-w-[900px] px-4 pt-1 md:px-8", empty ? "flex min-h-full items-center justify-center" : "pb-3 two:pb-8")}>
             {empty ? (
               <EmptyTranscript listening={listening} />
             ) : (
@@ -259,7 +437,7 @@ export function TranscriptPanel() {
                       follows={row.follows}
                       previousSpeakerRef={row.previousSpeakerRef}
                       display={display}
-                      fresh={fresh(row.at)}
+                      bilingual={mode === "full"}
                     />
                   ) : row.kind === "screen" ? (
                     <ScreenMarker key={row.s.id} s={row.s} shown={row.shown} fresh={fresh(row.s.readyAt ?? row.at)} />
@@ -267,16 +445,7 @@ export function TranscriptPanel() {
                     <NoteRow key={row.c.id} c={row.c} fresh={fresh(row.c.to)} />
                   ),
                 )}
-                {interim ? (
-                  <li className="arrive -mx-3 mt-3 rounded-xl px-3 py-2" aria-live="polite">
-                    <p className="flex h-6 items-center gap-1.5 text-[13px] font-medium text-rec">
-                      <span className="live-dot size-[7px] rounded-full bg-rec" />
-                      {t("正在听", "Listening")}
-                    </p>
-                    <p data-asr-draft="" className="caption-source caret text-muted">{interim}</p>
-                    {interimZh ? <p className="caption-target mt-0.5 text-fg/70">{interimZh}</p> : null}
-                  </li>
-                ) : null}
+                {interim && <InterimCaption display={display} bilingual={mode === "full"} />}
               </ol>
             )}
           </div>
@@ -295,6 +464,26 @@ export function TranscriptPanel() {
       </div>
       <Composer source={source} />
     </section>
+  );
+}
+
+// Browser and legacy recognizers update this single draft on every word.
+// Their deltas should not rebuild the timeline of earlier sentences.
+function InterimCaption({ display, bilingual }: { display: DisplayMode; bilingual: boolean }) {
+  const { tr: t } = useTr();
+  const interim = useGlossStore((s) => s.cloudDraft || s.interim);
+  const interimZh = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
+  return (
+    <li className="-mx-3 mt-2 rounded-xl px-3 pt-2 pb-1.5 [overflow-wrap:anywhere]" aria-live="polite">
+      <p className="flex h-6 items-center gap-1.5 text-[13px] font-medium text-rec">
+        <span className="live-dot size-[7px] rounded-full bg-rec" />
+        {t("正在听", "Listening")}
+      </p>
+      {(display !== "target" || !interimZh) && (
+        <p data-asr-draft="" className={cn(captionCaret, "text-muted", display === "both" && bilingual ? "caption-source" : "caption-solo")}>{interim}</p>
+      )}
+      {display !== "source" && interimZh ? <p className="caption-target mt-0.5 text-fg/70">{interimZh}</p> : null}
+    </li>
   );
 }
 
@@ -392,24 +581,26 @@ function Composer({ source }: { source: string }) {
 function EmptyTranscript({ listening }: { listening: boolean }) {
   const { tr: t } = useTr();
   const starting = useGlossStore((s) => s.starting);
+  const interrupted = useGlossStore((s) =>
+    Object.values(s.speechNotices).some(notice => notice && !notice.recovered));
   if (starting && !listening)
     return (
-      <div className="flex min-h-[calc(50vh/var(--ui-zoom,1))] items-center justify-center text-[15px] text-muted">
+      <div className="flex items-center justify-center py-4 text-[15px] text-muted">
         <span className="shimmer-text">{t("正在连接麦克风和识别服务", "Connecting the microphone and recognition")}</span>
       </div>
     );
   return (
-    <div className="flex min-h-[calc(50vh/var(--ui-zoom,1))] flex-col items-center justify-center gap-2 px-6 text-center">
+    <div className="flex flex-col items-center justify-center gap-2 px-6 py-4 text-center">
       <p className="flex items-center gap-2 text-[15px] font-medium text-fg">
-        {listening && <span className="live-dot size-2 rounded-full bg-rec" />}
-        {listening ? t("正在听", "Listening") : t("还没有内容", "Nothing yet")}
+        {listening && !interrupted && <span className="live-dot size-2 rounded-full bg-rec" />}
+        {listening && interrupted ? t("等待听写恢复", "Waiting for transcription")
+          : listening ? t("正在听", "Listening") : t("还没有内容", "Nothing yet")}
       </p>
       <p className="max-w-sm text-[15px] leading-relaxed text-muted">
-        {listening
-          ? t(
-              "有人说话后，几秒内这里会出现原文和译文。问句会被标出来，可以一键生成回复。",
-              "Within seconds of someone speaking, the original and its translation appear here. Questions are marked so you can draft a reply in one click.",
-            )
+        {listening && interrupted
+          ? t("收音仍在继续。请留意上方提示。", "Audio capture continues. Check the notice above.")
+          : listening
+          ? t("识别出的内容会显示在这里。", "Recognized speech will appear here.")
           : t("点右上角「开始」。", "Click Start in the toolbar.")}
       </p>
     </div>
@@ -492,9 +683,9 @@ const ScreenMarker = memo(function ScreenMarker({
       <span className="h-px flex-1 bg-line" />
      </div>
       {/* The same card as "this page", opened where the screen was shown. */}
-      <div className="disclosure" data-open={open}>
-        <div>
-          <div className="mt-2 flex gap-3 rounded-xl bg-bg px-3.5 py-3">
+      <div className="disclosure" data-open={open} inert={!open}>
+        <div className="min-w-0">
+          <div className="mt-2 flex gap-3 rounded-xl bg-bg px-3.5 py-3 max-sm:flex-col">
             <button
               type="button"
               onClick={() => setViewing(true)}
@@ -526,13 +717,13 @@ const UtteranceRow = memo(function UtteranceRow({
   follows,
   previousSpeakerRef,
   display,
-  fresh,
+  bilingual,
 }: {
   u: Utterance;
   follows: boolean;
   previousSpeakerRef?: SpeakerRef | null;
   display: DisplayMode;
-  fresh: boolean;
+  bilingual: boolean;
 }) {
   const { answerNow, retryTranslation, translateAnyway } = useActions();
   const { tr: t } = useTr();
@@ -550,41 +741,69 @@ const UtteranceRow = memo(function UtteranceRow({
     !!u.zh &&
     (isRunawayTranslation(u.translationLead ? u.translationLead + " " + u.en : u.en, u.zh, target) ||
       (u.status === "error" && !!u.error?.includes("模型输出超过长度限制")));
-  const translation = u.zh && !invalid ? u.zh : "";
+  const incomplete = u.status === "incomplete";
+  const translationIssue = invalid
+    ? t(invalidTranslationMessage, "The translation ran away and was discarded. Try again.")
+    : incomplete
+      ? t("译文可能不完整", "Translation may be incomplete")
+      : u.status === "error" ? u.error || t("翻译失败", "Translation failed") : null;
+  const preview = useTranslationDrafts(s => s[u.id]);
+  const liveText = preview?.source === u.en && u.captionStatus !== "partial" &&
+    !translationIssue && !u.zh ? preview.text : "";
+  const translation = u.zh && !invalid ? u.zh : liveText;
   // A glossed sentence (a language the user follows) has no translation line.
   const hasTarget = !joined && (!!translation || (u.status === "translating" && !u.glossed));
-  const showSource = display !== "target" || (!hasTarget && !joined);
-  const showTarget = display !== "source" && hasTarget;
+  // Keep the original in translation-only mode while waiting or when a
+  // partial result needs the reader to check it against the source.
+  const showSource = display !== "target" || (!joined && (!translation || !!translationIssue));
+  const showTarget = display !== "source" && hasTarget && (display !== "target" || !!translation);
+  // The text should not reflow just because recognition has finalized.
+  const expectsTranslation = bilingual && !u.glossed && u.lang !== target;
+  const secondary = display === "both" && (showTarget || joined || expectsTranslation);
   const headerOnly = joined && !showSource && !showTarget;
   if (headerOnly && follows) return null;
+  const askLabel = qaMode || u.isQuestion
+    ? lecture ? t("生成课堂回答", "Draft class answer") : t("生成回复", "Draft a reply")
+    : t("就这句提问", "Ask about this");
+  const translateLabel = t("翻译这句", "Translate");
+  // Hovering a sentence must not insert a new line into a moving transcript.
+  const timing = u.firstTokenMs === undefined ? undefined : [
+    u.model,
+    u.cached ? t("已缓存", "Cached") : t("首字", "First token") + " " + (u.firstTokenMs / 1000).toFixed(2) + "s",
+    u.totalMs !== undefined && !u.cached && t("完整", "Total") + " " + (u.totalMs / 1000).toFixed(2) + "s",
+    u.usage?.cost ? formatCost(u.usage.cost) : undefined,
+  ].filter(Boolean).join(" · ");
   const action = (
     <span className="ml-auto flex items-center gap-0.5">
       {u.glossed && !translation && u.status !== "translating" && (
         <button
           type="button"
+          aria-label={translateLabel}
+          title={translateLabel}
           onClick={() => translateAnyway(u.id)}
-          className="-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap text-muted [@media(hover:hover)]:opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100"
+          className={cn("inline-flex h-8 items-center justify-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap text-muted [@media(hover:hover)]:opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-surface-2 hover:text-fg focus-visible:opacity-100",
+            follows ? "w-8" : "-my-1")}
         >
-          <Languages className="size-3.5" />
-          {t("翻译这句", "Translate")}
+          <Languages className="size-4" />
+          {!follows && <span className="hidden two:inline">{translateLabel}</span>}
         </button>
       )}
       <button
         type="button"
+        data-action="ask-about-line"
+        aria-label={askLabel}
+        title={askLabel}
         onClick={() => answerNow(u.id)}
         className={cn(
-          "-my-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap transition-[opacity,background-color,color] focus-visible:opacity-100",
+          "inline-flex h-8 items-center justify-center gap-1 rounded-md px-2 text-[13px] whitespace-nowrap transition-[opacity,background-color,color] focus-visible:opacity-100",
+          follows ? "w-8" : "-my-1",
           u.isQuestion && !u.answered
             ? "font-medium text-brand hover:bg-brand/10"
             : "text-muted [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:bg-surface-2 hover:text-fg",
         )}
       >
-        <MessageSquareQuote className="size-3.5" />
-        {qaMode || u.isQuestion
-          ? lecture
-            ? t("生成课堂回答", "Draft class answer")
-            : t("生成回复", "Draft a reply")
-          : t("就这句提问", "Ask about this")}
+        <MessageSquareQuote className="size-4" />
+        {!follows && <span className="hidden two:inline">{askLabel}</span>}
       </button>
     </span>
   );
@@ -593,9 +812,9 @@ const UtteranceRow = memo(function UtteranceRow({
       data-utterance={u.id}
       data-caption-status={captionStatus}
       data-focused={focused || undefined}
+      title={timing}
       className={cn(
-        "group relative -mx-3 rounded-xl px-3 transition-colors duration-200",
-        fresh && "arrive",
+        "group relative -mx-3 flow-root rounded-xl px-3 [overflow-wrap:anywhere] transition-colors duration-200",
         follows ? "py-1" : headerOnly ? "mt-2 pt-2 pb-0" : "mt-2 pt-2 pb-1.5",
         u.isQuestion && "bg-warn/[0.05]",
         u.addressed && "bg-brand/[0.06]",
@@ -604,7 +823,7 @@ const UtteranceRow = memo(function UtteranceRow({
       )}
     >
       {follows ? (
-        <div className="absolute top-1 right-3 flex">{action}</div>
+        <div className="float-right ml-2 flex">{action}</div>
       ) : (
         // Wraps on narrow windows, so the reply button moves down a line instead of breaking.
         <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
@@ -614,7 +833,7 @@ const UtteranceRow = memo(function UtteranceRow({
           </time>
           {isDraft && (
             <span data-caption-draft className="rounded-full bg-surface-2 px-1.5 py-px text-[12px] font-medium whitespace-nowrap text-faint">
-              {u.captionStatus === "partial" ? t("识别中", "Live") : t("草稿", "Draft")}
+              {u.captionStatus === "partial" ? t("识别中", "Live") : t("待校对", "Revising")}
             </span>
           )}
           {u.addressed && (
@@ -635,14 +854,10 @@ const UtteranceRow = memo(function UtteranceRow({
         <p
           lang={u.lang && u.lang !== "auto" ? u.lang : undefined}
           className={cn(
-            isDraft
-              ? "caption-source text-faint"
-              : showTarget || (joined && display !== "source")
-                ? "caption-source text-muted"
-                : "caption-solo text-fg",
-            u.captionStatus === "partial" && "caret",
+            secondary ? "caption-source" : "caption-solo",
+            isDraft || secondary ? "text-muted" : "text-fg",
+            u.captionStatus === "partial" && captionCaret,
             !!u.notes?.length && "leading-[2.05]",
-            follows && "pr-28",
           )}
         >
           <TermText text={u.en} notes={u.notes} />
@@ -650,32 +865,22 @@ const UtteranceRow = memo(function UtteranceRow({
       )}
       {showTarget &&
         (translation ? (
-          <p lang={target} className={cn("caption-target mt-0.5", isDraft ? "text-fg/75" : "text-fg", u.status === "translating" && "caret")}>
+          <p lang={target} className={cn("caption-target mt-0.5", isDraft || liveText || translationIssue ? "text-fg/75" : "text-fg", (u.status === "translating" || liveText) && captionCaret)}>
             {translation}
           </p>
         ) : (
-          <p className="shimmer-text mt-0.5 text-[15px]">{t("正在翻译", "Translating")}</p>
+          <p className="caption-target shimmer-text mt-0.5">{t("正在翻译", "Translating")}</p>
         ))}
-      {!joined && (u.status === "error" || invalid) && (
+      {!joined && translationIssue && (
         <div className="mt-1 flex items-center gap-2">
-          <p className="text-[13px] text-danger">
-            {invalid ? t(invalidTranslationMessage, "The translation ran away and was discarded. Try again.") : u.error}
+          <p className={cn("text-[13px]", incomplete && !invalid ? "text-warn" : "text-danger")}>
+            {translationIssue}
           </p>
           <Button size="xs" variant="ghost" onClick={() => retryTranslation(u.id)}>
             <RotateCcw />
             {t("重新翻译", "Retry")}
           </Button>
         </div>
-      )}
-      {u.firstTokenMs !== undefined && (
-        <p
-          title={u.model}
-          className="h-0 overflow-hidden font-mono text-[12px] text-faint opacity-0 transition-[height,opacity] duration-200 group-hover:h-4 group-hover:opacity-100"
-        >
-          {u.cached ? t("已缓存", "Cached") : `${t("首字", "First token")} ${(u.firstTokenMs / 1000).toFixed(2)}s`}
-          {u.totalMs !== undefined && !u.cached ? ` · ${t("完整", "Total")} ${(u.totalMs / 1000).toFixed(2)}s` : ""}
-          {u.usage?.cost ? ` · ${formatCost(u.usage.cost)}` : ""}
-        </p>
       )}
     </li>
   );

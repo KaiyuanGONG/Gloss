@@ -29,7 +29,7 @@
 ## Choose your setup in 30 seconds
 
 1. **Try it free.** [Apply for a trial](https://meetgloss.com/#trial) with a ready-to-use model allowance. One invitation covers the Web App (PWA) and Windows Desktop App for **7 days from first activation**. Previewing the app and downloading the installer leave all seven days intact.
-2. **Bring your own API Key.** [Open the Web App (PWA)](https://app.meetgloss.com) or download the [Windows installer (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss.Setup.1.2.0.exe) or [portable build (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss-1.2.0-portable.exe) (also linked on the [invitation page](https://try.meetgloss.com)). Add your key under **Settings → AI services**.
+2. **Bring your own API Key.** [Open the Web App (PWA)](https://app.meetgloss.com) or download the [Windows installer (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss.Setup.1.2.5.exe) or [portable build (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss-1.2.5-portable.exe) (also linked on the [invitation page](https://try.meetgloss.com)). Add your key under **Settings → AI services**.
 3. **Run it on your computer.** [Start from source](#quick-start) or set up [free offline use with Whisper and a local model](docs/guide.md#privacy-mode).
 
 ## Why Gloss
@@ -179,7 +179,7 @@ npm test
 
 - **Fully offline privacy mode.** After model downloads, Whisper and Ollama or LM Studio keep meeting content on your computer or local network.
 - **Direct API Key connection.** Your device sends each model request directly to your provider.
-- **7-day trial gateway.** Forwards requests and counts usage without retaining audio, text or screenshots.
+- **7-day trial gateway.** Forwards requests and counts usage without retaining meeting audio, text or screenshots. Administrators can look up service issues by invitation. Details are kept for up to 7 days and daily totals for up to 30 days.
 
 Open **Settings → Where data goes** to see your active setup.
 

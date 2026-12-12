@@ -16,6 +16,7 @@ export async function translateStream({
   extra = "",
   context = "",
   preceding = "",
+  repair = "",
   preview = false,
   signal,
   send,
@@ -39,7 +40,7 @@ export async function translateStream({
         purpose: "translate",
         priority: preview ? "background" : "caption",
         ...(preview ? { retry: false } : {}),
-        ...translationMessages(input, source, target, extra, context, preceding),
+        ...translationMessages(input, source, target, extra, context, preceding, repair),
         // Leave ample tokens; the character guard stops expansion before it is
         // sent. Ordinary translations still stream immediately.
         maxTokens: Math.min(

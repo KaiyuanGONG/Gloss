@@ -323,8 +323,11 @@ function Note({ n, c, speakers }: { n: number; c: SavedMeeting["checkpoints"][nu
   );
 }
 
-/** An answer of the meeting, as its card looked, without anything to press but its screen. */
-function Answer({ a, i, nearest, meetingLang, onScreen }: { a: SavedAnswer; i: number; nearest: boolean; meetingLang: string; onScreen: (n: number) => void }) {
+/** Preserve what was asked at the time and link back to its corrected source. */
+function Answer({ a, i, nearest, meetingLang, onScreen, onSource }: {
+  a: SavedAnswer; i: number; nearest: boolean; meetingLang: string;
+  onScreen: (n: number) => void; onSource?: () => void;
+}) {
   const { lang, tr: t } = useTr();
   const explain = a.mode === "explain";
   const addressed = a.mode === "addressed";
@@ -360,6 +363,14 @@ function Answer({ a, i, nearest, meetingLang, onScreen }: { a: SavedAnswer; i: n
         <span className="text-faint tabular-nums">{formatClock(a.at).slice(0, 5)}</span>
       </header>
       <p className="mt-1.5 text-[15px] leading-snug font-semibold tracking-[-0.01em] break-words">{a.question}</p>
+      {a.sourceRevised && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-warn">
+          {t("原句已修订", "Source revised")}
+          {onSource && <Button size="xs" variant="ghost" className="h-8 text-brand" onClick={onSource}>
+            {t("查看修订后的原文", "View revised text")}
+          </Button>}
+        </div>
+      )}
       {chineseText && <AnswerMarkdown text={chineseText} className={cn("mt-2.5 text-[15px] leading-[1.65] text-fg/90", !explain && "answer-points")} />}
       {englishReply && (
         <div className="mt-3 rounded-xl bg-brand/[0.06] px-3.5 pt-2.5 pb-3 dark:bg-brand/[0.1]">
@@ -477,6 +488,7 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
   const events = useMemo(() => (meeting ? screenEvents(meeting) : []), [meeting]);
   // Answers in the order they were given, as the meeting is read from the top.
   const answers = useMemo(() => (meeting ? [...meeting.answers].sort((a, b) => a.at - b.at) : []), [meeting]);
+  const sourceLines = useMemo(() => new Map(meeting?.utterances.map((u, i) => [u.id, i])), [meeting]);
   // The meeting's recording, when one was kept: the bar under the transcript and "listen" on each line.
   const recording = useReplayAudio(meeting);
   const [dropAudio, setDropAudio] = useState(false);
@@ -701,6 +713,11 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
               i={i}
               nearest={i === nearest}
               meetingLang={meetingLang}
+              onSource={a.sourceRevised && a.utteranceId && sourceLines.has(a.utteranceId) ? () => {
+                const index = sourceLines.get(a.utteranceId)!;
+                if (!two) setSheet(false);
+                goTo(meeting.utterances[index].at, `line-${index}`, `[data-replay-line="${index}"]`);
+              } : undefined}
               onScreen={(n) => {
                 const screen = meeting.screens.find((s) => s.n === n);
                 if (screen) goTo(screen.at, `screen-${screen.at}`, `[data-at="${screen.at}"]`);

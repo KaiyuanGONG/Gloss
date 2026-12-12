@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import express from "express";
+import { createMailCenter } from "./invite-admin-mail.mjs";
 import { clientAddress } from "./invite-admin-auth.mjs";
 import { MAX_APPLICATION_NOTE_LENGTH, inviteError } from "./invite-store.mjs";
 
@@ -27,16 +28,11 @@ function formatQuotaLine({ metric, used, limit, ratio }) {
   if (metric === "budgetMicros") return `${name}：${formatUsd(used)} / ${formatUsd(limit)}（${pct}%）`;
   return `${name}：${used} / ${limit} 次（${pct}%）`;
 }
-function quotaAlertMessage(inviteId, profile, items) {
-  const profileName = quotaProfiles[profile] ?? profile;
-  const lines = items.map(formatQuotaLine);
-  const intro = "有试用邀请的额度使用已达到 80%。";
-  const footer = "系统未自动调整该邀请额度；同一邀请的同一项额度仅提醒一次。如需查看或调整，请打开 Gloss 邀请管理搜索上述编号。";
-  return {
-    subject: `Gloss 试用额度提醒（已达 80%）：${profileName} · ${inviteId.slice(-8)}`,
-    text: `${intro}\n\n邀请编号：${inviteId}\n试用档位：${profileName}\n达标项目：\n${lines.map((line) => `- ${line}`).join("\n")}\n\n${footer}`,
-    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><p>${htmlEscape(intro)}</p><p><strong>邀请编号：</strong>${htmlEscape(inviteId)}<br><strong>试用档位：</strong>${htmlEscape(profileName)}</p><ul>${lines.map((line) => `<li>${htmlEscape(line)}</li>`).join("")}</ul><p>${htmlEscape(footer)}</p></body></html>`,
-  };
+function quotaDetails(inviteId, profile, items) {
+  const name = quotaProfiles[profile] ?? profile;
+  const lines = items.map(item => "- " + formatQuotaLine(item)).join("\n");
+  return { suffix: name + " · " + inviteId.slice(-8),
+    details: `邀请编号：${inviteId}\n试用档位：${name}\n达标项目：\n${lines}` };
 }
 const mailbox = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const applicationId = /^[a-f0-9]{24}$/;
@@ -44,60 +40,11 @@ const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3
 const resendEmails = "https://api.resend.com/emails";
 const mailIdPattern = /^[a-z0-9_-]{1,128}$/i;
 const mailStatuses = new Set(["sent", "delivered", "delivery_delayed", "bounced", "complained", "failed", "suppressed", "opened", "clicked"]);
-const htmlEscape = (value) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 function optionalHttps(value) {
   if (!value) return null;
   const url = URL.parse(value);
   return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
-}
-
-function approvalMessage(link, language, { douyinUrl, xiaohongshuUrl } = {}) {
-  const escapedLink = htmlEscape(link);
-  const socialItems = [
-    ...(douyinUrl ? [[language === "en" ? "Douyin" : "抖音", douyinUrl]] : []),
-    ...(xiaohongshuUrl ? [[language === "en" ? "Xiaohongshu" : "小红书", xiaohongshuUrl]] : []),
-  ];
-  if (language === "en") {
-    const intro = "Your Gloss trial invitation is ready.";
-    const button = "Open Gloss and activate your trial";
-    const duration = "Your 7 days start with the first activation. Use the same invitation in the Web App (PWA) and the Windows Desktop App.";
-    const socialText = socialItems.length
-      ? `\n\nDemo videos & guides:\n${socialItems.map(([name, url]) => `${name}: ${url}`).join("\n")}`
-      : "";
-    const socialHtml = socialItems.length
-      ? `<p>Demo videos &amp; guides: ${socialItems.map(([name, url]) => `<a href="${htmlEscape(url)}">${htmlEscape(name)}</a>`).join(" · ")}</p>`
-      : "";
-    const footer = "If you did not request this invitation, you can ignore this email. Reply here if you need help.";
-    return {
-      subject: "Your 7-day Gloss trial invitation",
-      text: `${intro}\n\n${button}\n${link}\n\n${duration}${socialText}\n\n${footer}`,
-      html: `<!doctype html><html lang="en"><body><p>${intro}</p><p><a href="${escapedLink}">${button}</a></p><p>${escapedLink}</p><p>${duration}</p>${socialHtml}<p>${footer}</p></body></html>`,
-    };
-  }
-  const intro = "这是你在 meetgloss.com 提交申请后收到的专属 7 天体验邀请。";
-  const duration = "体验从首次激活起计 7 天，在线网页版（PWA）和 Windows 桌面版可共用这一邀请。";
-  const socialText = socialItems.length
-    ? `\n\n实机演示与使用指南：\n${socialItems.map(([name, url]) => `${name}：${url}`).join("\n")}`
-    : "";
-  const socialHtml = socialItems.length
-    ? `<p>实机演示与使用指南：${socialItems.map(([name, url]) => `<a href="${htmlEscape(url)}" style="color:#2454a0">${htmlEscape(name)}</a>`).join(" · ")}</p>`
-    : "";
-  const footer = "如非本人申请，请直接忽略此邮件。有疑问可直接回复本邮件联系我们。";
-  const button = "打开 Gloss 开始体验";
-  return {
-    subject: "你在 Gloss 申请的 7 天免费体验已开通",
-    text: `${intro}\n\n${button}\n${link}\n\n${duration}${socialText}\n\n${footer}`,
-    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body style="font:16px/1.6 sans-serif;color:#20242a">
-<main style="max-width:560px;margin:24px auto;padding:0 16px">
-<p>${intro}</p>
-<p><a href="${escapedLink}" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#2454a0;color:#fff;text-decoration:none">${button}</a></p>
-<p>如果按钮无法打开，请复制完整链接。<br><span style="overflow-wrap:anywhere">${escapedLink}</span></p>
-<p>${duration}</p>
-${socialHtml}
-<p>${footer}</p>
-</main></body></html>`,
-  };
 }
 
 function approvalSettings(body, profile, snapshot) {
@@ -157,6 +104,7 @@ export function createInviteApplications({
   const authorization = "Bearer " + resendKey;
   const sending = new Map();
   let pendingRefresh;
+  let pendingManual;
   let sendingOnlyUntil = 0;
   let retryStatusAfter = 0;
 
@@ -176,6 +124,7 @@ export function createInviteApplications({
       redirect: "error",
       signal,
     });
+    let providerStatus;
     try {
       let response = await post(message);
       if (response.status === 409 && legacyMessage) {
@@ -187,10 +136,17 @@ export function createInviteApplications({
         const { id } = await response.json();
         if (typeof id === "string" && mailIdPattern.test(id)) return id;
       } else {
+        providerStatus = response.status;
         await response.body?.cancel();
       }
     } catch { /* Keep mail provider responses and credentials out of gateway errors. */ }
-    throw inviteError(502, "邮件发送失败，请重试。");
+    // A gateway can fail after handing the message to the provider. Only a
+    // definite refusal is safe to retry with a new adjustment idempotency key.
+    const rejected = [400, 401, 402, 403, 404, 405, 413, 415, 422, 429].includes(providerStatus);
+    throw Object.assign(inviteError(502, rejected
+      ? "邮件发送失败，请重试。 / The provider rejected this message. Please retry."
+      : "投递结果待核实，请先查询服务商。 / Check with the provider before resending."),
+    { providerStatus, rejected });
   }
 
   function sendOnce(id, key, operation) {
@@ -204,16 +160,20 @@ export function createInviteApplications({
     return pending;
   }
 
-  async function refreshMailStatus() {
+  const center = createMailCenter({ store, secret, send, sender, readEmail, socials });
+  void center.resume().catch(() => console.warn("Queued trial notifications could not be resumed."));
+
+  async function refreshMailStatus(includeAdmin = false) {
     if (sendingOnlyUntil > Date.now()) return { sendingOnly: true, unavailable: false };
     if (retryStatusAfter > Date.now()) return { sendingOnly: false, unavailable: true };
-    const pending = store.listPendingMail();
+    const pending = [...store.listPendingMail(), ...store.mail.pending(includeAdmin)];
+    if (includeAdmin) pending.push(...store.mail.rechecks());
     const signal = AbortSignal.timeout(4000);
     let sendingOnly = false;
     let throttled = false;
     let unavailable = false;
 
-    async function check({ id, mailId }) {
+    async function check({ id, mailId, recheck }) {
       let status = null;
       try {
         const response = await sendFetch(`${resendEmails}/${encodeURIComponent(mailId)}`, {
@@ -235,6 +195,9 @@ export function createInviteApplications({
       } catch { /* Keep the previously recorded event when a lookup fails. */ }
       if (!sendingOnly) {
         unavailable ||= status === null;
+        // A later poll may return a stale "sent" or "delivered" event. A
+        // positive receipt is only superseded here by a delivery prohibition.
+        if (recheck && !["bounced", "complained", "suppressed"].includes(status)) status = null;
         store.updateMailStatus(id, mailId, status);
       }
     }
@@ -250,7 +213,25 @@ export function createInviteApplications({
     return { sendingOnly, unavailable: !sendingOnly && (unavailable || signal.aborted) };
   }
 
+  function sync(includeAdmin = false) {
+    if (pendingManual) return pendingManual;
+    if (includeAdmin) {
+      // An in-flight applications lookup does not include late complaints.
+      pendingManual = Promise.resolve(pendingRefresh).then(() => refreshMailStatus(true))
+        .finally(() => { pendingManual = undefined; });
+      return pendingManual;
+    }
+    pendingRefresh ??= refreshMailStatus().finally(() => { pendingRefresh = undefined; });
+    return pendingRefresh;
+  }
+  function page(before) {
+    const result = store.applicationPage(before);
+    for (const item of result.items) if (item.inviteId) item.mailRecipient = center.recipient(item.inviteId);
+    return result;
+  }
+
   return {
+    center,
     invitationLinkForApplication(id, codeHash) {
       if (!applicationId.test(id) || typeof codeHash !== "string") return null;
       const { code, link } = invitation(id);
@@ -267,7 +248,8 @@ export function createInviteApplications({
       for (const [inviteId, { profile, items }] of byInvite) {
         const metrics = items.map((item) => item.metric).sort().join("+");
         try {
-          await send(sender, quotaAlertMessage(inviteId, profile, items), `invite-quota-alert/${inviteId}/${metrics}`);
+          await center.sendTracked({ key: `invite-quota-alert/${inviteId}/${metrics}`, kind: "quota",
+            inviteId, to: sender, variables: quotaDetails(inviteId, profile, items) });
         } catch {
           console.warn("Quota threshold alert email was not accepted.");
         }
@@ -302,12 +284,9 @@ export function createInviteApplications({
         res.status(202).json({ ok: true });
         if (id) {
           try {
-            const intro = `${email}（${regions[region]}）申请试用。请打开 Gloss 邀请管理查看。`;
-            const text = note ? `${intro}\n\n申请备注：\n${note}` : intro;
-            const html = note
-              ? `<p>${htmlEscape(intro)}</p><p><strong>申请备注：</strong><br>${htmlEscape(note).replace(/\r?\n/g, "<br>")}</p>`
-              : `<p>${htmlEscape(intro)}</p>`;
-            await send(sender, { subject: "Gloss 收到新的试用申请", text, html }, "invite-notice/" + id);
+            const details = `${email}（${regions[region]}）申请试用。` + (note ? "\n\n申请备注：\n" + note : "");
+            await center.sendTracked({ key: "invite-notice/" + id, kind: "application",
+              applicationId: id, to: sender, variables: { details } });
           } catch {
             console.warn("The trial application was saved, but its notification email was not accepted.");
           }
@@ -315,11 +294,11 @@ export function createInviteApplications({
       });
     },
     registerAdmin(app, api) {
-      app.get(api + "/applications", (req, res) => res.json(store.applicationPage(req.query.before)));
+      center.register(app, api, sync);
+      app.get(api + "/applications", (req, res) => res.json(page(req.query.before)));
       app.post(api + "/applications/mail-status", async (req, res) => {
-        pendingRefresh ??= refreshMailStatus().finally(() => { pendingRefresh = undefined; });
-        const result = await pendingRefresh;
-        res.json({ ...store.applicationPage(req.body?.before), ...result });
+        const result = await sync();
+        res.json({ ...page(req.body?.before), ...result });
       });
       app.post(api + "/applications/:id/reject", (req, res) => {
         if (!applicationId.test(req.params.id)) throw inviteError(400, "无效的试用申请编号。");
@@ -332,15 +311,17 @@ export function createInviteApplications({
         if (!applicationId.test(id) || !profiles.has(profile))
           throw inviteError(400, "请选择可用的试用路线。");
         const { code, link } = invitation(id);
-        const approval = store.approveApplication(id, { code, profile, ...approvalSettings(req.body, profile, snapshot) });
+        const approval = store.approveApplication(id, { code, profile, regionOverride: req.body?.regionOverride === true,
+          ...approvalSettings(req.body, profile, snapshot) });
         const key = "invite-approval/" + id;
         if (!approval.sent) await sendOnce(id, key, async () => {
           const legacyMessage = {
             subject: "你的 Gloss 7 天试用邀请",
             text: `你的 Gloss 试用申请已通过。\n\n${link}\n\n首次激活起可用 7 天，可以用同一邀请在网页版和 Windows 客户端试用。需要帮助可以直接回复这封邮件。`,
           };
-          const mailId = await send(approval.email, approvalMessage(link, approval.language, socials), key,
-            approval.language === "en" ? undefined : legacyMessage);
+          const mailId = await center.sendTracked({ key, kind: "approval", language: approval.language,
+            applicationId: id, to: approval.email, variables: { link, ...socials },
+            legacy: approval.language === "en" ? undefined : legacyMessage });
           store.markApplicationSent(id, mailId);
         });
         res.json({ ok: true });
@@ -363,7 +344,8 @@ export function createInviteApplications({
         if (!store.hasCompletedApplicationResend(id, resendRequestId)) {
           const key = `invite-resend/${id}/${resendRequestId}`;
           await sendOnce(id, key, async () => {
-            const mailId = await send(email, approvalMessage(link, language, socials), key);
+            const mailId = await center.sendTracked({ key, kind: "resend", language,
+              applicationId: id, to: email, variables: { link, ...socials } });
             store.markApplicationSent(id, mailId, { resendRequestId });
           });
         }

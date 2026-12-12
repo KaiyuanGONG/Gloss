@@ -699,6 +699,97 @@ test("TranslationService skips transport on normalized cache hits and only reque
   assert.equal(calls.length, 4);
 });
 
+test("Translation cache follows the last two context lines while preserving each source spelling", async () => {
+  const calls = [];
+  const service = new TranslationService({
+    transport: async ({ payload }) => {
+      calls.push(payload);
+      return { translations: payload.sentences.map(() =>
+        payload.context?.includes("We need a loan.") ? "银行" : payload.context ? "河岸" : "岸") };
+    },
+  });
+  const translate = (context, sentences = ["Bank."]) => service.translate({ sentences, context });
+  const loan = await translate(["We need a loan."], ["Bank.", "bank", "BANK"]);
+  assert.deepEqual(loan.perSentence.map(x => x.source), ["Bank.", "bank", "BANK"]);
+  assert.deepEqual(calls[0].sentences, ["Bank."]);
+  assert.equal((await translate(["Walk along the river."])).text, "河岸");
+  assert.equal((await translate(["We need a loan."])).text, "银行");
+  assert.equal((await translate(["ignored", "Look here.", "Walk along the river."])).text, "河岸");
+  assert.equal((await translate(["new", " Look here. ", "Walk along the river."])).perSentence[0].cached, true);
+  assert.equal((await translate()).text, "岸");
+  assert.equal((await translate([" ", ""])).perSentence[0].cached, true);
+  assert.equal(calls.length, 4);
+});
+
+test("Identical pending captions share work without sharing cancellation or crossing contexts", async () => {
+  const calls = [];
+  const service = new TranslationService({
+    transport: ({ payload, signal }) => {
+      const { promise, resolve } = Promise.withResolvers();
+      calls.push({ payload, signal, resolve });
+      return promise;
+    },
+  });
+  const a = new AbortController(), b = new AbortController();
+  const translate = (text, context, signal) => service.translate({ sentences: [text], context: [context], signal });
+  const first = translate("Bank.", "A loan.", a.signal);
+  const second = translate("bank", "A loan.", b.signal);
+  const other = translate("Bank.", "A river.");
+  assert.equal(calls.length, 2);
+  a.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  assert.equal(calls[0].signal.aborted, false, "another row still needs this translation");
+  calls[1].resolve(["河岸"]);
+  assert.equal((await other).text, "河岸");
+  calls[0].resolve(["银行"]);
+  const result = await second;
+  assert.equal(result.sourceText, "bank");
+  assert.equal(result.text, "银行");
+  assert.equal((await translate("Bank.", "A river.")).text, "河岸");
+  assert.equal(calls.length, 2);
+});
+
+test("Canceling the last translation subscriber stops the transport and a late reply cannot poison a retry", async () => {
+  const calls = [];
+  const service = new TranslationService({
+    transport: ({ signal }) => {
+      const { promise, resolve } = Promise.withResolvers();
+      calls.push({ signal, resolve });
+      return promise;
+    },
+  });
+  const controller = new AbortController();
+  const request = { sentences: ["The bank is closed."] };
+  const canceled = service.translate(request, { signal: controller.signal });
+  controller.abort();
+  assert.ok(calls[0].signal.aborted);
+  const retry = service.translate(request);
+  assert.equal(calls.length, 2);
+  calls[1].resolve(["银行关门了。"]);
+  assert.equal((await retry).status, "final");
+  calls[0].resolve(["旧译文"]);
+  await assert.rejects(canceled, { name: "AbortError" });
+  await flushMicrotasks();
+  assert.equal((await service.translate(request)).text, "银行关门了。");
+});
+
+test("A failed translation is released and a synchronous retry keeps the original source variants", async () => {
+  let sends = 0;
+  const service = new TranslationService({
+    fallbackModel: "",
+    transport: () => ++sends === 1 ? Promise.reject(new Error("unavailable")) : ["我们出发。"],
+  });
+  const request = { sentences: ["Let's go.", "let's go"] };
+  const failed = await service.translate(request);
+  assert.equal(failed.status, "error");
+  assert.deepEqual(failed.perSentence.map(x => x.source), request.sentences);
+  assert.equal(service.cacheSize, 0);
+  const retry = await service.translate(request);
+  assert.equal(retry.status, "final");
+  assert.deepEqual(retry.perSentence.map(x => x.source), request.sentences);
+  assert.equal(sends, 2);
+});
+
 test("End-to-end TranscriptAssembler + TranslationService pipeline handles early close, merge, and refine cleanly", async () => {
   const transportCalls = [];
   const translationService = new TranslationService({

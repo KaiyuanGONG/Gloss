@@ -71,6 +71,7 @@ export class UsageGovernor {
     this._totalRequests = 0;
     /** @type {GovernorAction} */
     this._action = "ok";
+    this._pressure = new Map();
   }
 
   /** @returns {GovernorAction} */
@@ -94,7 +95,7 @@ export class UsageGovernor {
 
   /**
    * Record an audio transcription upload and/or cost report.
-   * @param {{ audioMsSent?: number, requests?: number, costUsd?: number }} entry
+   * @param {{ audioMsSent?: number, wireAudioMsSent?: number, requests?: number, costUsd?: number }} entry
    * @param {number} [at]
    * @returns {GovernorAction}
    */
@@ -109,11 +110,15 @@ export class UsageGovernor {
       ? entry.costUsd
       : 0;
 
-    this._usageEvents.push({ at, audioMsSent, requests, costUsd });
+    // Providers can round billable seconds up per turn. The upload guard
+    // measures actual PCM duration, while cost and usage retain billed units.
+    const wireMs = Number.isFinite(entry.wireAudioMsSent) && entry.wireAudioMsSent >= 0
+      ? entry.wireAudioMsSent : audioMsSent;
+    this._usageEvents.push({ at, audioMsSent: wireMs, requests, costUsd });
     this._totalAudioMsSent += audioMsSent;
     this._totalRequests += requests;
     this._totalCostUsd += costUsd;
-    return this.evaluate(at);
+    return this.evaluate(at, "usage");
   }
 
   /**
@@ -126,7 +131,7 @@ export class UsageGovernor {
     if (typeof wallMs === "number" && Number.isFinite(wallMs) && wallMs > 0) {
       this._heardEvents.push({ at, wallMs });
     }
-    return this.evaluate(at);
+    return this.evaluate(at, "heard");
   }
 
   /**
@@ -137,7 +142,7 @@ export class UsageGovernor {
    */
   setBacklog(count, at = this._now()) {
     this._backlogSegments = typeof count === "number" && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-    return this.evaluate(at);
+    return this.evaluate(at, "backlog");
   }
 
   /**
@@ -147,7 +152,7 @@ export class UsageGovernor {
    */
   recordReconnect(at = this._now()) {
     this._reconnects.push(at);
-    return this.evaluate(at);
+    return this.evaluate(at, "reconnects");
   }
 
   /**
@@ -161,6 +166,7 @@ export class UsageGovernor {
       return this.recordUsage(
         {
           audioMsSent: event.audioMsSent,
+          wireAudioMsSent: event.wireAudioMsSent,
           requests: event.requests,
           costUsd: event.costUsd,
         },
@@ -168,6 +174,17 @@ export class UsageGovernor {
       );
     }
     return this._action;
+  }
+
+  // A preview duplicates the prefix of a future final. Reserve that final
+  // first and never compete with queued speech for a request slot.
+  canPreview(durationMs) {
+    const snap = this.snapshot();
+    // A formerly dual session may now have only its batch engine left.
+    const limits = this.mode === "dual" ? DEFAULT_USAGE_LIMITS_CHUNKED : this.limits;
+    return this.action === "ok" && snap.backlogSegments === 0 &&
+      snap.requestsPerMin + 2 <= Math.min(limits.maxRequestsPerMin, this.limits.maxRequestsPerMin) &&
+      snap.audioMsSent5Min + 2 * durationMs <= snap.wallMsHeard5Min * Math.min(limits.maxUploadRatio, this.limits.maxUploadRatio);
   }
 
   /**
@@ -245,7 +262,7 @@ export class UsageGovernor {
    * @param {number} [at]
    * @returns {GovernorAction}
    */
-  evaluate(at = this._now()) {
+  evaluate(at = this._now(), cause = "tick") {
     const snap = this.snapshot(at);
     /** @type {GovernorAction} */
     let next = this._action;
@@ -253,11 +270,26 @@ export class UsageGovernor {
     if (snap.costExceeded) {
       next = "pause-capture";
     } else if (snap.breaches.length > 0) {
-      const idx = GOVERNOR_ACTIONS.indexOf(this._action);
-      const nextIdx = Math.min(GOVERNOR_ACTIONS.length - 1, idx + 1);
-      next = GOVERNOR_ACTIONS[nextIdx];
+      // One upload can synchronously trigger several queue and clock updates.
+      // Only a new breach or materially worse pressure advances the ladder.
+      const levels = {
+        "upload-ratio": snap.uploadRatio,
+        "request-rate": snap.requestsPerMin,
+        backlog: snap.backlogSegments,
+        reconnects: snap.reconnects10Min,
+      };
+      const increasing = snap.breaches.some(key => {
+        if (cause !== (key === "upload-ratio" || key === "request-rate" ? "usage" : key)) return false;
+        const previous = this._pressure.get(key);
+        return previous === undefined || levels[key] > previous && levels[key] >= previous * 1.25;
+      });
+      if (increasing) {
+        for (const key of snap.breaches) this._pressure.set(key, Math.max(levels[key], this._pressure.get(key) ?? 0));
+        next = GOVERNOR_ACTIONS[Math.min(GOVERNOR_ACTIONS.length - 1, GOVERNOR_ACTIONS.indexOf(this._action) + 1)];
+      }
     } else {
       next = "ok";
+      this._pressure.clear();
     }
 
     if (next !== this._action) {
@@ -274,6 +306,7 @@ export class UsageGovernor {
     this._usageEvents = [];
     this._heardEvents = [];
     this._reconnects = [];
+    this._pressure.clear();
     this._backlogSegments = 0;
     this._totalCostUsd = 0;
     this._totalAudioMsSent = 0;

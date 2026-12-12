@@ -3,13 +3,23 @@
 // gets them translated on the way out. A message without a translation is
 // left as it is, and messages from model providers are usually English already.
 
+import { rateLimitMessage } from "../src/lib/invite-rate-limit.mjs";
+
 /** Messages without variable parts. */
 const EXACT = new Map([
+  ["请先核对申请人的使用地区，再确认选用其他服务。", "Check the applicant’s region before confirming a different service."],
+  ["缺少已关联的申请邮箱。 / No confirmed application address.", "No confirmed application address."],
+  ["邀请已撤销。 / Invitation revoked.", "Invitation revoked."],
+  ["曾退信或投诉，已暂停通知。 / Delivery blocked after bounce or complaint.", "Delivery blocked after bounce or complaint."],
+  ["欢迎回来！", "Welcome back!"],
+  ["AI 服务已切换，请重试。", "The AI service changed. Please try again."],
+  ["无法安全访问截图目录。", "Cannot safely access the screenshots folder."],
   ["隐私模式下只能使用已缓存的语音包。", "Privacy mode requires a cached voice pack."],
   ["隐私模式下只能使用已缓存的本机文字识别模型。", "Privacy mode requires a cached OCR model."],
   ["模型没有返回这段会议的小结。", "The model returned no notes for this part of the meeting."],
   ["模型没有返回可用的会后整理。", "The model returned no usable minutes."],
   ["模型没有返回可用的邮件。", "The model returned no usable email."],
+  ["邮件发送失败，请重试。 / The provider rejected this message. Please retry.", "The provider rejected this message. Please retry."],
   ["还没有会后整理，请先生成。", "There are no minutes yet. Make them first."],
   ["这场会议已移出会议库。", "This meeting is no longer in the library."],
   ["七天邀请已到期。请在 AI 服务里使用新邀请码或选择自己的服务。", "Your seven-day invitation has expired. Redeem a new invitation or choose your own service in AI services."],
@@ -238,6 +248,8 @@ const EXACT = new Map([
 
 /** Messages with variable parts; `en` gets the captured parts, already translated. */
 const PATTERNS = [
+  [/^(这份邀请已达到每分钟请求上限|服务暂时限流)。请(?:在 (\d+) 秒后|稍后)重试。$/, (reason, seconds) =>
+    rateLimitMessage(reason.startsWith("这份邀请"), Number(seconds) || 0, "en")],
   [/^「([\s\S]+)」（([a-f0-9]{24})）仍有请求在处理，请取消勾选或稍后重试。$/, (label, id) =>
     `“${label}” (${id}) still has a request in progress. Deselect it or try again later.`],
   [/^连不上联网查询服务（(.*)）。$/, (name) => `Cannot reach the web search service (${name}).`],

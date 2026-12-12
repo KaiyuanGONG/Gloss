@@ -147,9 +147,10 @@ export function trimTranscriptOverlap(existing, incoming) {
  * for pre-roll extraction and disconnect recovery.
  */
 export class AudioRingBuffer {
-  /** @param {{ maxDurationMs?: number }} [options] */
-  constructor({ maxDurationMs = DEFAULT_RING_BUFFER_MS } = {}) {
+  /** @param {{ maxDurationMs?: number, onEvict?: (entry: RingEntry) => void }} [options] */
+  constructor({ maxDurationMs = DEFAULT_RING_BUFFER_MS, onEvict } = {}) {
     this._maxDurationMs = Math.max(0, maxDurationMs);
+    this._onEvict = onEvict;
     /** @type {RingEntry[]} */
     this._entries = [];
     this._totalDurationMs = 0;
@@ -195,6 +196,7 @@ export class AudioRingBuffer {
     ) {
       const removed = this._entries.shift();
       if (removed) {
+        this._onEvict?.(removed);
         this._totalDurationMs -= (removed.samples.length / removed.sampleRate) * 1000;
       }
     }
@@ -247,6 +249,7 @@ export class AudioRingBuffer {
  * @property {string} preReconnectPrefix
  * @property {boolean} needsSeamDedupe
  * @property {number | null} lastInputSample
+ * @property {{start: number, end: number}} [lost]
  */
 
 /**
@@ -317,6 +320,16 @@ export class StreamingEngine {
 
     this._ringBuffer = new AudioRingBuffer({
       maxDurationMs: options.ringBufferMs ?? DEFAULT_RING_BUFFER_MS,
+      onEvict: entry => {
+        // Only a frame assigned to speech and never sent is a definite loss.
+        // Do not infer dropped words from a late or missing vendor response.
+        if (entry.sent || !entry.segmentId) return;
+        const segment = this._segmentsById.get(entry.segmentId);
+        if (!segment || segment.state === "finalized") return;
+        if (segment.lost && Math.abs(entry.at - segment.lost.end) > 0.1) this._reportLost(segment);
+        if (!segment.lost) segment.lost = { start: entry.at, end: entry.endAt };
+        else segment.lost.end = entry.endAt;
+      },
     });
 
     /** @type {StreamingState} */
@@ -473,7 +486,7 @@ export class StreamingEngine {
     try {
       await this._openTransport(false);
     } catch (error) {
-      const speechError = this.classifyError(error);
+      const speechError = error?.speechError ?? this.classifyError(error);
       this._emitEvent({ type: "engine-error", error: speechError });
       this._cleanupTransport();
       this._setState("closed");
@@ -715,6 +728,7 @@ export class StreamingEngine {
         this._emitEvent({
           type: "usage",
           audioMsSent: reportedAudioMs,
+          wireAudioMsSent: seg.wireAudioMsSent,
           requests: 1,
         });
       }
@@ -869,6 +883,7 @@ export class StreamingEngine {
     if (code === 4402 || code === 4002) {
       return {
         kind: "quota",
+        ...(code === 4002 ? { sessionLimit: true } : {}),
         retryable: false,
         status: 402,
         vendor: this.vendor,
@@ -990,9 +1005,17 @@ export class StreamingEngine {
     await new Promise((resolve, reject) => {
       let settled = false;
       let lastError = null;
+      const handshake = this._setTimeout(() => {
+        if (settled) return;
+        settle(reject, Object.assign(new Error("Realtime connection timed out."), {
+          kind: "timeout", retryable: true,
+        }));
+        this._cleanupTransport();
+      }, 8000);
       const settle = (fn, arg) => {
         if (settled) return;
         settled = true;
+        this._clearTimeout(handshake);
         fn(arg);
       };
 
@@ -1003,7 +1026,7 @@ export class StreamingEngine {
         }
         try {
           await this.onTransportOpen(ws, this._config);
-          if (epoch !== this._connectionEpoch || this._stopRequested) {
+          if (settled || epoch !== this._connectionEpoch || this._stopRequested) {
             settle(resolve);
             return;
           }
@@ -1032,7 +1055,7 @@ export class StreamingEngine {
           if (epoch !== this._connectionEpoch) return;
           const closeErr = this.classifyClose(code, reason);
           if (!settled) {
-            settle(reject, lastError ?? Object.assign(new Error(closeErr.message), { speechError: closeErr }));
+            settle(reject, Object.assign(lastError ?? new Error(closeErr.message), { speechError: closeErr }));
             return;
           }
           if (this._stopRequested || this._state === "closed") return;
@@ -1117,6 +1140,7 @@ export class StreamingEngine {
     this._reconnectTimestamps.push(now);
     this._emitEvent({
       type: "engine-error",
+      reconnecting: true,
       error: {
         ...reasonError,
         retryable: true,
@@ -1263,6 +1287,7 @@ export class StreamingEngine {
     const entries = this._ringBuffer.entries();
     for (const seg of this._segmentsById.values()) {
       if (seg.state === "finalized" || seg.committedOnEpoch === this._connectionEpoch) continue;
+      this._reportLost(seg);
       for (const entry of entries) {
         if (entry.segmentId === seg.id && !this._sendEntry(entry, seg)) return;
       }
@@ -1279,18 +1304,33 @@ export class StreamingEngine {
   }
 
   /** @param {SegmentRecord} segment */
+  _reportLost(segment) {
+    if (!segment.lost) return;
+    const span = segment.lost;
+    delete segment.lost;
+    this._emitEvent({ type: "engine-gap", segmentId: segment.id, span });
+  }
+
+  /** @param {SegmentRecord} segment */
   _commitSegment(segment) {
     if (segment.state === "committed" || segment.state === "finalized") return;
     segment.state = "committed";
     segment.postRollUntil = null;
     if (this._activeSegment === segment) this._activeSegment = null;
+    // An empty gate produces no vendor item. Preserve unsent PCM awaiting a connection or drain.
+    const entries = this._ringBuffer.entries();
+    if (segment.audioMsSent === 0 && !entries.some(entry => entry.segmentId === segment.id && entry.samples.length > 0)) {
+      this._reportLost(segment);
+      this._pruneFinishedSegment(segment);
+      return;
+    }
     if (!this._pendingCommitQueue.includes(segment)) {
       this._pendingCommitQueue.push(segment);
     }
 
     if (this._state === "open" && this._ws && this._ws.readyState === 1 && !this._backpressured) {
       // Flush any unsent frames belonging to this segment before committing.
-      for (const entry of this._ringBuffer.entries()) {
+      for (const entry of entries) {
         if (entry.segmentId === segment.id && entry.sentOnEpoch !== this._connectionEpoch) {
           if (!this._sendEntry(entry, segment)) break;
         }

@@ -542,6 +542,7 @@ export class OpenAiLiveEngine extends StreamingEngine {
       if (this.state !== "closed") {
         this.abortNonRetryable({
           kind: "quota",
+          sessionLimit: true,
           retryable: false,
           status: 402,
           vendor: "openai",
@@ -556,6 +557,22 @@ export class OpenAiLiveEngine extends StreamingEngine {
       this._clearTimeout(this._sessionDurationTimer);
       this._sessionDurationTimer = null;
     }
+  }
+
+  // Both streaming plans can renew a timed-out connection. A consumed proxy ticket
+  // must be replaced through the same authorizing endpoint, never replayed.
+  // The transport's existing rolling reconnect cap, stop flag and bounded
+  // audio ring still apply. A rejected renewal is a normal terminal error.
+  abortNonRetryable(error, closeCode = 1000) {
+    if (error.sessionLimit && this._config?.renewSession && this.state === "open" &&
+        !this._stopRequested && (this._sessionEndpoint || this._gatewayUrl)) {
+      this._clearSessionDurationTimer();
+      this._cachedTrialSession = null;
+      this._cleanupTransport(closeCode);
+      this._scheduleReconnect(error);
+      return;
+    }
+    super.abortNonRetryable(error, closeCode);
   }
 
   /** @param {"user" | "budget" | "error"} reason */

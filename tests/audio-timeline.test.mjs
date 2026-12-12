@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  AUDIO_FILE,
+  MAX_AUDIO_FILES,
   audioBaseType,
   audioDuration,
   audioFileAt,
@@ -115,7 +117,11 @@ test("file names and types: Opus in WebM, AAC in MP4, Opus in Ogg", () => {
   assert.equal(audioFileName("audio/webm;codecs=opus"), "audio.webm");
   assert.equal(audioFileName("audio/mp4", 1), "audio-2.m4a");
   assert.equal(audioFileName("audio/ogg;codecs=opus", 7), "audio-8.ogg");
-  assert.equal(audioFileName("audio/ogg", 8), "", "at most eight files");
+  assert.equal(audioFileName("audio/ogg", 8), "audio-9.ogg");
+  assert.equal(MAX_AUDIO_FILES, 64);
+  for (let i = 0; i < MAX_AUDIO_FILES; i++) assert.ok(AUDIO_FILE.test(audioFileName("audio/ogg", i)));
+  assert.equal(audioFileName("audio/ogg", MAX_AUDIO_FILES), "");
+  for (const n of ["1", "09", "65", "128"]) assert.ok(!AUDIO_FILE.test(`audio-${n}.ogg`));
   assert.equal(audioFileName("text/plain"), "");
 });
 

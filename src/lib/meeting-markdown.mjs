@@ -3,8 +3,10 @@
 // browser holds it and as it is saved (the saved form has fewer fields).
 import { splitAnswer } from "./answer-format.mjs";
 import { langLabel } from "./languages.mjs";
+import { attributedName, attributedSpeaker } from "./meeting-format.mjs";
 import { displayMinutes, speakerText, minutesMarkdown as writtenMinutes } from "./minutes.mjs";
 import { isKnownScene, minutesHeadings, normalizeScene } from "./scenes.mjs";
+import { finalSpeech, sourceStamp } from "./transcript-revision.mjs";
 
 // Minutes read back from a file may lack a part; they are completed first.
 const minutesMarkdown = (minutes, ui, speakers, scene) => writtenMinutes(displayMinutes(minutes, speakers, ui), ui, scene);
@@ -16,12 +18,53 @@ export const minutesSceneOf = (meeting = {}) =>
 export const clockOf = (ts) =>
   new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const pick = (ui, zh, en) => (ui === "en" ? en : zh);
+
+// Archived jobs verify the full input signature in their own runtime. Live
+// minutes carry a speech stamp. A legacy record can legitimately have neither.
+export function outdatedMinutes(meeting) {
+  if (!meeting.minutes) return false;
+  if (meeting.minutesSource) return meeting.minutesOutdated === true;
+  const stamp = meeting.minutesStamp ?? meeting.minutes.sourceStamp;
+  if (!stamp) return false;
+  const covered = meeting.minutesCoveredTo ?? meeting.minutes.coveredTo;
+  const speech = meeting.utterances ?? [];
+  return speech.some(row => row.at > covered && finalSpeech(row)) ||
+    (meeting.screens ?? []).some(row => row.at > covered && (!row.status || row.status === "ready")) ||
+    stamp !== sourceStamp(speech, meeting.speakers, covered);
+}
+
+const staleMinutesNotice = ui => pick(ui,
+  "转写或会议内容已变更，请重新生成纪要。", "Meeting content changed. Regenerate the minutes.");
+
+/** When the matching words are on the slide itself, show the same short
+ * passage to the reader and the model. Never append a whole OCR document. */
+export function screenSearchExcerpt(text, ocr, terms, tokenize) {
+  if (typeof ocr !== "string" || !ocr.trim()) return text;
+  const wanted = new Set(terms);
+  let best = "", score = 0;
+  for (let start = 0; start < ocr.length; start += 180) {
+    const section = ocr.slice(start, start + 240);
+    const count = new Set(tokenize(section).filter((term) => wanted.has(term))).size;
+    if (count > score) {
+      score = count;
+      // Include context on either side even when the hit is the last word
+      // of the matching section (e.g. a name immediately before a deadline).
+      best = ocr.slice(Math.max(0, start - 90), start + 330).trim();
+      if (score === wanted.size) break;
+    }
+  }
+  if (!best) return text;
+  if (!text || text === ocr) return best;
+  const heading = text.slice(0, 720);
+  return heading.includes(best) ? heading : `${heading}\n${best}`;
+}
 const ready = (item) => item.status === undefined || item.status === "ready";
 
 /** Who said a line: a named voice, "Other B", "Me", or "". */
 export function speakerOf(u, speakers = {}, ui = "zh") {
-  if (u.spk)
-    return speakers[u.spk]?.name || `${u.speaker === "them" ? pick(ui, "对方", "Other") : pick(ui, "说话人", "Speaker")} ${u.spk}`;
+  const spk = attributedSpeaker(u);
+  if (spk)
+    return attributedName(u, speakers) || `${u.speaker === "them" ? pick(ui, "对方", "Other") : pick(ui, "说话人", "Speaker")} ${spk}`;
   if (u.speaker) return u.speaker === "me" ? pick(ui, "我", "Me") : pick(ui, "对方", "Other");
   return "";
 }
@@ -57,7 +100,8 @@ export function transcriptMarkdown(utterances = [], speakers = {}, ui = "zh") {
     .map((u) => {
       const who = speakerOf(u, speakers, ui);
       const translation = u.zh || (u.draftZh ? pick(ui, "临时译文 · ", "Draft translation · ") + u.draftZh : "");
-      return `**${clockOf(u.at)}${who ? ` · ${who}` : ""}**  \n${u.en}${translation && !u.translatedWithNext ? `  \n${translation}` : ""}${u.error ? (en ? `  \n(${u.error})` : `  \n（${u.error}）`) : ""}`;
+      const label = finalSpeech(u) ? "" : pick(ui, "待确认转写 · ", "Unconfirmed transcript · ");
+      return `**${clockOf(u.at)}${who ? ` · ${who}` : ""}**  \n${label}${u.en}${translation && !u.translatedWithNext ? `  \n${translation}` : ""}${u.error ? (en ? `  \n(${u.error})` : `  \n（${u.error}）`) : ""}`;
     })
     .join("\n\n");
 }
@@ -80,7 +124,8 @@ export function answersMarkdown(answers = [], ui = "zh") {
  * answers. With a `title` the document is headed by it.
  * @param {{ utterances?: any[], screens?: any[], answers?: any[], checkpoints?: any[], minutes?: any, speakers?: Record<string, any>, title?: string, scene?: string, minutesTemplate?: string }} meeting
  */
-export function meetingMarkdown({ utterances = [], screens = [], answers = [], checkpoints = [], minutes = null, speakers = {}, title, scene, minutesTemplate }, ui = "zh") {
+export function meetingMarkdown(meeting, ui = "zh") {
+  const { utterances = [], screens = [], answers = [], checkpoints = [], minutes = null, speakers = {}, title, scene, minutesTemplate } = meeting;
   const en = ui === "en";
   // The meeting in progress knows the mode its minutes were written for.
   const minutesScene = minutes?.scene && isKnownScene(minutes.scene) ? normalizeScene(minutes.scene) : minutesSceneOf({ minutesTemplate, scene });
@@ -95,7 +140,7 @@ export function meetingMarkdown({ utterances = [], screens = [], answers = [], c
   return [
     `# ${title || pick(ui, "Gloss 会议记录", "Gloss Meeting Record")} · ${date.toLocaleDateString(en ? "en-US" : "zh-CN")}`,
     langs && `${pick(ui, "语言：", "Languages: ")}${langs}`,
-    written && `## ${minutesHeadings(minutesScene, ui).title}\n\n${minutesMarkdown(written, ui, speakers, minutesScene)}`,
+    written && `## ${minutesHeadings(minutesScene, ui).title}\n\n${outdatedMinutes(meeting) ? staleMinutesNotice(ui) : minutesMarkdown(written, ui, speakers, minutesScene)}`,
     notes && `## ${pick(ui, "小结", "Notes")}\n\n${notes}`,
     shown && `## ${pick(ui, "画面", "Screens")}\n\n${shown}`,
     `## ${pick(ui, "转写", "Transcript")}\n\n${transcript || pick(ui, "（无）", "(none)")}`,
@@ -131,6 +176,12 @@ export function screensDocument(meeting, ui = "zh") {
   return `${heading(meeting, pick(ui, "画面", "Screens"), ui)}\n\n${sections.join("\n\n")}\n`;
 }
 
+export function archivedMinutesMarkdown(meeting, ui) {
+  const scene = minutesSceneOf(meeting);
+  const body = outdatedMinutes(meeting) ? staleMinutesNotice(ui) : minutesMarkdown(meeting.minutes, ui, meeting.speakers, scene);
+  return `${heading(meeting, minutesHeadings(scene, ui).title, ui)}\n\n${body}\n`;
+}
+
 /**
  * The Markdown files of a saved meeting, by file name; only those it has
  * something for.
@@ -149,10 +200,7 @@ export function meetingFiles(meeting, ui = "zh") {
       .filter(Boolean)
       .join("\n\n")
       .concat("\n");
-  if (meeting.minutes) {
-    const scene = minutesSceneOf(meeting);
-    files["minutes.md"] = `${heading(meeting, minutesHeadings(scene, ui).title, ui)}\n\n${minutesMarkdown(meeting.minutes, ui, meeting.speakers, scene)}\n`;
-  }
+  if (meeting.minutes) files["minutes.md"] = archivedMinutesMarkdown(meeting, ui);
   if (meeting.answers?.length) files["answers.md"] = `${heading(meeting, pick(ui, "问答", "Q&A"), ui)}\n\n${answersMarkdown(meeting.answers, ui)}\n`;
   if (meeting.screens.length) files["screens.md"] = screensDocument(meeting, ui);
   return files;

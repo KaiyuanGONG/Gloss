@@ -68,8 +68,10 @@ export type EngineEvent =
   | { type: "final"; segmentId: string; text: string; span: AudioSpan; rev: number;
       language?: string; words?: WordTiming[]; speaker?: EngineSpeaker; source: "stream" | "chunk" | "refine" | "local";
       confidence?: number }
-  | { type: "engine-error"; segmentId?: string; error: SpeechError }
-  | { type: "usage"; audioMsSent: number; requests: number; costUsd?: number };
+  | { type: "engine-error"; segmentId?: string; error: SpeechError; reconnecting?: boolean; span?: AudioSpan; pause?: boolean; overflow?: boolean }
+  | { type: "engine-wait"; segmentId: string; error: SpeechError; span: AudioSpan; waitMs: number }
+  | { type: "engine-gap"; segmentId: string; span: AudioSpan }
+  | { type: "usage"; audioMsSent: number; wireAudioMsSent?: number; requests: number; costUsd?: number };
 export interface WordTiming { w: string; start: MonoMs; end: MonoMs; speaker?: string; lang?: string }
 /** Engine-side speaker label: only meaningful within one engine session. */
 export interface EngineSpeaker { label: string; sessionId: string }
@@ -88,6 +90,10 @@ export type SpeechEngineFactory = () => SpeechEngine;
 
 export interface EngineConfig {
   meetingId: string;
+  /** Request a new metered session at a live connection deadline, including in dual mode. */
+  renewSession?: boolean;
+  /** Queue a bounded number of finals during a temporary service cooldown. */
+  deferOnRateLimit?: boolean;
   /** Shared by paired engines for one capture only. Never replaces the meeting ID on the wire. */
   captureId?: string;
   channel: ChannelId;
@@ -148,7 +154,11 @@ export interface SpeakerRef {
   source: "engine" | "embedding" | "channel" | "user";
   score?: number;                   // cosine similarity to the centroid
 }
-export interface SpeakerRelabel { from: string; to: string; segmentIds: string[]; reason: "merge" | "offline-recluster" | "user" }
+export interface SpeakerRelabel {
+  from: string; to: string; segmentIds: string[];
+  reason: "merge" | "offline-recluster" | "user";
+  speakerRef?: SpeakerRef;
+}
 
 // ---------------------------------------------------------- translation ----
 /** Sent when a row becomes `closed`, and again only for sentences whose
@@ -159,6 +169,8 @@ export interface TranslationRequest {
   source: string; target: string;
   context: string[];                // up to 2 previous sentences, quoted data only
   glossary: { term: string; translation?: string }[];
+  /** One sentence only. The cumulative display text is transient. Empty clears it. */
+  onProgress?: (text: string) => void;
   // There is deliberately no previous/draft translation field (see report §3).
 }
 export interface TranslationState {
@@ -167,7 +179,11 @@ export interface TranslationState {
   text: string;
   perSentence: { source: string; target: string; cached: boolean }[];
   model?: string; firstTokenMs?: number; totalMs?: number;
-  guard?: { ratio: number; retried: boolean };   // ratio = target chars / source words (zh)
+  guard?: {
+    ratio: number;                            // target chars / source words (zh)
+    retried: boolean;
+    reason?: "empty" | "truncated" | "runaway";  // cause of the initial quality failure
+  };
 }
 
 // --------------------------------------------------------------- budget ----
@@ -190,7 +206,10 @@ export interface SpeechBusEvents {
 
 // --------------------------------------------------------------- errors ----
 export interface SpeechError {
-  kind: "auth" | "quota" | "rate" | "network" | "protocol" | "unsupported-param" | "timeout" | "server";
+  kind: "auth" | "quota" | "config" | "rate" | "network" | "protocol" | "unsupported-param" | "timeout" | "server";
+  sessionLimit?: boolean;
+  paused?: boolean;
+  retryAfterMs?: number;
   retryable: boolean;
   status?: number;
   vendor?: string;

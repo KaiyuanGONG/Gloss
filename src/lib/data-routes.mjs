@@ -101,29 +101,41 @@ export function dataRoutes(config, env = {}) {
 
   // Speech: how each stream of the meeting is heard.
   const source = env.source === "tab" || env.source === "both" ? env.source : "mic";
+  const engines = pickSttEngine({
+    setting: config.sttEngine,
+    privacy: !!config.privacy,
+    cloud: !!r.stt,
+    browser: !!env.browserSpeech,
+    desktop: !!env.desktop,
+    source,
+    lang: config.meetingLang,
+  });
   if (config.speechPipeline === "v2") {
     const { plan, primary, refine } = v2SpeechRoutes(config);
+    /** @type {Route} */
+    let speech;
     if (plan.mode === "local") {
-      routes.push({ job: "stt", place: "device", how: "whisper", ...(config.localStt && { model: config.localStt }) });
+      speech = { job: "stt", place: "device", how: "whisper", ...(config.localStt && { model: config.localStt }) };
     } else {
       const base = placeOf(config, "stt", primary);
-      routes.push({
+      speech = {
         job: "stt",
         ...base,
         how: base.place === "none" ? "none" : refine ? "v2Hybrid" : plan.streamingEngine ? "v2Stream" : "cloud",
         ...(refine && { refine: placeOf(config, "stt", refine) }),
-      });
+      };
     }
+    if (engines.mic === "browser") {
+      const browser = /** @type {const} */ ({ place: "browser", how: "browser" });
+      const { job, ...system } = speech;
+      routes.push({ job, ...browser, ...(source === "both" && {
+        parts: [{ channel: "mic", ...browser }, { channel: "system", ...system }],
+      }) });
+    } else if (source !== "tab" && !config.privacy && config.sttEngine === "browser") {
+      // The meeting preflight blocks the whole start when browser speech is unavailable.
+      routes.push({ job: "stt", place: "none", how: "browserUnavailable" });
+    } else routes.push(speech);
   } else {
-    const engines = pickSttEngine({
-      setting: config.sttEngine,
-      privacy: !!config.privacy,
-      cloud: !!r.stt,
-      browser: !!env.browserSpeech,
-      desktop: !!env.desktop,
-      source,
-      lang: config.meetingLang,
-    });
     /** @returns {Where} */
     const heard = (engine) =>
       engine === "cloud"
@@ -247,6 +259,10 @@ function sentence(job, w, lang) {
   if (w.how === "none") return say(...NONE);
   switch (job) {
     case "stt":
+      if (w.how === "browserUnavailable") return say(
+        "当前设备或会议语言不支持浏览器听写。请改选单一语言或更换听写方式。",
+        "Browser recognition is unavailable for this device or meeting language. Choose one language or another recognition method.",
+      );
       if (w.how === "browser") return say("浏览器自带的识别：Chrome 把声音发给 Google，Edge 发给微软。", "The browser's own recognizer: Chrome sends the audio to Google, Edge to Microsoft.");
       if (w.how === "whisper")
         return say(`Whisper${w.model ? `（${w.model}）` : ""}在本机识别，声音不出这台电脑。`, `Whisper${w.model ? ` (${w.model})` : ""} recognizes speech on this device; the audio stays on this computer.`);
@@ -255,12 +271,16 @@ function sentence(job, w, lang) {
           `实时音频经 WebSocket 转发并${to}；开启隐私模式时禁用所有外联。`,
           `Live audio is forwarded over WebSocket and ${to}; privacy mode blocks all external connections.`,
         );
-      if (w.how === "v2Hybrid")
+      if (w.how === "v2Hybrid") {
+        const usage = w.place === "trial" && w.refine.place === "trial"
+          ? say("实时连接和精修分别计量。试用网关在内存保留最多 15 秒的音频摘要，用于抵扣同一邀请下精确匹配的重复听写时长。", "Live connections and refinement are metered separately. The trial gateway holds audio digests in memory for up to 15 seconds to credit exact matches on the same invitation.")
+          : "";
         return say(
-          `实时音频通过 WebSocket ${to}生成草稿，分段音频${toWhom(w.refine, lang)}定稿。开启隐私模式后，两路外联都会停用。`,
-          `Live audio is ${to} over WebSocket for drafts. Audio clips are ${toWhom(w.refine, lang)} for refinement. Privacy mode blocks both connections.`,
+          `实时音频通过 WebSocket ${to}生成草稿，分段音频${toWhom(w.refine, lang)}定稿。${usage}开启隐私模式后，两路外联都会停用。`,
+          `Live audio is ${to} over WebSocket for drafts. Audio clips are ${toWhom(w.refine, lang)} for refinement. ${usage ? usage + " " : ""}Privacy mode blocks both connections.`,
         );
-      return say(`声音片段${to}。`, `Audio clips are ${to}.`);
+      }
+        return say(`声音片段${to}。分段听写，停顿后显示。`, `Audio clips are ${to}. Captions appear after a pause.`);
     case "translate":
       if (w.how === "off") return say("这场会选了不翻译。", "This meeting is set to no translation.");
       if (w.how === "same") return say("会议语言和你的语言相同，不用翻译。", "The meeting is in your language, so nothing is translated.");
@@ -316,6 +336,13 @@ export function shortWhere(route, lang = "zh") {
 }
 export const shortJob = (job, lang) => pick(lang, ...JOB_SHORT[job]);
 
+export function diagnosticStorageNote(invite, lang = "zh") {
+  if (!URL.canParse(invite?.baseUrl) || new URL(invite.baseUrl).origin !== "https://try.meetgloss.com") return "";
+  return pick(lang,
+    "服务异常时，试用网关记录邀请编号、请求编号、时间、功能、服务、错误类别和恢复结果。明细最多保留 7 天，汇总最多保留 30 天。诊断不含会议内容、邮箱或邀请链接。",
+    "For service issues the trial gateway records invitation and request IDs, time, feature, service, error category and recovery outcome. Details are kept for up to 7 days and daily totals for up to 30 days. Diagnostics exclude meeting content, email addresses and invitation links.");
+}
+
 /** The providers an invitation forwards to, for one sentence. */
 export function upstreams(invite) {
   const names = new Set(Object.values(invite?.invite?.sources ?? {}).map((s) => UPSTREAM[s] ?? s));
@@ -342,8 +369,8 @@ export function describeMode(mode, lang = "zh", invite = null) {
       );
     }
     return say(
-      `邀请试用：会议内容经 Gloss 试用网关转发给 ${to}。网关只转发和计数，不保存音频、文字和截图。`,
-      `Invitation trial: meeting content goes through the Gloss trial gateway to ${to}. The gateway forwards and counts requests; it keeps no audio, text or screenshots.`,
+      `邀请试用：会议内容经 Gloss 试用网关转发给 ${to}。网关记录用量和服务异常，不保存音频、文字和截图。`,
+      `Invitation trial: meeting content goes through the Gloss trial gateway to ${to}. The gateway records usage and service issues without storing meeting audio, text or screenshots.`,
     );
   }
   return say(
@@ -405,8 +432,8 @@ export function localSpeechModelsNote(lang = "zh", { web = false, privacy = fals
   }
   return pick(
     lang,
-    `Silero VAD、CAM++、pyannote 等本机语音与说话人模型按需下载并缓存${place}运行；开启隐私模式后不发起任何外部下载或 WebSocket 外联。`,
-    `On-device speech and speaker models (Silero VAD, CAM++, pyannote) are downloaded on demand and run ${place}; enabling privacy mode blocks all external downloads and WebSocket connections.`,
+    `Silero VAD 语音检测模型随 Gloss 提供，首次使用时从应用加载。它和按需下载的 CAM++、pyannote 说话人模型都${place}缓存和运行。隐私模式会阻止外部下载和 WebSocket 外联。`,
+    `Gloss includes the Silero VAD speech detector. It loads from the app on first use. Like the optional CAM++ and pyannote speaker models, it is cached and runs ${place}. Privacy mode blocks external downloads and WebSocket connections.`,
   );
 }
 

@@ -1,4 +1,5 @@
 import { v2SpeechRoutes } from "../lib/speech/v2-pipeline.mjs";
+import { inviteSpeech } from "../lib/invite-speech.mjs";
 import { sanitizeKeywords, toRealtimeUrl } from "../lib/speech/transcription-hints.mjs";
 import { supportsOpenAiSpeech } from "../lib/providers.mjs";
 import { sttModelFor } from "../lib/languages.mjs";
@@ -88,6 +89,7 @@ function invitationGrant(data: Record<string, unknown>, lang?: string): LeaseGra
   const searchProvider = str(data.webSearchProvider);
   return { expiresAt: new Date(expires).toISOString(), defaults, remaining: usageCounts(data.remaining), invite: {
     profile: data.profile === "direct" || data.profile === "mainland" ? data.profile : "default",
+    ...inviteSpeech(data.speech),
     sources, deepChoices, webSearch: data.webSearch === true, webSearchProvider: isSearch(searchProvider) ? searchProvider : null,
   } };
 }
@@ -114,6 +116,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
   const send = outbound(options.fetch);
   const invites = new Map<string, InviteRecord>();
   const redemptions = new Map<string, Promise<string>>();
+  const usageChecks = new Map<string, symbol>();
   let cloud = new AbortController();
   let catalogCache: { at: number; snapshot: string; promise: Promise<ModelCatalog> } | undefined;
 
@@ -167,7 +170,16 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       available: saved.privacy || (saved.inviteService ? Boolean(resolved.answer) : providers.some((p) => p.usable && !p.inviteExpiresAt)) };
   }
 
-  async function config() { return configView(await snapshot()); }
+  // Only an in-flight internal configuration can recover its private snapshot.
+  // No raw key, including a key with the same masked suffix, crosses the API.
+  type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+  const requestSnapshots = new WeakMap<AiConfig["providers"], Snapshot>();
+  async function config() {
+    const snap = await snapshot();
+    const result = configView(snap);
+    requestSnapshots.set(result.providers, snap);
+    return result;
+  }
 
   const save = (tx: WebStorage, value: Settings) => tx.put("settings", CONFIG, value);
 
@@ -237,6 +249,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
         await save(tx, next);
         return id;
       });
+      usageChecks.delete(id);
       invites.set(id, { key: token, remaining: grant.remaining, enabled: grant.invite.webSearch, searchProvider: grant.invite.webSearchProvider });
       catalogCache = undefined;
       return id;
@@ -273,18 +286,40 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     const { saved, providers, keys } = await snapshot();
     const visible = providers.find((p) => p.id === id);
     const key = keys.get(id);
-    if (!visible?.inviteExpiresAt || !visible.usable || !key || saved.privacy) return null;
+    if (!visible?.inviteExpiresAt || !gateway || visible.baseUrl !== gateway || !key || saved.privacy) return null;
+    const check = Symbol();
+    usageChecks.set(id, check);
+    // The operator may have extended the same lease after the cached deadline.
+    // Never let a late status response modify a replacement invitation.
+    const updateExpiry = async (expiry: unknown) => db.update(["settings", "secrets"], async tx => {
+      const current = await settings(tx);
+      const provider = current.providers.find(p => p.id === id && p.baseUrl === gateway && p.inviteExpiresAt);
+      if (!provider || usageChecks.get(id) !== check || provider.inviteExpiresAt !== visible.inviteExpiresAt ||
+        current.privacy || cancel.aborted || signal?.aborted ||
+        await tx.get<string>("secrets", secretKey(id)) !== key) return false;
+      const time = Date.parse(str(expiry));
+      if (Number.isFinite(time) && time !== Date.parse(provider.inviteExpiresAt!)) {
+        provider.inviteExpiresAt = new Date(time).toISOString();
+        await save(tx, current);
+        catalogCache = undefined;
+      }
+      return true;
+    });
     try {
       const response = await send(gateway + "/invites/status", { headers: { Authorization: "Bearer " + key }, signal: cloudSignal(cancel, signal) }, lang, 3500);
       const data = await responseData(response, lang);
       const remaining = usageCounts(data.remaining);
       const web = str(data.webSearchProvider);
-      const latestKey = await db.get<string>("secrets", secretKey(id));
-      if (latestKey === key) invites.set(id, { key, remaining, enabled: data.webSearch === true, searchProvider: isSearch(web) ? web : null });
+      if (!await updateExpiry(data.expiresAt)) return null;
+      invites.set(id, { key, remaining, enabled: data.webSearch === true, searchProvider: isSearch(web) ? web : null });
       return remaining ?? null;
     } catch (error) {
       if (!(error instanceof ProviderError) || ![401, 403].includes(error.status)) throw error;
+      const deadline = Date.parse(visible.inviteExpiresAt) <= Date.now() ? visible.inviteExpiresAt : new Date().toISOString();
+      if (await updateExpiry(deadline)) invites.set(id, { key, enabled: false });
       return null;
+    } finally {
+      if (usageChecks.get(id) === check) usageChecks.delete(id);
     }
   }
 
@@ -317,11 +352,20 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     });
   }
 
-  async function* chat(role: Role, messages: ChatMessage[], opts: ChatOptions = {}) {
+  async function* chat(role: Role, messages: ChatMessage[], opts: ChatOptions = {}, expected?: AiConfig) {
     let streamed = false;
+    let initial = expected && requestSnapshots.get(expected.providers);
     for (let attempt = 0; attempt < 2; attempt++) {
       const cancel = cloud.signal;
-      const target = selectProvider(await snapshot(), role, opts);
+      const snap = await snapshot();
+      const target = selectProvider(snap, role, opts);
+      if (initial) {
+        const prior = selectProvider(initial, role, opts);
+        if (initial.saved.inviteService !== snap.saved.inviteService || initial.saved.privacy !== snap.saved.privacy ||
+          prior.provider.id !== target.provider.id || prior.provider.kind !== target.provider.kind ||
+          prior.provider.baseUrl !== target.provider.baseUrl || prior.key !== target.key || prior.model !== target.model)
+          throw configError(opts.lang, "AI 服务已切换，请重新提问。", "The AI service changed. Please ask again.");
+      } else initial = snap;
       const signal = target.provider.kind === "local" ? opts.signal : cloudSignal(cancel, opts.signal);
       const purpose = target.provider.inviteExpiresAt ? chatPurpose(role, opts, target.provider, target.model) : undefined;
       try {
@@ -424,10 +468,19 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     }
   }
 
-  async function search(query: string, opts: SearchOptions = {}) {
+  async function search(query: string, opts: SearchOptions = {}, expected?: AiConfig) {
     const cancel = cloud.signal;
     const snap = await snapshot();
     const view = searchView(snap);
+    const initial = expected && requestSnapshots.get(expected.providers);
+    if (initial) {
+      const id = initial.saved.inviteService;
+      if (id !== snap.saved.inviteService || initial.saved.privacy !== snap.saved.privacy ||
+        (id ? initial.keys.get(id) !== snap.keys.get(id) :
+          initial.saved.search?.kind !== snap.saved.search?.kind ||
+          initial.saved.search?.baseUrl !== snap.saved.search?.baseUrl || initial.searchKey !== snap.searchKey))
+        throw configError(opts.lang, "联网查询服务已切换，请重新提问。", "The search service changed. Please ask again.");
+    }
     if (!view?.usable) {
       if (snap.saved.privacy) throw configError(opts.lang, "隐私模式下不联网查询。", "Web search is disabled in local privacy mode.");
       if (view?.status === "expired") throw configError(opts.lang, "邀请已到期。", "The invitation expired.");

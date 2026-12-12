@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, Pin, X } from "lucide-react";
 import { create } from "zustand";
+import { useActions } from "@/hooks/meeting-context";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { floatingQuestions, type FloatingPrompt } from "@/lib/floating-questions";
 import { useTr } from "@/lib/i18n";
@@ -38,6 +39,7 @@ type Activity = { pinned?: boolean; hover?: boolean; focus?: boolean; since?: nu
 type ActivityFlag = "pinned" | "hover" | "focus" | "dismissed";
 const held = (a: Activity) => a.pinned || a.hover || a.focus;
 function finished(q: FloatingPrompt) {
+  if (q.revised) return q.revised.finishedAt;
   return q.answer && q.answer.status !== "pending" ? q.answer.completedAt ?? q.answer.at : undefined;
 }
 type Queue = { visible: FloatingPrompt[]; older: FloatingPrompt[]; activity: Record<string, Activity>;
@@ -46,7 +48,8 @@ const Context = createContext<Queue | null>(null);
 
 export function FloatingQuestionState({ children }: { children: ReactNode }) {
   const rows = useGlossStore(s => s.utterances), answers = useGlossStore(s => s.answers), auto = useGlossStore(s => s.qaMode);
-  const questions = useMemo(() => floatingQuestions(rows, answers, auto), [rows, answers, auto]);
+  const speakers = useGlossStore(s => s.speakers);
+  const questions = useMemo(() => floatingQuestions(rows, answers, auto, speakers), [rows, answers, auto, speakers]);
   const seconds = useDuration(s => s.seconds);
   const [activity, setActivity] = useState<Record<string, Activity>>({});
   const [, wake] = useState(0);
@@ -89,10 +92,12 @@ export function FloatingQuestionState({ children }: { children: ReactNode }) {
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 export function FloatingQuestionQueue() {
   const { tr: t } = useTr();
+  const { answerNow } = useActions();
   const queue = useContext(Context)!;
   const [expanded, setExpanded] = useState(false);
   if (!queue.visible.length) return null;
   function card(q: FloatingPrompt) {
+    const revised = q.revised;
     const parsed = splitAnswer(q.answer?.raw ?? "");
     const response = stripCitations(parsed.englishReply || (q.answer?.mode === "explain" ? parsed.chineseText : "")).replace(/\*\*/g, "").trim();
     const reply = sentences.segment(response).containing(0)?.segment.trim();
@@ -109,9 +114,19 @@ export function FloatingQuestionQueue() {
         <button type="button" aria-label={t("收起此题", "Dismiss question")} className="rounded p-1 hover:bg-surface-2" onClick={() => queue.change(q, "dismissed", true)}><X className="size-3.5" /></button>
       </div>
       <p data-compact-question className="text-[15px] leading-snug text-muted">{q.question}</p>
-      <p data-compact-reply className={cn("mt-1 leading-snug", reply ? "font-semibold text-fg" : "text-sm text-faint")}>
-        {reply || (q.answer && q.answer.status !== "pending" ? t("未生成可说的回答。", "No spoken reply available.") : t("等待开场句…", "Waiting for a reply…"))}
-      </p>
+      {revised ? (
+        <div data-compact-revised className="mt-1 flex flex-wrap items-center gap-x-2 text-sm">
+          <span className="text-warn">{t("原句已修订", "Source revised")}</span>
+          <button type="button" className="ml-auto min-h-8 rounded px-1.5 font-medium text-brand hover:bg-brand/10"
+            onClick={() => answerNow(revised.utteranceId)}>
+            {t("按最新原文重问", "Ask with revised text")}
+          </button>
+        </div>
+      ) : (
+        <p data-compact-reply className={cn("mt-1 leading-snug", reply ? "font-semibold text-fg" : "text-sm text-faint")}>
+          {reply || (q.answer && q.answer.status !== "pending" ? t("未生成可说的回答。", "No spoken reply available.") : t("等待开场句…", "Waiting for a reply…"))}
+        </p>
+      )}
     </article>;
   }
   return <section aria-label={t("悬浮窗问题", "Floating questions")} className="floating-questions min-h-0 overflow-y-auto overscroll-contain bg-surface">

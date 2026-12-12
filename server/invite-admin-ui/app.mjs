@@ -1,3 +1,6 @@
+import { createDiagnostics } from "./diagnostics.mjs";
+import { createMail } from "./mail.mjs";
+
 const el = (id) => document.getElementById(id);
 const page = document.body.dataset;
 const options = {
@@ -37,6 +40,7 @@ const issueDialog = el("issue-dialog"), adjustDialog = el("adjust-dialog"), conf
 const modelsDialog = el("models-dialog"), menu = el("menu"), filter = el("history-filter");
 const approvalDialog = el("approval-dialog"), applicationLinkDialog = el("application-link-dialog");
 const t = (zh, en) => document.documentElement.lang === "zh-CN" ? zh : en;
+const detailsDialog = el("invite-details");
 const pageSelection = el("invite-select-page"), selectResults = el("invite-select-results");
 const deleteSelected = el("invite-delete-selected"), selectedInvites = new Set();
 
@@ -44,6 +48,7 @@ let pages = [null], nextCursor = null, filters = "";
 let loadedInviteFilters = null, selectionLookup = null, deletingSelection = false;
 let loading = null, lastLoaded = 0, refreshFailed = false, timer = null;
 let applicationSyncVersion = 0;
+let sessionGeneration = 0;
 let applicationPages = [undefined], applicationNext = null;
 const selectedRoutes = new Map();
 let pendingIssue = null, issued = null, editing = null, approving = null;
@@ -124,6 +129,17 @@ function errorText(error) {
   return error?.message || "操作没有完成，请重试。";
 }
 const expired = (error) => error?.status === 401;
+const panelTools = {
+  api, el, node, t, when, selectTab, button: applicationAction, ask, toast, openDetails, errorText,
+  refresh: () => void refresh({ quiet: true }),
+  fail(error) {
+    if (!expired(error)) return false;
+    showLogin(errorText(error));
+    return true;
+  },
+};
+const diagnostics = createDiagnostics(panelTools);
+const mail = options.applications ? createMail(panelTools) : null;
 
 // ---- Small views ---------------------------------------------------------
 
@@ -185,7 +201,7 @@ function openDialog(dialog, opener = document.activeElement) {
   dialog.showModal();
   raiseToasts();
 }
-for (const dialog of [issueDialog, adjustDialog, modelsDialog, approvalDialog, applicationLinkDialog].filter(Boolean)) {
+for (const dialog of [issueDialog, adjustDialog, modelsDialog, approvalDialog, applicationLinkDialog, detailsDialog].filter(Boolean)) {
   dialog.addEventListener("close", () => {
     const opener = openers.get(dialog);
     openers.delete(dialog);
@@ -286,10 +302,19 @@ function show(view) {
 }
 
 function showLogin(message = "") {
+  sessionGeneration++;
   stopRefresh();
   closeMenu();
-  for (const dialog of [issueDialog, adjustDialog, modelsDialog, confirmDialog, approvalDialog, applicationLinkDialog])
+  for (const dialog of [issueDialog, adjustDialog, modelsDialog, confirmDialog, approvalDialog, applicationLinkDialog, detailsDialog])
     if (dialog?.open) dialog.close();
+  diagnostics.clear();
+  mail?.clear();
+  selectTab("invites");
+  el("invite-detail-body").replaceChildren();
+  el("overview-warning").hidden = true;
+  lastLoaded = 0;
+  defaultLimits = pricingData = null;
+  renderOverview(null);
   forgetIssued();
   editing = null;
   approving = null;
@@ -414,17 +439,27 @@ function renderOverview(data) {
     INVITE_QUOTA_EXHAUSTED: "总请求或预算额度已用完（429）",
   };
   const gateRoutes = { stt: "听写", chat: "对话/翻译", search: "联网", status: "状态检查" };
+  const gateLabel = (reason, status) => {
+    const name = gateNames[reason] ?? reason;
+    if (!status || !name) return name;
+    return name.replace(/（\d+）$/, "") + `（${status}）`;
+  };
   const rejectionsPanel = el("gateway-rejections");
   if (rejectionsPanel) {
     el("gateway-rejections-summary").textContent = rejectionTotal ? `网关限流与额度拦截（共 ${rejectionTotal} 次）` : "网关限流与额度拦截";
     el("gateway-rejections-since").textContent = sinceText + (rejectionTotal > rejectionEntries.length ? `；下方仅列出最近 ${rejectionEntries.length} 条` : "");
     el("gateway-rejections-totals").textContent = Object.entries(rejectionTotals)
       .filter(([, n]) => n > 0)
-      .map(([key, n]) => `${gateNames[key] ?? key} ${n} 次`)
+      .map(([key, n]) => {
+        const codes = new Set(rejectionEntries.filter((r) => r.reason === key && r.status).map((r) => r.status));
+        const text = codes.size === 1 && rejectionEntries.filter((r) => r.reason === key).length === n
+          ? gateLabel(key, [...codes][0]) : (gateNames[key] ?? key).replace(/（\d+）$/, "");
+        return `${text} ${n} 次`;
+      })
       .join(" · ");
     const groupedRejections = new Map();
     for (const r of rejectionEntries) {
-      const label = [`邀请 ${r.inviteId}`, gateRoutes[r.route] ?? r.route, gateNames[r.reason] ?? r.reason].filter(Boolean).join(" · ");
+      const label = [`邀请 ${r.inviteId}`, gateRoutes[r.route] ?? r.route, gateLabel(r.reason, r.status)].filter(Boolean).join(" · ");
       const row = groupedRejections.get(label) ?? { latest: r.at, first: r.at, count: 0 };
       row.first = r.at;
       row.count++;
@@ -543,11 +578,17 @@ function inviteRow(item) {
   row.dataset.status = item.status;
   if (needsAttention(item)) row.classList.add("attention");
   const who = node("div");
-  who.append(node("span", "who" + (item.label ? "" : " unnamed"), item.label || "未备注"));
+  const identityLink = applicationAction(item.label || "未备注", "who detail-link" + (item.label ? "" : " unnamed"),
+    (opener) => openDetails(item.id, opener));
+  identityLink.title = t("查看邀请详情", "Invitation details");
+  identityLink.setAttribute("aria-label", t("查看详情 · ", "View details · ") + (item.label || item.id.slice(-8)));
+  who.append(identityLink);
   const sub = node("span", "sub");
   sub.append(node("span", "profile-tag", PROFILES[item.profile ?? "default"] ?? item.profile), ` · ${item.id.slice(-8)}`);
   sub.title = item.id;
   who.append(sub);
+  if (diagnostics.recent.has(item.id)) who.append(applicationAction(t("近期异常", "Recent incident"), "link incident-link",
+    () => diagnostics.open(item.id)));
   const identity = node("div", "invite-who");
   if (item.status === "revoked") {
     const label = node("label", "invite-select-row");
@@ -619,7 +660,7 @@ function renderInviteSelection() {
   const busy = !current || selectionLookup !== null || deletingSelection;
   const paginated = pages.length > 1 || nextCursor != null;
   const status = new URLSearchParams(filters).get("status");
-  const canSelectResults = paginated && (!status || status === "revoked");
+  const canSelectResults = paginated && (!status || status === "revoked") && !new URLSearchParams(filters).has("attention");
   for (const checkbox of checkboxes) {
     checkbox.checked = selectedInvites.has(checkbox.value);
     checkbox.disabled = busy;
@@ -706,6 +747,8 @@ function applicationRow(item) {
   const mainland = item.region === "mainland";
   const who = node("div");
   who.append(node("span", "email", item.email));
+  if (item.inviteId) who.append(applicationAction(t("邀请详情", "Invitation details"), "link related-invite",
+    (opener) => openDetails(item.inviteId, opener)));
   if (item.inviteId && item.inviteLabel !== item.email)
     who.append(node("span", "hint application-remark", `备注：${item.inviteLabel || "未备注"}`));
   if (item.note)
@@ -739,18 +782,40 @@ function applicationRow(item) {
   if (item.status === "pending") {
     const route = document.createElement("select");
     route.setAttribute("aria-label", `${item.email} 的试用路线`);
-    approvalRoutes(route, selectedRoutes.get(item.id) ?? (mainland && options.mainland ? "mainland" : options.profile));
-    route.addEventListener("change", () => selectedRoutes.set(item.id, route.value));
+    const recommended = mainland && options.mainland ? "mainland" : options.profile;
+    const needsReview = mainland && !options.mainland;
+    approvalRoutes(route, selectedRoutes.get(item.id) ?? recommended);
+    if (needsReview) {
+      const review = new Option(t("需核查地区", "Check region"), "");
+      review.disabled = true;
+      route.prepend(review);
+      route.value = selectedRoutes.get(item.id) ?? "";
+      route.title = t("大陆方案未启用。核实实际使用地区后再选择服务。", "Mainland service is unavailable. Verify the region before choosing a service.");
+      status.append(node("span", "hint stale", route.title));
+    } else {
+      route.title = t("已按申请地区预选，可按需调整", "Chosen from the application region. Override when needed.");
+      const preferred = [...route.options].find((o) => o.value === recommended);
+      if (preferred) preferred.textContent = t("自动", "Auto");
+    }
     controls.append(
       route,
       applicationAction("通过并发送", "primary", async (button) => {
         const profile = route.value;
-        if (await ask({ title: "通过这份试用申请？", message: `将按「${PROFILES[profile]}」路线向 ${item.email} 发送邀请。`, ok: "确认发送", danger: false }))
+        if (!profile) return;
+        if (mainland && profile !== "mainland") return sendApplication(item, "approve", { profile }, button);
+        const defaults = defaultLimits?.[profile];
+        const summary = defaults ? t(`首次激活起 7 天，听写 ${defaults.speechMinutes} 分钟，普通问答 ${defaults.answers} 次，深度问答 ${defaults.deepAnswers} 次。`, `7 days from activation, ${defaults.speechMinutes} transcription minutes, ${defaults.answers} answers and ${defaults.deepAnswers} in-depth answers.`) : "";
+        if (await ask({ title: "通过这份试用申请？", message: `将按「${PROFILES[profile]}」路线向 ${item.email} 发送邀请。` + summary, ok: "确认发送", danger: false }))
           await sendApplication(item, "approve", { profile }, button);
       }),
       applicationAction("定制…", "secondary", (button) => openApproval(item, route.value, button)),
       applicationAction("驳回", "secondary", () => rejectApplication(item)),
     );
+    const setApprovalState = () => {
+      for (const action of [...controls.querySelectorAll("button")].slice(0, 2)) action.disabled = !route.value;
+    };
+    route.addEventListener("change", () => { selectedRoutes.set(item.id, route.value); setApprovalState(); });
+    setApprovalState();
   } else if (canManage) {
     controls.append(
       applicationAction("复制链接", "secondary", (button) => copyApplicationLink(item, button)),
@@ -808,6 +873,16 @@ function openApproval(item, profile, opener) {
 
 async function sendApplication(item, action, settings, button, errorField) {
   if (applicationSends.has(item.id)) return;
+  if (action === "approve" && item.region === "mainland" && settings.profile !== "mainland") {
+    const confirmed = await ask({
+      title: t("实际使用地区已核实？", "Have you verified the actual region?"),
+      message: t(`${item.email} 申请时选择了中国大陆。仅在已确认实际使用地区支持「${PROFILES[settings.profile]}」方案后发送。未核实时请取消。`,
+        `${item.email} selected mainland China. Only send after verifying that the actual region supports the ${settings.profile} profile. Otherwise cancel.`),
+      ok: t("已核实，确认发送", "Verified, send invitation"), danger: false,
+    });
+    if (!confirmed || dashboard.hidden) return;
+    settings = { ...settings, regionOverride: true };
+  }
   applicationSends.add(item.id);
   const label = button.textContent;
   const cancel = errorField ? approvalDialog.querySelector("[data-close]") : null;
@@ -920,6 +995,7 @@ async function syncMailStatus() {
     setMailStatusNote(result.sendingOnly ? "当前 Key 可能仅限发信或已失效。请检查密钥权限，或前往 Resend 查看发信详情。"
       : result.unavailable ? "部分投递状态暂时无法获取，请稍后同步。" : "");
     if (!result.sendingOnly && !result.unavailable) toast("已同步投递状态。");
+    mail?.refresh();
   } catch (error) {
     if (expired(error)) return showLogin(errorText(error));
     toast(errorText(error), { tone: "error" });
@@ -929,17 +1005,37 @@ async function syncMailStatus() {
   }
 }
 
-function selectTab(name, focus = false) {
-  const tabs = { invites: el("tab-invites"), applications: el("tab-applications") };
-  if (!tabs.applications) return;
-  for (const [key, tab] of Object.entries(tabs)) {
+const tabNames = options.applications ? ["invites", "applications", "diagnostics", "mail"] : ["invites", "diagnostics"];
+function selectTab(name, focus = false, reload = true) {
+  for (const key of tabNames) {
+    const tab = el("tab-" + key);
     const on = key === name;
+    el("panel-" + key).hidden = !on;
+    if (!tab) continue;
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
-    el("panel-" + key).hidden = !on;
     if (on && focus) tab.focus();
   }
+  const toggle = el("toggle-diagnostics");
+  if (toggle) {
+    toggle.textContent = name === "diagnostics" ? t("返回邀请", "Back to invitations") : t("服务异常", "Incidents");
+    toggle.setAttribute("aria-expanded", String(name === "diagnostics"));
+  }
+  if (reload && name === "diagnostics") void diagnostics.read();
+  if (reload && name === "mail") mail?.enter();
 }
+el("toggle-diagnostics")?.addEventListener("click", () => selectTab(el("panel-diagnostics").hidden ? "diagnostics" : "invites"));
+el("overview-toggle").addEventListener("click", (event) => {
+  const expanded = dashboard.classList.toggle("expanded");
+  event.currentTarget.setAttribute("aria-expanded", String(expanded));
+  event.currentTarget.textContent = expanded ? t("收起总览", "Collapse overview") : t("展开总览", "Show overview");
+});
+el("active-metric").addEventListener("click", () => {
+  selectTab("invites", true);
+  filter.reset();
+  filter.elements.status.value = "active";
+  applyFilters();
+});
 if (applicationLinkDialog) {
   el("copy-application-link").addEventListener("click", () => {
     const field = el("application-link");
@@ -954,8 +1050,7 @@ if (options.applications) {
   el("applications-previous").addEventListener("click", () => {
     if (applicationPages.length > 1) void refresh({ applicationStack: applicationPages.slice(0, -1) });
   });
-  el("tab-invites").addEventListener("click", () => selectTab("invites"));
-  el("tab-applications").addEventListener("click", () => selectTab("applications"));
+  for (const name of tabNames) el("tab-" + name).addEventListener("click", () => selectTab(name));
   el("applications-metric").addEventListener("click", () => selectTab("applications", true));
   el("sync-mail-status").addEventListener("click", () => void syncMailStatus());
   approvalDialog.addEventListener("cancel", (event) => {
@@ -995,8 +1090,9 @@ if (options.applications) {
   el("tab-invites").parentElement.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const onInvites = el("tab-invites").getAttribute("aria-selected") === "true";
-    selectTab(event.key === "Home" ? "invites" : event.key === "End" ? "applications" : onInvites ? "applications" : "invites", true);
+    const index = tabNames.findIndex((key) => el("tab-" + key).getAttribute("aria-selected") === "true");
+    const next = index + (event.key === "ArrowRight" ? 1 : -1);
+    selectTab(event.key === "Home" ? "invites" : event.key === "End" ? tabNames.at(-1) : tabNames[(next + tabNames.length) % tabNames.length], true);
   });
 }
 
@@ -1009,6 +1105,7 @@ function markUpdated(failed = false) {
 }
 
 async function load(stack = pages, applicationStack = applicationPages) {
+  const session = sessionGeneration;
   const before = stack.at(-1);
   const syncVersion = applicationSyncVersion;
   const inviteFilters = filters;
@@ -1019,6 +1116,18 @@ async function load(stack = pages, applicationStack = applicationPages) {
     options.applications ? api("applications" + (applicationStack.at(-1) ? "?before=" + encodeURIComponent(applicationStack.at(-1)) : "")) : null,
     api("overview").catch((error) => { if (expired(error)) throw error; return null; }),
   ]);
+  if (session !== sessionGeneration) return;
+  if (overview) {
+    renderOverview(overview);
+    diagnostics.update(overview.diagnostics);
+    el("overview-warning").hidden = true;
+    lastLoaded = Date.now();
+  } else {
+    diagnostics.unavailable();
+    el("overview-warning").hidden = false;
+    el("overview-warning-text").textContent = t("总览读取失败。", "Overview unavailable.") + (lastLoaded ?
+      t(` 费用与上游记录保留上次数据（${when(lastLoaded)}）。`, ` Showing costs and upstream records from ${when(lastLoaded)}.`) : "");
+  }
   if (inviteFilters === filters) {
     loadedInviteFilters = inviteFilters;
     nextCursor = result.nextCursor;
@@ -1030,10 +1139,10 @@ async function load(stack = pages, applicationStack = applicationPages) {
     applicationPages = applicationStack;
     renderApplications(incoming);
   }
-  renderOverview(overview);
-  lastLoaded = Date.now();
-  refreshFailed = false;
-  markUpdated();
+  refreshFailed = !overview;
+  markUpdated(!overview);
+  if (!el("panel-diagnostics").hidden) void diagnostics.read(false, true);
+  mail?.refresh();
 }
 
 /** Loads again; `quiet` keeps errors to one toast and the data on screen. */
@@ -1212,6 +1321,10 @@ function forgetIssued() {
 }
 function syncIssueForm() {
   const profile = el("issue-profile").value || options.profile;
+  el("issue-routing").textContent = profile === "mainland" ?
+    t("使用大陆方案，按分段听写服务和预算计量。", "Uses the mainland profile with segmented transcription and a spending cap.") :
+    t(`采用「${PROFILES[profile]}」方案。`, `Using the ${profile} profile.`) +
+    (options.mainland ? t(" 在中国大陆使用时，请改选大陆方案。", " Choose the mainland profile for mainland China.") : "");
   applyDefaultsToForm(el("issue-form"), profile, "issue-budget-field");
   renderCostEstimate(el("issue-form"), profile, el("issue-cost-estimate"), Math.max(1, el("issue-count").valueAsNumber || 1));
 }
@@ -1363,10 +1476,164 @@ for (const [id, field, success] of [["copy-link", "invite-link", "邀请链接�
 
 // ---- Adjusting, revoking, models ----------------------------------------------
 
+const adjustmentNames = {
+  days: t("延期天数", "Days added"), speechMinutes: t("听写分钟", "Transcription minutes"),
+  answers: t("普通问答", "Answers"), deepAnswers: t("深度回答", "In-depth answers"),
+  webSearches: t("联网搜索", "Web searches"), requests: t("总请求", "Requests"),
+  budgetCents: t("预算（美分）", "Budget (cents)"),
+};
+
+let detailsTicket = 0;
+detailsDialog.addEventListener("close", () => {
+  detailsTicket++;
+  el("invite-detail-body").replaceChildren();
+});
+async function openDetails(id, opener) {
+  const ticket = ++detailsTicket;
+  const body = el("invite-detail-body"), status = el("invite-details-status");
+  status.textContent = t("正在读取邀请…", "Loading invitation…");
+  body.replaceChildren();
+  if (!detailsDialog.open) openDialog(detailsDialog, opener);
+  try {
+    const item = await api("invitations/" + encodeURIComponent(id));
+    if (ticket !== detailsTicket || !detailsDialog.open) return;
+    status.textContent = item.id + " · " + zone;
+    const heading = node("div", "record-top");
+    heading.append(node("strong", "", item.label || t("未备注", "Unnamed")),
+      node("span", "chip chip-" + item.status, STATES[item.status]));
+    if (item.status !== "revoked") heading.append(applicationAction(t("调整", "Adjust"), "secondary", (button) => showAdjustment(item, button)));
+    body.append(heading);
+    const times = node("dl", "models-list");
+    for (const [label, stamp, fallback] of [[t("签发", "Issued"), item.issuedAt], [t("激活", "Activated"), item.activatedAt],
+      [t("到期", "Expires"), item.expiresAt, item.status === "pending" && t("首次激活后 7 天", "7 days after activation")]]) {
+      times.append(node("dt", "", label), node("dd", "", when(stamp) || fallback || "—"));
+    }
+    body.append(times, usageBlock(item));
+    const service = node("section", "details-part");
+    service.append(node("h3", "", t("服务方案", "Service profile") + " · " + PROFILES[item.profile ?? "default"]));
+    const models = node("dl", "models-list");
+    for (const [role, label] of ROLES) {
+      const slot = item.models?.[role] ? role : "chat";
+      models.append(node("dt", "", label), node("dd", "", [item.sources?.[slot], item.models?.[slot]].filter(Boolean).join(" · ") || "—"));
+    }
+    service.append(models, node("p", "hint", item.profile === "mainland" ? t("大陆方案提供分段听写。", "The mainland profile uses segmented transcription.") :
+      t("此处为邀请配置，实际服务与备用结果请看下方记录。", "These are invitation settings. See incidents for actual service and fallback results.")));
+    body.append(service);
+    const log = node("section", "details-part");
+    log.append(node("h3", "", t("近期调整", "Recent adjustments")));
+    for (const entry of item.adjustments ?? []) {
+      const changes = Object.entries(entry.changes).filter(([k, v]) => Object.hasOwn(adjustmentNames, k) && v > 0)
+        .map(([k, v]) => adjustmentNames[k] + " +" + v);
+      if (entry.renamed) changes.push(t("已修改备注", "Renamed"));
+      log.append(node("p", "hint", [when(entry.at), ...changes].filter(Boolean).join(" · ")));
+    }
+    if (!item.adjustments?.length) log.append(node("p", "hint", t("暂无调整记录。", "No adjustments yet.")));
+    body.append(log);
+    for (const [title, panel] of [[t("服务异常", "Incidents"), diagnostics], [t("投递记录", "Deliveries"), mail]]) {
+      if (!panel) continue;
+      const section = node("section", "details-part"), bar = node("div", "section-title"), records = node("div", "record-list");
+      bar.append(node("h3", "", title), applicationAction(t("查看全部", "View all"), "link", () => {
+        detailsDialog.close();
+        panel.open(item.id);
+      }));
+      section.append(bar, records);
+      body.append(section);
+      void panel.perInvite(item.id, records);
+    }
+  } catch (error) {
+    if (ticket !== detailsTicket || panelTools.fail(error)) return;
+    status.textContent = errorText(error);
+    body.append(applicationAction(t("重试", "Retry"), "secondary", () => openDetails(id)));
+  }
+}
+
+function adjustmentFields(item) {
+  const inputs = quotaInputs(el("adjust-form"));
+  const values = Object.fromEntries(inputs.map((input) => [input.name, input.value === "" ? 0 : input.valueAsNumber]));
+  const label = el("adjust-remark").value.trim();
+  if (label !== (item.label ?? "")) values.label = label;
+  return values;
+}
+function grantSignature(item) {
+  return JSON.stringify([item.label, item.status, item.expiresAt, item.limits, item.budgetMicros, item.mailRecipient]);
+}
+function adjustSummary(item, values) {
+  const changes = [];
+  if (values.days > 0) {
+    const was = Date.parse(item.expiresAt);
+    const from = Math.max(Date.now(), was);
+    changes.push([t("到期", "Expiry"), when(was), "→", when(from + values.days * DAY), zone].join(" "));
+  }
+  for (const [key, name] of Object.entries(adjustmentNames)) {
+    if (key === "days" || !(values[key] > 0)) continue;
+    const current = key === "budgetCents" ? (item.budgetMicros ?? 0) / 10_000 : (item.limits[key] ?? 0);
+    changes.push(`${name} ${current} → ${current + values[key]}`);
+  }
+  if (Object.hasOwn(values, "label")) changes.push(t("修改备注", "Rename invitation"));
+  return changes.join(" · ");
+}
+let notifyTimer, notifyTicket = 0;
+function updateAdjustment() {
+  const target = editing;
+  if (!target || target.saving) return;
+  const item = target.item, values = adjustmentFields(item);
+  if (target.pending?.uncertain) {
+    el("adjust-error").textContent = t("上次提交的结果不明确。请核对邀请详情，或保持原内容重试同一操作。", "Last submission unconfirmed. Verify details or retry with the original values.");
+  }
+  target.preview = null;
+  const ticket = ++notifyTicket;
+  clearTimeout(notifyTimer);
+  const summary = el("adjust-summary"), submit = el("adjust-submit");
+  summary.textContent = adjustSummary(item, values);
+  summary.hidden = !summary.textContent;
+  if (!mail) return;
+  const notify = el("adjust-notify"), note = el("adjust-mail-note"), content = el("notify-content");
+  const eligible = ["days", "speechMinutes", "answers", "deepAnswers", "webSearches"].some((key) => values[key] > 0);
+  const recipient = item.mailRecipient;
+  const needsExtension = item.status === "expired" && !(values.days > 0);
+  notify.disabled = !recipient?.enabled || !eligible || needsExtension;
+  if (notify.disabled) notify.checked = false;
+  note.textContent = !recipient?.enabled ? recipient?.reason || t("没有已关联的申请邮箱。", "No linked application address.") :
+    needsExtension ? t("邀请已到期。先增加天数才能通知，也可以只保存权益。", "This invitation has expired. Add days to notify the recipient, or save the benefits without email.") :
+    !eligible ? t("增加天数或用户权益后可通知。仅调整备注或内部预算时不会发信。", "Available when adding days or benefits. Internal changes do not trigger email.") :
+      t("仅告知新增天数与权益名称，不包含具体用量。", "Only added days and benefit names are disclosed.");
+  const on = notify.checked;
+  el("notify-preview").hidden = !on;
+  el("notify-reload").hidden = true;
+  el("notify-recipient").textContent = "";
+  content.replaceChildren();
+  submit.textContent = on ? t("保存并发送通知", "Save and notify") : t("保存调整", "Save changes");
+  submit.disabled = on;
+  if (!on) return;
+  content.textContent = t("正在生成预览…", "Preparing preview…");
+  notifyTimer = setTimeout(async () => {
+    try {
+      if (quotaInputs(el("adjust-form")).some((input) => !input.checkValidity()))
+        throw new Error(t("请先检查调整数值。", "Check the changes first."));
+      const result = await api("invitations/" + encodeURIComponent(item.id) + "/adjust-preview", values);
+      if (ticket !== notifyTicket || target !== editing) return;
+      if (!result.previewToken || !result.maskedEmail) throw new Error(t("尚未确认通知对象。", "Recipient not verified."));
+      el("notify-recipient").textContent = [result.maskedEmail, mail.language(result.language), mail.kindLabel(result.kind)].join(" · ");
+      mail.displayPreview(content, result, null, true);
+      target.preview = { signature: JSON.stringify(values), token: result.previewToken };
+      submit.disabled = false;
+    } catch (error) {
+      if (ticket !== notifyTicket || target !== editing || panelTools.fail(error)) return;
+      content.textContent = errorText(error);
+      el("notify-reload").hidden = false;
+    }
+  }, 200);
+}
+el("adjust-form").addEventListener("input", updateAdjustment);
+el("notify-reload")?.addEventListener("click", updateAdjustment);
+
 function showAdjustment(item, opener) {
-  editing = { id: item.id, label: item.label ?? "", status: item.status, pending: null };
+  editing = { id: item.id, item, label: item.label ?? "", status: item.status, pending: null, preview: null, saving: false };
+  if (mail) el("adjust-notify").checked = false;
+  el("adjust-submit").disabled = false;
   el("adjust-label").textContent = `${item.label || "未备注"} · ${PROFILES[item.profile ?? "default"]} · ${item.id.slice(-8)}`;
   const remark = el("adjust-remark");
+  remark.disabled = false;
   remark.value = editing.label;
   el("adjust-pending-note").hidden = item.status !== "pending";
   el("adjust-error").textContent = "";
@@ -1386,44 +1653,94 @@ function showAdjustment(item, opener) {
     caption.append(input);
     fields.append(caption);
   }
+  updateAdjustment();
   openDialog(adjustDialog, opener);
   remark.focus();
 }
-adjustDialog.addEventListener("cancel", (event) => { if (el("adjust-submit").disabled) event.preventDefault(); });
-adjustDialog.addEventListener("close", () => { editing = null; });
+adjustDialog.addEventListener("cancel", (event) => { if (editing?.saving) event.preventDefault(); });
+adjustDialog.addEventListener("close", () => {
+  clearTimeout(notifyTimer);
+  notifyTicket++;
+  editing = null;
+  if (mail) {
+    el("notify-content").replaceChildren();
+    el("notify-recipient").textContent = "";
+    el("adjust-notify").checked = false;
+  }
+});
 el("adjust-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const target = editing, error = el("adjust-error"), submit = el("adjust-submit"), cancel = el("cancel-adjust");
-  if (!target || submit.disabled) return;
+  if (!target || target.saving || submit.disabled) return;
   const remark = el("adjust-remark"), label = readRemark(remark, error);
   if (label === null) return;
   const inputs = quotaInputs(event.currentTarget);
   const invalid = inputs.find((input) => !input.checkValidity());
   if (invalid) { error.textContent = `「${invalid.parentElement.firstChild.textContent}」要在 0 到 ${invalid.max} 之间的整数。`; invalid.focus(); return; }
-  const fields = Object.fromEntries(inputs.map((input) => [input.name, input.value === "" ? 0 : input.valueAsNumber]));
+  const fields = adjustmentFields(target.item);
   if (label === target.label && !Object.values(fields).some((value) => value > 0)) {
     error.textContent = "至少修改备注，或填写一项追加额度或延期天数";
     remark.focus();
     return;
   }
-  if (label !== target.label) fields.label = label;
+  if (el("adjust-notify")?.checked) {
+    if (!target.preview || target.preview.signature !== JSON.stringify(fields)) { updateAdjustment(); return; }
+    fields.notify = true;
+    fields.previewToken = target.preview.token;
+  }
+  if (target.pending?.uncertain && target.pending.signature !== JSON.stringify(fields)) {
+    error.textContent = t("上次提交结果待核实。请关闭并检查邀请详情，勿重复追加。", "The last submission is unconfirmed. Close and check the invitation before adding more.");
+    return;
+  }
   error.textContent = "";
-  submit.disabled = cancel.disabled = true;
+  target.saving = submit.disabled = cancel.disabled = true;
+  const controls = [...event.currentTarget.querySelectorAll("input:not(:disabled)")];
+  for (const control of controls) control.disabled = true;
   submit.textContent = "正在保存…";
   try {
     const signature = JSON.stringify(fields);
-    if (target.pending?.signature !== signature) target.pending = { signature, requestId: crypto.randomUUID() };
-    await api("invitations/" + encodeURIComponent(target.id) + "/adjust", { ...fields, requestId: target.pending.requestId });
+    const endpoint = "invitations/" + encodeURIComponent(target.id);
+    if (target.pending?.signature !== signature) {
+      const current = await api(endpoint);
+      if (editing !== target) return;
+      if (grantSignature(current) !== grantSignature(target.item)) {
+        error.textContent = t("这份邀请已有变化。请关闭后重新打开，核对最新权益再提交。", "This invitation changed. Reopen it and verify the current allowances.");
+        void refresh({ quiet: true });
+        if (detailsDialog.open) void openDetails(target.id);
+        return;
+      }
+      target.pending = { signature, requestId: crypto.randomUUID() };
+    }
+    const result = await api(endpoint + "/adjust", { ...fields, requestId: target.pending.requestId });
+    if (editing !== target) return;
     adjustDialog.close();
-    toast(live(target) ? "已保存调整，原邀请继续可用。" : "已保存调整。");
+    if (result?.mail) {
+      const status = result.mail.status;
+      toast(t("调整已生效。邮件", "Changes applied. Email · ") + mail.statusLabel(status),
+        { tone: ["failed", "bounced", "complained", "suppressed", "unknown"].includes(status) ? "error" : "info",
+          action: { label: t("查看记录", "View history"), run: () => { detailsDialog.close(); mail.open(target.id); } } });
+    } else toast(live(target) ? "已保存调整，原邀请继续可用。" : "已保存调整。");
+    if (detailsDialog.open) void openDetails(target.id);
     void refresh({ quiet: true });
   } catch (failure) {
+    if (editing !== target) return;
     if (expired(failure)) return showLogin(errorText(failure));
     error.textContent = errorText(failure);
+    if (target.pending && (!failure.status || failure.status >= 500)) {
+      target.pending.uncertain = true;
+      error.textContent = t("提交结果待核实。可原样重试本次操作，或关闭后检查详情。", "Submission unconfirmed. Retry unchanged or close and verify the invitation.");
+      void refresh({ quiet: true });
+    } else if (failure.status === 409) {
+      target.pending = null;
+      if (fields.notify) target.preview = null;
+      void refresh({ quiet: true });
+    }
     if (failure.status === 404) void refresh({ quiet: true });
   } finally {
-    submit.disabled = cancel.disabled = false;
-    submit.textContent = "保存调整";
+    for (const control of controls) control.disabled = false;
+    target.saving = submit.disabled = cancel.disabled = false;
+    submit.textContent = fields.notify ? t("保存并发送通知", "Save and notify") : t("保存调整", "Save changes");
+    if (editing === target && fields.notify && !target.preview) updateAdjustment();
   }
 });
 
@@ -1540,6 +1857,7 @@ el("clear-filter").addEventListener("click", () => { filter.reset(); applyFilter
 el("previous").addEventListener("click", () => { if (loadedInviteFilters === filters && pages.length > 1) void refresh({ stack: pages.slice(0, -1) }); });
 el("next").addEventListener("click", () => { if (loadedInviteFilters === filters && nextCursor != null) void refresh({ stack: [...pages, nextCursor] }); });
 el("refresh").addEventListener("click", () => void refresh());
+el("overview-retry").addEventListener("click", () => void refresh());
 el("retry-load").addEventListener("click", () => void start());
 
 el("login-form").addEventListener("submit", async (event) => {

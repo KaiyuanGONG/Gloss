@@ -92,10 +92,12 @@ export function PageStrip() {
   const shown = latest ? describedScreen(screens, latest) : undefined;
   const thumb = useThumb(shown);
   const sharing = state !== "off";
-  // A narrow window with the answers open: one row, so the captions keep their room.
+  // A live phone call keeps one row for the slide. Its details are a tap
+  // away and return to the full view when listening is paused.
   const sheetOpen = useGlossStore((s) => s.answersOpen);
+  const listening = useGlossStore((s) => s.listening);
   const narrow = !useMediaQuery("(min-width: 860px)");
-  const slim = narrow && sheetOpen;
+  const slim = narrow && (sheetOpen || (listening && !open));
   const showColumn = useAppearance(s => s.screensColumnHidden);
   const wide = useWindowWidth() >= THREE_COLUMN_MIN;
   if (!sharing && !total) return null;
@@ -171,10 +173,12 @@ export function PageStrip() {
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {expandable && !slim && (
-            <Button size="sm" variant="ghost" className="px-2" aria-expanded={open} data-action="expand-page" onClick={() => setOpen(!open)}>
+          {expandable && !(narrow && sheetOpen) && (
+            <Button size="sm" variant="ghost" className="px-2" aria-expanded={open}
+              aria-label={slim ? t("展开这一页", "Expand this page") : undefined}
+              data-action="expand-page" onClick={() => setOpen(!open)}>
               <ChevronRight className={cn("transition-transform duration-300", open && "rotate-90")} />
-              {points > 0 ? t(`要点 ${points}`, `${points} key point${points > 1 ? "s" : ""}`) : t("展开", "More")}
+              {!slim && (points > 0 ? t(`要点 ${points}`, `${points} key point${points > 1 ? "s" : ""}`) : t("展开", "More"))}
             </Button>
           )}
           <Button
@@ -185,7 +189,7 @@ export function PageStrip() {
             onClick={() => showScreens()}
           >
             <Images />
-            <span>{t("画面", "Screens")}</span>
+            {!slim && <span>{t("画面", "Screens")}</span>}
             <span className="text-faint tabular-nums">{total}</span>
           </Button>
           {showScreen && <DropdownMenu>
@@ -224,7 +228,8 @@ export function PageStrip() {
         </div>
       </div>
       {shown && (
-        <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && expandable && !slim}>
+        <div className="disclosure mx-auto w-full max-w-[836px]" data-open={open && expandable && !slim}
+          inert={!open || !expandable || slim}>
           <div>
             <ScreenFacts card={shown} className="max-h-[calc(40vh/var(--ui-zoom,1))] overflow-y-auto pt-2 pb-1 @md:pl-[124px]" />
           </div>

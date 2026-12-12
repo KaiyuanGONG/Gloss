@@ -1,4 +1,4 @@
-import { answerBudget, answerContinuation } from "../../server/answer-continuation.mjs";
+import { answerBudget, answerContinuation, continuationSources } from "../../server/answer-continuation.mjs";
 import {
   askParts, askSystem, briefSystem, checkpointSystem, glossarySystem, hardWordsSystem,
   historySystem, screenSystem, screenUser, slideText, translationMessages,
@@ -107,7 +107,8 @@ export function createAiRoutes({
     const terms = glossaryInstructions(input, activeGlossaryEntries(await glossary(), config.activePresetId), config.myNames);
     const context = [config.scene !== "general" && sceneLabel(config.scene, "en"), text(config.sceneNote, 800)].filter(Boolean).join("\n");
     const preceding = body.preview === true ? "" : text(body.preceding, 400);
-    const { system, user } = translationMessages(input, source, target, terms, context, preceding);
+    const repair = body.preview !== true && typeof body.repair === "string" ? body.repair : "";
+    const { system, user } = translationMessages(input, source, target, terms, context, preceding, repair);
     const invalid = () => apiError(localized(ui, invalidTranslationMessage,
       "The translation expanded unexpectedly and was discarded. Try again."), 502, "provider");
     try {
@@ -155,13 +156,18 @@ export function createAiRoutes({
     const notes = parseNotes(body.notes);
     const speech = entries.filter(entry => entry.kind === "speech");
     const recent = speech.slice(-6).map(entry => entry.text).join(" ");
-    const hits = await documents.sourceHits(question, {
-      meetingId: text(body.meetingId, 64), transcript: recent, allowBuiltin: body.allowBuiltin === true,
-    });
-    const retrievalMode = "keyword";
+    const continuation = answerContinuation(body.continuation);
+    const meetingId = text(body.meetingId, 64);
+    const allowBuiltin = body.allowBuiltin === true;
+    const references = continuation
+      ? continuationSources(body.continuation, await documents.forMeeting(meetingId, allowBuiltin))
+      : { hits: await documents.sourceHits(question, { meetingId, transcript: recent, allowBuiltin }), mode: "keyword" };
+    if (!references) throw apiError(localized(ui,
+      "原回答引用的资料已更改或删除。请重新提问。",
+      "A cited document was changed or removed. Please ask again."));
+    const { hits, mode: retrievalMode } = references;
     send({ type: "sources", sources: hits, retrievalMode });
 
-    const continuation = answerContinuation(body.continuation);
     let web = config.privacy ? null : continuation?.web ?? null;
     if (!continuation && body.web === true && !config.privacy) {
       try {
@@ -176,7 +182,7 @@ export function createAiRoutes({
             signal.throwIfAborted();
           }
         }
-        web = { query, ...await providers.search(query, { signal, lang: ui }) };
+        web = { query, ...await providers.search(query, { signal, lang: ui }, config) };
         send({ type: "web", ...web });
       } catch (error) {
         signal.throwIfAborted();
@@ -260,6 +266,7 @@ export function createAiRoutes({
     if (!question) throw apiError(localized(ui, "请输入问题。", "Enter a question."));
     const started = performance.now();
     const meetingId = text(body.meetingId, 64);
+    const config = await providers.config();
     if (meetingId && !await db.get("meetings", meetingId)) {
       throw apiError(localized(ui, "这场会议不存在。", "Meeting not found."), 404);
     }
@@ -275,7 +282,6 @@ export function createAiRoutes({
       send({ type: "done", firstTokenMs: 0, totalMs: Math.round(performance.now() - started) });
       return;
     }
-    const config = await providers.config();
     const role = body.deep === true ? "deep" : "answer";
     const { text: _reply, ...timing } = await runChat(providers, config, role, historySystem(config.targetLang),
       `PASSAGES:\n${hits.map(caption).join("\n")}\n\nQUESTION:\n${question}`,
@@ -365,10 +371,15 @@ export function createAiRoutes({
     ["/api/meetings/ask", askHistory], ["/api/model-test", modelTest],
   ]);
   const jsonRoutes = new Set(["/api/annotate", "/api/transcribe", "/api/screens/inspect", "/api/minutes", "/api/minutes/email", "/api/screens"]);
+  // The live scene note belongs to the current meeting, never an old archive.
+  const minutesConfig = async (override?: Partial<AiConfig>) => {
+    const config = await providers.config();
+    return override ? { ...config, sceneNote: "", ...override } : config;
+  };
   const writeMinutes = async (body: Parameters<typeof makeMinutes>[2], signal?: AbortSignal, override?: Partial<AiConfig>, ui?: Ui) =>
-    makeMinutes(providers, { ...await providers.config(), ...override }, body, signal, ui);
+    makeMinutes(providers, await minutesConfig(override), body, signal, ui);
   const writeMinutesEmail = async (body: Parameters<typeof makeMinutesEmail>[2], signal?: AbortSignal, override?: Partial<AiConfig>, ui?: Ui) =>
-    makeMinutesEmail(providers, { ...await providers.config(), ...override }, body, signal, ui);
+    makeMinutesEmail(providers, await minutesConfig(override), body, signal, ui);
 
   async function extractGlossary(document: { id?: string; name: string; text: string }, signal?: AbortSignal, ui: Ui = "zh") {
     if (!document.text.trim()) return { terms: [] };

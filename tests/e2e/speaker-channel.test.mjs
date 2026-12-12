@@ -6,6 +6,79 @@ import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss } 
 const browser = await launchBrowser(speechWav());
 test.after(cleanup);
 
+test("V2 translates one shared utterance once, keeps a healthy input running, and pauses when both fail", {
+  skip: !browser && "no browser could be started", timeout: 65_000,
+}, async t => {
+  const provider = await fakeProvider();
+  const gloss = await startGloss(provider, {
+    sttEngine: "cloud", speechPipeline: "v2", sttPlan: "chunked", checkpoints: false, autoMinutes: false,
+    autoGlossary: false, meetingLang: "en", targetLang: "zh", translateMode: "full",
+  });
+  const app = await openApp(browser, gloss.url);
+  t.after(async () => { await app.close(); await gloss.stop(); });
+  const { page } = app;
+  const common = "The quarterly meeting starts next Monday.";
+  provider.transcribe = n => ({ json: { text: n <= 2 ? common : `We have another update on item ${n}.` } });
+  await page.evaluate(() => {
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    // Both captures must begin on the same speech. Otherwise one detector
+    // can hear a previous phrase during startup while the other is loading.
+    window.readyInputs = new Set();
+    window.AudioWorkletNode = class extends window.AudioWorkletNode {
+      constructor(context, ...args) {
+        super(context, ...args);
+        if (args[0] === "gloss-pcm-frame-v2") {
+          this.port.addEventListener("message", () => window.readyInputs.add(context), { once: true });
+        }
+      }
+    };
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement("canvas");
+      canvas.getContext("2d").fillRect(0, 0, 24, 24);
+      const display = canvas.captureStream(1);
+      const source = await open({ audio: true });
+      window.sharedSound = source.getAudioTracks()[0];
+      window.sharedSound.enabled = false;
+      display.addTrack(window.sharedSound);
+      return display;
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.userMic = window.sharedSound.clone();
+      window.userMic.enabled = false;
+      return new MediaStream([window.userMic]);
+    };
+  });
+  await page.getByRole("radio", { name: "线上会议" }).click();
+  await page.getByRole("switch", { name: "也收我的麦克风" }).check();
+  const header = page.locator("header");
+  const start = header.getByRole("button", { name: "开始聆听" });
+  const pause = header.getByRole("button", { name: "暂停聆听" });
+  await start.click();
+  await page.waitForFunction(() => window.readyInputs.size === 2, null, { timeout: 12_000 });
+  await page.evaluate(() => { window.userMic.enabled = window.sharedSound.enabled = true; });
+  const rows = page.locator("[data-utterance]");
+  await rows.filter({ hasText: common }).first().waitFor({ timeout: 15_000 });
+  await rows.filter({ hasText: "another update" }).first().waitFor({ timeout: 15_000 });
+  assert.equal(await rows.filter({ hasText: common }).count(), 1);
+  const translations = provider.to("/chat/completions").filter(r => {
+    const messages = r.body.messages;
+    return messages.some(m => m.role === "system" && m.content.includes("source_text")) &&
+      JSON.parse(messages.at(-1).content).source_text === common;
+  });
+  assert.equal(translations.length, 1);
+  const before = await rows.count();
+  await page.evaluate(() => {
+    window.userMic.stop();
+    window.userMic.dispatchEvent(new Event("ended"));
+  });
+  await page.getByText("麦克风已断开，电脑声音仍在收录。", { exact: false }).first().waitFor({ timeout: 5000 });
+  await rows.nth(before).waitFor({ timeout: 10_000 });
+  assert.ok(await pause.isVisible());
+  await page.evaluate(() => window.sharedSound.dispatchEvent(new Event("mute")));
+  await start.waitFor({ timeout: 16_000 });
+  await page.getByText(/麦克风和电脑声音均已中断/).first().waitFor({ timeout: 4000 });
+});
+
 test("online microphone captions stay mine while computer audio receives remote speaker labels", {
   skip: !browser && "no browser could be started", timeout: 60_000,
 }, async t => {

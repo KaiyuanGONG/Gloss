@@ -107,9 +107,10 @@ function latestScreen(screens: ScreenCard[]) {
 }
 
 /** What the presenter said on the current slide (from 10 s before it came up): the user's own lines. */
-function saidOnSlide(utterances: Utterance[], since = 0) {
+function saidOnSlide(utterances: Utterance[], since = 0, microphoneOnly = false) {
   return utterances
-    .filter((u) => u.speaker !== "them" && u.at >= since - 10_000)
+    .filter((u) => (microphoneOnly || u.speaker !== "them") && u.at >= since - 10_000 &&
+      (!u.captionStatus || u.captionStatus === "final"))
     .slice(-60)
     .map((u) => u.en)
     .join(" ");
@@ -136,12 +137,16 @@ export function usePresentationTracker() {
           if (hit && hit.n !== s.presentation.slide) goToSlide(hit.n, "screen");
         }
       }
-      if (s.utterances.length !== prev.utterances.length) {
+      if (s.utterances !== prev.utterances && s.utterances.some((u, i) => {
+        const old = prev.utterances[i];
+        return (!u.captionStatus || u.captionStatus === "final") &&
+          (u.id !== old?.id || u.en !== old.en || u.captionStatus !== old.captionStatus);
+      })) {
         const state = useGlossStore.getState();
         const deck = currentDeck(state);
         const slide = currentSlide(deck, state.presentation);
         if (!slide?.points.length) return;
-        const fresh = newlyCovered(slide, saidOnSlide(state.utterances, state.presentation.since), new Set(state.presentation.covered ?? []));
+        const fresh = newlyCovered(slide, saidOnSlide(state.utterances, state.presentation.since, state.source === "mic"), new Set(state.presentation.covered ?? []));
         if (fresh.length)
           useGlossStore.setState((x) => ({ presentation: { ...x.presentation, covered: [...(x.presentation.covered ?? []), ...fresh] } }));
       }

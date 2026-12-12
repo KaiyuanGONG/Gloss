@@ -9,7 +9,7 @@ export function apiError(message: string, status = 400, kind: ErrorKind = "input
 
 export function errorBody(error: unknown) {
   const failure = error && typeof error === "object"
-    ? error as { message?: string; error?: string; status?: number; kind?: ErrorKind; detail?: string; name?: string }
+    ? error as { message?: string; error?: string; status?: number; kind?: ErrorKind; detail?: string; name?: string; code?: string; retryAfterMs?: number }
     : {};
   const storage = /^(QuotaExceededError|UnknownError|InvalidStateError|SecurityError)$/.test(failure.name ?? "");
   const message = storage
@@ -21,6 +21,9 @@ export function errorBody(error: unknown) {
     error: message,
     kind: failure.kind ?? (status < 500 ? "input" : "internal") as ErrorKind,
     ...(failure.detail ? { detail: failure.detail } : {}),
+    // Forward only the gateway's public machine codes, never a provider body.
+    ...(typeof failure.code === "string" && /^INVITE_[A-Z_]{1,65}$/.test(failure.code) ? { code: failure.code } : {}),
+    ...(Number.isFinite(failure.retryAfterMs) && Number(failure.retryAfterMs) > 0 ? { retryAfterMs: failure.retryAfterMs } : {}),
   };
 }
 

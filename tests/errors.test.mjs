@@ -74,12 +74,13 @@ test("A bug answers 500 with a fixed message, and its stack goes to server-error
 test("Key, network, provider and input failures each say which they are", async () => {
   upstream = async () => Response.json({ error: { message: "No auth credentials found" } }, { status: 401 });
   let reply = await transcribe();
-  assert.deepEqual([reply.status, reply.body.kind], [400, "config"]);
+  assert.deepEqual([reply.status, reply.body.kind], [401, "config"]);
   assert.match(reply.body.error, /API Key 无效/);
   assert.equal(reply.body.detail, undefined);
 
   upstream = async () => Response.json({ error: { message: "Insufficient credits" } }, { status: 402 });
-  assert.equal((await transcribe()).body.kind, "config");
+  reply = await transcribe();
+  assert.deepEqual([reply.status, reply.body.kind], [402, "config"]);
 
   upstream = async () => {
     throw new TypeError("fetch failed");
@@ -89,7 +90,8 @@ test("Key, network, provider and input failures each say which they are", async 
   assert.match(reply.body.error, /无法连接/);
 
   upstream = async () => Response.json({ error: { message: "upstream overloaded" } }, { status: 503 });
-  assert.equal((await transcribe()).body.kind, "provider");
+  reply = await transcribe();
+  assert.deepEqual([reply.status, reply.body.kind], [503, "provider"]);
 
   const bad = await post("/api/transcribe", { audioBase64: "not base64!" });
   assert.deepEqual([bad.status, (await bad.json()).kind], [400, "input"]);

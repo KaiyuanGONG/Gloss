@@ -80,6 +80,22 @@ async function fixture(t, { failOnce = false, failAllMail = false, applyOrigins,
   };
 }
 
+test("mainland applications require an explicit region check before changing service", async t => {
+  const app = await fixture(t);
+  assert.equal((await app.apply()).status, 202);
+  await app.login();
+  const [pending] = await app.applications();
+  const before = app.outbox.length;
+  for (const regionOverride of [undefined, "true", false]) {
+    const result = await app.action(pending.id, "approve", { profile: "default", regionOverride });
+    assert.equal(result.status, 409);
+  }
+  assert.equal(app.outbox.length, before);
+  assert.equal((await app.applications())[0].status, "pending");
+  assert.equal((await app.action(pending.id, "approve", { profile: "default", regionOverride: true })).status, 200);
+  assert.equal(app.outbox.length, before + 1);
+});
+
 test("An email application waits for review and sends one notification to the forwarding address", async t => {
   const app = await fixture(t);
   assert.match(await (await app.request("/")).text(), /id="apply-trial"/);

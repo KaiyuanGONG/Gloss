@@ -1,6 +1,6 @@
 {
   "name": "gloss-local",
-  "version": "1.2.0",
+  "version": "1.2.5",
   "private": true,
   "description": "Gloss: a local-first bilingual meeting copilot with live translation, glosses, screen understanding and answers.",
   "license": "MIT",
@@ -105,6 +105,9 @@
       "!server/invite-landing.mjs",
       "!server/invite-web/**",
       "!server/invite-admin*.mjs",
+      "!server/invite-diagnostics.mjs",
+      "!server/invite-speech-credit.mjs",
+      "!server/invite-mail-*.mjs",
       "!server/invite-admin-ui/**",
       "src/lib/*.mjs",
       "src/lib/speech/**/*.mjs",

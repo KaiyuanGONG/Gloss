@@ -6,6 +6,8 @@ Gloss is released under the [MIT License](LICENSE). It is built on the open-sour
 
 ## Direct dependencies
 
+Gloss bundles the unmodified [Silero VAD v5.1.2 model](https://github.com/snakers4/silero-vad/tree/v5.1.2) for speech detection in the browser. The Silero Team distributes it under the [MIT License](https://github.com/snakers4/silero-vad/blob/v5.1.2/LICENSE). The model and its license are included together in the app's `vad/` directory.
+
 The Windows app and the quick trial use Vosk for provisional English captions. The browser worker comes from `vosk-browser` 0.0.8. The acoustic model is Alpha Cephei's small US English model 0.15. Both use the Apache License 2.0. Gloss checks the official model ZIP against its pinned SHA-256 on download. The Windows build includes it in `resources/asr-preview/`. The standalone server caches it under `data/models/vosk/` on first use. The worker and notices remain in `public/asr-preview/` in the source tree. [Vosk-Browser](https://github.com/ccoreilly/vosk-browser) · [Vosk model catalogue](https://alphacephei.com/vosk/models) · [License](public/asr-preview/COPYING.txt) · [Worker notices](public/asr-preview/NOTICE.txt) · [Model notices](public/asr-preview/MODEL-NOTICE.txt)
 
 ### Apache License 2.0

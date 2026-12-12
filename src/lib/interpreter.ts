@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { toast } from "sonner";
+import { tr } from "./i18n";
 import { detectLang } from "./detect-lang.mjs";
 import { isEcho } from "./echo.mjs";
 import { playInterpreterLine } from "./interpreter-playback";
@@ -125,8 +127,14 @@ class Interpreter {
     const pending = this.queue.find(item => item.id === key);
     if (pending) pending.text += separator + phrases.join(separator);
     else this.queue.push({ id: key, text: phrases.join(separator), lang });
-    // Bound latency by waiting utterances, not by chunks from one utterance.
-    while (this.queue.length > 2) this.queue.shift();
+    // Let a burst of short clauses finish without building an unbounded delay.
+    if (this.queue.length > 6) {
+      this.queue.shift();
+      toast.info(tr(
+        "朗读跟不上说话速度，已跳过较早的译文。完整内容仍在字幕中。",
+        "Playback fell behind and skipped an earlier translation. The captions keep the full text.",
+      ), { id: "interpreter-backlog" });
+    }
     this.pump();
   }
 

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { recordingSize } from "@/lib/meeting-recorder";
+import { hasSavableContent } from "@/lib/history";
 import {
   Archive,
   BookA,
@@ -398,14 +400,26 @@ export function TopBar({
   const { lang, tr: t } = useTr();
   const listening = useGlossStore((s) => s.listening),
     starting = useGlossStore((s) => s.starting),
+    draining = useGlossStore((s) => s.captureDraining),
     loaded = useGlossStore((s) => s.loaded),
     title = useGlossStore((s) => s.title),
     source = useGlossStore((s) => s.source),
     screenOn = useGlossStore((s) => s.screenOn),
     screenState = useGlossStore((s) => s.screenState);
   const hasContent = useGlossStore(
-    (s) => s.utterances.length + s.screens.length + s.answers.length > 0,
+    (s) => s.screens.length > 0 || s.answers.length > 0 || hasSavableContent(s),
   );
+  const meetingId = useGlossStore((s) => s.meetingId);
+  const [recordedMeeting, setRecordedMeeting] = useState<string>();
+  useEffect(() => {
+    if (!loaded || listening || hasContent || draining) return;
+    let active = true;
+    void recordingSize(meetingId).then(({ bytes }) => {
+      if (active) setRecordedMeeting(bytes > 0 ? meetingId : undefined);
+    });
+    return () => { active = false; };
+  }, [loaded, listening, draining, meetingId, hasContent]);
+  const audioOnly = recordedMeeting === meetingId && !hasContent;
   const docs = useGlossStore((s) => s.docs.length),
     glossary = useGlossStore((s) => s.glossary),
     activePresetId = useGlossStore((s) => s.config?.activePresetId),
@@ -420,7 +434,7 @@ export function TopBar({
   const floating = useFloating((s) => !!s.win);
   const narrow = !useMediaQuery("(min-width: 480px)");
   const busy = listening || starting;
-  const onReadyScreen = !library && !hasContent && !busy;
+  const onReadyScreen = !library && !hasContent && !busy && !audioOnly && !draining;
   const stacked = narrow && !library && !onReadyScreen;
   const watching = screenOn || screenState !== "off";
   const showScreen = useScreenControls();
@@ -512,7 +526,7 @@ export function TopBar({
   const idlePhone = narrow && onReadyScreen;
   const endButton = !library && !idlePhone && (
     <BarButton data-tour="end" label={t("结束", "End meeting")} icon={<Archive />} className={cn(stacked && actionSize)}
-      tip={t("结束并保存会议", "End and save this meeting")} disabled={!hasContent && !listening} onClick={onClear} />
+      tip={t("结束并保存会议", "End and save this meeting")} disabled={!hasContent && !listening && !audioOnly} onClick={onClear} />
   );
   const floatingButton = canFloat && (
     <BarButton label={floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
@@ -610,13 +624,13 @@ export function TopBar({
       data-tour="start"
       className={cn("shrink-0 rounded-full text-[15px]", stacked ? "h-10 px-2 min-[380px]:px-4" : "ml-0.5 h-9 px-2.5 w480:ml-1.5 w480:px-4")}
       variant={busy ? "rec" : onReadyScreen ? "secondary" : "brand"}
-      disabled={!loaded || preparing}
-      aria-label={busy ? t("暂停聆听", "Pause listening") : t("开始聆听", "Start listening")}
-      title={busy ? t("暂停（L）", "Pause (L)") : t("开始（L）", "Start (L)")}
+      disabled={!loaded || preparing || draining}
+      aria-label={draining ? t("正在处理上一段录音", "Finishing the last audio segment") : busy ? t("暂停聆听", "Pause listening") : t("开始聆听", "Start listening")}
+      title={draining ? t("正在处理上一段录音", "Finishing the last audio segment") : busy ? t("暂停（L）", "Pause (L)") : t("开始（L）", "Start (L)")}
       onClick={onStart}
     >
       <SmoothWidth className="gap-1.5">
-        {preparing || starting ? (
+        {preparing || starting || draining ? (
           <LoaderCircle className="size-4 animate-spin" />
         ) : busy ? (
           <Square className="size-3 fill-current" />
@@ -625,7 +639,7 @@ export function TopBar({
         )}
         {/* The phone's second row has room for the word, next to the photo. */}
         <span key={busy ? "stop" : "start"} className={cn("swap-in", !stacked && "hidden w480:inline")}>
-          {busy ? t("暂停", "Pause") : t("开始", "Start")}
+          {draining ? t("收尾中", "Finishing") : busy ? t("暂停", "Pause") : t("开始", "Start")}
         </span>
       </SmoothWidth>
     </Button>

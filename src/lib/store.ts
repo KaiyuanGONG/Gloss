@@ -13,12 +13,34 @@ import type { HardWord } from "./hard-words.mjs";
 import { captionLanguage } from "./detect-lang.mjs";
 import { normalizeSpeechUsage, addSpeechUsage } from "./speech-usage.mjs";
 import { isDownstreamReady } from "./speech/defaults.mjs";
-import { speakerLetter } from "./speech/speaker-cluster.mjs";
+import { channelSpeakerRef, speakerClusterId, speakerLetter } from "./speech/speaker-cluster.mjs";
 import type { CaptionRow, GovernorAction, SpeakerRef, SpeakerRelabel, SttPlan, TranslationState } from "./speech/contracts.ts";
 import { isWebOnly, screenCaptureSupported } from "./platform";
 import { presetSessionOptions } from "./meeting-preset-client";
 import { mergeSession, sessionChanges } from "./session-merge.mjs";
+import { cleanWithdrawn, finalSpeech, reconcileTranscript, sourceKey, wordKey } from "./transcript-revision.mjs";
 import { watchHistoryWindow } from "./history";
+
+// Keep in-flight tokens out of meeting snapshots, search, auto-answer and
+// playback. Only the matching visible sentence subscribes to its own draft.
+export const useTranslationDrafts = create<Record<string, { source: string; text: string }>>(() => ({}));
+
+// Only the currently open capture handles can own a warning. Keep it out
+// of the meeting, history, and autosave payloads.
+export const useInputLag = create<Partial<Record<"mic" | "system", {
+  attempt: number; cause: "stalled" | "slow";
+}>>>(() => ({}));
+export function updateTranslationDraft(id: string, source: string, text: string) {
+  const prev = useTranslationDrafts.getState()[id];
+  if (!text) {
+    if (!prev || prev.source !== source) return;
+    const next = { ...useTranslationDrafts.getState() };
+    delete next[id];
+    useTranslationDrafts.setState(next, true);
+  } else if (prev?.source !== source || prev.text !== text) {
+    useTranslationDrafts.setState({ [id]: { source, text } });
+  }
+}
 
 export type { GlossaryEntry };
 /** A running note: what was said between `from` and `to`, summarized. */
@@ -28,6 +50,7 @@ export type Minutes = Timing & {
   status: "pending" | "ready" | "error";
   at: number;
   coveredTo: number;
+  sourceStamp?: string;
   data?: MinutesData;
   error?: string;
   /** The session mode they were written for (their section titles follow it). */
@@ -135,6 +158,8 @@ export type Utterance = Timing &
     translationStatus?: TranslationState["status"];
     /** v1.2.0 caption assembly lifecycle (`partial` / `closed` drafts vs `final`). */
     captionStatus?: CaptionRow["status"];
+    /** Increments only for a material source revision, never a translation update. */
+    revision?: number;
     /** v1.2.0 text source (`stream`, `chunk`, `refine`, or `local`). */
     textSource?: CaptionRow["textSource"];
   };
@@ -145,10 +170,12 @@ export const isUtteranceDownstreamReady = (
 ): boolean => u?.captionStatus === undefined || isDownstreamReady({ status: u.captionStatus });
 
 export type V2SpeechMetrics = {
+  translationIssues?: Record<"empty" | "unchanged" | "runaway" | "timeout" | "repairs", number>;
   active: boolean;
   uploadRatio: number;
   estimatedCostUsd: number;
   governorAction: GovernorAction;
+  breaches?: readonly string[];
   plan: SttPlan;
   mode?: string;
   primaryEngine?: string | null;
@@ -167,8 +194,35 @@ export type Brief = Timing & {
 /** Voices told apart in this meeting, with the names the user gave them. */
 export type Speakers = Record<
   string,
-  { name?: string; centroid?: number[]; count?: number; featureVersion?: string }
+  { name?: string; confirmed?: boolean; centroid?: number[]; count?: number; featureVersion?: string }
 >;
+
+const voiceKey = (id?: string | null) => speakerLetter(id) || id || undefined;
+const voiceOf = (u: Utterance) => voiceKey(u.spk ?? u.speakerRef?.id);
+function savedVoice(speakers: Speakers, id?: string | null) {
+  const key = voiceKey(id);
+  return key ? speakers[key] ?? speakers[speakerClusterId(key)] : undefined;
+}
+function assignedVoice(id: string | undefined, speakers: Speakers) {
+  const spk = voiceKey(id);
+  const saved = savedVoice(speakers, spk);
+  const name = saved?.confirmed === false ? undefined : saved?.name;
+  const speakerRef: SpeakerRef = {
+    id: speakerClusterId(spk), confirmed: Boolean(spk), source: "user", ...(name ? { name } : {}),
+  };
+  return { spk, speakerRef, speakerUncertain: undefined };
+}
+
+/** A later caption or translation may revise the words, never a user's speaker choice. */
+function captionVoice(ref: SpeakerRef, speakers: Speakers, previous?: Utterance) {
+  if (previous?.speakerRef?.source === "user") {
+    return { spk: previous.spk, speakerRef: previous.speakerRef };
+  }
+  const spk = ref.id === "me" ? undefined : speakerLetter(ref.id) || undefined;
+  const saved = savedVoice(speakers, ref.id);
+  const name = ref.confirmed && saved?.confirmed !== false ? saved?.name || ref.name : undefined;
+  return { spk, speakerRef: { ...ref, name } };
+}
 /** "addressed": someone turned to the user; a quick recap and a reply. */
 export type AnswerMode = "reply" | "explain" | "addressed";
 /** The latest "you were addressed" alert, for the flash and the floating window. */
@@ -176,6 +230,9 @@ export type Alert = { at: number; answerId: string; name?: string };
 export type AnswerCard = Timing & {
   id: string;
   utteranceId?: string;
+  sourceKey?: string;
+  sourceSegments?: string[];
+  sourceRevised?: boolean;
   completedAt?: number;
   question: string;
   raw: string;
@@ -241,6 +298,7 @@ export type ScreenState = "off" | "starting" | "on";
 export type Session = {
   speechUsage: ReturnType<typeof normalizeSpeechUsage>;
   utterances: Utterance[];
+  withdrawnUtteranceIds?: string[];
   answers: AnswerCard[];
   screens: ScreenCard[];
   checkpoints: Checkpoint[];
@@ -277,6 +335,15 @@ type State = Session & {
   sample: boolean;
   listening: boolean;
   starting: boolean;
+  /** Transient only. The previous audio channel still owns the transcript tail. */
+  captureDraining: boolean;
+  /** One recoverable capture notice per input. Not restored across sessions. */
+  speechNotices: Partial<Record<"mic" | "system", {
+    reason: "rate" | "service" | "connection" | "unclear";
+    retryAt?: number;
+    missedAt?: number;
+    recovered?: boolean;
+  }>>;
   startedAt: number | null;
   interim: string;
   cloudDraft: string;
@@ -353,6 +420,7 @@ type State = Session & {
   updateCheckpoint: (id: string, patch: Partial<Checkpoint>) => void;
   /** Gives a voice a name (empty clears it). */
   nameSpeaker: (id: string, name: string) => void;
+  setLineVoice: (id: string, voice?: string) => void;
   /** Offers a heard name for an unnamed voice; false when it was turned down or is already offered. */
   suggestSpeakerName: (id: string, name: string, rowId: string) => boolean;
   acceptSpeakerName: (id: string) => void;
@@ -378,6 +446,8 @@ export const useGlossStore = create<State>()((set, get) => ({
   onlineMic: true,
   listening: false,
   starting: false,
+  captureDraining: false,
+  speechNotices: {},
   startedAt: null,
   qaMode: false,
   screenOn: false,
@@ -479,7 +549,7 @@ export const useGlossStore = create<State>()((set, get) => ({
   updateUtterance: (id, patch) =>
     set((s) => ({
       utterances: s.utterances.map((u) =>
-        u.id === id ? { ...u, ...patch } : u,
+        u.id === id ? { ...u, ...patch, ...(patch.speakerRef ? captionVoice(patch.speakerRef, s.speakers, u) : {}) } : u,
       ),
     })),
   startAnswer: (card) => {
@@ -512,35 +582,39 @@ export const useGlossStore = create<State>()((set, get) => ({
       screens: s.screens.map((c) => (c.id === id ? { ...c, ...patch } : c)),
     })),
   addCheckpoint: (note) =>
-    set((s) => ({ checkpoints: [...s.checkpoints, note].slice(-300) })),
+    set((s) => ({ checkpoints: [...s.checkpoints, note].sort((a, b) => a.from - b.from).slice(-300) })),
   updateCheckpoint: (id, patch) =>
     set((s) => ({
       checkpoints: s.checkpoints.map((c) => (c.id === id ? { ...c, ...patch } : c)),
     })),
+  setLineVoice: (id, voice) =>
+    set((s) => {
+      const patch = assignedVoice(voice, s.speakers);
+      const nameSuggestions = { ...s.nameSuggestions };
+      for (const [key, suggestion] of Object.entries(nameSuggestions)) {
+        if (suggestion.rowId === id && key !== patch.spk) delete nameSuggestions[key];
+      }
+      return {
+        nameSuggestions,
+        utterances: s.utterances.map(u => u.id === id ? { ...u, ...patch } : u),
+      };
+    }),
   nameSpeaker: (id, name) =>
     set((s) => {
       const clean = name.trim().slice(0, 40) || undefined;
-      const { [id]: _answered, ...nameSuggestions } = s.nameSuggestions;
-      const letter = speakerLetter(id) || (/^[A-H]$/.test(id) ? id : "");
+      const key = voiceKey(id);
+      if (!key) return {};
+      const { [key]: _answered, ...nameSuggestions } = s.nameSuggestions;
+      const speakers = { ...s.speakers, [key]: { ...savedVoice(s.speakers, key), name: clean, confirmed: Boolean(clean) } };
+      const alias = speakerClusterId(key);
+      if (alias !== key) delete speakers[alias];
       return {
         nameSuggestions,
-        speakers: {
-          ...s.speakers,
-          [id]: { ...s.speakers[id], name: clean },
-          ...(letter && letter !== id ? { [letter]: { ...s.speakers[letter], name: clean } } : {}),
-        },
+        speakers,
         utterances: s.utterances.map((u) => {
-          const matchesId = u.spk === id || (letter && u.spk === letter) || u.speakerRef?.id === id;
-          if (!matchesId || !u.speakerRef) return u;
-          return {
-            ...u,
-            speakerRef: {
-              ...u.speakerRef,
-              confirmed: Boolean(clean),
-              ...(clean ? { name: clean } : {}),
-              source: clean ? ("user" as const) : u.speakerRef.source,
-            },
-          };
+          if (voiceOf(u) !== key || (!u.speakerRef && !u.speakerUncertain)) return u;
+          const voice = assignedVoice(key, speakers);
+          return { ...u, ...voice, speakerRef: { ...voice.speakerRef, confirmed: Boolean(clean) } };
         }),
       };
     }),
@@ -565,19 +639,36 @@ export const useGlossStore = create<State>()((set, get) => ({
     }),
   mergeSpeaker: (from, into) =>
     set((s) => {
-      const { [from]: gone, ...rest } = s.speakers;
-      const target = rest[into] ?? {};
-      const { [from]: _merged, ...nameSuggestions } = s.nameSuggestions;
+      const oldKey = voiceKey(from), key = voiceKey(into);
+      if (!oldKey || !key || oldKey === key) return {};
+      const target = savedVoice(s.speakers, key);
+      const gone = savedVoice(s.speakers, oldKey);
+      const name = (target?.confirmed !== false ? target?.name : undefined) ||
+        (gone?.confirmed !== false ? gone?.name : undefined);
+      const speakers = { ...s.speakers };
+      delete speakers[oldKey];
+      delete speakers[speakerClusterId(oldKey)];
+      delete speakers[speakerClusterId(key)];
+      speakers[key] = { ...target, name, ...(name ? { confirmed: true } : {}) };
+      const { [oldKey]: _merged, ...nameSuggestions } = s.nameSuggestions;
       return {
         nameSuggestions,
-        utterances: s.utterances.map((u) => (u.spk === from ? { ...u, spk: into } : u)),
-        speakers: { ...rest, [into]: { ...target, name: target.name ?? gone?.name } },
+        speakers,
+        utterances: s.utterances.map(u => {
+          const current = voiceOf(u);
+          if (current !== oldKey && !(current === key && name && u.speakerRef?.name !== name)) return u;
+          return { ...u, ...assignedVoice(key, speakers) };
+        }),
       };
     }),
   clearSession: () => {
+    useTranslationDrafts.setState({}, true);
     Object.values(get().thumbs).forEach((url) => URL.revokeObjectURL(url));
     set({
+      captureDraining: false,
+      speechNotices: {},
       utterances: [],
+      withdrawnUtteranceIds: [],
       speechUsage: normalizeSpeechUsage(),
       answers: [],
       screens: [],
@@ -616,21 +707,19 @@ export const useGlossStore = create<State>()((set, get) => ({
   setGlossaryReview: (glossaryReview) => set({ glossaryReview }),
   upsertV2CaptionRow: (row, meta) =>
     set((s) => {
+      if (s.withdrawnUtteranceIds?.includes(row.id)) return {};
       const config = s.config;
       const meetingLang = meta?.lang ?? config?.meetingLang ?? "en";
       const tl = meta?.tl ?? config?.targetLang ?? "zh";
+      let idx = s.utterances.length - 1;
+      while (idx >= 0 && s.utterances[idx].id !== row.id) idx--;
+      const existing = idx >= 0 ? s.utterances[idx] : undefined;
+      const revised = !!existing && existing.en !== row.text && wordKey(existing.en) !== wordKey(row.text);
       const isMe = meta?.origin?.speaker === "me" || row.speakerRef?.id === "me";
-      const spkId = row.speakerRef?.id && row.speakerRef.id !== "me" ? row.speakerRef.id : null;
-      const letter = !isMe && spkId ? (speakerLetter(spkId) || undefined) : undefined;
-      const savedSpeaker = (spkId && s.speakers[spkId]) || (letter && s.speakers[letter]);
-      const knownName = (savedSpeaker && !("confirmed" in savedSpeaker && savedSpeaker.confirmed === false) && savedSpeaker.name)
-        || (row.speakerRef?.confirmed ? row.speakerRef.name : undefined);
-      const nextSpeakerRef: SpeakerRef | undefined = row.speakerRef
-        ? {
-            ...row.speakerRef,
-            ...(knownName ? { name: knownName, confirmed: true } : { name: undefined }),
-          }
-        : undefined;
+      const ref = isMe ? channelSpeakerRef("mic") : row.speakerRef;
+      const voice = ref ? captionVoice(ref, s.speakers, existing) : undefined;
+      const letter = !isMe ? voice?.spk : undefined;
+      const knownName = voice?.speakerRef.name;
       const tStatus = row.translation?.status;
       const uttStatus: Utterance["status"] =
         tStatus === "pending" || tStatus === "streaming"
@@ -640,14 +729,17 @@ export const useGlossStore = create<State>()((set, get) => ({
             : tStatus === "incomplete"
               ? "incomplete"
               : "final";
-      let idx = s.utterances.length - 1;
-      while (idx >= 0 && s.utterances[idx].id !== row.id) idx--;
-      const existing = idx >= 0 ? s.utterances[idx] : undefined;
       const nextZh = row.translation?.text
         ? row.translation.text
-        : tStatus === "pending" || tStatus === "streaming"
+        : existing?.en === row.text && (tStatus === "pending" || tStatus === "streaming")
           ? existing?.zh
           : undefined;
+      // An ASR status or speaker update can repeat the failed translation
+      // that preceded a successful retry. A missing translation can instead
+      // mean that the assembler deliberately invalidated the prior context.
+      const keepTranslation = existing?.en === row.text && existing.tl === tl &&
+        existing.status === "final" && existing.translationStatus === "final" && !!existing.zh &&
+        (tStatus === "error" || tStatus === "incomplete");
       const nextQuestion = row.status === "final"
         ? isQuestion(row.text, meetingLang)
         : (existing?.isQuestion ?? false);
@@ -655,25 +747,29 @@ export const useGlossStore = create<State>()((set, get) => ({
         ? {
             ...existing,
             en: row.text,
+            ...(revised ? { revision: (existing.revision ?? 0) + 1, notes: undefined, glossed: undefined } : {}),
             lang: captionLanguage(row.text, meetingLang),
-            ...(nextZh !== undefined ? { zh: nextZh } : { zh: undefined }),
-            status: uttStatus,
             captionStatus: row.status,
             textSource: row.textSource,
             segmentIds: row.segmentIds,
-            ...(nextSpeakerRef ? { speakerRef: nextSpeakerRef } : {}),
-            ...(tStatus !== undefined ? { translationStatus: tStatus } : {}),
+            ...voice,
             isQuestion: nextQuestion,
-            ...(letter && !isMe ? { spk: letter } : {}),
-            ...(row.translation?.firstTokenMs !== undefined ? { firstTokenMs: row.translation.firstTokenMs } : {}),
-            ...(row.translation?.totalMs !== undefined ? { totalMs: row.translation.totalMs } : {}),
-            ...(row.translation?.model !== undefined ? { model: row.translation.model } : {}),
+            ...(!keepTranslation ? {
+              zh: nextZh,
+              status: uttStatus,
+              translationStatus: tStatus,
+              error: undefined,
+              ...(row.translation?.firstTokenMs !== undefined ? { firstTokenMs: row.translation.firstTokenMs } : {}),
+              ...(row.translation?.totalMs !== undefined ? { totalMs: row.translation.totalMs } : {}),
+              ...(row.translation?.model !== undefined ? { model: row.translation.model } : {}),
+            } : {}),
             ...(row.wall?.start ? { spokenAt: row.wall.start, at: row.wall.start } : {}),
             ...(row.wall?.end ? { heardAt: row.wall.end } : {}),
           }
         : {
             id: row.id,
             en: row.text,
+            revision: 1,
             ...(nextZh !== undefined ? { zh: nextZh } : {}),
             lang: captionLanguage(row.text, meetingLang),
             tl,
@@ -681,7 +777,7 @@ export const useGlossStore = create<State>()((set, get) => ({
             captionStatus: row.status,
             textSource: row.textSource,
             segmentIds: row.segmentIds,
-            ...(nextSpeakerRef ? { speakerRef: nextSpeakerRef } : {}),
+            ...voice,
             ...(tStatus !== undefined ? { translationStatus: tStatus } : {}),
             at: row.wall?.start || Date.now(),
             heardAt: row.wall?.end || Date.now(),
@@ -689,7 +785,6 @@ export const useGlossStore = create<State>()((set, get) => ({
             isQuestion: nextQuestion,
             channel: meta?.origin?.channel ?? (isMe ? "mic" : "system"),
             speaker: meta?.origin?.speaker ?? (isMe ? "me" : "them"),
-            ...(letter && !isMe ? { spk: letter } : {}),
           };
 
       // Concurrent channels and refinement can deliver earlier speech after a later row.
@@ -718,47 +813,56 @@ export const useGlossStore = create<State>()((set, get) => ({
   removeV2CaptionRow: (id) =>
     set((s) => ({
       utterances: s.utterances.filter((u) => u.id !== id),
+      withdrawnUtteranceIds: cleanWithdrawn(s.withdrawnUtteranceIds, [id]),
     })),
   applyV2SpeakerRelabel: (relabel) =>
     set((s) => {
       if (!relabel || !Array.isArray(relabel.segmentIds) || !relabel.segmentIds.length) return {};
       const segSet = new Set(relabel.segmentIds);
-      const fromLetter = speakerLetter(relabel.from) || undefined;
-      const toLetter = speakerLetter(relabel.to) || undefined;
-      const toName = s.speakers[relabel.to]?.name ?? (toLetter ? s.speakers[toLetter]?.name : undefined)
-        ?? s.speakers[relabel.from]?.name ?? (fromLetter ? s.speakers[fromLetter]?.name : undefined);
-      let nextSpeakers = s.speakers;
-      if (toLetter && toName && s.speakers[toLetter]?.name !== toName) {
-        nextSpeakers = {
-          ...s.speakers,
-          [toLetter]: { ...s.speakers[toLetter], name: toName },
+      const from = voiceKey(relabel.from), to = voiceKey(relabel.to);
+      if (!from || !to) return {};
+      const manual = relabel.reason === "user";
+      const target = savedVoice(s.speakers, to);
+      let changed = false;
+      const utterances = s.utterances.map(u => {
+        // One segment can contain several sentences. A correction applies only
+        // to the chosen row, even when the clusterer later merges its siblings.
+        if (u.speakerRef?.source === "user" || !u.segmentIds?.some(id => segSet.has(id))) return u;
+        const key = voiceOf(u);
+        if (key && key !== from && key !== to) return u;
+        changed = true;
+        if (manual) return { ...u, ...assignedVoice(to, s.speakers) };
+        const speakerRef: SpeakerRef = {
+          ...relabel.speakerRef,
+          id: relabel.to,
+          confirmed: relabel.speakerRef?.confirmed ?? (from === to && u.speakerRef?.confirmed === true),
+          source: relabel.speakerRef?.source ?? u.speakerRef?.source ?? "embedding",
         };
-      }
+        return { ...u, ...captionVoice(speakerRef, s.speakers) };
+      });
+      if (!changed) return {};
       return {
-        speakers: nextSpeakers,
-        utterances: s.utterances.map((u) => {
-          const matchesSeg = u.segmentIds?.some((id) => segSet.has(id));
-          const matchesId = u.speakerRef?.id === relabel.from || (fromLetter && u.spk === fromLetter);
-          if (!matchesSeg && !matchesId) return u;
-          return {
-            ...u,
-            ...(toLetter ? { spk: toLetter } : {}),
-            ...(u.speakerRef
-              ? {
-                  speakerRef: {
-                    ...u.speakerRef,
-                    id: relabel.to,
-                    confirmed: true,
-                    ...(toName ? { name: toName } : {}),
-                  },
-                }
-              : {}),
-          };
-        }),
+        speakers: s.speakers[to] ? s.speakers : { ...s.speakers, [to]: target ?? {} },
+        utterances,
       };
     }),
   setV2Metrics: (v2Metrics) => set({ v2Metrics }),
 }));
+
+// Keep dependent data in sync even for speaker corrections, restores and
+// updates from other tabs. Ignore translation-only packets and live fragments.
+useGlossStore.subscribe((s, prev) => {
+  if ((!s.checkpoints.length && !s.answers.some(a => a.sourceKey)) ||
+      (s.utterances === prev.utterances && s.speakers === prev.speakers && s.withdrawnUtteranceIds === prev.withdrawnUtteranceIds)) return;
+  if (s.speakers === prev.speakers && s.withdrawnUtteranceIds === prev.withdrawnUtteranceIds &&
+      s.utterances.length === prev.utterances.length && !s.utterances.some((u, i) => {
+        const old = prev.utterances[i];
+        return old !== u && (old.id !== u.id || old.at !== u.at || finalSpeech(old) !== finalSpeech(u) ||
+          (finalSpeech(u) && sourceKey(old, s.speakers) !== sourceKey(u, s.speakers)));
+      })) return;
+  const patch = reconcileTranscript(s);
+  if (patch.answers || patch.checkpoints) useGlossStore.setState(patch);
+});
 
 /**
  * Whether the meeting has begun: listening, or something was heard or shown.
@@ -843,18 +947,20 @@ export async function hydrateGlossStore() {
             screenOn: false,
             crop: session.crop ?? null,
             presentation: session.presentation ?? {},
+            withdrawnUtteranceIds: cleanWithdrawn(session.withdrawnUtteranceIds),
             utterances: session.utterances.map((u) => {
-              const promoted =
-                u.captionStatus === "partial" || u.captionStatus === "closed"
-                  ? { ...u, captionStatus: "final" as const }
-                  : u;
-              return promoted.status === "translating"
+              // Older builds saved one-line corrections in spk only.
+              if (u.spk && /^[A-H]$/.test(u.spk) && u.speakerRef && speakerLetter(u.speakerRef.id) !== u.spk && u.speaker !== "me")
+                u = { ...u, ...assignedVoice(u.spk, session.speakers ?? {}) };
+              // Interrupted speech remains readable but cannot become a trusted
+              // final solely because the tab was reopened.
+              return u.status === "translating"
                 ? {
-                    ...promoted,
+                    ...u,
                     status: "error" as const,
                     error: tr("上次翻译被中断，可重试。", "Translation interrupted; click retry."),
                   }
-                : promoted;
+                : u;
             }),
             answers: [
               ...localAnswers,
@@ -896,6 +1002,7 @@ export async function hydrateGlossStore() {
 export const sessionOf = (s: State): Session => ({
   speechUsage: s.speechUsage,
   utterances: s.utterances,
+  withdrawnUtteranceIds: s.withdrawnUtteranceIds,
   answers: s.answers,
   screens: s.screens,
   checkpoints: s.checkpoints,

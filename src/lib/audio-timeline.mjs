@@ -7,15 +7,27 @@
 /** File extension of each recording type the browsers make. */
 export const AUDIO_TYPES = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg" };
 /** A recording continued after the page was reloaded is a second file; at most this many. */
-export const MAX_AUDIO_FILES = 8;
+export const MAX_AUDIO_FILES = 64;
 /** Playing a line starts a little early, so its first word is whole. */
 export const AUDIO_LEAD_SEC = 0.25;
 /** The file names a recording may have inside a meeting's folder. */
-export const AUDIO_FILE = /^audio(?:-[2-8])?\.(?:webm|m4a|ogg)$/;
+export const AUDIO_FILE = /^audio(?:-(?:[2-9]|[1-5]\d|6[0-4]))?\.(?:webm|m4a|ogg)$/;
 
 const MIME = /^audio\/(?:webm|mp4|ogg)(?:;\s*codecs="?[\w.,-]+"?)?$/i;
 const round = (n) => Math.round(n * 1000) / 1000;
 const finite = (n) => typeof n === "number" && Number.isFinite(n);
+
+/** Only the explicit recording save flow can reserve an otherwise empty
+ * meeting for its following audio PUT. Checkpoints never create empty rows. */
+export function prepareAudioOnlyMeeting(meeting, audioStartAt, ui) {
+  const now = Date.now();
+  if (!Number.isSafeInteger(audioStartAt) || audioStartAt <= 0 || audioStartAt > now) return false;
+  meeting.startedAt = audioStartAt;
+  meeting.endedAt = now;
+  if (meeting.title === (ui === "en" ? "Meeting" : "会议"))
+    meeting.title = ui === "en" ? "Meeting recording" : "会议录音";
+  return true;
+}
 
 /** "audio/webm;codecs=opus" → "audio/webm"; "" for anything else. */
 export function audioBaseType(mime) {

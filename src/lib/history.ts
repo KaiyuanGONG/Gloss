@@ -52,7 +52,8 @@ export type SavedAudio = {
   files: { name: string; startSec: number; durationSec: number; bytes: number }[];
 };
 export type SavedLine = { id?: string; at: number; spokenAt?: number; heardAt?: number; en: string; zh?: string; draftZh?: string; joinedFrom?: string; translationLead?: string; translatedWithNext?: boolean; speaker?: "me" | "them"; spk?: string; lang?: string; tl?: string; isQuestion?: boolean; addressed?: boolean; segmentIds?: string[]; speakerRef?: SpeakerRef; translationStatus?: TranslationState["status"] };
-export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number; incomplete?: boolean; truncated?: boolean; screenLabel?: string };
+export type SavedAnswer = { at: number; question: string; raw: string; mode?: string; deep?: boolean; screenN?: number; incomplete?: boolean; truncated?: boolean; screenLabel?: string;
+  utteranceId?: string; sourceKey?: string; sourceSegments?: string[]; sourceRevised?: boolean };
 /** A meeting as it is kept in the library (server/history.mjs). */
 export type SavedMeeting = {
   format?: number;
@@ -64,10 +65,12 @@ export type SavedMeeting = {
   /** The template the minutes were written with, when one was chosen. */
   minutesTemplate?: string;
   utterances: SavedLine[];
+  withdrawnUtteranceIds?: string[];
   screens: SavedScreen[];
   returns?: { at: number; n: number }[];
-  checkpoints: { from: number; to: number; title: string; points: string[] }[];
+  checkpoints: { from: number; to: number; title: string; points: string[]; coverage?: {id:string; at:number; key:string}[]; incomplete?: boolean }[];
   minutes: MinutesData | null;
+  minutesStamp?: string;
   minutesCoveredTo?: number;
   answers: SavedAnswer[];
   speakers: Record<string, { name?: string }>;
@@ -142,7 +145,7 @@ type RowField = keyof typeof sessionLimits;
 const rowFields = Object.keys(sessionLimits) as RowField[];
 type Rows = Pick<Session, RowField>;
 const emptyRows = (): Rows => ({ utterances: [], screens: [], answers: [], checkpoints: [] });
-type ArchiveOptions = { saveScreens?: boolean; generateMinutes?: boolean; checkpointOnly?: boolean; signal?: AbortSignal };
+type ArchiveOptions = { saveScreens?: boolean; generateMinutes?: boolean; checkpointOnly?: boolean; audioStartAt?: number; signal?: AbortSignal };
 
 // Only rows leaving a full live window need to remain in memory until a checkpoint succeeds.
 let retained = emptyRows();
@@ -214,22 +217,25 @@ export function saveMeetingToHistory(options: ArchiveOptions = {}): Promise<Save
 }
 
 async function archiveSnapshot(s: Live, {
-  saveScreens = false, generateMinutes = false, checkpointOnly = false, signal,
+  saveScreens = false, generateMinutes = false, checkpointOnly = false, audioStartAt, signal,
 }: ArchiveOptions, draftWrite: unknown): Promise<SaveResult> {
   if (signal?.aborted) return { status: "failed" };
   try {
+    const audioOnly = !checkpointOnly && !hasSavableContent(s) && Number.isFinite(audioStartAt);
     const saved = await api<{ failedScreens?: number; empty?: boolean }>("/api/meetings", {
       method: "POST",
       signal,
       body: JSON.stringify({
         id: s.meetingId,
         draftWrite,
-        allowEmpty: !hasSavableContent(s),
+        allowEmpty: !hasSavableContent(s) && !audioOnly,
+        ...(audioOnly ? { audioStartAt } : {}),
         saveScreens,
-        generateMinutes,
+        generateMinutes: generateMinutes && !audioOnly,
         checkpointOnly,
         session: {
           utterances: s.utterances,
+          withdrawnUtteranceIds: s.withdrawnUtteranceIds,
           screens: s.screens,
           checkpoints: s.checkpoints,
           minutes: s.minutes,
@@ -247,7 +253,7 @@ async function archiveSnapshot(s: Live, {
     });
     if (saved.empty) return { status: "empty" };
     if (saved.failedScreens) return { status: "pictures", failed: saved.failedScreens };
-    if (!checkpointOnly) toast.success(tr("会议已保存，可在会议库查看记录和会后整理。", "Meeting saved. Find the record and minutes in the library."));
+    if (!checkpointOnly && !audioOnly) toast.success(tr("会议已保存，可在会议库查看记录和会后整理。", "Meeting saved. Find the record and minutes in the library."));
     return { status: "saved" };
   } catch (error) {
     if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return { status: "failed" };

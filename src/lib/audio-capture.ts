@@ -1,4 +1,5 @@
 import { AudioSegmenter, localDraftCapture } from "./audio-segmenter.mjs";
+import { monitorCapture } from "./capture-health.ts";
 import { speechBus } from "./speech/bus.mjs";
 import type {
   ChannelId,
@@ -37,6 +38,9 @@ export type CaptureAudioOptions = {
   signal?: AbortSignal;
   modelUrl?: string;
   onFrame?: (frame: PcmFrame) => void;
+  onInputLost?: () => void;
+  onInputRestored?: () => void;
+  onInputLag?: (cause: "stalled" | "slow" | null) => void;
   onGateEvent?: (event: GateEvent) => void;
   dualTrackDebug?: boolean | DualTrackDebugOptions;
 };
@@ -242,9 +246,17 @@ async function resolveOrtWasmPaths(): Promise<{ mjs: string; wasm: string } | un
   }
 }
 
+// The capture graph has a muted output. With a 10 ms output buffer Chromium
+// on Windows can fall behind the microphone after ~30 s of silent output.
+// Request one 20 ms PCM frame per buffer. The browser still chooses its
+// supported size, and the worklet handles arbitrary render quantum lengths.
+function captureContext() {
+  return new AudioContext({ sampleRate: 16000, latencyHint: 0.020 });
+}
+
 export async function captureAudioV2(stream: MediaStream, options: CaptureAudioOptions = {}) {
   const channel: ChannelId = options.channel ?? "system";
-  const context = new AudioContext({ sampleRate: 16000 });
+  const context = captureContext();
   let prepTimer: ReturnType<typeof setTimeout> | undefined;
   let ownedRawStream: MediaStream | undefined;
   let worker: Worker | undefined;
@@ -306,7 +318,14 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       }
     }
 
+    let gateOpen = false;
+    let lastBoundary = 0;
     const forwardGateEvent = (event: GateEvent) => {
+      if (event.type !== "gate-health") {
+        if (event.at < lastBoundary) event = { ...event, at: lastBoundary };
+        lastBoundary = event.at;
+        gateOpen = event.type === "speech-start";
+      }
       speechBus.emit("gate", event);
       options.onGateEvent?.(event);
     };
@@ -318,8 +337,8 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
         policy: options.policy,
         privacy: true,
         cache: { get: async () => null, set: async () => {}, delete: async () => {} },
-        bus: speechBus,
-        onEvent: options.onGateEvent,
+        bus: null,
+        onEvent: forwardGateEvent,
       });
       void fallbackGate.init();
       return fallbackGate;
@@ -329,6 +348,26 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
     let workerClosed = false;
     let flushCounter = 0;
     const pendingFlushes = new Map<number, () => void>();
+    let frameSeq = 0;
+    const pendingFrames: PcmFrame[] = [];
+    function retireWorker() {
+      if (workerClosed) return;
+      workerClosed = true;
+      worker?.terminate();
+      worker = undefined;
+      for (const resolve of pendingFlushes.values()) resolve();
+      pendingFlushes.clear();
+      if (closed) return;
+      // Close the processed prefix once. Re-analyze only the bounded tail
+      // that the worker did not acknowledge, without re-sending PCM to STT.
+      if (gateOpen) forwardGateEvent({
+        type: "speech-end", channel, reason: "flush", at: pendingFrames[0]?.at ?? clock.now(),
+      });
+      const local = startFallbackGate();
+      for (const frame of pendingFrames.splice(0)) {
+        if (frame.at >= lastBoundary) void local.pushFrame(frame);
+      }
+    }
 
     const wasmPaths = await resolveOrtWasmPaths();
     // Privacy may have changed during worklet or WASM initialization.
@@ -340,6 +379,9 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
         if (workerClosed || !msg || typeof msg !== "object") return;
         if (msg.type === "gate" && msg.event) {
           forwardGateEvent(msg.event as GateEvent);
+        } else if (msg.type === "processed") {
+          const processed = msg.seq - (frameSeq - pendingFrames.length);
+          if (processed > 0 && processed <= pendingFrames.length) pendingFrames.splice(0, processed);
         } else if (msg.type === "flushed" && typeof msg.id === "number") {
           const resolve = pendingFlushes.get(msg.id);
           if (resolve) {
@@ -348,15 +390,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
           }
         }
       };
-      worker.onerror = () => {
-        if (workerClosed) return;
-        workerClosed = true;
-        worker?.terminate();
-        worker = undefined;
-        for (const resolve of pendingFlushes.values()) resolve();
-        pendingFlushes.clear();
-        if (!closed) startFallbackGate();
-      };
+      worker.onerror = retireWorker;
       worker.postMessage({
         type: "init",
         channel,
@@ -379,10 +413,12 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
     const finished = new Promise<void>((resolve) => { flushed = resolve; });
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
+    const health = monitorCapture(context, stream, options.onInputLost, undefined, options.onInputRestored, options.onInputLag);
     const finish = async () => {
       if (closed) return;
       closed = true;
       clearTimeout(closeTimer);
+      pendingFrames.length = 0;
 
       const stopAt = clock.now();
       if (worker && !workerClosed) {
@@ -442,6 +478,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
         return;
       }
       if (msg?.type !== "frame" || !(msg.samples instanceof Int16Array)) return;
+      if (msg.samples.length) health.frame(msg.samples.length, 16000);
       const at = clock.toMonoMs(msg.audioTimeSec);
       const frame: PcmFrame = {
         channel,
@@ -452,11 +489,18 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
       recorder?.push("processed", msg.samples);
       options.onFrame?.(frame);
       if (worker && !workerClosed) {
+        pendingFrames.push(frame);
+        // 125 worklet frames = 2.5 seconds of PCM (five missed replies).
+        if (pendingFrames.length >= 125) return retireWorker();
         const copy = new Int16Array(msg.samples);
-        worker.postMessage(
-          { type: "frame", channel, at, sampleRate: 16000, samples: copy },
-          [copy.buffer],
-        );
+        try {
+          worker.postMessage(
+            { type: "frame", seq: ++frameSeq, channel, at, sampleRate: 16000, samples: copy },
+            [copy.buffer],
+          );
+        } catch {
+          retireWorker();
+        }
       } else if (fallbackGate) {
         void fallbackGate.pushFrame(frame);
       }
@@ -480,6 +524,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
     const stop = () => {
       if (stopped) return finished;
       stopped = true;
+      health.dispose();
       try {
         source.disconnect();
         rawSource?.disconnect();
@@ -524,7 +569,7 @@ export async function captureAudio(
   if (options?.speechPipeline === "v2") {
     return captureAudioV2(stream, options);
   }
-  const context = new AudioContext({ sampleRate: 16000 });
+  const context = captureContext();
   let prepTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -558,6 +603,7 @@ export async function captureAudio(
     let flushed!: () => void;
     const finished = new Promise<void>((resolve) => { flushed = resolve; });
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    const health = monitorCapture(context, stream, options?.onInputLost, undefined, options?.onInputRestored, options?.onInputLag);
     const finish = () => {
       if (closed) return;
       closed = true;
@@ -576,6 +622,7 @@ export async function captureAudio(
       if (event.data === "flushed") finish();
       else {
         const frame = event.data as Float32Array;
+        if (frame.length) health.frame(frame.length, context.sampleRate);
         if (!stopped && live) {
           if (!localDrafts) localDrafts = segmenter.startLocalDrafts((carry: Float32Array) => live!.push(carry));
           if (localDrafts) live.push(frame);
@@ -594,6 +641,7 @@ export async function captureAudio(
     return () => {
       if (stopped) return finished;
       stopped = true;
+      health.dispose();
       try {
         source.disconnect();
         worklet.port.postMessage("flush");

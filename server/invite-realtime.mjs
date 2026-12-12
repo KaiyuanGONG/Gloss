@@ -431,21 +431,19 @@ function proxyWsUrl(req, publicAddress, publicWsUrl) {
   return `${proto}://${host}/v1/realtime/proxy`;
 }
 
-function estimateAudioMsFromClientMessage(payload, isBinary) {
-  if (isBinary) {
-    return Math.max(0, Math.round(payload.length / 32));
-  }
-  if (typeof payload !== "string" || !payload.includes("input_audio_buffer.append")) return 0;
+function readClientFrame(payload, isBinary) {
+  if (isBinary) return { frameMs: Math.max(0, Math.round(payload.length / 32)) };
   try {
     const packet = JSON.parse(payload);
     if (packet?.type === "input_audio_buffer.append" && typeof packet.audio === "string" && packet.audio.length) {
       // PCM16 at 24 kHz. A client-supplied sample_rate cannot change the session clock.
-      return Buffer.byteLength(packet.audio, "base64") / 48;
+      return { frameMs: Buffer.byteLength(packet.audio, "base64") / 48, packet };
     }
+    return { frameMs: 0, packet };
   } catch {
     /* ignore malformed client JSON; upstream handles protocol validation */
   }
-  return 0;
+  return { frameMs: 0 };
 }
 
 /**
@@ -457,6 +455,7 @@ function estimateAudioMsFromClientMessage(payload, isBinary) {
  *   upstreamFetch?: typeof fetch,
  *   authorize: import("express").RequestHandler,
  *   reserveQuota?: Function,
+ *   speechCredit?: ReturnType<typeof import("./invite-speech-credit.mjs").createInviteSpeechCredit>,
  *   limitBodyReads?: import("express").RequestHandler,
  *   allowedWebOrigins?: Set<string>,
  *   publicAddress?: string,
@@ -485,6 +484,7 @@ export function attachInviteRealtime(
     upstreamFetch = fetch,
     authorize,
     reserveQuota = store.reserve.bind(store),
+    speechCredit,
     limitBodyReads = (_req, _res, next) => next(),
     allowedWebOrigins,
     publicAddress,
@@ -575,6 +575,9 @@ export function attachInviteRealtime(
 
     const requestedModel = typeof req.body?.model === "string" ? req.body.model.trim() : "";
     const sessionModel = !pinnedModel && ALLOWED_REALTIME_MODELS.has(requestedModel) ? requestedModel : defaultModel;
+    const reportSession = (status, reason, retryAfterSec) => store.diagnostics?.record({
+      route: "session", inviteId: grant.id, provider: "openai", model: sessionModel, status, reason, retryAfterSec,
+    });
     const sessionCostPerMin = realtime.costPerMinuteUsd ?? speechRates.get(sessionModel) ?? defaultCostPerMinuteUsd;
     const costDurationSec = sessionCostPerMin > 0 ? Math.floor((maxCostUsd / sessionCostPerMin) * 60) : Infinity;
     const maxDurationSec = Math.min(
@@ -605,10 +608,12 @@ export function attachInviteRealtime(
     });
     const openai = pool?.openai;
     if (!openai?.key && (mode === "ephemeral" || (!realtime.connectUpstream && !realtime.upstreamWsUrl))) {
+      reportSession(503, "model_unavailable");
       throw inviteError(503, "Realtime transcription is unavailable.");
     }
     const gate = breaker?.allow("openai");
     if (gate && !gate.allowed) {
+      reportSession(503, "circuit_open", Math.ceil(gate.retryAfterMs / 1000));
       throw Object.assign(
         inviteError(503, "Realtime transcription is unavailable."),
         gate.retryAfterMs > 0 ? { retryAfter: String(Math.ceil(gate.retryAfterMs / 1000)) } : {},
@@ -651,7 +656,8 @@ export function attachInviteRealtime(
           redirect: "error",
           signal: AbortSignal.timeout(10_000),
         });
-      } catch {
+      } catch (error) {
+        reportSession(0, error.name === "TimeoutError" ? "timeout" : "network_error");
         breaker?.recordFailure("openai");
         throw inviteError(502, "Realtime transcription is unavailable.");
       } finally {
@@ -661,6 +667,7 @@ export function attachInviteRealtime(
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         const status = response.status;
+        reportSession(status, undefined, response.headers?.get?.("retry-after"));
         if (status >= 500 || status === 429 || status === 402) {
           breaker?.recordFailure("openai");
         } else if (gate?.probe) {
@@ -672,6 +679,7 @@ export function attachInviteRealtime(
       const data = await response.json().catch(() => null);
       const secret = data?.value ?? data?.client_secret?.value;
       if (typeof secret !== "string" || !secret) {
+        reportSession(200, "empty");
         breaker?.recordFailure("openai");
         throw inviteError(502, "Realtime transcription is unavailable.");
       }
@@ -765,10 +773,18 @@ export function attachInviteRealtime(
     }
 
     session.used = true;
+    let reported = false;
+    const reportSocket = (status, reason) => {
+      if (reported) return;
+      reported = true;
+      store.diagnostics?.record({ route: "realtime", inviteId: session.inviteId, provider: "openai",
+        model: session.model, status, reason });
+    };
     clearTimeout(session.timer);
     proxyTokens.delete(tokenHash);
     const gate = breaker?.allow("openai");
     if (gate && !gate.allowed) {
+      reportSocket(503, "circuit_open");
       session.lease.release();
       return rejectUpgrade(socket, 503, "Service Unavailable");
     }
@@ -789,6 +805,7 @@ export function attachInviteRealtime(
         });
       }
     } catch (error) {
+      reportSocket(error.status ?? 0, error.status ? undefined : "network_error");
       session.lease.release();
       if (isCircuitFailure(error)) breaker?.recordFailure("openai");
       else if (gate?.probe) breaker.releaseProbe("openai");
@@ -833,6 +850,7 @@ export function attachInviteRealtime(
     );
 
     let meteredMs = 0;
+    const forwarded = session.capped && session.profile !== "mainland" ? speechCredit?.stream(session.inviteId) : null;
     const billable = () => Math.min(hardLimitMs, Math.round(Math.max(0, now() - startedAt, audioMs)));
     const micros = ms => Math.round(ms * session.costPerMinuteUsd * 1_000_000 / 60_000);
     function meter(force = false) {
@@ -903,7 +921,7 @@ export function attachInviteRealtime(
 
     client.onMessage((payload, isBinary) => {
       if (closed) return;
-      const frameMs = estimateAudioMsFromClientMessage(payload, isBinary);
+      const { frameMs, packet } = readClientFrame(payload, isBinary);
       if (audioMs + frameMs > hardLimitMs) return teardown(4002, "Realtime session limit reached", "limit");
       audioMs += frameMs;
       if (isOverLimit(frameMs > 0)) {
@@ -913,11 +931,22 @@ export function attachInviteRealtime(
       }
       if (isBinary) upstream.sendBinary(payload);
       else upstream.sendText(payload);
+      if (!closed) forwarded?.(packet, meteredMs);
       framesForwarded++;
     });
 
     upstream.onMessage((payload, isBinary) => {
       if (closed) return;
+      if (!reported && !isBinary && payload.length < 65536 && /"(?:error|conversation\.item\.input_audio_transcription\.failed)"/.test(payload)) {
+        try {
+          const event = JSON.parse(payload);
+          if (event.type === "error" || event.type === "conversation.item.input_audio_transcription.failed") {
+            const reason = event.error?.code === "insufficient_quota" ? "billing"
+              : event.error?.code === "rate_limit_exceeded" ? "upstream_limit" : "stream_error";
+            reportSocket(0, reason);
+          }
+        } catch { /* Never retain or rewrite the message. */ }
+      }
       if (isOverLimit()) {
         teardown(4002, "Realtime session limit reached", "limit");
         return;
@@ -927,9 +956,15 @@ export function attachInviteRealtime(
     });
 
     client.onClose((code, reason) => teardown(code, reason, "client"));
-    upstream.onClose((code, reason) => teardown(code, reason, "upstream"));
+    upstream.onClose((code, reason) => {
+      if (!closed && code !== 1000 && code !== 1001) reportSocket(code, "disconnected");
+      teardown(code, reason, "upstream");
+    });
     client.onError(() => teardown(1011, "Client transport error", "error"));
-    upstream.onError(() => teardown(1011, "Upstream transport error", "error"));
+    upstream.onError(() => {
+      if (!closed) reportSocket(1011, "network_error");
+      teardown(1011, "Upstream transport error", "error");
+    });
   }
 
   function closeAllActiveProxies() {

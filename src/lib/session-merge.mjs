@@ -1,6 +1,7 @@
 import { cleanPresentation } from "./slide-cues.mjs";
 import { isKnownScene, normalizeScene } from "./scenes.mjs";
 import { normalizeSpeechUsage } from "./speech-usage.mjs";
+import { cleanWithdrawn, mergeSpeechRow, retainedSpeech } from "./transcript-revision.mjs";
 
 export const sessionLimits = { utterances: 3000, screens: 400, answers: 100, checkpoints: 300 };
 export const rowKey = {
@@ -63,11 +64,13 @@ export function sessionChanges(before, after) {
 
 export function mergeSession(previous, changes, limited = true) {
   const next = { ...previous, ...changes };
+  const withdrawn = cleanWithdrawn(previous.withdrawnUtteranceIds, changes.withdrawnUtteranceIds);
+  if (withdrawn.length) next.withdrawnUtteranceIds = withdrawn;
   for (const [field, limit] of Object.entries(sessionLimits)) {
     const removed = new Set(changes.removed?.[field] ?? []);
     if (!Array.isArray(changes[field]) && !removed.size) continue;
     const prior = (previous[field] ?? []).filter(row => !removed.has(row.id));
-    const rows = withEarlierRows(prior, changes[field] ?? [], rowKey[field]);
+    const rows = withEarlierRows(prior, changes[field] ?? [], rowKey[field], field === "utterances" ? mergeSpeechRow : undefined);
     const time = field === "checkpoints" ? "from" : "at";
     rows.sort(field === "answers" ? (a,b) => b.at - a.at : (a,b) => a[time] - b[time]);
     next[field] = !limited ? rows : field === "answers" ? rows.slice(0, limit) : rows.slice(-limit);
@@ -76,6 +79,7 @@ export function mergeSession(previous, changes, limited = true) {
     next.speakers = { ...previous.speakers, ...changes.speakers };
     for (const [id, speaker] of Object.entries(next.speakers)) if (!speaker) delete next.speakers[id];
   }
+  if (withdrawn.length) next.utterances = retainedSpeech(next.utterances ?? [], withdrawn);
   return next;
 }
 
@@ -102,7 +106,9 @@ export function writeSession(previous, body) {
   const overflow = Object.entries(sessionLimits).some(([field, limit]) => session[field]?.length > limit);
   return { active: true, overflow: overflow ? session : undefined, session: {
     meetingId: typeof id === "string" ? id.slice(0, 64) : undefined,
-    utterances: session.utterances.slice(-3000), answers: session.answers.slice(0, 100),
+    utterances: retainedSpeech(session.utterances, cleanWithdrawn(session.withdrawnUtteranceIds)).slice(-3000),
+    ...(session.withdrawnUtteranceIds?.length && { withdrawnUtteranceIds: cleanWithdrawn(session.withdrawnUtteranceIds) }),
+    answers: session.answers.slice(0, 100),
     screens: Array.isArray(session.screens) ? session.screens.slice(-400) : [],
     checkpoints: Array.isArray(session.checkpoints) ? session.checkpoints.slice(-300) : [],
     speechUsage: normalizeSpeechUsage(session.speechUsage),
@@ -134,9 +140,14 @@ export function archiveInput(active, id, submitted, draftWrite) {
   const result = { ...earlier, ...latest, speakers: { ...earlier.speakers, ...latest.speakers } };
   if (draftWrite !== undefined) result.speakers = canonical.speakers ?? {};
   for (const [field, key] of Object.entries(rowKey)) {
-    result[field] = withEarlierRows(earlier[field] ?? [], latest[field] ?? [], key);
+    result[field] = withEarlierRows(earlier[field] ?? [], latest[field] ?? [], key, field === "utterances" ? mergeSpeechRow : undefined);
     const time = field === "checkpoints" ? "from" : "at";
     result[field].sort(field === "answers" ? (a,b) => b.at - a.at : (a,b) => a[time] - b[time]);
+  }
+  const withdrawn = cleanWithdrawn(earlier.withdrawnUtteranceIds, latest.withdrawnUtteranceIds);
+  if (withdrawn.length) {
+    result.withdrawnUtteranceIds = withdrawn;
+    result.utterances = retainedSpeech(result.utterances, withdrawn);
   }
   return result;
 }

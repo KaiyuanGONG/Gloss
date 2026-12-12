@@ -1,6 +1,7 @@
 // A standalone service run by the operator. The local meeting server never imports
 // the operator's model key, database, or management commands.
 import express from "express";
+import { randomUUID } from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { DEFAULT_MAINLAND_BUDGET_CENTS, MAX_TRIAL_LIMITS, inviteError, validateTrialLimits } from "./invite-store.mjs";
@@ -12,6 +13,7 @@ import { createMainlandQuote, mainlandInviteModels } from "./invite-mainland.mjs
 import { scheduleProvider, withRetryAfter } from "./provider-queue.mjs";
 import { createCircuitBreaker, isCircuitFailure, retryOpenRouterInFlight } from "./circuit-breaker.mjs";
 import { attachInviteRealtime } from "./invite-realtime.mjs";
+import { createInviteSpeechCredit } from "./invite-speech-credit.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
 import { OPENROUTER_MODELS, geminiNoThinkingEffort } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
@@ -146,7 +148,13 @@ async function upstreamFailure(response, target, history, baseUrl) {
     const upstream = (Array.isArray(parsed) ? parsed[0] : parsed)?.error;
     error.upstreamInfo = classifyUpstream(target.provider, status, upstream);
     if (isOpenRouterInFlightBudget(status, upstream?.metadata)) error.code = OPENROUTER_IN_FLIGHT_BUDGET;
-    if (target.provider === "openai" && status === 429 && upstream?.code === "insufficient_quota") error.payment = true;
+    if (target.provider === "openai" && status === 429 && upstream?.code === "insufficient_quota") {
+      // Keep the original 429 in operator history. A short wait cannot restore the operator's credit.
+      error.status = 402;
+      error.code = "INVITE_UPSTREAM_BILLING";
+      delete error.retryAfter;
+      delete error.retryAfterMs;
+    }
   } catch {
     // Unknown or incomplete upstream response. Keep the generic error.
   } finally { history.record(target, status, error.upstreamInfo); }
@@ -435,6 +443,7 @@ export function createInviteGateway({
   const upstreamErrors = recentUpstreamErrors(logUpstreamError);
   const gateRejections = recentGateRejections();
   const health = routeHealth();
+  const speechCredit = createInviteSpeechCredit({ now: realtime?.now });
   const breaker = circuitBreaker ?? createCircuitBreaker();
   const pool = normalizeUpstreams(upstreamKey, upstreams);
   const geminiIpv4OnOfficial = Boolean(geminiIpv4Fetch && pool.gemini?.baseUrl === DEFAULT_BASES.gemini);
@@ -543,7 +552,10 @@ export function createInviteGateway({
     },
   });
   function describe(token, grant, routing) {
+    const provider = routing.sttChain[0].provider;
+    const realtimeAvailable = grant.profile !== "mainland" && provider === "openai" && Boolean(pool.openai?.key);
     return {
+      speech: { provider, mode: realtimeAvailable ? "realtime" : "chunked" },
       expiresAt: new Date(grant.expiresAt).toISOString(), defaults: routing.publicModels,
       profile: grant.profile, sources: routing.sources, remaining: store.remaining(token, searchCostFor(grant.profile)),
       deepChoices: [...routing.deepChoices].map(([model, chain]) => ({ model, source: PROVIDER_LABELS[chain[0].provider] })),
@@ -615,12 +627,18 @@ export function createInviteGateway({
       const found = await searchWith(service, query, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(grant.timeoutMs)]) });
       res.set("X-Gloss-Trial-Remaining", JSON.stringify(store.remaining(token, searchCost)));
       res.json(found);
+    } catch (error) {
+      if (!controller.signal.aborted) store.diagnostics?.record({
+        inviteId: res.locals.invitation.id, route: "search", provider: service.kind,
+        status: error.status, reason: error.name === "TimeoutError" ? "timeout" : undefined,
+      });
+      throw error;
     } finally {
       grant.release();
     }
   });
 
-  async function invokeUpstream(target, payload, route, signal, purpose, useGeminiIpv4) {
+  async function invokeUpstream(target, payload, route, signal, purpose, useGeminiIpv4, upstreamErrors) {
     const upstream = pool[target.provider];
     if (target.provider === "openrouter") {
       const body = { ...payload, model: target.model };
@@ -723,6 +741,7 @@ export function createInviteGateway({
       const { publicModels, sttChain, chatChains } = routing;
       const speech = route === "audio/transcriptions";
       const purpose = speech ? "stt" : meetingPurpose(req.body, routing, Boolean(res.locals.invitation.policy?.models));
+      res.locals.diagnosticRoute = purpose ?? "chat";
       const payload = makePayload(req.body, publicModels, chatChains, res.locals.invitation.profile, purpose);
       let chain = speech ? sttChain : chatChains.get(payload.model);
       const token = res.locals.inviteToken;
@@ -737,11 +756,18 @@ export function createInviteGateway({
       const cost = mainland ? await quoteMainland(route, payload) : 0;
       if (res.destroyed) return;
       let speechMs = 0;
+      let grant;
       if (speech) {
         const wav = Buffer.from(payload.input_audio.data, "base64");
         speechMs = Math.ceil((wav.length - 44) * 500 / wav.readUInt32LE(24));
+        // Only the trial duration can be shared. Provider quotes, spend,
+        // request limits and concurrency all use the original invocation.
+        const reserve = ms => reserveQuota(token, cost, { purpose, speechMs: ms });
+        grant = mainland ? reserve(speechMs)
+          : speechCredit.reserve(res.locals.invitation.id, wav, speechMs, reserve);
+      } else {
+        grant = reserveQuota(token, cost, { purpose, speechMs });
       }
-      const grant = reserveQuota(token, cost, { purpose, speechMs });
       const controller = new AbortController();
       const cancel = () => {
         // A successful HTTP close can fire before the response pipeline resolves.
@@ -750,18 +776,36 @@ export function createInviteGateway({
       res.once("close", cancel);
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(grant.timeoutMs)]);
       let queueMs = 0, upstreamMs = 0;
+      const requestId = randomUUID();
+      res.set("X-Gloss-Request-Id", requestId);
+      let attempts = 0, firstError, lastError, current;
+      // One durable event per user request, even when the provider retries or
+      // a secondary model recovers. Keep existing per-attempt logs compatible.
+      const history = {
+        record(target, status, fields) {
+          lastError = { provider: target.provider, model: target.model, status,
+            reason: fields?.code === "insufficient_quota" ? "billing" : fields?.reason };
+          firstError ??= lastError;
+          upstreamErrors.record(target, status, fields);
+        },
+      };
+      const report = (outcome, failure) => store.diagnostics?.record({
+        inviteId: res.locals.invitation.id, route: purpose ?? "chat", requestId, attempts, outcome, ...failure,
+      });
 
       async function sendUpstream(target, useSpeechDeadline = false) {
+        attempts++;
         const start = performance.now();
         const deadline = useSpeechDeadline ? new AbortController() : null;
         const timer = deadline && setTimeout(() => deadline.abort(), SPEECH_PRIMARY_HEADERS_MS);
         const attemptSignal = deadline ? AbortSignal.any([signal, deadline.signal]) : signal;
         try {
-          return await invokeUpstream(target, payload, route, attemptSignal, purpose, useGeminiIpv4);
+          return await invokeUpstream(target, payload, route, attemptSignal, purpose, useGeminiIpv4, history);
         } catch (error) {
           if (!signal.aborted && !Number.isInteger(error?.status) && !error?.upstreamInfo)
-            upstreamErrors.record(target, 0, { reason: deadline?.signal.aborted ? "primary_timeout" : "network_error" });
-          if ((error.status === 402 && error.code !== OPENROUTER_IN_FLIGHT_BUDGET) || error.payment) {
+            history.record(target, 0, { reason: deadline?.signal.aborted ? "primary_timeout" : "network_error" });
+          if (lastError && error.retryAfter) lastError.retryAfterSec = error.retryAfter;
+          if (error.status === 402 && error.code !== OPENROUTER_IN_FLIGHT_BUDGET) {
             try { store.noteUpstreamPayment(target.provider); } catch { /* Monitoring must not prevent fallback. */ }
           }
           throw error;
@@ -829,6 +873,8 @@ export function createInviteGateway({
       const forward = async () => {
         for (let i = 0; i < chain.length; i++) {
           const target = chain[i];
+          current = target;
+          lastError = undefined;
           const isLast = i === chain.length - 1;
           if (target.provider === "gemini" && geminiHealth.skipGemini(!isLast)) {
             health.count(purpose, "skipped");
@@ -836,6 +882,9 @@ export function createInviteGateway({
           }
           const gate = breaker.allow(target.provider);
           if (!gate.allowed) {
+            lastError = { provider: target.provider, model: target.model, status: 503,
+              reason: "circuit_open", retryAfterSec: Math.ceil(gate.retryAfterMs / 1000) };
+            firstError ??= lastError;
             if (!isLast) {
               health.count(purpose, "skipped");
               continue;
@@ -854,6 +903,8 @@ export function createInviteGateway({
               health.count(purpose, "failures", result);
             }
             else if (i > 0) health.count(purpose, "backupSuccesses");
+            if (result !== "complete") report("failed", { provider: target.provider, model: target.model, status: 200, reason: result });
+            else if (firstError) report("recovered", firstError);
             return;
           } catch (error) {
             if (target.provider === "gemini") geminiHealth.geminiResult(signal.aborted ? "aborted" : error.upstreamInfo?.reason);
@@ -875,6 +926,13 @@ export function createInviteGateway({
       try {
         await forward();
       } catch (error) {
+        const timedOut = signal.reason?.name === "TimeoutError";
+        if ((timedOut || !controller.signal.aborted) && !error.gateReason) {
+          report("failed", !timedOut && !res.headersSent && lastError ? lastError : {
+            provider: current?.provider, model: current?.model, status: error.status ?? (timedOut ? 504 : 0),
+            reason: timedOut ? "timeout" : res.headersSent ? "incomplete" : undefined,
+          });
+        }
         if (!res.destroyed || res.writableFinished || signal.reason?.name === "TimeoutError")
           health.count(purpose, "failures", signal.reason?.name === "TimeoutError" ? "timeout" : res.headersSent ? "incomplete" : "request_error");
         else if (controller.signal.aborted)
@@ -891,6 +949,7 @@ export function createInviteGateway({
   relay("audio/transcriptions", speechPayload);
   attachInviteRealtime(app, {
     store,
+    speechCredit,
     pool,
     upstreamFetch,
     authorize,
@@ -912,15 +971,20 @@ export function createInviteGateway({
         : req.path === "/v1/search" ? "search"
         : "status";
       gateRejections.record({ inviteId, route, status, reason: gateReason });
+      store.diagnostics?.record({ kind: "gate", inviteId, route: res.locals.diagnosticRoute ?? route,
+        status, reason: gateReason, retryAfterSec: error.retryAfter });
     }
     if (res.destroyed) return;
     if (res.headersSent) return res.destroy();
     // In particular, never echo parse errors containing request text, codes or credentials.
     const message = error.type ? "Invalid meeting request." : error.status ? error.message : "The meeting gateway could not complete this request.";
     const code = ["INVITE_QUOTA_EXHAUSTED", "INVITE_SPEECH_QUOTA_EXHAUSTED", "INVITE_ANSWER_QUOTA_EXHAUSTED", "INVITE_DEEP_QUOTA_EXHAUSTED", "INVITE_SEARCH_QUOTA_EXHAUSTED", "INVITE_RATE_LIMITED", "INVITE_ISSUE_DELETED", "INVITE_UPSTREAM_ACCESS", "INVITE_UPSTREAM_BILLING", OPENROUTER_IN_FLIGHT_BUDGET].includes(error.code) ? error.code : undefined;
-    const retryAfterSeconds = code === OPENROUTER_IN_FLIGHT_BUDGET && error.retryAfterMs > 0
-      ? Math.ceil(error.retryAfterMs / 1000) : undefined;
-    if (error.retryAfter) res.set("Retry-After", error.retryAfter);
+    const retryAfterSeconds = code === "INVITE_RATE_LIMITED" ? Number(error.retryAfter)
+      : code === OPENROUTER_IN_FLIGHT_BUDGET && error.retryAfterMs > 0 ? Math.ceil(error.retryAfterMs / 1000) : undefined;
+    if (error.retryAfter) {
+      res.set("Retry-After", error.retryAfter);
+      if (res.hasHeader("Access-Control-Allow-Origin")) res.append("Access-Control-Expose-Headers", "Retry-After");
+    }
     res.status(status).json({ error: { message, code, retryAfterSeconds } });
   });
   store.startPruning();

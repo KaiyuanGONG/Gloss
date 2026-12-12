@@ -15,7 +15,12 @@ contextBridge.exposeInMainWorld("glossNative", {
   },
   // The floating window lets clicks through to the meeting app below it.
   setClickThrough(on) {
-    ipcRenderer.send("floating-click-through", !!on);
+    return ipcRenderer.invoke("floating-click-through", !!on);
+  },
+  onFloatingMouseRestored(handler) {
+    const listener = () => handler();
+    ipcRenderer.on("floating-mouse-restored", listener);
+    return () => ipcRenderer.removeListener("floating-mouse-restored", listener);
   },
   setFloatingOpacity(value) {
     ipcRenderer.send("floating-opacity", Number(value));

@@ -777,7 +777,8 @@ test("A redeemed invitation lists its models and uses meeting chat and short WAV
     const activated = await post("/invites/redeem", { code: active.code, token: activeToken }, false);
     assert.equal(activated.status, 200);
     const details = await activated.json();
-    assert.deepEqual(Object.keys(details).sort(), ["deepChoices", "defaults", "expiresAt", "profile", "remaining", "sources", "webSearch", "webSearchProvider"]);
+    assert.deepEqual(Object.keys(details).sort(), ["deepChoices", "defaults", "expiresAt", "profile", "remaining", "sources", "speech", "webSearch", "webSearchProvider"]);
+    assert.deepEqual(details.speech, { provider: "openrouter", mode: "chunked" });
     assert.deepEqual(details.defaults, defaultInviteModels);
     headers.Authorization = "Bearer " + activeToken;
     const send = (route, body) => fetch(base + route, {

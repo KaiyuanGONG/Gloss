@@ -7,6 +7,24 @@ export const MEETING_FORMAT_VERSION = 3;
 export const TRANSLATION_STATUSES = Object.freeze(["pending", "streaming", "final", "incomplete", "error"]);
 export const SPEAKER_REF_SOURCES = Object.freeze(["engine", "embedding", "channel", "user"]);
 
+// Keep a tentative cluster ID for corrections. A name assigned to that
+// cluster does not prove that this particular line belongs to it. Older
+// meetings without per-line references retain their existing attribution.
+/** @returns {string | undefined} */
+export function attributedSpeaker(line) {
+  if (line?.speakerUncertain || (line?.speakerRef && line.speakerRef.confirmed !== true)) return undefined;
+  return line?.spk || undefined;
+}
+
+/** @returns {string | undefined} */
+export function attributedName(line, speakers) {
+  const spk = attributedSpeaker(line);
+  if (!spk) return undefined;
+  const saved = speakers?.[spk] ?? speakers?.[line.speakerRef?.id];
+  if (saved?.confirmed === false) return undefined;
+  return saved?.name || (line.speakerRef?.confirmed ? line.speakerRef.name : undefined);
+}
+
 /** @param {unknown} value */
 export function cleanSegmentIds(value) {
   if (!Array.isArray(value)) return undefined;

@@ -348,6 +348,7 @@ export async function retrieve(docs, question, transcript = "", signal, embeddin
   }
   const chosen = [];
   for (const hit of hits) {
+    if (mode === "keyword" && hit.score <= 0) break;
     if (
       chosen.some(
         (h) => h.docId === hit.docId && Math.abs(h.offset - hit.offset) < 500,

@@ -200,7 +200,8 @@ export function createDocuments(db: WebStorage, { providers }: { providers?: Bro
       hit, score: [...weights].reduce((score, [word, weight]) => score + (tokens.has(word) ? weight : 0), 0),
     })).sort((a, b) => b.score - a.score);
     const hits: typeof ranked[number]["hit"][] = [];
-    for (const { hit } of ranked) {
+    for (const { hit, score } of ranked) {
+      if (score <= 0) break;
       if (hits.some(other => other.docId === hit.docId && Math.abs(other.offset - hit.offset) < 500)) continue;
       hits.push(hit);
       if (hits.length >= limit) break;

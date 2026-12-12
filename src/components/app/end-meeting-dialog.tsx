@@ -45,11 +45,11 @@ export function EndMeetingDialog({
   const preferred = useGlossStore((s) => !!s.config?.saveScreens);
   const preferredAudio = useGlossStore((s) => !!s.config?.saveAudio);
   // Questions that were never answered, screens that were never read: nothing the library keeps.
-  const savable = useGlossStore(hasSavableContent);
+  const hasContent = useGlossStore(hasSavableContent);
   const [keep, setKeep] = useState(preferred);
   const [keepAudio, setKeepAudio] = useState(preferredAudio);
   // The recording made during the meeting, on this device: how large it is.
-  const [recording, setRecording] = useState<{ bytes: number; seconds: number } | null>(null);
+  const [recording, setRecording] = useState<{ bytes: number; seconds: number; atFileLimit?: boolean } | null>(null);
   // The recording could not be saved on the last try.
   const [audioFailed, setAudioFailed] = useState(false);
   const [remember, setRemember] = useState(false);
@@ -72,7 +72,10 @@ export function EndMeetingDialog({
     setPictures(0);
     setAudioFailed(false);
     setRecording(null);
-    void recordingSize(useGlossStore.getState().meetingId).then(setRecording);
+    let active = true;
+    void recordingSize(useGlossStore.getState().meetingId).then((size) => {
+      if (active) setRecording(size);
+    });
     setArchived(false);
     setSkipMinutes(!autoMinutes);
     setForcePartial(false);
@@ -84,20 +87,26 @@ export function EndMeetingDialog({
     void readLibrary()
       .then((info) => setDir(info.dir))
       .catch(() => {});
+    return () => { active = false; };
   }, [open]);
   const none = sizes?.count === 0;
-  const noAudio = !!recording && recording.bytes === 0;
+  const noAudio = !recording || recording.bytes === 0;
+  const savable = hasContent || !noAudio;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
       <DialogContent className="max-w-md" hideClose data-end-meeting>
         <DialogHeader className="pr-0">
           <DialogTitle>{t("结束这场会议？", "End this meeting?")}</DialogTitle>
           <DialogDescription>
-            {savable
+            {hasContent
               ? t(
                   "会议记录和你勾选的截图、录音会先保存到会议库。你也可以在回放里生成会后整理。",
                   "Your meeting record, plus the screenshots and recording you tick, are saved to the library first. You can also generate minutes from the replay.",
                 )
+              : !recording
+                ? t("正在检查录音…", "Checking the recording…")
+              : !noAudio
+                ? t("还没有文字记录。勾选保存录音后，可以在会议库回放原音。清空会删除录音。", "No text was captured. Select the recording to keep it for replay in the library. Discarding deletes it.")
               : t(
                   "没有可保存的内容：没有转写，没有识别出的画面，也没有完成的回答。可以清空，开始新会议。",
                   "There is nothing to save: no transcript, no screen that was read and no finished answer. You can clear it and start a new meeting.",
@@ -105,12 +114,12 @@ export function EndMeetingDialog({
           </DialogDescription>
         </DialogHeader>
         {savable && dir && <p className="font-mono text-[12px] leading-5 break-all text-faint">{dir}</p>}
-        {savable && <label className="flex items-center gap-2 text-sm">
+        {hasContent && <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={!skipMinutes} disabled={saving} onChange={(e) => setSkipMinutes(!e.target.checked)} />
           {t("保存后在后台生成会后整理", "Generate minutes in the background after saving")}
         </label>}
         <div className={cn("grid gap-1 rounded-xl bg-surface-2 px-3.5 py-2.5", !savable && "hidden")}>
-          <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-[15px] text-fg">
+          {hasContent && <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-[15px] text-fg">
             <input
               type="checkbox"
               data-save-screens
@@ -126,7 +135,7 @@ export function EndMeetingDialog({
                   ? t(`保存本场画面截图（${sizes.count} 张，约 ${formatBytes(sizes.bytes)}）`, `Keep this meeting's screenshots (${sizes.count}, about ${formatBytes(sizes.bytes)})`)
                   : t("保存本场画面截图", "Keep this meeting's screenshots")}
             </span>
-          </label>
+          </label>}
           <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-[15px] text-fg">
             <input
               type="checkbox"
@@ -137,14 +146,21 @@ export function EndMeetingDialog({
               onChange={(e) => setKeepAudio(e.target.checked)}
             />
             <span>
-              {noAudio
+              {!recording
+                ? t("正在检查录音…", "Checking the recording…")
+                : noAudio
                 ? t("本场没有可以保存的录音", "This meeting has no recording to keep")
                 : recording
                   ? t(`保存本场录音（约 ${formatBytes(recording.bytes)}）`, `Keep this meeting's recording (about ${formatBytes(recording.bytes)})`)
                   : t("保存本场录音", "Keep this meeting's recording")}
             </span>
           </label>
-          {!noAudio && (
+          {recording?.atFileLimit && (
+            <p role="alert" className="text-sm text-danger">
+              {t("已达到本场录音文件数量上限。请先保存已有录音，再开始新会议。", "This meeting reached its recording file limit. Save the existing recording before starting a new meeting.")}
+            </p>
+          )}
+          {hasContent && !noAudio && (
             <p className="-mt-1 pl-[26px] text-[12px] leading-[1.45] text-faint">
               {isWebOnly
                 ? t("只存进这个浏览器的会议库，回放时可以点每句话听原音；不勾选则结束后立即删除。", "Kept only in this browser's library, where the replay plays each line's original audio. Unticked, it is deleted when the meeting ends.")
@@ -163,8 +179,8 @@ export function EndMeetingDialog({
           ? t("会议已保存。请重试清理本场资料，再开始新会议。", "The meeting was saved. Retry clearing its documents to start a new one.")
           : audioFailed
             ? t(
-                "会议已保存，录音没能存进去。录音还在这里。可以重试，或取消勾选录音、不保存录音。",
-                "The meeting was saved, but its recording was not. The recording is still here. Retry, or untick the recording to go on without it.",
+                "录音未能保存，会议仍然打开。请重试保存，或取消后检查录音。",
+                "The recording was not saved. Your meeting is still open. Retry, or cancel to check the recording.",
               )
           : pictures
             ? t(
@@ -180,7 +196,7 @@ export function EndMeetingDialog({
         <DialogFooter className="pt-1">
           <Button
             variant="ghost"
-            disabled={saving}
+            disabled={saving || !recording}
             size="sm"
             className="mr-auto text-danger hover:bg-danger/10 hover:text-danger"
             onClick={async () => {
@@ -227,15 +243,15 @@ export function EndMeetingDialog({
             variant="brand"
             size="sm"
             autoFocus
-            disabled={saving}
+            disabled={saving || !recording || (!hasContent && !keepAudio)}
             data-action="save-meeting"
             onClick={async () => {
-              const screens = keep && !none;
+              const screens = hasContent && keep && !none;
               const audio = keepAudio && !noAudio;
               setSaving(true);
               try {
                 if (!archived) {
-                  const outcome = await onSave(screens, skipMinutes, forcePartial, audio);
+                  const outcome = await onSave(screens, !hasContent || skipMinutes, forcePartial, audio);
                   if (outcome !== true) {
                     setPictures(typeof outcome === "object" && "pictures" in outcome ? outcome.pictures : 0);
                     setAudioFailed(typeof outcome === "object" && "audio" in outcome);
@@ -247,7 +263,7 @@ export function EndMeetingDialog({
                 if (!await onDiscard(true)) { setFailed(true); return; }
                 if (remember) {
                   const patch = {
-                    ...(!none && screens !== preferred ? { saveScreens: screens } : {}),
+                    ...(hasContent && !none && screens !== preferred ? { saveScreens: screens } : {}),
                     ...(!noAudio && audio !== preferredAudio ? { saveAudio: audio } : {}),
                   };
                   if (Object.keys(patch).length) void saveConfig(patch).catch(() => {});

@@ -1,6 +1,7 @@
 import { appendSpeechLanguages, languageHints } from "../../server/transcription-languages.mjs";
 import { claudeThinking } from "../../server/invite-deep-answer.mjs";
 import { readSSE } from "../lib/stream-events.mjs";
+import { createInviteFetch, rateLimitMessage, retrySeconds } from "../lib/invite-rate-limit.mjs";
 import { geminiNoThinkingEffort, namedChat, namedEmbed, namedStt, namedVision } from "../lib/providers.mjs";
 import type { AiConfig, Effort, ModelOption, Usage } from "../lib/ai.ts";
 import { configError, fields, localize, ProviderError, str, type SavedProvider } from "./provider-settings.ts";
@@ -77,12 +78,13 @@ function stallError(stalled: "first" | "gap", lang?: string) {
 const rejectedParameter = new WeakMap<ProviderError, "languages" | "effort">();
 
 export function outbound(fetcher: typeof fetch): Send {
+  const send = createInviteFetch();
   return async (url, init = {}, lang, timeout = 30_000) => {
     const timer = AbortSignal.timeout(timeout);
     const signal = init.signal ? AbortSignal.any([init.signal, timer]) : timer;
     let response: Response;
     try {
-      response = await fetcher(url, { ...init, signal, mode: "cors", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+      response = await send(fetcher, url, { ...init, signal, mode: "cors", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
     } catch (error) {
       if (init.signal?.aborted) throw init.signal.reason;
       if (timer.aborted || (error instanceof Error && error.name === "TimeoutError"))
@@ -99,7 +101,10 @@ export function outbound(fetcher: typeof fetch): Send {
       const body = await response.json().catch(() => null);
       const info = fields(fields(Array.isArray(body) ? body[0] : body).error);
       const code = str(info.code);
-      if (code === "INVITE_UPSTREAM_ACCESS" || code === "INVITE_UPSTREAM_BILLING")
+      if (code === "INVITE_UPSTREAM_BILLING")
+        throw new ProviderError(localize(lang, "邀请方的模型服务出现计费问题，请联系邀请方检查服务额度。",
+          "The inviter's model service reported a billing problem. Ask the inviter to check its available credit."), "provider", response.status, code);
+      if (code === "INVITE_UPSTREAM_ACCESS")
         throw new ProviderError(localize(lang, "邀请网关的模型服务无法使用，请联系邀请方。",
           "The invitation gateway could not access its model service. Please contact the inviter."), "provider", response.status, code);
       const trialQuotaMessages: Record<string, [string, string]> = {
@@ -114,9 +119,13 @@ export function outbound(fetcher: typeof fetch): Send {
         throw new ProviderError(localize(lang, zh, en), "config", response.status, code);
       }
       const message = authCode(response.status) ? localize(lang, "服务拒绝访问，请检查凭证或邀请是否到期。", "The service denied access. Check the key or whether your invitation expired.")
-        : response.status === 429 ? localize(lang, "请求过于频繁或额度用完，请稍后重试或检查额度。", "The service rate limit or quota was reached. Try again later or check your quota.")
+        : response.status === 429 ? rateLimitMessage(code === "INVITE_RATE_LIMITED", retrySeconds(response, info), lang)
         : localize(lang, `服务请求失败（${response.status}）。`, `The service request failed (${response.status}).`);
       const error = new ProviderError(message, authCode(response.status) ? "config" : "provider", response.status, /^INVITE_[A-Z_]{1,65}$/.test(code) ? code : undefined);
+      if (response.status === 429 || response.status === 503) {
+        const delay = retrySeconds(response, info);
+        if (delay > 0) Object.assign(error, { retryAfterMs: delay * 1000 });
+      }
       if (response.status === 400) {
         const param = str(info.param);
         if (["languages", "languages[]"].includes(param) &&

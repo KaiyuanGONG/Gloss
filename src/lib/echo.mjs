@@ -7,6 +7,27 @@ const WORD =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[\p{L}\p{N}'])+/gu;
 const words = (text) => text.toLowerCase().match(WORD) ?? [];
 
+// Two independently finalized channels can land in either order. Only
+// collapse a full matching phrase on overlapping audio, never short replies
+// or near matches that could change a number, a name or a negation.
+export function simultaneousEcho(rows, row, channel) {
+  const start = row.wall?.start, end = row.wall?.end;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  const tokens = words(row.text);
+  if (tokens.length < 4) return;
+  const phrase = tokens.join(" ");
+  for (let i = rows.length - 1; i >= 0; --i) {
+    const earlier = rows[i];
+    if (earlier.at < start - 1500) break;
+    if (earlier.id === row.id || !earlier.channel || earlier.channel === channel ||
+        (earlier.captionStatus && earlier.captionStatus !== "final") ||
+        Math.abs(earlier.at - start) > 1500 || !earlier.heardAt) continue;
+    const overlap = Math.min(end, earlier.heardAt) - Math.max(start, earlier.at);
+    if (overlap > 0 && overlap >= 0.6 * Math.min(end - start, earlier.heardAt - earlier.at) &&
+        words(earlier.en).join(" ") === phrase) return earlier;
+  }
+}
+
 /** @param {string} incoming @param {string} earlier */
 export function isEcho(incoming, earlier) {
   const a = words(incoming),

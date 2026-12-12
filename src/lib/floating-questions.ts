@@ -1,6 +1,14 @@
-import type { AnswerCard, Utterance } from "./store";
+import type { AnswerCard, Speakers, Utterance } from "./store";
+import { sourceKey, wordKey } from "./transcript-revision.mjs";
 
-export type FloatingPrompt = { id: string; question: string; at: number; answer?: AnswerCard };
+export type FloatingPrompt = {
+  id: string;
+  question: string;
+  at: number;
+  answer?: AnswerCard;
+  // Expire the notice on the original schedule without exposing the old reply.
+  revised?: { utteranceId: string; finishedAt: number };
+};
 
 function continues(left: Utterance | undefined, right: Utterance | undefined) {
   if (!left || !right || right.at - left.at > 4000 || right.at < left.at) return false;
@@ -24,13 +32,13 @@ function joinFragments(left: string, right: string) {
 }
 
 /** Match answers by utterance ID. Joining adjacent speech only changes its label. */
-export function floatingQuestions(rows: Utterance[], answers: AnswerCard[], auto: boolean) {
+export function floatingQuestions(rows: Utterance[], answers: AnswerCard[], auto: boolean, speakers: Speakers = {}) {
   const prompts: FloatingPrompt[] = [];
   const byRow = new Map<string, AnswerCard>();
   for (const card of answers) {
     if (card.utteranceId && card.mode !== "explain" && !byRow.has(card.utteranceId))
       byRow.set(card.utteranceId, card);
-    if (card.typed && !card.utteranceId)
+    if (card.typed && !card.utteranceId && !card.sourceRevised)
       prompts.push({ id: card.id, question: card.question, at: card.at, answer: card });
   }
   for (let i = 0; i < rows.length; i++) {
@@ -44,7 +52,18 @@ export function floatingQuestions(rows: Utterance[], answers: AnswerCard[], auto
       question = joinFragments(continuation ? prev.en.replace(/[?？]$/u, "") : prev.en, question);
     if (continues(row, next) && !next.isQuestion && !next.addressed && !byRow.has(next.id))
       question = joinFragments(question, next.en);
-    prompts.push({ id: row.id, question, at: row.at, answer });
+    const prompt: FloatingPrompt = { id: row.id, question, at: row.at };
+    if (answer) {
+      // The label may stitch two rows. Compare the answer with its own
+      // source, including restored answers predating the revision flag.
+      const source = answer.utteranceId === row.id ? row : prev;
+      const changed = answer.sourceRevised || (answer.sourceKey
+        ? sourceKey(source, speakers) !== answer.sourceKey
+        : answer.question && wordKey(answer.question) !== wordKey(source.en) && wordKey(answer.question) !== wordKey(question));
+      if (changed) prompt.revised = { utteranceId: source.id, finishedAt: answer.completedAt ?? answer.at };
+      else prompt.answer = answer;
+    }
+    prompts.push(prompt);
   }
   return prompts.sort((a, b) => a.at - b.at);
 }

@@ -52,6 +52,11 @@ export function attachGateWorker(endpoint, deps = {}) {
           at: msg.at,
           samples: msg.samples,
         });
+        // A running WebAssembly call can block this worker's own timers.
+        // Acknowledge actual processing, not just receipt of a message.
+        if (msg.seq && msg.seq % 25 === 0) {
+          endpoint.postMessage({ type: "processed", seq: msg.seq });
+        }
       } catch {
         /* Keep worker alive if an unexpected frame error slips past fallback. */
       }

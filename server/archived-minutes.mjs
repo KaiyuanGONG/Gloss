@@ -1,13 +1,14 @@
-import { createHash } from "node:crypto";
 import { settings } from "./config.mjs";
 import { errorKind } from "./errors.mjs";
-import { getMeeting, updateArchivedMinutes } from "./history.mjs";
+import { archivedMinutesSignature as signature, archivedMinutesSource as sourceOf, getMeeting, updateArchivedMinutes } from "./history.mjs";
 import { libraryDir } from "./library.mjs";
 import { minutesEmailSystem, minutesSystem } from "./prompts.mjs";
 import { complete, completeJson } from "./tasks.mjs";
 import { checkpointLine } from "../src/lib/checkpoints.mjs";
 import { AUTO, langName } from "../src/lib/languages.mjs";
 import { memoryLine, speakerMapFromParticipants } from "../src/lib/memory.mjs";
+import { archiveNotes } from "../src/lib/transcript-revision.mjs";
+import { outdatedMinutes } from "../src/lib/meeting-markdown.mjs";
 import { cleanMinutes, generatedMinutes, speakerText } from "../src/lib/minutes.mjs";
 import { isKnownScene, minutesHeadings, normalizeScene, sceneContext, sceneRules } from "../src/lib/scenes.mjs";
 
@@ -31,6 +32,7 @@ function batches(lines) {
 const minutesScene = (template, config) => normalizeScene(isKnownScene(template) ? template : config.scene);
 
 export async function writeMeetingMinutes({ entries, notes = [], participants = [], config, template, signal, answers = [] }, run = { complete, completeJson }) {
+  answers = answers.filter(a => !a.sourceRevised && !a.incomplete);
   if (entries.length < 2 && !notes.length && !answers.length && !entries.some(e => e.kind === "screen"))
     throw new Error("会议内容太少，还不能整理。");
   const scene = minutesScene(template, config);
@@ -166,16 +168,6 @@ export async function writeMinutesEmail({ minutes, notes = [], participants, con
   };
 }
 
-function sourceOf(m) {
-  const entries = [
-    ...m.utterances.map(u => ({ at: u.at, kind: "speech", who: u.speaker, spk: u.spk, text: u.en })),
-    ...m.screens.map(s => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...(s.points ?? []), s.ocr].filter(Boolean).join("\n") })),
-  ].sort((a,b) => a.at - b.at);
-  return { entries, notes: m.checkpoints, answers: m.answers, participants: Object.entries(m.speakers)
-    .filter(([,p]) => p?.name && p.confirmed !== false).map(([id,p]) => ({ id, name:p.name })), template: m.minutesTemplate || m.scene };
-}
-
-const signature = source => createHash("sha256").update(JSON.stringify(source)).digest("hex");
 const jobs = new Set();
 const writeFailures = new Set();
 const jobKey = id => libraryDir() + "\0" + id;
@@ -195,7 +187,7 @@ function statusOf(m) {
   if (writeFailures.has(key)) return { state: "error", reason: "storage" };
   if (m.minutesPending) return { state: "error", reason: "interrupted" };
   if (m.minutesFailure) return { state: "error", reason: m.minutesFailure };
-  if (m.minutes && m.minutesSource) return { state: signature(sourceOf(m)) === m.minutesSource ? "ready" : "idle" };
+  if (m.minutes && (m.minutesSource || m.minutesStamp)) return { state: outdatedMinutes(m) ? "idle" : "ready" };
   if (m.minutes && (!m.minutesCoveredTo || m.minutesCoveredTo >= (m.utterances.at(-1)?.at ?? 0))) return { state: "ready" };
   return { state: "idle" };
 }
@@ -219,11 +211,15 @@ export function queueArchivedMinutes(id, ui = "zh") {
     if (jobKey(id) !== key) return;
     updateArchivedMinutes(id, { minutesPending: true, minutesFailure: null }, ui);
     const result = await writeMeetingMinutes({ ...source, signal,
-      config: { ...config, targetLang: meeting.targetLang || meeting.utterances[0]?.tl || config.targetLang,
+      config: { ...config, sceneNote: "", targetLang: meeting.targetLang || meeting.utterances[0]?.tl || config.targetLang,
         meetingLang: meeting.meetingLang || meeting.utterances[0]?.lang || config.meetingLang } });
     if (jobKey(id) !== key) return;
     const latest = getMeeting(id);
-    if (!latest || signature(sourceOf(latest)) !== fingerprint) return;
+    if (!latest) return;
+    if (signature(sourceOf(latest)) !== fingerprint) {
+      updateArchivedMinutes(id, { minutesPending: false }, ui);
+      return;
+    }
     updateArchivedMinutes(id, { minutes: result.data, minutesPending: false, minutesFailure: null,
       minutesSource: fingerprint, minutesCoveredTo: latest.endedAt }, ui);
   }).catch((error) => {
@@ -239,7 +235,7 @@ export function queueArchivedMinutes(id, ui = "zh") {
   return { state: "pending" };
 }
 
-export function attachArchivedMinutesRoutes(app) {
+export function attachArchivedMinutesRoutes(app, { draftEmail = writeMinutesEmail } = {}) {
   app.get("/api/meetings/:id/minutes", (req, res) => {
     const m = getMeeting(req.params.id);
     if (!m) return res.status(404).json({ error: "这场会议不存在。" });
@@ -257,16 +253,23 @@ export function attachArchivedMinutesRoutes(app) {
     const meeting = getMeeting(req.params.id);
     if (!meeting) return res.status(404).json({ error: "这场会议不存在。" });
     if (!meeting.minutes) throw new Error("还没有会后整理，请先生成。");
+    const changed = () => res.status(409).json({ error: res.locals.english
+      ? "Meeting content changed. Refresh the minutes and try again."
+      : "会议内容已变更，请更新纪要后重试。" });
+    if (outdatedMinutes(meeting)) return changed();
+    const original = signature(sourceOf(meeting));
     const controller = new AbortController();
     res.on("close", () => controller.abort());
     const config = settings();
-    const result = await writeMinutesEmail({
-      minutes: meeting.minutes, notes: meeting.checkpoints, participants: meeting.speakers, template: meeting.minutesTemplate || meeting.scene, signal: controller.signal,
-      config: { ...config, targetLang: meeting.targetLang || meeting.utterances[0]?.tl || config.targetLang,
+    const result = await draftEmail({
+      minutes: meeting.minutes, notes: archiveNotes(meeting), participants: meeting.speakers, template: meeting.minutesTemplate || meeting.scene, signal: controller.signal,
+      config: { ...config, sceneNote: "", targetLang: meeting.targetLang || meeting.utterances[0]?.tl || config.targetLang,
         meetingLang: meeting.meetingLang || meeting.utterances[0]?.lang || config.meetingLang },
     });
     const latest = getMeeting(req.params.id);
     if (!latest?.minutes) throw new Error("这场会议已移出会议库。");
+    if (outdatedMinutes(latest) || original !== signature(sourceOf(latest)) ||
+        JSON.stringify(latest.minutes) !== JSON.stringify(meeting.minutes)) return changed();
     const ui = res.locals.english ? "en" : "zh";
     updateArchivedMinutes(req.params.id, { minutes: { ...latest.minutes, email: result.email, emailTranslation: result.emailTranslation } }, ui);
     res.json({ minutes: getMeeting(req.params.id)?.minutes ?? null, model: result.model, usage: result.usage, totalMs: result.totalMs });

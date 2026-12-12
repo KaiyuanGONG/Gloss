@@ -28,7 +28,14 @@ function installDesktopFixture(uiLang = "zh") {
   };
   window.glossNative = {
     captureProtected: true,
-    setClickThrough() {},
+    async setClickThrough(on) {
+      window.fixtureClickThrough = on && !window.fixtureKeyConflict;
+      return window.fixtureClickThrough;
+    },
+    onFloatingMouseRestored(handler) {
+      window.fixtureRestoreMouse = () => { window.fixtureClickThrough = false; handler(); };
+      return () => { delete window.fixtureRestoreMouse; };
+    },
     setFloatingLayout(layout, height) { void window.resizeFixturePopup(layout, height); },
     unlockFloatingHeight() {
       void window.unlockFixturePopup();
@@ -448,6 +455,9 @@ test("Click-through banner displays Ctrl+Alt+Shift+T move/resize hint in Chinese
   const zhBanner = zh.floating.locator("[data-click-through-banner]");
   await zhBanner.waitFor();
   assert.match(await zhBanner.innerText(), /需要拖动或调整大小时按 Ctrl\+Alt\+Shift\+T 恢复操作/);
+  await zh.page.getByRole("button", { name: "恢复鼠标操作", exact: true }).click();
+  await zhBanner.waitFor({ state: "hidden" });
+  assert.equal(await zh.page.evaluate(() => window.fixtureClickThrough), false);
 
   const en = await desktopMeeting(t, "general", {}, undefined, undefined, "en");
   await en.floating.getByRole("button", { name: "Click-through" }).click();
@@ -456,4 +466,18 @@ test("Click-through banner displays Ctrl+Alt+Shift+T move/resize hint in Chinese
   const enText = await enBanner.innerText();
   assert.match(enText, /Ctrl\+Alt\+Shift\+T/);
   assert.match(enText, /moving or resizing/i);
+  await en.page.evaluate(() => window.fixtureRestoreMouse());
+  await enBanner.waitFor({ state: "hidden" });
+  await en.page.getByRole("button", { name: "Restore interaction" }).waitFor({ state: "hidden" });
+});
+
+test("Click-through stays off when the interview overlay cannot register its escape shortcut", options, async t => {
+  const { page, floating } = await desktopMeeting(t, "interview");
+  await page.evaluate(() => { window.fixtureKeyConflict = true; });
+  await page.getByRole("button", { name: "打开置顶悬浮窗" }).click();
+  await page.getByText(/Ctrl\+Alt\+Shift\+T 被占用或不可用/).waitFor();
+  assert.equal(await page.evaluate(() => window.fixtureClickThrough), false);
+  assert.equal(await floating.locator("[data-click-through-banner]").count(), 0);
+  await floating.getByRole("button", { name: "切换到完整视图" }).click();
+  await floating.locator('[data-floating-layout="full"]').waitFor();
 });

@@ -119,7 +119,7 @@ export async function runChat(
     for await (const delta of providers.chat(role, messages, {
       ...options,
       onUsage(value: Usage) { usage = value; options.onUsage?.(value); },
-    })) {
+    }, config)) {
       options.signal?.throwIfAborted();
       if (!delta) continue;
       reply += delta;

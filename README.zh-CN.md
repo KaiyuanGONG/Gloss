@@ -29,7 +29,7 @@
 ## 30 秒选好上手方式
 
 1. **先免费试试。** [申请 7 天免费体验](https://meetgloss.com/#trial)。模型额度已备好，无需写代码或申请 API Key。在线网页版（PWA）和 Windows 桌面版共用邀请额度，**从首次激活起计 7 天**。预览和下载安装包都不计时。
-2. **已有 API Key。** [打开在线网页版（PWA）](https://app.meetgloss.com)，或直接下载 [Windows 安装版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss.Setup.1.2.0.exe) / [免安装便携版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/latest/download/Gloss-1.2.0-portable.exe)（也可前往[邀请页](https://try.meetgloss.com)）。到 **设置 → AI 服务** 添加自己的 API Key。
+2. **已有 API Key。** [打开在线网页版（PWA）](https://app.meetgloss.com)，或直接下载 [Windows 安装版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss.Setup.1.2.5.exe) / [免安装便携版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss-1.2.5-portable.exe)（也可前往[邀请页](https://try.meetgloss.com)）。到 **设置 → AI 服务** 添加自己的 API Key。
 3. **想在本机跑。** [从源码启动](#快速开始)，或者配好 Whisper 和本机模型，[免费离线使用](docs/guide.zh-CN.md#本地隐私模式)。
 
 ## 为什么是 Gloss
@@ -179,7 +179,7 @@ npm test
 
 - **完全离线隐私模式。** 下载模型后，Whisper 和 Ollama 或 LM Studio 在本机或局域网处理会议内容。
 - **自有 API Key 直连。** 模型请求从你的设备直接发到你选的服务商。
-- **7 天免费体验网关。** 转发模型请求并计数，音频、文字和截图零留存。
+- **7 天免费体验网关。** 转发模型请求并记录用量，不保存会议音频、文字和截图。管理员可按邀请查看服务异常，明细最多保留 7 天，汇总最多保留 30 天。
 
 打开 **设置 → 数据去向**，按你的配置查看各项处理位置。
 

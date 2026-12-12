@@ -1,4 +1,4 @@
-import { numberArchivedScreens, rowKey, withEarlierRows } from "../src/lib/session-merge.mjs";
+import { hasArchiveContent, numberArchivedScreens, rowKey, withEarlierRows } from "../src/lib/session-merge.mjs";
 // Past meetings: each finished meeting is a folder in the library (see
 // library.mjs) with meeting.json, Markdown files to read, and optionally the
 // screenshots. Meetings are searchable across the library (BM25 over what was
@@ -7,6 +7,7 @@ import { numberArchivedScreens, rowKey, withEarlierRows } from "../src/lib/sessi
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -17,18 +18,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { dataDir, readJson, settings, writeAtomic } from "./config.mjs";
 import { tokenize } from "./knowledge.mjs";
 import { libraryDir } from "./library.mjs";
 import { screenFile, screensDir, validScreenId } from "./screens.mjs";
-import { meetingFiles } from "../src/lib/meeting-markdown.mjs";
+import { archivedMinutesMarkdown, meetingFiles, outdatedMinutes, screenSearchExcerpt } from "../src/lib/meeting-markdown.mjs";
 import { displayMinutes, ownerLabel, speakerText } from "../src/lib/minutes.mjs";
 import { screensToKeep } from "../src/lib/screen-keep.mjs";
 import { normalizeSpeechUsage } from "../src/lib/speech-usage.mjs";
 import { parseCheckpoint } from "../src/lib/checkpoints.mjs";
-import { AUDIO_FILE, audioFileName, cleanAudio } from "../src/lib/audio-timeline.mjs";
+import { archiveNotes, cleanCoverage, cleanWithdrawn, finalSpeech, mergeSavedSpeech, retainedSpeech, reviseArchive } from "../src/lib/transcript-revision.mjs";
+import { AUDIO_FILE, audioFileName, cleanAudio, prepareAudioOnlyMeeting } from "../src/lib/audio-timeline.mjs";
 import {
   MEETING_FORMAT_VERSION,
+  attributedName,
+  attributedSpeaker,
   cleanSegmentIds,
   cleanSpeakerRef,
   cleanTranslationStatus,
@@ -54,7 +59,8 @@ const inside = (file, root) => {
  * and the replay use. Screenshots are added by archiveMeeting when asked for.
  */
 export function compactMeeting(session, id, ui = "zh") {
-  const utterances = (session.utterances ?? [])
+  const withdrawn = cleanWithdrawn(session.withdrawnUtteranceIds);
+  const utterances = retainedSpeech(session.utterances ?? [], withdrawn)
     .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
     .map((u) => {
       const segmentIds = cleanSegmentIds(u.segmentIds);
@@ -68,12 +74,16 @@ export function compactMeeting(session, id, ui = "zh") {
         ...(u.id ? { id: str(u.id, 100) } : {}),
         // Where the line starts in the meeting's recording, if one is kept.
         ...(Number.isFinite(u.spokenAt) ? { spokenAt: u.spokenAt } : {}),
+        ...(Number.isFinite(u.heardAt) ? { heardAt: u.heardAt } : {}),
+        ...(Number.isSafeInteger(u.revision) && u.revision > 0 ? { revision: u.revision } : {}),
+        ...(["partial", "closed", "final"].includes(u.captionStatus) ? { captionStatus: u.captionStatus } : {}),
         ...(u.joinedFrom ? { joinedFrom: str(u.joinedFrom, 100) } : {}),
         ...(u.translationLead ? { translationLead: str(u.translationLead, 400) } : {}),
         ...(u.translatedWithNext === true ? { translatedWithNext: true } : {}),
         ...(u.zh ? (u.status === "translating" ? { draftZh: str(u.zh) } : { zh: str(u.zh) }) : {}),
         ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
         ...(typeof u.spk === "string" && /^[A-H]$/.test(u.spk) ? { spk: u.spk } : {}),
+        ...(u.speakerUncertain === true ? { speakerUncertain: true } : {}),
         ...(u.lang ? { lang: str(u.lang, 8) } : {}),
         ...(u.tl ? { tl: str(u.tl, 8) } : {}),
         ...(u.isQuestion ? { isQuestion: true } : {}),
@@ -104,6 +114,7 @@ export function compactMeeting(session, id, ui = "zh") {
     .map((c) => {
       const partial = c.status === "ready" ? null : parseCheckpoint(c.raw);
       return { ...(c.id ? { id: str(c.id, 100) } : {}), from: c.from, to: c.to, title: str(c.title || partial?.title, 200),
+        ...(c.coverage && { coverage: cleanCoverage(c.coverage) }),
         points: (c.points?.length ? c.points : partial?.points ?? []).filter(p => typeof p === "string"),
         ...(partial ? { incomplete: true, draft: str(c.raw) } : {}) };
     });
@@ -111,6 +122,10 @@ export function compactMeeting(session, id, ui = "zh") {
     .filter((a) => typeof a?.raw === "string" && a.raw.trim())
     .map((a) => ({
       ...(a.id ? { id: str(a.id, 100) } : {}),
+      ...(a.utteranceId ? { utteranceId: str(a.utteranceId, 100) } : {}),
+      ...(typeof a.sourceKey === "string" ? { sourceKey: str(a.sourceKey, 32) } : {}),
+      ...(a.sourceSegments ? { sourceSegments: cleanSegmentIds(a.sourceSegments) } : {}),
+      ...(a.sourceRevised === true ? { sourceRevised: true } : {}),
       at: a.at,
       question: str(a.question),
       raw: a.raw,
@@ -139,7 +154,7 @@ export function compactMeeting(session, id, ui = "zh") {
     }));
   const speakers = Object.fromEntries(
     Object.entries(session.speakers ?? {})
-      .filter(([k, v]) => /^[A-H]$/.test(k) && v?.name)
+      .filter(([k, v]) => /^[A-H]$/.test(k) && v?.name && v.confirmed !== false)
       .map(([k, v]) => [k, { name: str(v.name, 40) }]),
   );
   const times = [
@@ -148,15 +163,16 @@ export function compactMeeting(session, id, ui = "zh") {
     ...answers.map((a) => a.at),
   ].filter(Number.isFinite);
   const minutes = session.minutes?.data ?? null;
+  const firstFinal = utterances.find(finalSpeech);
   return {
     id,
     title:
       str(session.title, 200) ||
-      minutes?.title ||
+      (!outdatedMinutes(session) && minutes?.title) ||
       checkpoints[0]?.title ||
       screens[0]?.title ||
-      utterances[0]?.zh?.slice(0, 40) ||
-      utterances[0]?.en.slice(0, 60) ||
+      firstFinal?.zh?.slice(0, 40) ||
+      firstFinal?.en.slice(0, 60) ||
       answers[0]?.question.slice(0, 60) ||
       (ui === "en" ? "Meeting" : "会议"),
     startedAt: times.length ? times.reduce((a, b) => Math.min(a, b)) : Date.now(),
@@ -167,6 +183,8 @@ export function compactMeeting(session, id, ui = "zh") {
     meetingLang: str(session.meetingLang, 16) || undefined,
     targetLang: str(session.targetLang, 16) || undefined,
     minutesCoveredTo: Number.isFinite(session.minutes?.coveredTo) ? session.minutes.coveredTo : undefined,
+    ...(session.minutes?.sourceStamp && { minutesStamp: str(session.minutes.sourceStamp, 32) }),
+    ...(withdrawn.length && { withdrawnUtteranceIds: withdrawn }),
     brief: session.brief?.text ? { topic: str(session.brief.topic, 500), text: str(session.brief.text, 12000) } : undefined,
     utterances,
     screens,
@@ -227,13 +245,34 @@ function writeWhole(file, content) {
   writeAtomic(file, content);
 }
 
+// The key order is part of the persisted signature. Use this same input for
+// generating minutes and checking whether they are still usable as evidence.
+export function archivedMinutesSource(m) {
+  const entries = [
+    ...m.utterances.filter(finalSpeech).map(u => ({ at: u.at, kind: "speech", who: u.speaker, spk: attributedSpeaker(u), text: u.en })),
+    ...m.screens.map(s => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...(s.points ?? []), s.ocr].filter(Boolean).join("\n") })),
+  ].sort((a,b) => a.at - b.at);
+  return { entries, notes: archiveNotes(m), answers: m.answers.filter(a => !a.sourceRevised && !a.incomplete), participants: Object.entries(m.speakers)
+    .filter(([,p]) => p?.name && p.confirmed !== false).map(([id,p]) => ({ id, name:p.name })), template: m.minutesTemplate || m.scene };
+}
+
+export const archivedMinutesSignature = source => createHash("sha256").update(JSON.stringify(source)).digest("hex");
+
+function verifyMinutes(meeting) {
+  if (meeting.minutes && meeting.minutesSource &&
+      archivedMinutesSignature(archivedMinutesSource(meeting)) !== meeting.minutesSource)
+    meeting.minutesOutdated = true;
+  else delete meeting.minutesOutdated;
+  return meeting;
+}
+
 // Parsed meetings by the path of their meeting.json, refreshed when it changes.
 const cache = new Map();
 /** A meeting.json someone edited or wrote by hand still has every list. */
 function complete(meeting) {
   if (!meeting || !validId(meeting.id) || !Array.isArray(meeting.utterances)) return null;
   const speakers = meeting.speakers && typeof meeting.speakers === "object" ? meeting.speakers : {};
-  return {
+  return verifyMinutes(reviseArchive({
     ...meeting,
     title: str(meeting.title, 200) || "会议",
     startedAt: Number.isFinite(meeting.startedAt) ? meeting.startedAt : 0,
@@ -246,7 +285,7 @@ function complete(meeting) {
     minutes: meeting.minutes && typeof meeting.minutes === "object" ? meeting.minutes : null,
     // Older meetings have no recording; a broken description is left out.
     audio: cleanAudio(meeting.audio),
-  };
+  }));
 }
 /**
  * Every meeting folder of the library, read fresh: folders the user deleted
@@ -296,9 +335,11 @@ export const meetingFolder = (id) => (validId(id) ? (scan().find((found) => foun
  * Saves (or replaces) a meeting as a folder of the library: meeting.json,
  * the Markdown files, and with `saveScreens` the screenshots that are worth
  * keeping. Returns its summary.
- * @param {{ saveScreens?: boolean, ui?: string }} [options] `ui`: the language of the Markdown files
+ * @param {{ saveScreens?: boolean, ui?: string, documents?: any[], audioStartAt?: number, checkpointOnly?: boolean, finalizeScreens?: boolean }} [options]
  */
-export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", documents = [] } = {}) {
+export function archiveMeeting(session, id, {
+  saveScreens = false, ui = "zh", documents = [], audioStartAt, checkpointOnly = false, finalizeScreens = false,
+} = {}) {
   if (!validId(id)) throw new Error("无效的会议编号。");
   const existing = scan().find((found) => found.entry.meeting.id === id);
   const previous = existing?.entry.meeting;
@@ -309,15 +350,15 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
     : 2;
   const meeting = { format, ...compacted };
   // A meeting where only questions were asked and answered is worth keeping too.
-  if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes)
+  if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes
+    && (checkpointOnly || !prepareAudioOnlyMeeting(meeting, audioStartAt, ui)))
     throw new Error("这场会议没有内容，不用保存。");
   const root = libraryDir();
   mkdirSync(root, { recursive: true });
   if (previous) {
-    meeting.utterances = withEarlierRows(previous.utterances, meeting.utterances, rowKey.utterances,
-      (old, next) => old.zh && !next.zh && old.en === next.en ? { ...next, zh: old.zh, draftZh: undefined } : next
-    ).sort((a,b) => a.at - b.at);
-    meeting.screens = withEarlierRows(previous.screens, meeting.screens, rowKey.screens).sort((a,b) => a.n - b.n);
+    meeting.utterances = withEarlierRows(previous.utterances, meeting.utterances, rowKey.utterances, mergeSavedSpeech)
+      .sort((a,b) => a.at - b.at);
+    meeting.screens = withEarlierRows(previous.screens, meeting.screens, rowKey.screens).map((s) => ({ ...s })).sort((a,b) => a.n - b.n);
     meeting.checkpoints = withEarlierRows(previous.checkpoints, meeting.checkpoints, rowKey.checkpoints).sort((a,b) => a.from - b.from);
     meeting.answers = withEarlierRows(previous.answers, meeting.answers, rowKey.answers,
       (old, next) => next.incomplete && !old.incomplete && typeof old.raw === "string" && old.raw.startsWith(next.raw) ? old : next
@@ -335,14 +376,37 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
     meeting.minutes = previous.minutes;
     meeting.minutesCoveredTo = previous.minutesCoveredTo;
     meeting.minutesSource = previous.minutesSource;
+    meeting.minutesStamp = previous.minutesStamp;
   }
+  verifyMinutes(reviseArchive(meeting, previous));
   const folder = existing?.folder ?? path.join(root, freeName(root, folderName(meeting)));
   mkdirSync(folder, { recursive: true });
 
   const byNumber = new Map(meeting.screens.map((s) => [s.n, s]));
-  // Pictures kept by an earlier save of this meeting stay.
+  // Only an explicit final opt-out can remove a checkpoint's own images.
+  // Never recursively delete a folder that can also hold user files.
+  const removePictures = finalizeScreens && !checkpointOnly && !saveScreens;
+  if (removePictures || (previous?.screensOptOut && (checkpointOnly || !saveScreens)))
+    meeting.screensOptOut = true;
+  const destDir = path.join(folder, "screens");
+  if ((removePictures || (saveScreens && !meeting.screensOptOut)) && existsSync(destDir) && !lstatSync(destDir).isDirectory())
+    throw new Error("无法安全访问截图目录。");
+  const removeOwnedPhoto = (screen) => {
+    if (validNumber(screen.n) && screen.image === `screens/${String(screen.n).padStart(3, "0")}.jpg`)
+      rmSync(path.join(folder, screen.image), { force: true });
+  };
+  if (removePictures) {
+    for (const screen of meeting.screens) {
+      delete screen.image;
+      delete screen.imageOf;
+    }
+  }
   for (const old of existing?.entry.meeting.screens ?? []) {
     const screen = byNumber.get(old.n);
+    if (removePictures) {
+      removeOwnedPhoto(old);
+      continue;
+    }
     if (screen && typeof old.image === "string" && /^screens\/\d{3,5}\.jpg$/.test(old.image) && existsSync(path.join(folder, old.image)))
       screen.image = old.image;
     else if (screen && Number.isInteger(old.imageOf)) screen.imageOf = old.imageOf;
@@ -350,11 +414,10 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
   // Pictures that should have been kept and could not be: the caller keeps
   // the meeting (and its screenshots) open, so nothing is lost silently.
   let failedScreens = 0;
-  if (saveScreens) {
+  if (saveScreens && !meeting.screensOptOut) {
     const cards = (session.screens ?? []).filter((s) => s && validScreenId(s.id) && validNumber(s.n));
     const numberOf = new Map(cards.map((s) => [s.id, s.n]));
     const { keep, replacedBy } = screensToKeep(cards);
-    const destDir = path.join(folder, "screens");
     mkdirSync(destDir, { recursive: true });
     for (const screenId of keep) {
       const n = numberOf.get(screenId);
@@ -372,6 +435,7 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
         copyFileSync(from, tmp);
         renameSync(tmp, to);
         screen.image = image;
+        delete screen.imageOf;
       } catch {
         failedScreens++;
       }
@@ -379,7 +443,10 @@ export function archiveMeeting(session, id, { saveScreens = false, ui = "zh", do
     for (const [from, to] of Object.entries(replacedBy)) {
       const screen = byNumber.get(numberOf.get(from)),
         standsFor = byNumber.get(numberOf.get(to));
-      if (screen && standsFor?.image) {
+      if (screen && standsFor?.image && screen.n !== standsFor.n) {
+        // A previous checkpoint may already have copied this build-up slide.
+        // Remove its own photo before replacing its last reference.
+        removeOwnedPhoto(screen);
         delete screen.image;
         screen.imageOf = standsFor.n;
       }
@@ -428,10 +495,10 @@ export function getMeeting(id) {
 export function updateArchivedMinutes(id, patch, ui) {
   const found = scan().find((item) => item.entry.meeting.id === id);
   if (!found) throw new Error("这场会议已移出会议库。");
-  const meeting = { ...found.entry.meeting, ...patch };
+  const meeting = verifyMinutes({ ...found.entry.meeting, ...patch });
   if (patch.minutes) {
     const lang = meeting.archiveLang ?? ui;
-    const markdown = meetingFiles({ ...meeting, utterances: [], screens: [], answers: [], checkpoints: [] }, lang)["minutes.md"];
+    const markdown = archivedMinutesMarkdown(meeting, lang);
     writeWhole(path.join(found.folder, "minutes.md"), markdown);
   }
   const file = path.join(found.folder, MEETING_FILE);
@@ -526,6 +593,7 @@ export function deleteMeeting(id) {
 }
 
 function summaryOf(m, folder) {
+  const minutes = outdatedMinutes(m) ? null : m.minutes;
   return {
     id: m.id,
     title: m.title,
@@ -537,10 +605,10 @@ function summaryOf(m, folder) {
     images: m.screens.filter((s) => s.image).length,
     answers: m.answers?.length ?? 0,
     documents: m.documents?.length ?? 0,
-    hasMinutes: !!m.minutes,
+    hasMinutes: !!minutes,
     ...(m.audio ? { audioSec: Math.round(m.audio.durationSec) } : {}),
     participants: Object.values(m.speakers ?? {}).map((s) => s.name).filter(Boolean),
-    summary: speakerText(m.minutes?.summary?.[0] ?? m.checkpoints?.[0]?.title ?? "", m.speakers, m.archiveLang),
+    summary: speakerText(minutes?.summary?.[0] ?? m.checkpoints?.[0]?.title ?? "", m.speakers, m.archiveLang),
     folder,
   };
 }
@@ -641,23 +709,19 @@ const clock = (at) => new Date(at).toLocaleTimeString("en-GB", { hour12: false }
  * action item, with where it came from.
  */
 export function passages(m) {
-  const who = (u) =>
-    u.speaker === "me"
-      ? "我"
-      : u.spk
-        ? m.speakers?.[u.spk]?.name || `对方 ${u.spk}`
-        : u.speaker === "them"
-          ? "对方"
-          : "";
   // `who` is for the model's prompts; the page labels a passage from the
   // fields beside it (speaker, voice, name, screen number), in its own language.
-  const voice = (u) => ({
-    ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
-    ...(u.spk ? { spk: u.spk, ...(m.speakers?.[u.spk]?.name ? { name: m.speakers[u.spk].name } : {}) } : {}),
-  });
   const out = [];
-  for (const u of m.utterances)
-    out.push({ kind: "speech", at: u.at, who: who(u), ...voice(u), text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
+  for (const u of m.utterances) {
+    if (!finalSpeech(u)) continue;
+    const spk = attributedSpeaker(u);
+    const name = attributedName(u, m.speakers);
+    const who = u.speaker === "me" ? "我" : name || (spk ? `对方 ${spk}` : u.speaker === "them" ? "对方" : "");
+    out.push({ kind: "speech", at: u.at, who,
+      ...(u.speaker === "me" || u.speaker === "them" ? { speaker: u.speaker } : {}),
+      ...(spk ? { spk } : {}), ...(name ? { name } : {}),
+      text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
+  }
   for (const s of m.screens)
     out.push({
       kind: "screen",
@@ -669,7 +733,7 @@ export function passages(m) {
     });
   for (const c of m.checkpoints ?? [])
     out.push({ kind: "note", at: c.from, who: "小结", text: speakerText([c.title, ...c.points].join(" · "), m.speakers, m.archiveLang) });
-  const minutes = m.minutes && displayMinutes(m.minutes, m.speakers, m.archiveLang);
+  const minutes = m.minutes && !outdatedMinutes(m) ? displayMinutes(m.minutes, m.speakers, m.archiveLang) : null;
   if (minutes) {
     for (const d of minutes.decisions ?? [])
       out.push({ kind: "decision", at: m.endedAt, who: "决定", text: d });
@@ -744,12 +808,36 @@ export function searchMeetings(query, { limit = 20, meetings } = {}) {
         ...(p.spk ? { spk: p.spk } : {}),
         ...(p.name ? { name: p.name } : {}),
         ...(p.n ? { n: p.n } : {}),
-        text: p.text,
+        text: p.kind === "screen" ? screenSearchExcerpt(p.text, p.extra, terms, tokenize) : p.text,
         translation: p.translation,
         score: Math.round(score * 100) / 100,
       });
   }
   return scored.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+/** A checkpoint is the prefix of the current meeting, not a second result.
+ * Keep evicted rows, but prefer corrections and new speech from the live window. */
+export function includeCurrentMeeting(saved, live, ui = "zh") {
+  if (!live || !hasArchiveContent(live)) return saved;
+  const id = live.meetingId || "current_meeting";
+  const prior = saved.find((m) => m.id === id);
+  const current = compactMeeting(numberArchivedScreens(live, prior?.screens), id, ui);
+  if (prior) {
+    for (const [field, key] of Object.entries(rowKey))
+      current[field] = withEarlierRows(prior[field] ?? [], current[field], key, field === "utterances" ? mergeSavedSpeech : undefined);
+    if (!current.minutes && prior.minutes) {
+      current.minutes = prior.minutes;
+      current.minutesCoveredTo = prior.minutesCoveredTo;
+      current.minutesSource = prior.minutesSource;
+      current.minutesStamp = prior.minutesStamp;
+    }
+    current.speakers = { ...prior.speakers, ...current.speakers };
+    current.startedAt = Math.min(prior.startedAt, current.startedAt);
+    current.endedAt = Math.max(prior.endedAt, current.endedAt);
+  }
+  verifyMinutes(reviseArchive(current, prior));
+  return [{ ...current, current: true }, ...saved.filter((m) => m.id !== id)];
 }
 
 /** The meeting in progress (data/session.json), as a searchable meeting. */

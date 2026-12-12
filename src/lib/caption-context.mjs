@@ -31,14 +31,14 @@ export function captionContext(rows, id) {
 /**
  * Compact speaker label for translation context (e.g. [Me], [Speaker A], [Marc], [Speaker ?], [Other]).
  * Returns empty string when no speaker or channel metadata exists.
- * @param {{ speaker?: string, channel?: string, spk?: string, speakerUncertain?: boolean } | undefined} row
+ * @param {{ speaker?: string, channel?: string, spk?: string, speakerUncertain?: boolean, speakerRef?: {confirmed?: boolean} } | undefined} row
  * @param {Record<string, { name?: string }> | undefined} [speakers]
  * @returns {string}
  */
 export function speakerTag(row, speakers) {
   if (!row) return "";
   if (row.speaker === "me") return "[Me]";
-  if (row.speakerUncertain) return "[Speaker ?]";
+  if (row.speakerUncertain || (row.speakerRef && row.speakerRef.confirmed !== true)) return "[Speaker ?]";
   if (row.spk) {
     const cleanName = speakers?.[row.spk]?.name?.replace(/[\r\n[\]]+/g, " ").trim().slice(0, 40);
     return cleanName ? `[${cleanName}]` : `[Speaker ${row.spk}]`;

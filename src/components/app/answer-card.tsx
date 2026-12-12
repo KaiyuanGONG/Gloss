@@ -95,6 +95,26 @@ function ReplyBox({ text, lang, pending }: { text: string; lang: string; pending
   );
 }
 
+function RevisedSource({ id }: { id?: string }) {
+  const { tr: t } = useTr();
+  const { answerNow } = useActions();
+  // The revision tracker transfers the id only when a merged sentence has a
+  // unique successor. A deleted or ambiguous source cannot be re-asked.
+  const present = useGlossStore((s) => !!id && s.utterances.some((u) => u.id === id));
+  return (
+    <div data-revised-source className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-warn/10 px-2.5 py-1 text-[13px]">
+      <span className="text-warn">{t("原句已修订", "Source revised")}</span>
+      {present && id ? (
+        <Button size="xs" variant="ghost" className="ml-auto h-8 text-brand" onClick={() => answerNow(id)}>
+          <RotateCcw />{t("按最新原文重问", "Ask with revised text")}
+        </Button>
+      ) : (
+        <span className="text-muted">{t("请在转写中重新选句", "Choose a sentence in the transcript.")}</span>
+      )}
+    </div>
+  );
+}
+
 export const AnswerCard = memo(function AnswerCard({
   card,
   compact = false,
@@ -194,6 +214,7 @@ export const AnswerCard = memo(function AnswerCard({
       <p className={cn("mt-1.5 leading-snug font-semibold tracking-[-0.01em] break-words", compact ? "text-[15px]" : "text-[15px]")}>
         {card.question}
       </p>
+      {card.sourceRevised && <RevisedSource id={card.utteranceId} />}
       {pending && !card.raw && (
         <Thinking
           since={card.at}
@@ -215,7 +236,7 @@ export const AnswerCard = memo(function AnswerCard({
         />
       )}
       {englishReply && <ReplyBox text={englishReply} lang={meetingLang} pending={pending} />}
-      {card.truncated && !pending && <Button variant="secondary" size="sm" className="mt-2"
+      {card.truncated && !pending && !card.sourceRevised && <Button variant="secondary" size="sm" className="mt-2"
         onClick={() => ask({ question: card.question, mode: card.mode ?? "reply", deep: card.deep,
           asker: card.typed ? "typed" : "them", utteranceId: card.utteranceId, continueId: card.id })}>
         {t("继续回答", "Continue answer")}
@@ -225,7 +246,7 @@ export const AnswerCard = memo(function AnswerCard({
           <p className={cn("min-w-0 flex-1 text-[13px]", card.status === "error" ? "text-danger" : "text-muted")}>
             {card.error || t("已停止，保留了已收到的内容。", "Stopped. What arrived is kept.")}
           </p>
-          <Button
+          {!card.sourceRevised && <Button
             variant="ghost"
             size="xs"
             onClick={() =>
@@ -243,7 +264,7 @@ export const AnswerCard = memo(function AnswerCard({
           >
             <RotateCcw />
             {t("重新生成", "Try again")}
-          </Button>
+          </Button>}
         </div>
       )}
       {!compact && card.web && <WebResults web={card.web} />}

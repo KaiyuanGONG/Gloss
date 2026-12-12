@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { toast } from "sonner";
 import { tr } from "./i18n";
 import { isElectron, native } from "./platform";
 
@@ -109,10 +110,52 @@ export function setFloatingLayout(layout: FloatingLayout) {
   }
 }
 
-export function setClickThrough(on: boolean) {
-  if (!clickThroughSupported || !useFloating.getState().win) return;
-  native?.setClickThrough?.(on);
-  useFloating.setState({ clickThrough: on });
+const mouseToast = "floating-mouse-control";
+let mouseRequest = 0;
+function resetClickThrough() {
+  mouseRequest++;
+  if (useFloating.getState().clickThrough) {
+    toast.dismiss(mouseToast);
+    useFloating.setState({ clickThrough: false });
+  }
+}
+if (clickThroughSupported) native?.onFloatingMouseRestored?.(resetClickThrough);
+
+function warnClickThrough() {
+  toast.error(tr(
+    "Ctrl+Alt+Shift+T 被占用或不可用，未开启鼠标穿透。请释放快捷键后重启 Gloss。",
+    "Ctrl+Alt+Shift+T is in use or unavailable. Click-through is off. Free the shortcut and restart Gloss.",
+  ));
+}
+
+export async function setClickThrough(on: boolean) {
+  const win = useFloating.getState().win;
+  if (!clickThroughSupported || !win || win.closed || !native?.setClickThrough) return;
+  const request = ++mouseRequest;
+  try {
+    const enabled = await native.setClickThrough(on);
+    if (request !== mouseRequest || useFloating.getState().win !== win) return;
+    // Older desktop shells only support a manual toggle, without a reply.
+    if (!(enabled ?? on)) {
+      resetClickThrough();
+      if (on) warnClickThrough();
+      return;
+    }
+    useFloating.setState({ clickThrough: true });
+    toast.message(tr("悬浮窗已开启鼠标穿透", "Floating window click-through is on"), {
+      id: mouseToast, duration: Infinity,
+      action: {
+        label: tr("恢复鼠标操作", "Restore interaction"),
+        onClick: () => void setClickThrough(false),
+      },
+    });
+  } catch {
+    if (request !== mouseRequest) return;
+    toast.error(tr(
+      "无法切换鼠标穿透。可在主窗口的 Gloss 菜单恢复悬浮窗鼠标操作。",
+      "Could not switch click-through. Restore interaction from the main window’s Gloss menu.",
+    ));
+  }
 }
 
 const OPACITIES = [1, 0.85, 0.7];
@@ -194,8 +237,10 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
   const opened = win;
   win.addEventListener("pagehide", () => {
     stopMirror();
-    if (useFloating.getState().win === opened)
+    if (useFloating.getState().win === opened) {
+      resetClickThrough();
       useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
+    }
   });
   useFloating.setState({ win });
   if (compactFloatingSupported) syncFloatingState();
@@ -210,13 +255,21 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
  */
 export async function openTopmostOverlay() {
   setFloatingLayout("compact");
-  await openFloating({ nearCamera: true });
+  const win = await openFloating({ nearCamera: true });
+  if (!clickThroughSupported) return;
+  // An older shell cannot confirm shortcut registration. Keep it interactive.
+  if (!native?.onFloatingMouseRestored) return warnClickThrough();
+  const request = mouseRequest;
   // The desktop app registers the new window a moment after it opens.
-  setTimeout(() => setClickThrough(true), 400);
+  setTimeout(() => {
+    if (request === mouseRequest && useFloating.getState().win === win)
+      void setClickThrough(true);
+  }, 400);
 }
 
 export function closeFloating() {
   const win = useFloating.getState().win;
+  resetClickThrough();
   useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
   win?.close();
 }

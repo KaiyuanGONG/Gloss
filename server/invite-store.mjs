@@ -3,6 +3,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createInviteDiagnostics } from "./invite-diagnostics.mjs";
+import { openMailStore } from "./invite-mail-store.mjs";
 
 export const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAINLAND_INVITE_BUDGET_MICROS = 80_000;
@@ -151,6 +153,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
     db.prepare("UPDATE invitations SET activated_at=expires_at-? WHERE activated_at IS NULL AND expires_at IS NOT NULL").run(INVITE_MS);
     for (const column of ["speech_ms", "answers", "deep_answers", "web_searches", "reported_micros", "estimated_micros", "priced_requests"])
       if (!columns.includes(column)) db.exec(`ALTER TABLE invitations ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+    const adjustmentColumns = db.prepare("PRAGMA table_info(invite_adjustments)").all().map(row => row.name);
+    if (!adjustmentColumns.includes("created_at")) db.exec("ALTER TABLE invite_adjustments ADD COLUMN created_at INTEGER");
     const applicationColumns = db.prepare("PRAGMA table_info(invite_applications)").all().map(row => row.name);
     if (!applicationColumns.includes("mail_id")) db.exec("ALTER TABLE invite_applications ADD COLUMN mail_id TEXT");
     if (!applicationColumns.includes("mail_status")) db.exec("ALTER TABLE invite_applications ADD COLUMN mail_status TEXT");
@@ -178,6 +182,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
     db.close();
     throw error;
   }
+  const mail = openMailStore(db, now);
+  const diagnostics = createInviteDiagnostics(db, now);
   const insert = db.prepare(`INSERT INTO invitations(id,code_hash,label,issued_at,profile,policy)
     SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM invite_deleted_codes WHERE code_hash=?)
     ON CONFLICT DO NOTHING`);
@@ -187,11 +193,24 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
   const detail = db.prepare(`SELECT ${inviteFields} FROM invitations i LEFT JOIN invite_applications a ON a.invite_id=i.id WHERE i.id=?`);
   const searchInvitations = `($search='' OR instr(lower(i.label), lower($search))>0 OR instr(i.id, lower($search))>0)
     AND ($profile='' OR i.profile=$profile)`;
+  const lowLimit = [
+    ["speechMinutes", "i.speech_ms", 60_000], ["answers", "i.answers"], ["deepAnswers", "i.deep_answers"],
+    ["webSearches", "i.web_searches"], ["requests", "i.requests"],
+  ].map(([key, amount, unit = 1]) => {
+    const value = `json_extract(i.policy,'$.limits.${key}')`;
+    const limit = key === "requests" ? `coalesce(${value},${totalRequests})` : value;
+    return `(${limit}>0 AND ${amount}*5 >= ${limit}*4*${unit})`;
+  }).join(" OR ");
   const page = db.prepare(`SELECT i.rowid AS cursor, ${inviteFields} FROM invitations i LEFT JOIN invite_applications a ON a.invite_id=i.id
     WHERE i.rowid <= coalesce($before, 9223372036854775807)
       AND ${searchInvitations}
       AND ($status='' OR $status=CASE WHEN i.revoked=1 THEN 'revoked' WHEN i.expires_at IS NULL THEN 'pending'
         WHEN i.expires_at<=$at THEN 'expired' ELSE 'active' END)
+      AND ($attention='' OR (i.revoked=0 AND (i.expires_at IS NULL OR i.expires_at>$at) AND (
+        ($attention='expiring' AND i.expires_at <= $at+${DAY_MS}) OR
+        ($attention='low' AND (${lowLimit} OR (i.profile='mainland' AND
+          i.reserved_micros*5 >= coalesce(json_extract(i.policy,'$.mainlandBudgetMicros'),${MAINLAND_INVITE_BUDGET_MICROS})*4)))
+      )))
     ORDER BY i.rowid DESC LIMIT $size`);
   const revokedIds = db.prepare(`SELECT i.id FROM invitations i WHERE i.revoked=1 AND ${searchInvitations} ORDER BY i.rowid DESC`);
   const totals = db.prepare(`SELECT
@@ -217,7 +236,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
     coalesce(sum(reported_micros + estimated_micros),0) AS total_micros
     FROM invitations WHERE priced_requests>0 GROUP BY profile`);
   const adjustmentById = db.prepare("SELECT invite_id,changes FROM invite_adjustments WHERE request_id=?");
-  const saveAdjustment = db.prepare("INSERT INTO invite_adjustments(request_id,invite_id,changes) VALUES(?,?,?)");
+  const saveAdjustment = db.prepare("INSERT INTO invite_adjustments(request_id,invite_id,changes,created_at) VALUES(?,?,?,?)");
+  const adjustmentHistory = db.prepare("SELECT created_at,changes FROM invite_adjustments WHERE invite_id=? ORDER BY rowid DESC LIMIT 50");
   const adjustmentTarget = db.prepare("SELECT label,expires_at,revoked,profile,policy FROM invitations WHERE id=?");
   const updateGrant = db.prepare("UPDATE invitations SET label=?,original_label=coalesce(original_label,?),expires_at=?,policy=? WHERE id=?");
   const claim = db.prepare(`
@@ -316,6 +336,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
       DELETE FROM invite_clients WHERE invite_id IN (SELECT id FROM prunable_invitations);
       DELETE FROM invite_adjustments WHERE invite_id IN (SELECT id FROM prunable_invitations);
       DELETE FROM invite_quota_alerts WHERE invite_id IN (SELECT id FROM prunable_invitations);
+      DELETE FROM invite_diagnostics WHERE inviteId IN (SELECT id FROM prunable_invitations);
       DELETE FROM invite_applications WHERE invite_id IN (SELECT id FROM prunable_invitations);
       DELETE FROM invitations WHERE id IN (SELECT id FROM prunable_invitations);
       DELETE FROM prunable_invitations;
@@ -360,6 +381,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
       // Keep the candidate set stable while removing the foreign-key dependents.
       selectPrunableInvitations.run({ $cutoff: cutoff });
       deleteStaleApplications.run(cutoff);
+      mail.prune(nowMs);
+      diagnostics.prune(nowMs);
       forgetIntake.run(nowMs - DAY_MS);
       clearExpired.run(nowMs);
       deleteSelectedInvitations();
@@ -476,6 +499,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
   }
   return {
     requestLimit: totalRequests,
+    diagnostics,
+    mail,
     maxActive,
     getDefaultLimits: defaultLimitsFor,
     getAllDefaultLimits() {
@@ -569,7 +594,7 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
       if (!removePendingApplication.run(id).changes && applicationById.get(id))
         throw inviteError(409, "申请已生成邀请，请按邀请状态处理。");
     },
-    approveApplication(id, { code, profile, policy, label, limits }) {
+    approveApplication(id, { code, profile, policy, label, limits, regionOverride = false }) {
       db.exec("BEGIN IMMEDIATE");
       try {
         const row = application(id);
@@ -577,6 +602,8 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
           if (row.profile !== profile) throw inviteError(409, "已为这份申请生成邀请，请沿用原路线。");
           checkApplicationCode(row, code);
         } else {
+          if (row.region === "mainland" && profile !== "mainland" && regionOverride !== true)
+            throw inviteError(409, "请先核对申请人的使用地区，再确认选用其他服务。");
           const { budgetCents, ...quotas } = limits ?? {};
           if (budgetCents !== undefined) {
             if (profile !== "mainland" || !Number.isSafeInteger(budgetCents) ||
@@ -616,18 +643,22 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
       }
     },
     listPendingMail() { return pendingMail.all(now() - 30 * DAY_MS).map(({ id, mailId }) => ({ id, mailId })); },
-    updateMailStatus(id, mailId, status) { saveMailStatus.run(status, now(), id, mailId); },
+    updateMailStatus(id, mailId, status) {
+      if (id) saveMailStatus.run(status, now(), id, mailId);
+      mail.updateStatus(mailId, status);
+    },
     getInvite(id, { includeLinkMeta = false } = {}) {
       const row = detail.get(id);
       return row ? invitationItem(row, now(), true, includeLinkMeta) : null;
     },
-    listInvites({ before = null, limit = 50, q = "", profile = "", status = "", includeUsage = false, includeLinkMeta = false } = {}) {
+    listInvites({ before = null, limit = 50, q = "", profile = "", status = "", attention = "", includeUsage = false, includeLinkMeta = false } = {}) {
+      if (!["", "low", "expiring"].includes(attention)) throw inviteError(400, "Invalid invitation filter.");
       const upperBound = before === null ? null : positiveInteger(before, "invitation cursor") - 1;
       const size = positiveInteger(limit, "invitation page size");
       if (size > 100) throw inviteError(400, "Invitation page size cannot exceed 100.");
       const filters = invitationFilters(q, profile, status);
       const at = now();
-      const rows = page.all({ ...filters, $before: upperBound, $size: size + 1, $status: status, $at: at });
+      const rows = page.all({ ...filters, $before: upperBound, $size: size + 1, $status: status, $at: at, $attention: attention });
       const nextCursor = rows.length > size ? String(rows[size - 1].cursor) : null;
       const items = rows.slice(0, size).map(row => invitationItem(row, at, includeUsage, includeLinkMeta));
       return { items, nextCursor };
@@ -642,9 +673,15 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
         .map(alert => ({ provider: alert.provider, at: new Date(alert.last_at).toISOString() })) };
     },
     noteUpstreamPayment(provider) { recordPaymentAlert.run(provider, now()); },
-    adjust(id, requestId, addition, label) {
+    adjustmentHistory(id) {
+      return adjustmentHistory.all(id).map(row => {
+        const { label, previewToken, ...changes } = JSON.parse(row.changes);
+        return { at: row.created_at, changes, renamed: label !== undefined };
+      });
+    },
+    adjust(id, requestId, addition, label, notification) {
       const newLabel = label === undefined ? undefined : inviteLabel(label);
-      const encoded = JSON.stringify(newLabel === undefined ? addition : { ...addition, label: newLabel });
+      const encoded = JSON.stringify({ ...addition, label: newLabel, previewToken: notification?.previewToken });
       db.exec("BEGIN IMMEDIATE");
       try {
         const prior = adjustmentById.get(requestId);
@@ -672,9 +709,12 @@ export function openInviteStore(file, { now = Date.now, perMinute = 600, totalRe
             if (row.profile !== "mainland") throw inviteError(400, "Only mainland invitations have a dollar budget.");
             policy.mainlandBudgetMicros = (policy.mainlandBudgetMicros ?? MAINLAND_INVITE_BUDGET_MICROS) + addition.budgetCents * 10_000;
           }
+          // Verify the exact preview against the pre-adjustment state under this
+          // same writer lock. Any error rolls back both the grant and the outbox.
+          notification?.enqueue();
           updateGrant.run(newLabel ?? row.label, renamed ? row.label : null, expiry,
             hasAddition ? JSON.stringify({ ...policy, limits }) : row.policy, id);
-          saveAdjustment.run(requestId, id, encoded);
+          saveAdjustment.run(requestId, id, encoded, now());
         }
         db.exec("COMMIT");
       } catch (error) {

@@ -1,4 +1,5 @@
 import type { MemoryEntry } from "./memory.mjs";
+import { attributedSpeaker } from "./meeting-format.mjs";
 import { screenMemoryText } from "./screen-format.mjs";
 import {
   describedScreen,
@@ -21,7 +22,7 @@ export function buildMemory(
     at: u.at,
     kind: "speech",
     ...(u.speaker ? { who: u.speaker } : {}),
-    ...(u.spk ? { spk: u.spk } : {}),
+    ...(attributedSpeaker(u) ? { spk: u.spk } : {}),
     text: u.en,
   }));
   for (const s of screens) {

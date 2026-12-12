@@ -1,7 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { providerKey, readJson, saveJson, saveProviderKey, saveProviders, settings } from "./config.mjs";
+import { providerKey, readJson, saveJson, saveProviderKey, saveProviders, settings, verifyInviteStatus } from "./config.mjs";
 import { fail } from "./errors.mjs";
-import { readInviteStatus, rememberInviteStatus, searchGrant } from "./invite-status.mjs";
+import { rememberInviteStatus, searchGrant } from "./invite-status.mjs";
+import { inviteSpeech } from "../src/lib/invite-speech.mjs";
 
 function invitation(input) {
   const value = typeof input === "string" ? input.trim() : "";
@@ -87,6 +88,7 @@ export async function redeemInvite(input) {
     id, name: "Gloss Invite", kind: "openrouter", baseUrl, defaults,
     inviteExpiresAt: new Date(expires).toISOString(), caps: { text: true, vision: true, stt: true, embed: false },
     invite: {
+      ...inviteSpeech(grant.speech),
       profile: ["direct", "mainland"].includes(grant.profile) ? grant.profile : "default",
       sources: Object.fromEntries(["stt", "chat", "translate", "vision", "deep"].flatMap((slot) =>
         typeof grant.sources?.[slot] === "string" ? [[slot, grant.sources[slot].slice(0, 60)]] : [])),
@@ -108,7 +110,7 @@ export async function redeemInvite(input) {
 export async function inviteUsage(id) {
   const raw = settings({ raw: true });
   const provider = raw.providers.find((item) => item.id === id && item.inviteExpiresAt);
-  if (!provider || raw.privacy || Date.parse(provider.inviteExpiresAt) <= Date.now()) return null;
+  if (!provider || raw.privacy) return null;
   const key = providerKey(provider.id, provider);
-  return key ? readInviteStatus(provider, key, { force: true }) : null;
+  return key ? verifyInviteStatus(provider, key, true) : null;
 }

@@ -43,6 +43,7 @@ export async function makeMinutes(
   const entries = parseMemory(body.memory ?? body.entries);
   const notes = parseNotes(body.notes);
   const answers: { at: number; line: string }[] = Array.isArray(body.answers) ? body.answers.slice(-300).flatMap(answer => {
+    if (answer?.sourceRevised || answer?.incomplete) return [];
     const question = text(answer?.question, 1000);
     const reply = speakerText(text(answer?.raw, 1800), speakers, "en");
     return Number.isFinite(answer?.at) && question && reply

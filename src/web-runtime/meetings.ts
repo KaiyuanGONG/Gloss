@@ -1,13 +1,16 @@
 import { archiveInput, hasArchiveContent, numberArchivedScreens, rowKey, withEarlierRows, writeSession } from "../lib/session-merge.mjs";
 import { parseCheckpoint } from "../lib/checkpoints.mjs";
+import { archiveNotes, cleanCoverage, cleanWithdrawn, finalSpeech, mergeSavedSpeech, retainedSpeech, reviseArchive } from "../lib/transcript-revision.mjs";
 import type { SavedMeeting, SavedLine, SearchHit } from "../lib/history.ts";
-import { screensDocument } from "../lib/meeting-markdown.mjs";
+import { outdatedMinutes, screenSearchExcerpt, screensDocument } from "../lib/meeting-markdown.mjs";
 import { displayMinutes, ownerLabel, speakerText } from "../lib/minutes.mjs";
 import { screensToKeep } from "../lib/screen-keep.mjs";
-import { AUDIO_FILE, MAX_AUDIO_FILES, audioBaseType, audioFileName, cleanAudio } from "../lib/audio-timeline.mjs";
+import { AUDIO_FILE, MAX_AUDIO_FILES, audioBaseType, audioFileName, cleanAudio, prepareAudioOnlyMeeting } from "../lib/audio-timeline.mjs";
 import { normalizeSpeechUsage } from "../lib/speech-usage.mjs";
 import {
   MEETING_FORMAT_VERSION,
+  attributedName,
+  attributedSpeaker,
   cleanSegmentIds,
   cleanSpeakerRef,
   cleanTranslationStatus,
@@ -23,15 +26,17 @@ import type { createAiRoutes } from "./ai-routes.ts";
 
 type Ui = "zh" | "en";
 type Snapshot = Partial<Session> & { scene?: string; targetLang?: string; meetingLang?: string; format?: number; speechPipeline?: string };
-type ArchiveBody = { id?: string; session?: Snapshot; draftWrite?: unknown; saveScreens?: boolean; checkpointOnly?: boolean; allowEmpty?: boolean };
+type ArchiveBody = { id?: string; session?: Snapshot; draftWrite?: unknown; saveScreens?: boolean; checkpointOnly?: boolean; allowEmpty?: boolean; audioStartAt?: number };
 export type BrowserMeeting = SavedMeeting & {
   archiveLang: Ui;
+  screensOptOut?: boolean;
   targetLang?: string;
   meetingLang?: string;
   brief?: Snapshot["brief"];
   documents: { id: string; name: string; text: string }[];
   minutesPending?: string;
   minutesSource?: string;
+  minutesOutdated?: boolean;
   minutesFailure?: string;
 };
 export type HistoryHit = SearchHit & { who: string; score: number };
@@ -47,7 +52,7 @@ const strings = (value: unknown, max = 60) => Array.isArray(value) ? value.filte
 // Keep list/search cheap: normalize individual lines only when opening a meeting.
 function complete(m: BrowserMeeting): BrowserMeeting {
   const startedAt = Number.isFinite(m.startedAt) ? m.startedAt : 0;
-  return {
+  return reviseArchive({
     ...m,
     title: trim(m.title, 200) || (m.archiveLang === "en" ? "Meeting" : "会议"),
     startedAt, endedAt: Number.isFinite(m.endedAt) ? m.endedAt : startedAt,
@@ -56,11 +61,12 @@ function complete(m: BrowserMeeting): BrowserMeeting {
     speakers: m.speakers && typeof m.speakers === "object" ? m.speakers : {},
     minutes: m.minutes && typeof m.minutes === "object" ? m.minutes : null,
     audio: cleanAudio(m.audio),
-  };
+  });
 }
 
 function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
-  const utterances = list(s.utterances)
+  const withdrawn = cleanWithdrawn(s.withdrawnUtteranceIds);
+  const utterances = (retainedSpeech(list(s.utterances), withdrawn) as Session["utterances"])
     .filter((u) => u && typeof u.en === "string" && Number.isFinite(u.at))
     .map((u): SavedLine => {
       const { status, zh, segmentIds: rawSegs, speakerRef: rawSpeakerRef, translationStatus: rawTrStatus, ...rest } = u;
@@ -90,6 +96,7 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
     const draft = c.status === "ready" ? undefined : parseCheckpoint(c.raw);
     return {
       id: c.id, from: c.from, to: c.to, title: trim(c.title || draft?.title, 200),
+      ...(c.coverage && { coverage: cleanCoverage(c.coverage) }),
       points: strings(c.points?.length ? c.points : draft?.points),
       ...(draft ? { incomplete: true, draft: c.raw } : {}),
     };
@@ -100,13 +107,16 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
   const times = [...utterances.map((u) => u.at), ...screens.map((c) => c.at), ...answers.map((a) => a.at),
     ...checkpoints.flatMap((c) => [c.from, c.to])].filter(Number.isFinite);
   const minutes = s.minutes?.data ?? null;
+  const firstFinal = utterances.find(finalSpeech);
   return {
     id, format: hasFormat3Fields(s, utterances) ? MEETING_FORMAT_VERSION : 2, scene: trim(s.scene, 24) || undefined, archiveLang: ui,
-    title: trim(s.title, 200) || minutes?.title || checkpoints[0]?.title || screens[0]?.title ||
-      utterances[0]?.zh?.slice(0, 40) || utterances[0]?.en.slice(0, 60) || answers[0]?.question.slice(0, 60) || (ui === "en" ? "Meeting" : "会议"),
+    title: trim(s.title, 200) || (!outdatedMinutes(s) && minutes?.title) || checkpoints[0]?.title || screens[0]?.title ||
+      firstFinal?.zh?.slice(0, 40) || firstFinal?.en.slice(0, 60) || answers[0]?.question.slice(0, 60) || (ui === "en" ? "Meeting" : "会议"),
     startedAt: times.length ? Math.min(...times) : Date.now(),
     endedAt: times.length ? Math.max(...times) : Date.now(),
     utterances, screens, answers, checkpoints, returns, minutes,
+    ...(s.minutes?.sourceStamp && { minutesStamp: s.minutes.sourceStamp }),
+    ...(withdrawn.length && { withdrawnUtteranceIds: withdrawn }),
     minutesCoveredTo: s.minutes?.coveredTo, minutesTemplate: s.minutesTemplate,
     meetingLang: s.meetingLang, targetLang: s.targetLang, brief: s.brief,
     speakers: s.speakers && typeof s.speakers === "object" ? s.speakers : {},
@@ -122,8 +132,7 @@ function mergeRows<T>(
 }
 
 function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
-  next.utterances = mergeRows(previous.utterances, next.utterances, rowKey.utterances,
-    (old, row) => old.zh && !row.zh && old.en === row.en ? { ...row, zh: old.zh, draftZh: undefined } : row).sort((a, b) => a.at - b.at);
+  next.utterances = mergeRows(previous.utterances, next.utterances, rowKey.utterances, mergeSavedSpeech).sort((a, b) => a.at - b.at);
   next.format = hasFormat3Fields(next, next.utterances) || previous.format === MEETING_FORMAT_VERSION
     ? MEETING_FORMAT_VERSION
     : Math.max(previous.format ?? 2, next.format ?? 2);
@@ -141,6 +150,7 @@ function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
     next.minutes = previous.minutes;
     next.minutesCoveredTo = previous.minutesCoveredTo;
     next.minutesSource = previous.minutesSource;
+    next.minutesStamp = previous.minutesStamp;
   }
   next.minutesPending = previous.minutesPending;
   // A recording saved before stays with the meeting when it is saved again.
@@ -149,14 +159,15 @@ function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
 }
 
 function summary(m: BrowserMeeting) {
+  const minutes = outdatedMinutes(m) ? null : m.minutes;
   return {
     id: m.id, title: m.title, startedAt: m.startedAt, endedAt: m.endedAt,
     scene: m.scene, lines: m.utterances.length, screens: m.screens.length,
     images: m.screens.filter((s) => s.image).length, answers: m.answers.length,
-    documents: m.documents.length, hasMinutes: !!m.minutes,
+    documents: m.documents.length, hasMinutes: !!minutes,
     ...(m.audio ? { audioSec: Math.round(m.audio.durationSec) } : {}),
     participants: Object.values(m.speakers).map((s) => s?.name).filter(Boolean),
-    summary: speakerText(m.minutes?.summary?.[0] ?? m.checkpoints[0]?.title ?? "", m.speakers, m.archiveLang),
+    summary: speakerText(minutes?.summary?.[0] ?? m.checkpoints[0]?.title ?? "", m.speakers, m.archiveLang),
     folder: "",
   };
 }
@@ -165,9 +176,11 @@ function passages(m: BrowserMeeting) {
   type Passage = Pick<HistoryHit, "kind" | "at" | "n" | "speaker" | "spk" | "name" | "who" | "text" | "translation"> & { extra?: string };
   const out: Passage[] = [];
   for (const u of m.utterances) {
-    const name = u.spk && m.speakers[u.spk]?.name;
-    const who = u.speaker === "me" ? "ME" : name || (u.spk ? `THEM-${u.spk}` : "THEM");
-    out.push({ kind: "speech", at: u.at, who, name, speaker: u.speaker, spk: u.spk, text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
+    if (!finalSpeech(u)) continue;
+    const spk = attributedSpeaker(u);
+    const name = attributedName(u, m.speakers);
+    const who = u.speaker === "me" ? "ME" : name || (spk ? `THEM-${spk}` : "THEM");
+    out.push({ kind: "speech", at: u.at, who, name, speaker: u.speaker, spk, text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
   }
   for (const s of m.screens) out.push({
     kind: "screen", at: s.at, who: `Screen ${s.n}`, n: s.n, extra: s.ocr,
@@ -176,7 +189,7 @@ function passages(m: BrowserMeeting) {
   for (const c of m.checkpoints) out.push({
     kind: "note", at: c.from, who: "Checkpoint", text: speakerText([c.title, ...list(c.points)].join(" · "), m.speakers, m.archiveLang),
   });
-  const minutes = m.minutes && displayMinutes(m.minutes, m.speakers, m.archiveLang);
+  const minutes = m.minutes && !outdatedMinutes(m) ? displayMinutes(m.minutes, m.speakers, m.archiveLang) : null;
   for (const text of minutes?.summary ?? []) out.push({ kind: "note", at: m.endedAt, who: "Minutes", text });
   for (const text of minutes?.decisions ?? []) out.push({ kind: "decision", at: m.endedAt, who: "Decision", text });
   for (const action of minutes?.actions ?? []) out.push({
@@ -197,11 +210,11 @@ function tokenize(value: string) {
 
 function minutesInput(m: BrowserMeeting) {
   const entries = [
-    ...m.utterances.map((u) => ({ at: u.at, kind: "speech", who: u.speaker, spk: u.spk, text: u.en })),
+    ...m.utterances.filter(finalSpeech).map((u) => ({ at: u.at, kind: "speech", who: u.speaker, spk: attributedSpeaker(u), text: u.en })),
     ...m.screens.map((s) => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...list(s.points), s.ocr].filter(Boolean).join("\n") })),
   ].sort((a, b) => a.at - b.at);
   return {
-    entries, notes: m.checkpoints, answers: m.answers, template: m.minutesTemplate || m.scene,
+    entries, notes: archiveNotes(m), answers: m.answers.filter(a => !a.sourceRevised && !a.incomplete), template: m.minutesTemplate || m.scene,
     participants: Object.entries(m.speakers).filter(([, p]) => p?.name && !("confirmed" in p && p.confirmed === false))
       .map(([id, p]) => ({ id, name: p.name })),
   };
@@ -210,6 +223,13 @@ function minutesInput(m: BrowserMeeting) {
 async function signature(source: ReturnType<typeof minutesInput>) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(source)));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Run WebCrypto after reading, never while an IndexedDB transaction is active.
+async function verifyMinutes(m: BrowserMeeting) {
+  if (m.minutes && m.minutesSource && m.minutesSource !== await signature(minutesInput(m))) m.minutesOutdated = true;
+  else delete m.minutesOutdated;
+  return m;
 }
 
 function minutesConfig(m: BrowserMeeting) {
@@ -222,14 +242,14 @@ function minutesConfig(m: BrowserMeeting) {
 
 export function createMeetings(db: WebStorage, documents: WebDocuments) {
   const jobs = new Map<string, string>();
-  const allMeetings = async () => (await db.all<BrowserMeeting>("meetings")).map(complete);
+  const allMeetings = async () => Promise.all((await db.all<BrowserMeeting>("meetings")).map(m => verifyMinutes(complete(m))));
   const missing = () => apiError("这场会议不存在。 / Meeting not found.", 404);
   async function requireMeeting(id: string) {
     const meeting = await db.get<BrowserMeeting>("meetings", id);
     if (!meeting) throw missing();
     const saved = complete(meeting);
     saved.utterances = saved.utterances.map((line) => normalizeSavedLine(line, saved.speakers));
-    return saved;
+    return verifyMinutes(saved);
   }
 
   async function historyHits(query: string, { limit = 20, meetingId, includeCurrent = false, ui = "zh" }: HitOptions = {}): Promise<HistoryHit[]> {
@@ -238,20 +258,34 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     const meetings: (BrowserMeeting & { current?: boolean })[] = meetingId ? [await requireMeeting(meetingId)] : await allMeetings();
     if (includeCurrent && !meetingId) {
       const active = await db.get<Snapshot>("session", "active");
-      if (active && !meetings.some((m) => m.id === active.meetingId))
-        meetings.unshift({ ...compact(active, active.meetingId || "current_meeting", ui), current: true });
+      if (active && hasArchiveContent(active)) {
+        const index = meetings.findIndex((m) => m.id === active.meetingId);
+        const prior = index < 0 ? undefined : meetings.splice(index, 1)[0];
+        const current = compact(numberArchivedScreens(active, prior?.screens), active.meetingId || "current_meeting", ui);
+        if (prior) mergeMeeting(prior, current);
+        await verifyMinutes(reviseArchive(current, prior));
+        meetings.unshift({ ...current, current: true });
+      }
     }
-    return meetings.flatMap((m) => passages(m).flatMap(({ extra, ...p }) => {
-      const words = new Set(tokenize(`${p.text} ${p.translation ?? ""} ${extra ?? ""} ${m.title}`));
-      const matched = terms.filter((term) => words.has(term)).length;
-      if (!matched) return [];
-      const score = matched * (p.kind === "speech" ? 1 : 1.15);
-      return [{
-        ...p, score, meetingId: m.id, meetingTitle: m.title, startedAt: m.startedAt,
-        ...(m.current ? { current: true } : {}),
-        time: new Date(p.at).toLocaleTimeString("en-GB", { hour12: false }),
-      }];
-    })).sort((a, b) => b.score - a.score || b.startedAt - a.startedAt).slice(0, limit);
+    return meetings.flatMap((m) => {
+      // Older clients could copy the first partial or a stale minutes title
+      // into the meeting title. Do not match every passage on that fallback.
+      const first = m.utterances[0];
+      const draftTitle = first && !finalSpeech(first) && [first.en?.slice(0, 60), first.zh?.slice(0, 40)].includes(m.title);
+      const title = draftTitle || (m.title === m.minutes?.title && outdatedMinutes(m)) ? "" : m.title;
+      return passages(m).flatMap(({ extra, ...p }) => {
+        const words = new Set(tokenize(`${p.text} ${p.translation ?? ""} ${extra ?? ""} ${title}`));
+        const matched = terms.filter((term) => words.has(term)).length;
+        if (!matched) return [];
+        const score = matched * (p.kind === "speech" ? 1 : 1.15);
+        return [{
+          ...p, text: p.kind === "screen" ? screenSearchExcerpt(p.text, extra, terms, tokenize) : p.text,
+          score, meetingId: m.id, meetingTitle: m.title, startedAt: m.startedAt,
+          ...(m.current ? { current: true } : {}),
+          time: new Date(p.at).toLocaleTimeString("en-GB", { hour12: false }),
+        }];
+      });
+    }).sort((a, b) => b.score - a.score || b.startedAt - a.startedAt).slice(0, limit);
   }
 
   async function archiveInTransaction(tx: WebStorage, body: ArchiveBody, ui: Ui, mergeActive = true) {
@@ -261,20 +295,40 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     const existing = await tx.get<BrowserMeeting>("meetings", id);
     const prior = existing && complete(existing);
     const snapshot = archiveInput(active, id, body.session ?? {}, body.draftWrite);
-    if (body.allowEmpty && !hasArchiveContent(snapshot)) {
+    const audioStartAt = body.checkpointOnly ? undefined : body.audioStartAt;
+    if (body.allowEmpty && !Number.isFinite(audioStartAt) && !hasArchiveContent(snapshot)) {
       if (active?.meetingId === id && !body.checkpointOnly)
         await tx.put("session", "active", { ...active, _archive: { ui, saveScreens: !!body.saveScreens, waiting: true } });
       return { id, empty: true };
     }
     const session: Snapshot = numberArchivedScreens(snapshot, prior?.screens);
     const meeting = compact(session, id, ui);
-    if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes)
+    if (!meeting.utterances.length && !meeting.screens.length && !meeting.answers.length && !meeting.checkpoints.length && !meeting.minutes
+      && !prepareAudioOnlyMeeting(meeting, audioStartAt, ui))
       throw apiError("这场会议没有内容。 / This meeting is empty.");
     if (prior) mergeMeeting(prior, meeting);
+    reviseArchive(meeting, prior);
+    if (prior?.minutesSource && meeting.minutesSource === prior.minutesSource &&
+        (prior.minutesOutdated || JSON.stringify(minutesInput(meeting)) !== JSON.stringify(minutesInput(prior))))
+      meeting.minutesOutdated = true;
+    // A delayed checkpoint from a tab still using the old preference cannot
+    // restore pictures after the final save. A new explicit save can opt in.
+    if (body.checkpointOnly || typeof body.saveScreens !== "boolean") {
+      if (prior?.screensOptOut) meeting.screensOptOut = true;
+    } else if (!body.saveScreens) meeting.screensOptOut = true;
     const docs = (await tx.all<{ id: string; name: string; text: string; scope?: string; meetingId?: string }>("documents"))
       .filter((d) => d.scope === "meeting" && (!d.meetingId || d.meetingId === id));
     meeting.documents = mergeRows(meeting.documents, docs.map(({ id, name, text }) => ({ id, name, text })), (d) => d.id);
-    if (body.saveScreens) {
+    if (body.saveScreens === false && !body.checkpointOnly) {
+      // Only a final, explicit opt-out supersedes an earlier checkpoint. The
+      // meeting's recording and other meetings' images share this object store.
+      for (const screen of meeting.screens) {
+        if (screen.image && /^screens\/\d{3,5}\.jpg$/.test(screen.image))
+          await tx.delete("screens", savedScreenKey(id, screen.image));
+        delete screen.image;
+        delete screen.imageOf;
+      }
+    } else if (body.saveScreens === true && !meeting.screensOptOut) {
       const cards = list(session.screens).filter((s) => s && typeof s.id === "string");
       const { keep, replacedBy } = screensToKeep(cards);
       const cardsById = new Map(cards.map((s) => [s.id, s.n]));
@@ -314,8 +368,7 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     if (jobs.has(m.id)) return { state: "pending" };
     if (m.minutesPending) return { state: "error", reason: "interrupted" };
     if (m.minutesFailure) return { state: "error", reason: m.minutesFailure };
-    if (m.minutes && m.minutesSource)
-      return { state: m.minutesSource === await signature(minutesInput(m)) ? "ready" : "idle" };
+    if (m.minutes && (m.minutesSource || m.minutesStamp)) return { state: outdatedMinutes(m) ? "idle" : "ready" };
     return { state: m.minutes && (!m.minutesCoveredTo || m.minutesCoveredTo >= m.endedAt) ? "ready" : "idle" };
   }
 
@@ -346,7 +399,7 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     void (async () => {
       const fingerprint = await signature(input);
       const result = await ai.writeMinutes(input, AbortSignal.timeout(30 * 60_000), minutesConfig(m), ui);
-      await persist({ minutes: result.data, minutesCoveredTo: m.endedAt, minutesSource: fingerprint, minutesPending: undefined });
+      await persist({ minutes: result.data, minutesCoveredTo: m.endedAt, minutesSource: fingerprint, minutesOutdated: undefined, minutesPending: undefined });
     })().catch(async (error: unknown) => {
       const { status, kind } = errorBody(error);
       const reason = status === 429 ? "rate" : status === 402 ? "quota" : kind === "network" ? "network"
@@ -461,13 +514,16 @@ export function createMeetings(db: WebStorage, documents: WebDocuments) {
     if (endpoint === "minutes/email" && method === "POST") {
       const m = await requireMeeting(id);
       if (!m.minutes) throw apiError("请先生成纪要。 / Generate the minutes first.");
-      const result = await ai.writeMinutesEmail({ minutes: m.minutes, notes: m.checkpoints, participants: m.speakers, template: m.minutesTemplate || m.scene },
+      const changed = () => apiError("会议内容已变更，请更新纪要后重试。 / Meeting content changed. Refresh the minutes and try again.", 409);
+      if (outdatedMinutes(m)) throw changed();
+      const original = JSON.stringify(minutesInput(m));
+      const result = await ai.writeMinutesEmail({ minutes: m.minutes, notes: archiveNotes(m), participants: m.speakers, template: m.minutesTemplate || m.scene },
         request.signal, minutesConfig(m), ui);
       const minutes = await db.update(["meetings"], async (tx) => {
         const latest = await tx.get<BrowserMeeting>("meetings", id);
         if (!latest?.minutes) throw missing();
-        if (JSON.stringify(latest.minutes) !== JSON.stringify(m.minutes))
-          throw apiError("纪要已更新，请重试。 / The minutes have changed. Try again.", 409);
+        if (original !== JSON.stringify(minutesInput(complete(latest))) || JSON.stringify(latest.minutes) !== JSON.stringify(m.minutes))
+          throw changed();
         const updated = { ...latest.minutes, email: result.email, emailTranslation: result.emailTranslation };
         await tx.put("meetings", id, { ...latest, minutes: updated });
         return updated;

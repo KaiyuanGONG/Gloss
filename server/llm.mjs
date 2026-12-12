@@ -69,6 +69,20 @@ export function kindOf(ref) {
   return parsed ? settings({ raw: true }).providers.find((p) => p.id === parsed.id)?.kind : undefined;
 }
 
+// Keep the destination of an in-progress request stable across retrieval,
+// queueing and retries. A newly redeemed invitation may reuse a provider id.
+export function captureChatRoute(ref, raw = settings({ raw: true })) {
+  const parsed = parseRef(ref);
+  const before = parsed && raw.providers.find(p => p.id === parsed.id);
+  const key = before && providerKey(before.id, before);
+  return ({ provider, model }) => {
+    if (!before || provider.id !== before.id || provider.baseUrl !== before.baseUrl ||
+        provider.kind !== before.kind || model !== parsed.model || provider.key !== key ||
+        settings({ raw: true }).inviteService !== raw.inviteService)
+      throw fail("config", "AI 服务已切换，请重试。");
+  };
+}
+
 // "claude-sonnet-5-5" is listed on OpenRouter as "anthropic/claude-sonnet-5.5".
 const openrouterTwin = (id) =>
   `anthropic/${id.replace(/-\d{8}$/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2")}`;
@@ -167,15 +181,17 @@ export function abortCloudRequests() {
  * those of chatStream in openrouter.mjs. Retries once when the provider is
  * busy and nothing has been streamed yet.
  */
-export async function chat(options) {
+export async function chat({ checkRoute, ...options }) {
   const id = parseRef(options.model)?.id ?? "";
+  const verify = checkRoute ?? captureChatRoute(options.model);
   const queued = performance.now();
   return scheduleProvider(id, options.priority ?? "live", options.signal, () =>
-    runChat(options, Math.round(performance.now() - queued)));
+    runChat(options, Math.round(performance.now() - queued), verify));
 }
 
-async function runChat(options, queueMs) {
+async function runChat(options, queueMs, verify) {
   const { provider, model } = target(options.model);
+  verify({ provider, model });
   const call = STREAMS[provider.kind];
   const cloud = provider.kind !== "local" ? registerCloudAbort(options.signal) : null;
   const combinedSignal = cloud ? cloud.signal : options.signal;
@@ -212,11 +228,13 @@ async function runChat(options, queueMs) {
     } catch (error) {
       // No first words in time: usually a stuck connection or a busy route, worth one fresh try.
       const silent = error?.name === "TimeoutError" && error.stalled === "first";
-      const retryable = silent || (!/^INVITE_.*QUOTA_EXHAUSTED$/.test(error.code ?? "") && (RETRY.has(error.status) || canRetryOpenRouterBudget(error)));
+      const inviteLimit = error.code === "INVITE_RATE_LIMITED" || /^INVITE_.*QUOTA_EXHAUSTED$/.test(error.code ?? "");
+      const retryable = silent || (!inviteLimit && (RETRY.has(error.status) || canRetryOpenRouterBudget(error)));
       if (options.retry === false || streamed || !retryable || combinedSignal?.aborted) throw error;
       if (!silent) await waitForRetry(error, 1500, combinedSignal);
       combinedSignal?.throwIfAborted();
       const fresh = target(options.model);
+      verify(fresh);
       result = await attempt(STREAMS[fresh.provider.kind], fresh.provider, fresh.model);
     }
   } catch (error) {

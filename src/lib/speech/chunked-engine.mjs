@@ -64,6 +64,11 @@ export function encodePcm16Wav(chunks, sampleRate = 16_000) {
   const int16 = concatInt16(chunks);
   const floatSamples = int16ToFloat32(int16);
   const wav = encodeWav(floatSamples, sampleRate);
+  // Restore exact PCM16LE after writing the WAV header. Encoding through
+  // Float32 can truncate a positive input by one bit and defeat a gateway
+  // comparison with the realtime PCM derived from the same capture.
+  const view = new DataView(wav);
+  for (let i = 0; i < int16.length; i++) view.setInt16(44 + 2 * i, int16[i], true);
   const bytes = new Uint8Array(wav);
   const durationMs = sampleRate > 0 ? (int16.length / sampleRate) * 1000 : 0;
   return { wav, bytes, totalSamples: int16.length, durationMs };
@@ -152,7 +157,7 @@ function isSpeechErrorObject(value) {
     typeof value.kind === "string" &&
     typeof value.retryable === "boolean" &&
     typeof value.message === "string" &&
-    ["auth", "quota", "rate", "network", "protocol", "unsupported-param", "timeout", "server"].includes(value.kind),
+    ["auth", "quota", "config", "rate", "network", "protocol", "unsupported-param", "timeout", "server"].includes(value.kind),
   );
 }
 
@@ -179,6 +184,9 @@ export function classifySpeechError({ error, status, body, headers, vendor } = {
   const errCode = String(body?.error?.code ?? body?.code ?? error?.code ?? "");
   const errParam = String(body?.error?.param ?? body?.param ?? "");
 
+  if (/^INVITE_(?:SPEECH_)?QUOTA_EXHAUSTED$/.test(errCode)) {
+    return { kind: "quota", retryable: false, status: effectiveStatus, ...(vendor ? { vendor } : {}), message };
+  }
   if (effectiveStatus === 402) {
     const retryable = isRetryableOpenRouter402(402, body, error);
     return {
@@ -192,6 +200,9 @@ export function classifySpeechError({ error, status, body, headers, vendor } = {
   }
   if (effectiveStatus === 401 || effectiveStatus === 403) {
     return { kind: "auth", retryable: false, status: effectiveStatus, ...(vendor ? { vendor } : {}), message };
+  }
+  if (error?.kind === "config") {
+    return { kind: "config", retryable: false, ...(vendor ? { vendor } : {}), message };
   }
   if (effectiveStatus === 400 || effectiveStatus === 422) {
     const unsupported =
@@ -236,7 +247,7 @@ export function classifySpeechError({ error, status, body, headers, vendor } = {
     };
   }
   if (
-    error?.name === "TypeError" ||
+    error?.kind === "network" || error?.name === "TypeError" ||
     /fetch failed|network|ECONNRESET|ETIMEDOUT|ENOTFOUND/i.test(String(error?.message ?? ""))
   ) {
     return { kind: "network", retryable: true, ...(vendor ? { vendor } : {}), message };
@@ -365,7 +376,7 @@ export class ChunkedEngine {
    *   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
    *   allowPreviews?: boolean,
    *   costPerMinuteUsd?: number,
-   *   governor?: { onEngineEvent?: (e: EngineEvent) => void, setBacklog?: (n: number) => void } | null,
+   *   governor?: { onEngineEvent?: (e: EngineEvent) => void, setBacklog?: (n: number) => void, canPreview?: (ms: number) => boolean } | null,
    * }} options
    */
   constructor(options) {
@@ -398,6 +409,7 @@ export class ChunkedEngine {
     this.baseRetryDelayMs = Math.max(0, options.baseRetryDelayMs ?? DEFAULT_BASE_RETRY_DELAY_MS);
     this.maxRetryDelayMs = Math.max(this.baseRetryDelayMs, options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS);
     this._sleep = options.sleep ?? abortableSleep;
+    this._allowPreviews = options.allowPreviews !== false;
     this._previewsEnabled = allowPreviews;
     this._costPerMinuteUsd = options.costPerMinuteUsd;
     this._governor = options.governor ?? null;
@@ -421,14 +433,22 @@ export class ChunkedEngine {
     this._previewCount = 0;
     this._finalCount = 0;
     this._retryCount = 0;
+    this._hold = null;
+    this._recovering = false;
   }
 
   /** @param {boolean} enabled */
   setPreviewsEnabled(enabled) {
-    this._previewsEnabled = Boolean(enabled) && !this.hasStreamingPeer;
+    this._previewsEnabled = Boolean(enabled) && this._allowPreviews && !this.hasStreamingPeer;
     if (!this._previewsEnabled) {
       this._queue = this._queue.filter((job) => !job.isPreview);
     }
+  }
+
+  detachStreamingPeer() {
+    this.hasStreamingPeer = false;
+    if (this._allowPreviews) this.caps = Object.freeze({ ...this.caps, partials: true });
+    this.setPreviewsEnabled(true);
   }
 
   getStats() {
@@ -448,6 +468,9 @@ export class ChunkedEngine {
    * @param {(e: EngineEvent) => void} emit
    */
   async start(config, emit) {
+    this._hold?.abort.abort();
+    this._hold = null;
+    this._recovering = false;
     this._config = config;
     this._emit = emit;
     this._sessionAbort = new AbortController();
@@ -477,6 +500,7 @@ export class ChunkedEngine {
         startAt: event.at,
         lastEndAt: event.at,
         frames: [],
+        frameStarts: [],
         totalSamples: 0,
         sampleRate: 16_000,
         rev: 0,
@@ -496,7 +520,23 @@ export class ChunkedEngine {
       this._queue = this._queue.filter((job) => !(job.isPreview && job.segment === seg));
       if (seg.totalSamples === 0) return;
 
-      const span = { start: seg.startAt, end: Math.max(event.at, seg.lastEndAt) };
+      // The worker can report a boundary after PCM from the next turn has
+      // arrived. Cut at the actual sample, including inside a worklet frame.
+      // The pipeline keeps the excess for the following speech-start.
+      const end = Math.min(event.at, seg.lastEndAt);
+      let count = seg.frames.length;
+      while (count > 0) {
+        const i = count - 1;
+        const keep = Math.round((end - seg.frameStarts[i]) * seg.sampleRate / 1000);
+        if (keep > 0) {
+          if (keep < seg.frames[i].length) seg.frames[i] = seg.frames[i].subarray(0, keep);
+          break;
+        }
+        count--;
+      }
+      seg.frames.length = count;
+      if (!count) return;
+      const span = { start: seg.startAt, end };
       this._enqueue({
         segment: seg,
         frames: seg.frames,
@@ -517,6 +557,7 @@ export class ChunkedEngine {
     const samples = frame.samples instanceof Int16Array ? new Int16Array(frame.samples) : Int16Array.from(frame.samples);
     const sampleRate = frame.sampleRate || seg.sampleRate || 16_000;
     seg.sampleRate = sampleRate;
+    seg.frameStarts.push(frame.at);
     seg.frames.push(samples);
     seg.totalSamples += samples.length;
     const frameDurationMs = (samples.length / sampleRate) * 1000;
@@ -531,6 +572,7 @@ export class ChunkedEngine {
       durationMs > this.previewThresholdMs
     ) {
       seg.previewSent = true;
+      if (this._governor?.canPreview?.(durationMs) === false) return;
       const snapshotFrames = seg.frames.slice();
       const span = { start: seg.startAt, end: seg.lastEndAt };
       this._enqueue({
@@ -558,6 +600,13 @@ export class ChunkedEngine {
         this._activeSegment = null;
       }
       this._stopped = true;
+      // Do not block ending the meeting on a 30–60 s Retry-After.
+      if (this._hold) {
+        const hold = this._hold;
+        this._hold = null;
+        hold.abort.abort();
+        for (const job of this._queue.splice(0)) this._missed(job, hold.error);
+      }
       this._queue = this._queue.filter((job) => !job.isPreview);
       while (this._inFlight.size > 0 || this._queue.length > 0) {
         this._pump();
@@ -569,6 +618,8 @@ export class ChunkedEngine {
 
     // "budget" or "error": cancel immediately.
     this._stopped = true;
+    this._hold?.abort.abort();
+    this._hold = null;
     this._activeSegment = null;
     this._queue = [];
     this._sessionAbort?.abort(new DOMException(`Stopped (${reason})`, "AbortError"));
@@ -585,8 +636,44 @@ export class ChunkedEngine {
     this._governor?.setBacklog?.(this._queue.filter((j) => !j.isPreview).length + this._inFlight.size);
   }
 
+  _missed(job, error, pause = false, overflow = false) {
+    if (!job.isPreview) this._emitEvent({
+      type: "engine-error", segmentId: job.segment.id, span: job.span, error, pause, overflow,
+    });
+  }
+
+  // One service-wide wait per channel. Extend it only when another request
+  // already on the wire returns a later deadline. No PCM is written to disk.
+  _coolDown(job, error, ms) {
+    const until = Date.now() + ms;
+    if (this._hold && this._hold.until >= until) return;
+    this._hold?.abort.abort();
+    this._recovering = true;
+    const abort = new AbortController();
+    const hold = { abort, until, error, done: null };
+    this._hold = hold;
+    this._queue = this._queue.filter(next => !next.isPreview);
+    this._trimDelayed();
+    this._emitEvent({ type: "engine-wait", segmentId: job.segment.id, span: job.span, error, waitMs: ms });
+    hold.done = this._sleep(ms, abort.signal).catch(() => {}).then(() => {
+      if (hold !== this._hold) return;
+      this._hold = null;
+      this._pump();
+    });
+  }
+
+  _trimDelayed() {
+    // Keep the first retry and most recent speech. Overflow is a visible
+    // missing span, never a successful empty transcription.
+    while (this._hold && this._queue.length && this._queue.length + this._inFlight.size > 5) {
+      this._missed(this._queue.shift(), { ...this._hold.error,
+        retryAfterMs: Math.max(0, this._hold.until - Date.now()) }, false, true);
+    }
+  }
+
   _enqueue(job) {
     if (job.isPreview) {
+      if (this._hold || this._recovering) return;
       this._queue.push(job);
     } else {
       // Final jobs take priority over queued previews.
@@ -594,13 +681,14 @@ export class ChunkedEngine {
       if (firstPreview >= 0) this._queue.splice(firstPreview, 0, job);
       else this._queue.push(job);
     }
+    this._trimDelayed();
     this._updateBacklog();
     this._pump();
   }
 
   _pump() {
-    if (!this._config || !this._emit) return;
-    while (this._inFlight.size < this.maxConcurrency && this._queue.length > 0) {
+    if (!this._config || !this._emit || this._hold) return;
+    while (this._inFlight.size < (this._recovering ? 1 : this.maxConcurrency) && this._queue.length > 0) {
       const job = this._queue.shift();
       if (!job) break;
       if (job.isPreview && (job.segment.ended || job.segment.finalEmitted || !this._previewsEnabled)) {
@@ -624,11 +712,27 @@ export class ChunkedEngine {
     if (!config || signal?.aborted) return;
 
     const wavInfo = encodePcm16Wav(job.frames, job.sampleRate);
-    const maxAttempts = job.isPreview ? 1 : 1 + this.maxRetries;
+    const maxAttempts = job.isPreview ? 1 : 1 + (config.deferOnRateLimit ? Math.min(1, this.maxRetries) : this.maxRetries);
     let attempts = 0;
+    const failedUsage = () => {
+      if (!attempts) return;
+      this._emitEvent({ type: "usage", requests: attempts, audioMsSent: 0,
+        wireAudioMsSent: wavInfo.durationMs * attempts, costUsd: 0 });
+      attempts = 0;
+    };
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (signal?.aborted) return;
+      while (this._hold) {
+        const hold = this._hold;
+        await hold.done;
+        if (signal?.aborted) return;
+        if (this._stopped) {
+          failedUsage();
+          this._missed(job, hold.error);
+          return;
+        }
+      }
       if (job.isPreview && (job.segment.ended || job.segment.finalEmitted || !this._previewsEnabled)) {
         return;
       }
@@ -649,6 +753,7 @@ export class ChunkedEngine {
         });
 
         if (signal?.aborted) return;
+        if (!this._hold) this._recovering = false;
 
         const audioMsSent = Number.isFinite(result?.audioMsSent) ? result.audioMsSent : wavInfo.durationMs;
         const costUsd = Number.isFinite(result?.costUsd)
@@ -660,6 +765,7 @@ export class ChunkedEngine {
         this._emitEvent({
           type: "usage",
           audioMsSent,
+          wireAudioMsSent: wavInfo.durationMs * attempts,
           requests: attempts,
           ...(costUsd !== undefined ? { costUsd } : {}),
         });
@@ -682,28 +788,49 @@ export class ChunkedEngine {
         }
 
         job.segment.finalEmitted = true;
-        if (text || job.segment.rev > 0 || this.hasStreamingPeer) {
-          this._finalCount++;
-          this._emitEvent({
-            type: "final",
-            segmentId: job.segment.id,
-            text,
-            span: job.span,
-            rev: ++job.segment.rev,
-            ...(result?.language ? { language: result.language } : {}),
-            ...(Array.isArray(result?.words) && result.words.length ? { words: result.words } : {}),
-            ...(result?.speaker ? { speaker: result.speaker } : {}),
-            ...(typeof result?.confidence === "number" ? { confidence: result.confidence } : {}),
-            source: this.hasStreamingPeer ? "refine" : "chunk",
-          });
-        }
+        // Even an empty 200 response completes this turn. Let the pipeline
+        // clear its draft and track repeated misses without creating a row.
+        this._finalCount++;
+        this._emitEvent({
+          type: "final",
+          segmentId: job.segment.id,
+          text,
+          span: job.span,
+          rev: ++job.segment.rev,
+          ...(result?.language ? { language: result.language } : {}),
+          ...(Array.isArray(result?.words) && result.words.length ? { words: result.words } : {}),
+          ...(result?.speaker ? { speaker: result.speaker } : {}),
+          ...(typeof result?.confidence === "number" ? { confidence: result.confidence } : {}),
+          source: this.hasStreamingPeer ? "refine" : "chunk",
+        });
         return;
       } catch (err) {
         if (isAbortError(err, signal)) return;
 
         const classified = classifySpeechError({ error: err });
         const { retryAfterMs, ...speechError } = classified;
-        const canRetry = !job.isPreview && speechError.retryable && attempt + 1 < maxAttempts;
+        if (config.deferOnRateLimit && speechError.retryable) {
+          failedUsage();
+          if (signal?.aborted) return;
+          const delay = Math.max(speechError.kind === "rate" ? 1500 : 750, retryAfterMs ?? 0);
+          const limited = speechError.kind === "rate" || retryAfterMs > this.maxRetryDelayMs;
+          if (limited && (this._stopped || delay > 60_000 || attempt + 1 >= maxAttempts && !job.isPreview)) {
+            this._missed(job, classified, true);
+            return;
+          }
+          if (!this._stopped && (limited || attempt + 1 < maxAttempts)) {
+            this._coolDown(job, { ...speechError, retryAfterMs: delay }, delay);
+            if (job.isPreview) return;
+            this._retryCount++;
+            continue;
+          }
+          this._missed(job, classified);
+          return;
+        }
+        // Never retry earlier than a provider asks, or pin a live queue for
+        // an unbounded interval. Long waits are surfaced to the caller.
+        const canRetry = !job.isPreview && speechError.retryable && attempt + 1 < maxAttempts &&
+          (retryAfterMs === undefined || retryAfterMs <= this.maxRetryDelayMs);
         if (canRetry) {
           this._retryCount++;
           const expDelay = this.baseRetryDelayMs * (2 ** attempt);
@@ -717,15 +844,16 @@ export class ChunkedEngine {
           }
         }
 
+        failedUsage();
         if (job.isPreview) {
-          // Preview errors are non-fatal unless authentication failed.
-          if (speechError.kind === "auth") {
+          // A permanent refusal applies to the final as well as the preview.
+          if (!speechError.retryable && ["auth", "quota", "config"].includes(speechError.kind)) {
             this._emitEvent({ type: "engine-error", segmentId: job.segment.id, error: speechError });
           }
           return;
         }
 
-        this._emitEvent({ type: "engine-error", segmentId: job.segment.id, error: speechError });
+        this._missed(job, classified);
         return;
       }
     }

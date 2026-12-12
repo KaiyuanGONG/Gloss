@@ -33,7 +33,9 @@ export type NativeBridge = {
   /** Flash the taskbar buttons of windows that are not in front. */
   attention?: () => void;
   /** Floating window: let clicks through to the app below; window opacity. */
-  setClickThrough?: (on: boolean) => void;
+  /** Older desktop shells only offered a fire-and-forget setter. */
+  setClickThrough?: (on: boolean) => Promise<boolean> | void;
+  onFloatingMouseRestored?: (handler: () => void) => () => void;
   setFloatingOpacity?: (value: number) => void;
   setFloatingLayout?: (layout: "compact" | "full", height?: number) => void;
   /** The system's folder dialog; null when it was cancelled. */

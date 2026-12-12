@@ -2,10 +2,11 @@
 
 import { isCjkLang, langName } from "../languages.mjs";
 import { geminiNoThinkingEffort } from "../providers.mjs";
-import { evaluateTranslationGuard } from "./translation-guard-v2.mjs";
+import { evaluateTranslationGuard, translationLimit } from "./translation-guard-v2.mjs";
 
 /** @typedef {import("./contracts.ts").TranslationRequest} TranslationRequest */
 /** @typedef {import("./contracts.ts").TranslationState} TranslationState */
+/** @typedef {"empty" | "truncated" | "runaway"} TranslationFailure */
 
 export const DEFAULT_PRIMARY_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_FALLBACK_MODEL = "gpt-5.4-mini";
@@ -247,9 +248,12 @@ export function joinTranslatedSentences(parts, target = "zh") {
 /**
  * Sentence-aligned translation service with normalized sentence caching,
  * primary/fallback routing, strict context-cap/no-draft payloads, and
- * truncation/runaway guards with one no-context retry.
+ * truncation/runaway guards with one retry when the request can change.
  */
 export class TranslationService {
+  /** @type {Map<string, { controller: AbortController, promise: Promise<unknown>, waiting: number, latest: string, listeners: Set<(text: string) => void> }>} */
+  #pending = new Map();
+
   /**
    * @param {{
    *   transport?: (params: {
@@ -265,10 +269,13 @@ export class TranslationService {
    *     rowId: string,
    *     attempt: number,
    *     retriedWithoutContext: boolean,
+   *     repair?: TranslationFailure,
    *     signal?: AbortSignal,
+   *     onProgress?: (text: string) => void,
    *   }) => Promise<unknown>,
    *   primaryModel?: string,
    *   fallbackModel?: string,
+   *   translationRepair?: boolean,
    *   temperature?: number,
    *   maxCacheSize?: number,
    *   now?: () => number,
@@ -287,6 +294,9 @@ export class TranslationService {
       throw new TypeError("TranslationService transport must be a function.");
     }
     this.transport = transport;
+    // Only transports that change the request in response to a repair code
+    // may retry a sentence that never had any preceding context.
+    this.translationRepair = options.translationRepair === true;
     this.primaryModel = primaryModel;
     this.fallbackModel = fallbackModel;
     this.temperature = temperature;
@@ -302,6 +312,61 @@ export class TranslationService {
 
   clearCache() {
     this.cache.clear();
+  }
+
+  /**
+   * A correction can retire one row while a second row still needs the same
+   * response. Only the last cancellation should reach the provider.
+   * @param {string} key
+   * @param {AbortSignal | undefined} signal
+   * @param {(signal: AbortSignal, publish: (text: string) => void) => unknown} send
+   * @param {TranslationRequest["onProgress"]} onProgress
+   */
+  #share(key, signal, send, onProgress) {
+    let pending = this.#pending.get(key);
+    if (!pending) {
+      const controller = new AbortController();
+      pending = { controller, promise: Promise.resolve(), waiting: 0, latest: "", listeners: new Set() };
+      this.#pending.set(key, pending);
+      const forget = () => {
+        if (this.#pending.get(key) === pending) this.#pending.delete(key);
+        pending.listeners.clear();
+        pending.latest = "";
+      };
+      const publish = text => {
+        if (controller.signal.aborted || this.#pending.get(key) !== pending || pending.latest === text) return;
+        pending.latest = text;
+        for (const listener of pending.listeners) listener(text);
+      };
+      try {
+        pending.promise = Promise.resolve(send(controller.signal, publish));
+      } catch (error) {
+        forget();
+        throw error;
+      }
+      pending.promise.then(forget, forget);
+    }
+    const entry = pending;
+    entry.waiting++;
+    if (onProgress && !signal?.aborted) {
+      entry.listeners.add(onProgress);
+      if (entry.latest) onProgress(entry.latest);
+    }
+    if (!signal) return entry.promise;
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        if (onProgress) entry.listeners.delete(onProgress);
+        if (--entry.waiting === 0) {
+          entry.latest = "";
+          if (this.#pending.get(key) === entry) this.#pending.delete(key);
+          entry.controller.abort(signal.reason);
+        }
+        reject(signal.reason);
+      };
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+      entry.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
   }
 
   /** @param {string} key @param {string} value */
@@ -327,8 +392,10 @@ export class TranslationService {
    * @param {number} attempt
    * @param {boolean} retriedWithoutContext
    * @param {AbortSignal | undefined} signal
+   * @param {TranslationRequest["onProgress"]} onProgress
+   * @param {TranslationFailure} [repair]
    */
-  async #invoke(model, sentences, context, glossary, source, target, rowId, attempt, retriedWithoutContext, signal) {
+  async #invoke(model, sentences, context, glossary, source, target, rowId, attempt, retriedWithoutContext, signal, onProgress, repair) {
     if (typeof this.transport !== "function") {
       throw new TypeError("TranslationService requires a transport function.");
     }
@@ -346,21 +413,30 @@ export class TranslationService {
       { role: /** @type {const} */ ("system"), content: system },
       { role: /** @type {const} */ ("user"), content: user },
     ];
-    const response = await this.transport({
-      model: cfg.model,
-      reasoning_effort: cfg.reasoning_effort,
-      temperature: cfg.temperature,
-      system,
-      user,
-      messages,
-      payload,
-      source,
-      target,
-      rowId,
-      attempt,
-      retriedWithoutContext,
-      signal,
-    });
+    const key = JSON.stringify([model, source, target, attempt, repair, payload.context, payload.glossary,
+      sentences.map(sentence => normalizeCacheSentence(sentence) || sentence)]);
+    let response;
+    try {
+      response = await this.#share(key, signal, (sharedSignal, publish) => {
+        const limit = sentences.length === 1 ? translationLimit(sentences[0], target) : 0;
+        const preview = raw => {
+          // Bound the replay value as well as what reaches any one listener.
+          const text = typeof raw === "string" && raw.length <= 2 * limit
+            ? raw.trim().replace(/[\r\n]+/g, " ") : "";
+          publish(text.replace(/\s/g, "").length > limit ? "" : text);
+        };
+        return this.transport({
+          ...cfg, system, user, messages, payload, source, target, rowId, attempt, retriedWithoutContext,
+          ...(repair && { repair }),
+          signal: sharedSignal,
+          ...(limit && { onProgress: preview }),
+        });
+      }, onProgress);
+    } finally {
+      // Reset before a fallback, no-context retry or terminal result.
+      onProgress?.("");
+    }
+    signal?.throwIfAborted?.();
     const translations = parseAlignedTranslations(response, sentences.length);
     const meta = response && typeof response === "object" && !Array.isArray(response)
       ? /** @type {Record<string, unknown>} */ (response)
@@ -383,6 +459,8 @@ export class TranslationService {
    * @param {boolean} retriedWithoutContext
    * @param {AbortSignal | undefined} signal
    * @param {string} preferredModel
+   * @param {TranslationRequest["onProgress"]} onProgress
+   * @param {TranslationFailure} [repair]
    */
   async #invokeWithFallback(
     sentences,
@@ -395,6 +473,8 @@ export class TranslationService {
     retriedWithoutContext,
     signal,
     preferredModel = this.primaryModel,
+    onProgress,
+    repair,
   ) {
     const candidates = [preferredModel];
     if (this.fallbackModel && this.fallbackModel !== preferredModel) {
@@ -416,6 +496,8 @@ export class TranslationService {
           attempt,
           retriedWithoutContext,
           signal,
+          onProgress,
+          repair,
         );
       } catch (error) {
         if (signal?.aborted) throw error;
@@ -471,7 +553,9 @@ export class TranslationService {
       const sentence = sentences[i];
       const norm = normalizeCacheSentence(sentence);
       const sig = glossarySignature(sentence, glossary);
-      const key = `${source}::${target}::${sig}::${norm}`;
+      // These are the same cleaned, bounded context lines sent to translation.
+      // Preserve their case and punctuation: a new context can change the sense.
+      const key = JSON.stringify([source, target, context, sig, norm || sentence]);
       const hit = norm ? this.cache.get(key) : undefined;
       if (hit !== undefined) {
         this.cache.delete(key);
@@ -498,6 +582,17 @@ export class TranslationService {
       };
     }
 
+    // A multi-sentence result cannot be aligned until it has been parsed.
+    // Each subscriber has its own guard and reset, even for one shared call.
+    const listen = sentences.length === 1 ? request.onProgress : undefined;
+    let last = "";
+    const onProgress = typeof listen === "function" ? raw => {
+      const text = signal?.aborted || raw === sourceText ? "" : raw;
+      if (text === last) return;
+      last = text;
+      try { listen(text); } catch { /* A UI listener cannot fail a shared translation. */ }
+    } : undefined;
+
     let firstAttempt;
     try {
       firstAttempt = await this.#invokeWithFallback(
@@ -511,12 +606,13 @@ export class TranslationService {
         false,
         signal,
         this.primaryModel,
+        onProgress,
       );
     } catch (error) {
       if (signal?.aborted) throw error;
       for (const miss of misses) {
         for (const idx of miss.indices) {
-          perSentence[idx] = { source: miss.sentence, target: "", cached: false };
+          perSentence[idx] = { source: sentences[idx], target: "", cached: false };
         }
       }
       const errObj = /** @type {{ lastModel?: string }} */ (error);
@@ -530,6 +626,7 @@ export class TranslationService {
       };
     }
 
+    signal?.throwIfAborted?.();
     let usedModel = firstAttempt.model;
     const firstTokenMs = firstAttempt.firstTokenMs;
 
@@ -555,7 +652,20 @@ export class TranslationService {
     let retried = false;
     let incomplete = false;
 
-    if (failedIndices.length > 0) {
+    // Never replay an unchanged first caption. The application can request a
+    // targeted repair, even for the first short reply of a new conversation.
+    // A provider error, cancellation or rate limit never reaches this path.
+    const failed = failedIndices.map(k => results[k]);
+    /** @type {TranslationFailure | undefined} */
+    const reason = !failed.length ? undefined : failed.some(x => !x.text) ? "empty"
+      : failed.some(x => x.guard.runaway) ? "runaway" : "truncated";
+    const repair = this.translationRepair ? reason : undefined;
+    if (failedIndices.length > 0 && !context.length && !repair) {
+      incomplete = true;
+      for (const k of failedIndices) {
+        if (results[k].guard.runaway) results[k].text = "";
+      }
+    } else if (failedIndices.length > 0) {
       retried = true;
       signal?.throwIfAborted?.();
       try {
@@ -567,10 +677,13 @@ export class TranslationService {
           target,
           rowId,
           2,
-          true,
+          context.length > 0,
           signal,
           usedModel,
+          onProgress,
+          repair,
         );
+        signal?.throwIfAborted?.();
         usedModel = retryAttempt.model;
         for (let r = 0; r < failedIndices.length; r++) {
           const k = failedIndices[r];
@@ -599,7 +712,7 @@ export class TranslationService {
       minRatio = Math.min(minRatio, results[k].guard.ratio);
       for (const idx of misses[k].indices) {
         perSentence[idx] = {
-          source: misses[k].sentence,
+          source: sentences[idx],
           target: results[k].text,
           cached: false,
         };
@@ -617,6 +730,7 @@ export class TranslationService {
       guard: {
         ratio: Number.isFinite(minRatio) ? minRatio : 0,
         retried,
+        ...(reason && { reason }),
       },
     };
   }

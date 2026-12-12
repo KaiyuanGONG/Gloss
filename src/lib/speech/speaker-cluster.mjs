@@ -1,5 +1,6 @@
 // Gloss v1.2.0 — online speaker clustering, confirmation gating, far-field display,
 // and engine/channel compatibility (pure JS, zero node: imports).
+import { VoiceprintClusters } from "./voiceprint-cluster.mjs";
 
 /** @typedef {import("./contracts.ts").SpeakerRef} SpeakerRef */
 /** @typedef {import("./contracts.ts").SpeakerRelabel} SpeakerRelabel */
@@ -77,6 +78,12 @@ export function speakerLetter(id) {
   if (!m) return "";
   const idx = Number(m[1]) - 1;
   return idx >= 0 && idx < SPEAKER_LETTERS.length ? SPEAKER_LETTERS[idx] : "";
+}
+
+/** Project a display letter back to the meeting's stable cluster id. */
+export function speakerClusterId(id) {
+  const letter = speakerLetter(id);
+  return letter ? "S" + (SPEAKER_LETTERS.indexOf(letter) + 1) : id || null;
 }
 
 /**
@@ -219,6 +226,8 @@ export class SpeakerClusterer {
    *   speakerMax?: number,
    *   confirmMinSeconds?: number,
    *   confirmMinMargin?: number,
+   *   voiceprint?: boolean,
+   *   separation?: "fewer" | "normal" | "more",
    *   bus?: { emit?: (topic: "speakerRelabel", payload: SpeakerRelabel) => void } | null,
    *   onRelabel?: ((relabel: SpeakerRelabel) => void) | null,
    * }} [options]
@@ -243,6 +252,8 @@ export class SpeakerClusterer {
         : DEFAULT_CLUSTER_OPTIONS.speakerMax;
     this.confirmMinSeconds = confirmMinSeconds;
     this.confirmMinMargin = confirmMinMargin;
+    this.voiceprintMode = options.voiceprint === true;
+    this.voiceprints = this.voiceprintMode ? new VoiceprintClusters(options.separation, this.speakerMax) : null;
     this.bus = bus;
     this.onRelabel = onRelabel;
 
@@ -268,7 +279,9 @@ export class SpeakerClusterer {
    */
   resolveId(id) {
     if (typeof id !== "string" || !id) return null;
-    let current = id;
+    // The correction dialog uses A..H. Prefer literal ids for older snapshots.
+    let current = /^[A-H]$/.test(id) && !this.aliasMap.has(id) && !this.clusters.some(c => c.id === id)
+      ? speakerClusterId(id) : id;
     const seen = new Set();
     while (this.aliasMap.has(current) && !seen.has(current)) {
       seen.add(current);
@@ -310,6 +323,7 @@ export class SpeakerClusterer {
     }
 
     this.clusters = this.clusters.filter((c) => c !== fromCluster);
+    this.voiceprints?.merge(fromCluster.id, toCluster.id);
     this.aliasMap.set(fromCluster.id, toCluster.id);
     for (const [k, v] of this.aliasMap.entries()) {
       if (v === fromCluster.id) this.aliasMap.set(k, toCluster.id);
@@ -330,6 +344,7 @@ export class SpeakerClusterer {
   }
 
   autoMergeAround(cluster) {
+    if (this.voiceprintMode) return [];
     /** @type {SpeakerRelabel[]} */
     const relabels = [];
     let current = cluster;
@@ -406,10 +421,54 @@ export class SpeakerClusterer {
     return { speakerRef, relabels: [], action: "engine" };
   }
 
+  /** Handcrafted fingerprints use their own scale and never populate cosine centroids. */
+  assignVoiceprint(embedding, seconds, segmentId) {
+    const match = this.voiceprints.observe(embedding, seconds, segmentId, () => {
+      const order = this.nextSeq++;
+      const id = `S${order}`;
+      this.clusters.push({ id, order, centroid: null, sum: null, weight: 0,
+        count: 0, durationSec: 0, segmentIds: [], namedByUser: false });
+      return id;
+    });
+    if (!match) {
+      return { speakerRef: channelSpeakerRef("system"), relabels: [], action: "unassigned" };
+    }
+    const target = this.getClusterInternal(match.id);
+    const moved = match.moved;
+    if (moved) {
+      // The second piece of evidence reassigns only the provisional segment.
+      // It does not merge or retire the speaker who preceded it.
+      const previous = this.getClusterInternal(moved.id);
+      previous.segmentIds = previous.segmentIds.filter(id => id !== moved.segmentId);
+      previous.count = Math.max(0, previous.count - 1);
+      pushUnique(target.segmentIds, moved.segmentId);
+      target.count++;
+      target.durationSec += moved.seconds;
+    }
+    pushUnique(target.segmentIds, segmentId);
+    target.count++;
+    if (match.confident) target.durationSec += seconds;
+    const named = Boolean(match.confident && target.namedByUser && target.name);
+    /** @type {SpeakerRef} */
+    const speakerRef = {
+      id: target.id, confirmed: named || (match.confident && target.durationSec >= this.confirmMinSeconds),
+      source: named ? "user" : "embedding", ...(named ? { name: target.name } : {}),
+    };
+    /** @type {SpeakerRelabel[]} */
+    const relabels = [];
+    if (moved?.segmentId) {
+      relabels.push({ from: moved.id, to: target.id, segmentIds: [moved.segmentId], reason: "merge", speakerRef });
+      this.emitRelabel(relabels[0]);
+    }
+    const action = match.fresh ? "new" : match.capped ? "capped" : match.confident ? "assign" : "uncertain";
+    return { speakerRef, relabels, action };
+  }
+
   /**
    * Assign a speech segment embedding (or fall back to channel / engine speaker).
    * @param {{
    *   embedding?: ArrayLike<number> | null,
+   *   voiceSeconds?: number,
    *   segmentId?: string,
    *   durationSec?: number,
    *   channel?: ChannelId,
@@ -417,13 +476,17 @@ export class SpeakerClusterer {
    * }} [input]
    * @returns {{ speakerRef: SpeakerRef, relabels: SpeakerRelabel[], action: "new" | "assign" | "uncertain" | "capped" | "channel" | "unassigned" | "engine" }}
    */
-  assign({ embedding = null, segmentId = "", durationSec = 0, channel = "system", engineSpeaker = null } = {}) {
+  assign({ embedding = null, segmentId = "", durationSec = 0, voiceSeconds, channel = "system", engineSpeaker = null } = {}) {
     const dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
     if (channel === "mic" && !embedding) {
       return { speakerRef: channelSpeakerRef("mic"), relabels: [], action: "channel" };
     }
     if (engineSpeaker && !embedding) {
       return this.observeEngineSpeaker(engineSpeaker, { segmentId, durationSec: dur });
+    }
+    if (this.voiceprintMode) {
+      const seconds = Number.isFinite(voiceSeconds) ? Math.min(dur, voiceSeconds) : dur;
+      return this.assignVoiceprint(embedding, seconds, segmentId);
     }
     const vec = l2Normalize(embedding);
     if (!vec) {
@@ -637,6 +700,7 @@ export class SpeakerClusterer {
       id: c.id,
       order: c.order,
       centroid: c.centroid ? Array.from(c.centroid) : null,
+      ...(this.voiceprints ? { voiceprints: this.voiceprints.snapshot(c.id) } : {}),
       weight: c.weight,
       durationSec: c.durationSec,
       count: c.count,
@@ -650,6 +714,7 @@ export class SpeakerClusterer {
     this.clusters = [];
     this.aliasMap.clear();
     this.engineMap.clear();
+    this.voiceprints?.restore(Array.isArray(items) ? items : []);
     let maxSeq = 0;
     for (const item of Array.isArray(items) ? items : []) {
       if (!item || typeof item.id !== "string" || !item.id.trim()) continue;
@@ -657,7 +722,7 @@ export class SpeakerClusterer {
       const seqMatch = /^S([1-9]\d*)$/.exec(id);
       const seq = seqMatch ? Number(seqMatch[1]) : this.clusters.length + 1;
       if (seq > maxSeq) maxSeq = seq;
-      const centroid = l2Normalize(item.centroid);
+      const centroid = this.voiceprintMode ? null : l2Normalize(item.centroid);
       const weight = Number.isFinite(item.weight) && item.weight > 0 ? item.weight : 1;
       const sum = centroid ? Float64Array.from(centroid, (v) => v * weight) : null;
       const name = typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 80) : undefined;
@@ -674,7 +739,8 @@ export class SpeakerClusterer {
         namedByUser: Boolean(item.namedByUser && name),
       });
     }
-    this.nextSeq = maxSeq + 1;
+    // A manually retired voice may still have a live acoustic prototype.
+    this.nextSeq = Math.max(maxSeq, this.voiceprints?.labels.size ?? 0) + 1;
   }
 }
 

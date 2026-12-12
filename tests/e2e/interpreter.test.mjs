@@ -89,6 +89,24 @@ test("headphones start at the first formal clause before done, survive a retry a
   });
   await page.getByText("接下来讨论计划。", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.spokenLines.length), 2, "the newer utterance waits for its turn");
+  const burst = ["第一个方案。", "第二个方案。", "第三个方案。", "第四个方案。"];
+  for (const [i, translation] of burst.entries()) {
+    await page.evaluate(i => {
+      window.sendPacket = undefined;
+      window.feedSpeech("Please check the proposed option number " + i + " today.", true);
+    }, i);
+    await page.waitForFunction(() => window.sendPacket);
+    await page.evaluate(delta => {
+      window.sendPacket({ type: "delta", delta });
+      window.sendPacket({ type: "done" }); window.finishPackets();
+    }, translation);
+    await page.getByText(translation, { exact: true }).waitFor();
+  }
+  for (const [i, text] of ["接下来讨论计划。", ...burst].entries()) {
+    await page.evaluate(() => window.playing.onend());
+    await page.waitForFunction(n => window.spokenLines.length === n, i + 3);
+    assert.equal(await page.evaluate(() => window.spokenLines.at(-1)), text);
+  }
   await page.locator("header").getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.locator("aside").getByRole("button", { name: "隐私" }).click();
@@ -96,5 +114,5 @@ test("headphones start at the first formal clause before done, survive a retry a
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await page.waitForFunction(() => window.cancelCount > 0);
   await page.evaluate(() => window.playing.onend?.());
-  assert.equal(await page.evaluate(() => window.spokenLines.length), 2, "a late callback must not restart audio");
+  assert.equal(await page.evaluate(() => window.spokenLines.length), 7, "a late callback must not restart audio");
 });

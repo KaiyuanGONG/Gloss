@@ -350,6 +350,15 @@
   letter-spacing: -0.01em;
 }
 
+/* Preserve the current caption above a question or a software keyboard.
+   The slide remains reachable from the timeline and the More menu. */
+@container (max-height: 24rem) {
+  [data-mobile-stage]:has(+ [data-answer-sheet="open"]) [data-page-strip],
+  [data-mobile-stage]:has(+ [data-answer-sheet="open"] :is(textarea, input):focus) [data-tour="transcript"] > form {
+    display: none;
+  }
+}
+
 /* --- Motion utilities ----------------------------------------------------- */
 
 /*

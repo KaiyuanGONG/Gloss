@@ -86,7 +86,8 @@ export function attachInviteAdmin(app, {
   });
   // Each file is named relative to its folder: a folder above it whose name
   // starts with a dot (an install under ~/.local, say) is then not refused.
-  const assets = { "app.mjs": "./invite-admin-ui/", "styles.css": "./invite-admin-ui/", "favicon.svg": "../public/" };
+  const assets = { "app.mjs": "./invite-admin-ui/", "styles.css": "./invite-admin-ui/", "favicon.svg": "../public/",
+    "mail.mjs": "./invite-admin-ui/", "diagnostics.mjs": "./invite-admin-ui/" };
   for (const [name, folder] of Object.entries(assets)) {
     const root = fileURLToPath(new URL(folder, import.meta.url));
     const type = name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
@@ -109,6 +110,7 @@ export function attachInviteAdmin(app, {
       throw inviteError(400, "请选择编号有效的邀请。");
     res.json({ deleted: store.deleteRevokedInvites(ids) });
   });
+  app.use(api + "/mail/templates", express.json({ limit: "24kb", inflate: false }));
   app.use(api, express.json({ limit: "2kb", inflate: false }));
   trialApplications?.registerAdmin(app, api);
   app.post(api + "/login", (req, res) => {
@@ -130,6 +132,7 @@ export function attachInviteAdmin(app, {
   });
   app.get(api + "/overview", async (_req, res) => res.json({
     ...store.overview(),
+    diagnostics: store.diagnostics?.summary() ?? null,
     openrouter: await openRouterStatus(),
     upstreamErrors: upstreamErrors?.() ?? [],
     gateRejections: gateRejections?.() ?? null,
@@ -137,6 +140,7 @@ export function attachInviteAdmin(app, {
     defaultLimits: store.getAllDefaultLimits(),
     pricing: pricing?.() ?? null,
   }));
+  app.get(api + "/diagnostics", (req, res) => res.json(store.diagnostics.list(req.query)));
   app.post(api + "/default-limits", (req, res) => {
     const { profile, limits } = req.body ?? {};
     if (profile !== undefined && profile !== "" && profile !== issueProfile && profile !== "mainland")
@@ -150,11 +154,12 @@ export function attachInviteAdmin(app, {
   const describeInvite = ({ policy, codeHash, applicationId, ...item }) => ({
     ...item,
     ...modelSummary(item.profile ?? "default", policy),
+    mailRecipient: trialApplications?.center.recipient(item.id),
     canCopyLink: Boolean(resolveInviteLink({ ...item, codeHash, applicationId })),
   });
   app.get(api + "/invitations", (req, res) => {
-    const { before, q, profile, status } = req.query;
-    const result = store.listInvites({ before, q, profile, status, includeUsage: true, includeLinkMeta: Boolean(signingSecret) });
+    const { before, q, profile, status, attention } = req.query;
+    const result = store.listInvites({ before, q, profile, status, attention, includeUsage: true, includeLinkMeta: Boolean(signingSecret) });
     res.json({ ...result, items: result.items.map(describeInvite) });
   });
   app.get(api + "/invitations/revoked-ids", (req, res) => {
@@ -165,7 +170,7 @@ export function attachInviteAdmin(app, {
     if (!invitationIdPattern.test(req.params.id)) throw inviteError(400, "邀请编号无效。");
     const item = store.getInvite(req.params.id, { includeLinkMeta: Boolean(signingSecret) });
     if (!item) throw inviteError(404, "找不到这份邀请。");
-    res.json(describeInvite(item));
+    res.json({ ...describeInvite(item), adjustments: store.adjustmentHistory(item.id) });
   });
   app.post(api + "/invitations/:id/link", (req, res) => {
     const { id } = req.params;
@@ -202,20 +207,37 @@ export function attachInviteAdmin(app, {
     }));
     res.status(201).json(count === 1 ? items[0] : { items });
   });
-  app.post(api + "/invitations/:id/adjust", (req, res) => {
+  function adjustment(req, preview = false) {
     const { id } = req.params;
     const { requestId, label } = req.body ?? {};
-    if (!invitationIdPattern.test(id) || typeof requestId !== "string" || !requestIdPattern.test(requestId))
+    if (!invitationIdPattern.test(id) || (!preview && (typeof requestId !== "string" || !requestIdPattern.test(requestId))))
       throw inviteError(400, "无效的邀请或操作编号。");
     if (label !== undefined && (typeof label !== "string" || Array.from(label.trim()).length > 80))
       throw inviteError(400, "受邀者备注最多 80 个字符。");
     const additions = {};
     for (const [key, maximum] of Object.entries(maxAddition)) {
-      const amount = req.body[key] ?? 0;
+      const amount = req.body?.[key] ?? 0;
       if (!Number.isSafeInteger(amount) || amount < 0 || amount > maximum) throw inviteError(400, "额度超出允许范围。");
       if (amount) additions[key] = amount;
     }
-    store.adjust(id, requestId.toLowerCase(), additions, label);
+    return { id, requestId: preview ? undefined : requestId.toLowerCase(), additions, label };
+  }
+  app.post(api + "/invitations/:id/adjust-preview", (req, res) => {
+    const { id, additions, label } = adjustment(req, true);
+    if (!trialApplications) throw inviteError(503, "邮件通知尚未启用。 / Mail is unavailable.");
+    res.json(trialApplications.center.preview(id, additions, label));
+  });
+  app.post(api + "/invitations/:id/adjust", async (req, res) => {
+    const { id, requestId, additions, label } = adjustment(req);
+    const { notify = false, previewToken } = req.body;
+    if (typeof notify !== "boolean" || (!notify && previewToken !== undefined))
+      throw inviteError(400, "通知选项无效。 / Invalid notification option.");
+    if (notify) {
+      if (!trialApplications) throw inviteError(503, "邮件通知尚未启用。 / Mail is unavailable.");
+      const mail = await trialApplications.center.adjust(id, requestId, additions, label, previewToken);
+      return res.json({ ok: true, mail });
+    }
+    store.adjust(id, requestId, additions, label);
     res.json({ ok: true });
   });
   app.post(api + "/invitations/:id/revoke", (req, res) => {

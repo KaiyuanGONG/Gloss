@@ -17,6 +17,7 @@ import {
 import { createSessionStore } from "./session-journal.mjs";
 import {
   abortCloudRequests,
+  captureChatRoute,
   fetchCloudResource,
   chat,
   invalidateCatalog,
@@ -27,6 +28,7 @@ import {
 } from "./llm.mjs";
 import { checkProvider, createProvider, deleteProvider, updateProvider } from "./providers.mjs";
 import { inviteUsage, redeemInvite } from "./redeem-invite.mjs";
+import { providerResponseError, sendInviteRequest } from "./openrouter.mjs";
 import { archiveInput, hasArchiveContent, openSession, writeSession } from "../src/lib/session-merge.mjs";
 import { roleDefault } from "../src/lib/providers.mjs";
 import { speechBus } from "../src/lib/speech/bus.mjs";
@@ -53,13 +55,14 @@ import {
   screenSystem,
   screenUser,
   slideText,
+  translationRepair,
 } from "./prompts.mjs";
 import { complete, completeJson, writeCheckpoint } from "./tasks.mjs";
 import { QUERY_SYSTEM, requireSearchSetup, searchWeb, setSearch, webResultsText } from "./web-search.mjs";
 import {
   allMeetings,
   archiveMeeting,
-  compactMeeting,
+  includeCurrentMeeting,
   deleteMeeting,
   deleteMeetingAudio,
   getMeeting,
@@ -134,7 +137,7 @@ import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
 import { supportsOpenAiSpeech } from "../src/lib/providers.mjs";
 import { sanitizeKeywords, toRealtimeUrl } from "../src/lib/speech/transcription-hints.mjs";
 import { speechLanguages } from "./transcription-languages.mjs";
-import { answerContinuation, answerBudget } from "./answer-continuation.mjs";
+import { answerContinuation, answerBudget, continuationSources } from "./answer-continuation.mjs";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -406,7 +409,8 @@ export function createApp() {
       ].filter(Boolean).join("\n");
       const preview = body.preview === true;
       const preceding = preview ? "" : text(body.preceding, 400);
-      const cacheKey = JSON.stringify([model, source, target, extra, context, input, preview, preceding]);
+      const repair = preview ? "" : translationRepair(body.repair);
+      const cacheKey = JSON.stringify([model, source, target, extra, context, input, preview, preceding, repair]);
       const hit = translations.get(cacheKey);
       if (hit) {
         send({
@@ -433,12 +437,13 @@ export function createApp() {
         context,
         preview,
         preceding,
+        repair,
         signal,
         send,
       });
       if (translations.size >= 500)
         translations.delete(translations.keys().next().value);
-      translations.set(cacheKey, { text: result.text, model: result.model });
+      if (result.text?.trim()) translations.set(cacheKey, { text: result.text, model: result.model });
       send({ type: "done", ...result, text: undefined });
     }),
   );
@@ -479,7 +484,7 @@ export function createApp() {
   });
 
   // Questions about the meeting: detected in speech or typed by the user.
-  app.post("/api/ask", streamRoute(async (body, send, signal) => {
+  app.post("/api/ask", streamRoute(async (body, send, signal, { ui }) => {
     const question = text(body.question, 3000);
     if (!question) throw new Error("请输入问题。");
     const started = performance.now();
@@ -489,6 +494,8 @@ export function createApp() {
     const mode = ["explain", "addressed"].includes(body.mode) ? body.mode : "reply";
     const deep = body.deep === true;
     const model = deep ? config.deepModel : config.qaModel;
+    const checkRoute = captureChatRoute(model, config);
+    const checkQueryRoute = searchRoute && captureChatRoute(config.qaModel, config);
     const entries = parseMemory(body.memory);
     const notes = parseNotes(body.notes);
     const memory = memoryChunks(
@@ -511,13 +518,13 @@ export function createApp() {
     const referenceDocs = body.allowBuiltin === true
       ? allDocs
       : allDocs.filter((d) => !d.builtin);
-    const { hits, mode: retrievalMode } = await retrieve(
-      referenceDocs,
-      question,
-      recent,
-      signal,
-      deep ? undefined : 300,
-    );
+    const references = continuation
+      ? continuationSources(body.continuation, referenceDocs)
+      : await retrieve(referenceDocs, question, recent, signal, deep ? undefined : 300);
+    if (!references) throw new Error(ui === "en"
+      ? "A cited document was changed or removed. Please ask again."
+      : "原回答引用的资料已更改或删除。请重新提问。");
+    const { hits, mode: retrievalMode } = references;
     send({ type: "sources", sources: hits, retrievalMode });
     // Web search, only when asked for this question: one short query to the
     // search service; a failed search leaves the answer to the meeting and the documents.
@@ -530,6 +537,7 @@ export function createApp() {
         try {
           const written = await complete({
             model: config.qaModel,
+            checkRoute: checkQueryRoute,
             priority: "live",
             system: QUERY_SYSTEM,
             user: `RECENT WORDS: ${recent.slice(-800) || "(none)"}\nQUESTION: ${question}`,
@@ -577,6 +585,7 @@ export function createApp() {
     let firstDeltaMs;
     const result = await chat({
       model,
+      checkRoute,
       purpose: deep ? "deep" : "answer",
       effort: deep ? config.deepEffort : config.qaEffort,
       priority: body.automatic === true ? "caption" : "live",
@@ -870,7 +879,9 @@ export function createApp() {
     const context = text(body.context, 400) || undefined;
     const meetingId = text(body.meetingId, 120) || undefined;
 
-    const fetchSession = (url, init) => fetchCloudResource(url, { ...init, signal: requestSignal(res) });
+    const fetchSession = (url, init) => fetchCloudResource(url, {
+      ...init, signal: AbortSignal.any([requestSignal(res), AbortSignal.timeout(10_000)]),
+    });
     const wrapSpeechError = (err) => {
       const spKind = err?.speechError?.kind;
       if (spKind === "auth" || spKind === "quota") return Object.assign(err, { kind: "config" });
@@ -887,7 +898,14 @@ export function createApp() {
       try {
         const session = await requestTrialRealtimeSession({
           gatewayUrl: invite.baseUrl,
-          fetch: fetchSession,
+          fetch: async (url, init) => {
+            const response = await sendInviteRequest(fetchSession, url, { ...init, redirect: "error" });
+            if ([401, 402, 403, 429].includes(response.status)) {
+              const payload = await response.json().catch(() => null);
+              throw providerResponseError(invite, response, payload?.error);
+            }
+            return response;
+          },
           inviteToken,
           engine,
           model,
@@ -1062,14 +1080,7 @@ export function createApp() {
     res.json({ ok: true });
   });
   // Past meetings: list, search, read, delete, keep the current one.
-  const withCurrent = (ui = "zh") => {
-    const saved = allMeetings();
-    const live = sessionStore.read();
-    const current = live?.utterances?.length
-      ? { ...compactMeeting(live, live.meetingId || "current_meeting", ui), current: true }
-      : null;
-    return current && !saved.some((m) => m.id === current.id) ? [current, ...saved] : saved;
-  };
+  const withCurrent = (ui = "zh") => includeCurrentMeeting(allMeetings(), sessionStore.read(), ui);
   const dateOf = (at) => new Date(at).toLocaleDateString("en-CA");
   // A passage of a meeting as a source: what the page needs to label it in
   // its own language and to open it (a sentence, a screen, the meeting in progress).
@@ -1108,8 +1119,13 @@ export function createApp() {
     const current = sessionStore.read();
     const draftWrite = req.body?.draftWrite;
     const session = archiveInput(current, id, req.body?.session ?? {}, draftWrite);
-    const options = { saveScreens: req.body?.saveScreens === true, ui: res.locals.english ? "en" : "zh" };
-    if (req.body?.allowEmpty && !hasArchiveContent(session)) {
+    const checkpointOnly = req.body?.checkpointOnly === true;
+    const options = {
+      saveScreens: req.body?.saveScreens === true, ui: res.locals.english ? "en" : "zh",
+      checkpointOnly, finalizeScreens: !checkpointOnly && req.body?.saveScreens === false,
+      audioStartAt: !checkpointOnly && Number.isFinite(req.body?.audioStartAt) ? req.body.audioStartAt : undefined,
+    };
+    if (req.body?.allowEmpty && !hasArchiveContent(session) && !Number.isFinite(options.audioStartAt)) {
       if (current?.meetingId === id && !req.body.checkpointOnly)
         await sessionStore.flush({ ...current, _archive: { ...options, waiting: true } });
       return res.json({ id, empty: true });
@@ -1402,6 +1418,17 @@ export function createApp() {
     if (res.headersSent) return next(error);
     console.warn(redact(`${req.method} ${req.path}: ${error.message}`));
     const { status, body } = describeError(error, `${req.method} ${req.path}`);
+    // Keep retry and quota signals intact across the HTTP boundary without
+    // copying untrusted provider response bodies or arbitrary headers.
+    const speech = req.path === "/api/speech/realtime-session" || req.path === "/api/transcribe";
+    if (speech && [401, 402, 403, 408, 429, 500, 502, 503, 504, 529].includes(error.status)) {
+      if (/^INVITE_[A-Z_]{1,60}$/.test(error.code)) body.code = error.code;
+      if (Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0) {
+        body.retryAfterMs = Math.ceil(error.retryAfterMs);
+        res.set("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
+      }
+      return res.status(error.status).json(body);
+    }
     res.status(status).json(body);
   });
   return app;

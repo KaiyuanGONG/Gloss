@@ -7,6 +7,7 @@ import {
   alwaysLocal,
   dataRoutes,
   describeMode,
+  diagnosticStorageNote,
   describeRoute,
   jobLabel,
   localSpeechModelsNote,
@@ -73,6 +74,7 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
   const { lang, tr: t } = useTr();
   const env = useRouteEnv();
   const { mode, routes } = dataRoutes(config, env);
+  const diagnostics = mode === "trial" ? diagnosticStorageNote(activeInvite(config), lang) : "";
   const link = "font-medium text-brand underline-offset-2 hover:underline";
   return (
     <>
@@ -81,6 +83,7 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
           <span className="font-semibold">{modeLabel(mode, lang)}</span>
           {lang === "en" ? ". " : "。"}
           {describeMode(mode, lang, activeInvite(config))}
+          {diagnostics && <span className="mt-1 block text-[13px] leading-5" data-diagnostic-storage>{diagnostics}</span>}
         </span>
       </Callout>
       <Group

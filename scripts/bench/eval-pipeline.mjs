@@ -1025,6 +1025,16 @@ export async function evaluatePipeline(options = {}) {
         const eventCursor = meta.monoMs;
         eventQueue = eventQueue.then(async () => {
           currentCursorMonoMs = eventCursor;
+          // Match the coordinator's empty-final rule before a silent model
+          // reply can claim a speaker, supersede a live row or get translated.
+          if (event.type === "final" && !event.text?.trim()) {
+            if (event.source === "refine" || (mode === "dual" && event.source === "chunk")) {
+              assembler.finishLive(event.segmentId);
+            } else {
+              assembler.discardPartial(event.segmentId);
+            }
+            return;
+          }
           const spkRef = await resolveSpeakerForSegment(event);
           assembler.push(event, spkRef, { channel });
         });
@@ -1035,6 +1045,8 @@ export async function evaluatePipeline(options = {}) {
 
   currentCursorMonoMs = durationMs;
   assembler.flush();
+  // Flush any debounce waiting for the continuation of a short utterance.
+  await assembler.drainTranslations();
 
   // Wait for every queued TranslationService call AND its `.then(applyTranslation)` microtask.
   while (pendingTranslations.size > 0) {

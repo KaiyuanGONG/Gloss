@@ -2,7 +2,7 @@
 
 import { CJK_CHAR } from "../languages.mjs";
 import { speechBus } from "./bus.mjs";
-import { isDownstreamReady } from "./defaults.mjs";
+import { DEFAULT_GATE_POLICY, isDownstreamReady } from "./defaults.mjs";
 
 export { isDownstreamReady };
 
@@ -20,6 +20,7 @@ export const DEFAULT_MERGE_GAP_MS = 1200;
 export const DEFAULT_REFINE_REUSE_THRESHOLD = 0.15;
 
 const TERMINAL_PUNCT = /[.?!。？！]/;
+const NUMBERED_SEGMENT = /^(.+:(?:mic|system):)(\d+)$/;
 const CLOSING_TRAIL = /["')\]”’）」』】]/;
 const TOKEN_LEFT_BOUNDARY = /[\s(["'“‘（【「『,;:`，；：]/;
 const CJK_WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}　-〿＀-￯]/u;
@@ -28,7 +29,7 @@ const CJK_WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 const NO_SPLIT_ABBREVS = new Set([
   "mr", "mrs", "ms", "dr", "prof", "st", "rev", "gen", "col", "lt", "sgt",
   "capt", "gov", "sen", "rep", "pres", "hon", "mme", "mlle", "messrs", "drs",
-  "m", "e.g", "i.e", "vs", "cf", "no", "nos", "fig", "eq", "vol", "pp", "ch",
+  "m", "e.g", "i.e", "vs", "cf", "nos", "fig", "eq", "vol", "pp", "ch",
   "sec", "ref", "refs", "dept", "est", "approx", "ca", "tel", "ext",
   "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct",
   "nov", "dec", "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri",
@@ -49,6 +50,26 @@ const CONTINUATION_FR =
   /\b(?:et|mais|ou|donc|ni|car|parce que|puisque|quand|lorsque|si|que|qui|pour|avec|sans|dans|sur|sous|entre|vers|chez|de|du|des|à|au|aux|jusqu'à|pendant|avant|après|alors|puis)$/i;
 const CONTINUATION_ZH =
   /(?:因为|所以|但是|但|不过|而且|并且|或者|以及|如果|虽然|尽管|关于|对于|通过|由于|因此|然后|接着|还有|比如|例如|的|在|把|被|给|从|向|往|对|和|与|跟)$/u;
+
+// ASR often adds a period at a breath, even before the verb. A lone modal
+// reply ("I would.") or a question is not enough evidence to join turns.
+const HANGING_MODAL = /\b(?:what|how|where|why|when|which)\s+(?:I|you|we|they|he|she|it)\s+(?:would|will|could|can|might|should)\.$/i;
+function unfinishedEnglish(text) {
+  return /^(?:I|This|Then)\.$/i.test(text) || HANGING_MODAL.test(text);
+}
+// A missing period alone is not evidence that a refinement was truncated.
+export function danglingOpening(text) {
+  const phrase = text.trim().replace(/[.,…]+$/, "").trim();
+  return /\b(?:the|a|an|of|into|between|du|des|aux)$/i.test(phrase) || HANGING_MODAL.test(phrase + ".");
+}
+function resumesEnglish(left, right) {
+  if (!unfinishedEnglish(left) || !right) return false;
+  if (/^(?:is|was|do|does|can|will|would|should|could)\b.*\?$/i.test(right)) return false;
+  if (/^I\.$/i.test(left)) return /^(?:am|was|have|had|think|believe|mean|want|need|know|can|will|would|could|should|don't|didn't)\b/i.test(right);
+  if (/^this\.$/i.test(left)) return /^(?:is|was|has|means|shows|gives|tells|makes|looks|explains|suggests|can|will|would|could|should)\b/i.test(right);
+  if (/^then\.$/i.test(left)) return /^(?:I|we|they|he|she|you|it|there|the)\b/i.test(right);
+  return /^(?:do|be|have|get|say|see|expect|think|feel|make|use|need|want|call|find|look|happen|choose|predict|learn|go|like)\b/i.test(right);
+}
 
 const FILLER_WORDS = new Set([
   "uh", "uhh", "um", "umm", "er", "erm", "ah", "ahh", "eh", "hmm", "hm",
@@ -156,6 +177,16 @@ export function splitSentences(text, { stableChars, isFinal = true } = {}) {
       const { token, start: tokenStart } = leftTokenAt(src, i);
       const lower = token.toLowerCase();
 
+      // "No. We disagree." is a reply, while "No. 42" is a number.
+      if (lower === "no") {
+        const nextCh = nextContentChar(src, punctEnd);
+        if (!nextCh && !isFinal) break;
+        if (/\d/.test(nextCh)) {
+          i = punctEnd;
+          continue;
+        }
+      }
+
       if (NO_SPLIT_ABBREVS.has(lower)) {
         i = punctEnd;
         continue;
@@ -223,12 +254,15 @@ export function endsWithContinuation(text) {
  */
 export function joinSegmentText(prevText, nextText) {
   let left = String(prevText ?? "").trim();
-  const right = String(nextText ?? "").trim();
+  let right = String(nextText ?? "").trim();
   if (!left) return { text: right, prevLength: 0, joiner: "" };
   if (!right) return { text: left, prevLength: left.length, joiner: "" };
 
   const leftNoTrail = left.replace(/["')\]”’）」』】]+$/u, "");
-  if (leftNoTrail === left && /[.。]$/.test(left) && endsWithContinuation(left)) {
+  if (resumesEnglish(left, right)) {
+    left = left.slice(0, -1);
+    if (/^[A-Z][a-z]/.test(right)) right = right[0].toLowerCase() + right.slice(1);
+  } else if (leftNoTrail === left && /[.。]$/.test(left) && endsWithContinuation(left)) {
     left = left.slice(0, -1).trimEnd();
   }
 
@@ -469,6 +503,15 @@ export function termsConsistent(textA, textB, glossary = []) {
   return true;
 }
 
+// One changed word can reverse a long sentence despite a low edit distance.
+function negations(text) {
+  return (String(text).toLowerCase().replace(/[‘’]/g, "'")
+    .match(/\b(?:no|not|never|neither|nor|none|cannot|nobody|nothing|nowhere|without|[a-z]+n't|pas|jamais|aucune?|sans|rien)\b|[不未无無没沒别別勿非]/g) ?? []).join(" ");
+}
+
+// Only an immediately following reference is reconsidered on refinement.
+const LEADING_REFERENCE = /^(?:(?:it|its|they|their|he|his|she|her|this|that|these|those|il|elle|ils|elles|ceci|cela|ça)\b|(?:他|她|它|这|這|那|该|該))/iu;
+
 /**
  * Checks whether an existing translation from `oldText` can be reused verbatim
  * for `newText` after a refinement pass.
@@ -481,7 +524,13 @@ export function canReuseRowTranslation(
   newText,
   { threshold = DEFAULT_REFINE_REUSE_THRESHOLD, glossary = [] } = {},
 ) {
-  if (wordEditRatio(oldText, newText) > threshold) return false;
+  const ratio = wordEditRatio(oldText, newText);
+  if (ratio > threshold) return false;
+  // The same "not" can now qualify a different object or action. Ignore
+  // punctuation, case and fillers, but no lexical edits in a negated clause.
+  const previous = negations(oldText);
+  if (previous !== negations(newText) || (previous && ratio > 0)) return false;
+  if (/[?？]/.test(oldText) !== /[?？]/.test(newText)) return false;
   if (!numbersConsistent(oldText, newText)) return false;
   if (!termsConsistent(oldText, newText, glossary)) return false;
   return true;
@@ -570,6 +619,33 @@ function snapshotRow(row) {
 }
 
 /**
+ * When refinement only adds sentence breaks, the first piece owns the
+ * original DOM row even if a much longer suffix would win by edit distance.
+ * Require every row to match in order. New words need the normal aligner.
+ * @param {CaptionRow[]} oldRows
+ * @param {{ text: string }[]} newDescs
+ */
+function alignSentenceSplits(oldRows, newDescs) {
+  const body = text => text.trim().toLowerCase().replace(/[.?!。？！]+$/u, "");
+  const pairs = [];
+  let j = 0;
+  for (let i = 0; i < oldRows.length; i++) {
+    let remaining = body(oldRows[i].text);
+    if (!remaining) return null;
+    const first = j;
+    while (remaining) {
+      if (j === newDescs.length) return null;
+      const piece = body(newDescs[j].text);
+      if (!piece || !remaining.startsWith(piece)) return null;
+      remaining = remaining.slice(piece.length).trimStart();
+      pairs.push({ oldIdx: j === first ? i : null, newIdx: j, split: Boolean(remaining) });
+      j++;
+    }
+  }
+  return j === newDescs.length ? pairs : null;
+}
+
+/**
  * Monotonically pairs `oldRows` and `newDescs` so refine edits update rows in
  * place without jumping or duplicating translations.
  * @param {CaptionRow[]} oldRows
@@ -579,6 +655,10 @@ function alignRefineRows(oldRows, newDescs) {
   const m = oldRows.length;
   const n = newDescs.length;
   if (m === 0 || n === 0) return [];
+  if (n > m) {
+    const splits = alignSentenceSplits(oldRows, newDescs);
+    if (splits) return splits;
+  }
 
   /** @type {number[][]} */
   const sim = Array.from({ length: m }, (_, i) =>
@@ -665,9 +745,10 @@ export class TranscriptAssembler {
   /**
    * @param {{
    *   bus?: { emit: (topic: string, payload: CaptionRow) => void } | null,
-   *   onCaption?: (row: CaptionRow, meta: { action: "created" | "updated" | "removed", needsTranslation: boolean, reusedTranslation: boolean }) => void,
+   *   onCaption?: (row: CaptionRow, meta: { action: "created" | "updated" | "removed", needsTranslation: boolean, reusedTranslation: boolean, translationDraft?: string }) => void,
    *   onTranslate?: (request: TranslationRequest, row: CaptionRow) => void | Promise<void>,
    *   translationService?: { translate: (req: TranslationRequest) => Promise<TranslationState> },
+   *   shouldTranslate?: (text: string, row: CaptionRow) => boolean,
    *   sourceLang?: string,
    *   targetLang?: string,
    *   glossary?: { term: string, translation?: string, aliases?: string[] }[],
@@ -683,6 +764,7 @@ export class TranscriptAssembler {
     this.onCaption = options.onCaption;
     this.onTranslate = options.onTranslate;
     this.translationService = options.translationService;
+    this.shouldTranslate = options.shouldTranslate;
     this.sourceLang = options.sourceLang ?? "en";
     this.targetLang = options.targetLang ?? "zh";
     this.glossary = Array.isArray(options.glossary) ? [...options.glossary] : [];
@@ -696,7 +778,7 @@ export class TranscriptAssembler {
     this.#nextGroupSeq = 1;
     /** @type {CaptionRow[]} */
     this.#rows = [];
-    /** @type {Map<string, { index: number, translatedSource?: string }>} */
+    /** @type {Map<string, { index: number, translatedSource?: string, antecedent?: string, pendingSpan?: AudioSpan }>} */
     this.#rowMeta = new Map();
     /** @type {Map<string, { id: string, channel: string, groupId: string, text: string, span: AudioSpan, rev: number, stableChars: number, isEnded: boolean, isFinalSource: boolean, source: "stream" | "chunk" | "refine" | "local", speakerRef: SpeakerRef }>} */
     this.#segments = new Map();
@@ -714,6 +796,7 @@ export class TranscriptAssembler {
   #groups;
   #lastGroupByChannel;
   #translations = new Map();
+  #pendingFragments = new Map();
   #superseded = new Set();
 
   /** @param {{ term: string, translation?: string, aliases?: string[] }[]} glossary */
@@ -736,6 +819,13 @@ export class TranscriptAssembler {
   /** @returns {CaptionRow[]} */
   getRows() {
     return this.#rows.map(snapshotRow);
+  }
+
+  /** @param {string} segmentId */
+  getStableLiveDraft(segmentId) {
+    const seg = this.#segments.get(segmentId);
+    if (seg?.source !== "stream" || seg.isEnded || !seg.stableChars) return;
+    return { text: seg.text.slice(0, seg.stableChars), span: { ...seg.span } };
   }
 
   /** @param {string} rowId @returns {CaptionRow | undefined} */
@@ -795,7 +885,23 @@ export class TranscriptAssembler {
   }
 
   /** @param {CaptionRow} row */
-  #triggerTranslation(row) {
+  #triggerTranslation(row, immediate = false) {
+    clearTimeout(this.#pendingFragments.get(row.id));
+    this.#pendingFragments.delete(row.id);
+    if (!immediate && (this.translationService || this.onTranslate) &&
+        (this.sourceLang === "en" || this.sourceLang === "auto") && unfinishedEnglish(row.text)) {
+      // Show the original immediately, but allow a nearby continuation to
+      // replace it before asking the translator to guess at a fragment.
+      const source = row.text;
+      this.#translations.get(row.id)?.controller.abort();
+      this.#pendingFragments.set(row.id, setTimeout(() => {
+        this.#pendingFragments.delete(row.id);
+        if (row.text === source && row.status !== "partial" && this.#rowMeta.has(row.id)) {
+          this.#triggerTranslation(row, true);
+        }
+      }, 750));
+      return;
+    }
     const meta = this.#rowMeta.get(row.id);
     if (meta) meta.translatedSource = row.text;
     const request = {
@@ -810,17 +916,42 @@ export class TranscriptAssembler {
           : { term: g.term },
       ),
     };
+    if (meta) meta.antecedent = LEADING_REFERENCE.test(row.text) ? request.context.at(-1)?.slice(-400) : undefined;
     this.onTranslate?.(request, snapshotRow(row));
     if (this.translationService) {
       this.#translations.get(row.id)?.controller.abort();
       const controller = new AbortController();
       const sourceText = row.text;
+      // Drafts go only to the display callback, never the canonical row,
+      // caption bus, translation reuse or downstream consumers.
+      let draft = "";
+      let settled = false;
+      const display = text => {
+        if (text === draft) return;
+        draft = text;
+        this.onCaption?.({ ...snapshotRow(row), text: sourceText }, {
+          action: "updated", needsTranslation: false, reusedTranslation: false, translationDraft: text,
+        });
+      };
+      const clear = () => {
+        settled = true;
+        display("");
+      };
+      controller.signal.addEventListener("abort", clear, { once: true });
+      // Even a synchronous transport must publish after the created row.
+      const onProgress = text => queueMicrotask(() => {
+        if (settled || row.text !== sourceText || row.status === "partial" ||
+            this.#translations.get(row.id)?.controller !== controller) return;
+        display(text);
+      });
       const task = this.translationService
-        .translate({ ...request, signal: controller.signal })
+        .translate({ ...request, signal: controller.signal, onProgress })
         .then((state) => {
+          clear();
           if (!controller.signal.aborted) this.applyTranslation(row.id, state);
         })
         .catch(() => {
+          clear();
           if (!controller.signal.aborted) this.applyTranslation(row.id, {
             status: "error",
             sourceText,
@@ -829,6 +960,7 @@ export class TranscriptAssembler {
           });
         })
         .finally(() => {
+          controller.signal.removeEventListener("abort", clear);
           if (this.#translations.get(row.id)?.controller === controller) this.#translations.delete(row.id);
         });
       this.#translations.set(row.id, { controller, task });
@@ -836,11 +968,17 @@ export class TranscriptAssembler {
   }
 
   cancelTranslations() {
+    for (const timer of this.#pendingFragments.values()) clearTimeout(timer);
+    this.#pendingFragments.clear();
     for (const { controller } of this.#translations.values()) controller.abort();
     this.#translations.clear();
   }
 
   drainTranslations() {
+    for (const id of [...this.#pendingFragments.keys()]) {
+      const row = this.#rows[this.#rowMeta.get(id)?.index ?? -1];
+      if (row && row.status !== "partial") this.#triggerTranslation(row, true);
+    }
     return Promise.allSettled(Array.from(this.#translations.values(), ({ task }) => task));
   }
 
@@ -884,25 +1022,22 @@ export class TranscriptAssembler {
       return [];
     }
     const targetIds = new Set(relabel.segmentIds);
+    const manual = relabel.reason === "user";
+    const matches = ref => (manual || ref.source !== "user") && (!ref.id || ref.id === relabel.from);
+    const updated = ref => {
+      if (manual) return { ...ref, ...relabel.speakerRef, id: relabel.to, source: "user", confirmed: true };
+      if (relabel.speakerRef) return normalizeSpeakerRef({ ...relabel.speakerRef, id: relabel.to });
+      return { ...ref, id: relabel.to, confirmed: true };
+    };
     for (const segId of targetIds) {
       const seg = this.#segments.get(segId);
-      if (seg && (!seg.speakerRef.id || seg.speakerRef.id === relabel.from)) {
-        seg.speakerRef = {
-          ...seg.speakerRef,
-          id: relabel.to,
-          confirmed: true,
-        };
-      }
+      if (seg && matches(seg.speakerRef)) seg.speakerRef = updated(seg.speakerRef);
     }
     const changed = [];
     for (const row of this.#rows) {
       if (!row.segmentIds.some((id) => targetIds.has(id))) continue;
-      if (!row.speakerRef.id || row.speakerRef.id === relabel.from) {
-        row.speakerRef = {
-          ...row.speakerRef,
-          id: relabel.to,
-          confirmed: true,
-        };
+      if (matches(row.speakerRef)) {
+        row.speakerRef = updated(row.speakerRef);
         changed.push(this.#emitCaption(row, "updated"));
       }
     }
@@ -928,9 +1063,14 @@ export class TranscriptAssembler {
       const meta = this.#rowMeta.get(rowId);
       const row = this.#rows[meta?.index ?? -1];
       if (!row || (row.status !== "partial" && !(forceFinal && row.status === "closed"))) continue;
+      if (meta.pendingSpan) {
+        row.span = meta.pendingSpan;
+        row.wall = this.#toWall(row.span);
+        delete meta.pendingSpan;
+      }
       row.status = nextStatus;
       const alreadyTranslated = meta?.translatedSource === row.text || row.translation?.sourceText === row.text;
-      const needsTranslation = !alreadyTranslated && Boolean(row.text.trim());
+      const needsTranslation = !alreadyTranslated && Boolean(row.text.trim()) && this.shouldTranslate?.(row.text, row) !== false;
       if (needsTranslation) {
         this.#triggerTranslation(row);
       }
@@ -997,7 +1137,7 @@ export class TranscriptAssembler {
   /**
    * Evaluates whether a new segment should merge into `prevGroup`.
    * @param {{ id: string, channel: string, segmentIds: string[], rowIds: string[] }} prevGroup
-   * @param {{ channel: string, span: AudioSpan, speakerRef: SpeakerRef }} nextSeg
+   * @param {{ id: string, channel: string, span: AudioSpan, speakerRef: SpeakerRef, text: string }} nextSeg
    */
   #canMergeInto(prevGroup, nextSeg) {
     if (!prevGroup || prevGroup.channel !== nextSeg.channel) return false;
@@ -1007,13 +1147,24 @@ export class TranscriptAssembler {
     if (nextSeg.span.start < prevSeg.span.start) return false;
     const gap = nextSeg.span.start - prevSeg.span.end;
     if (gap > this.mergeGapMs) return false;
+    // Both native engines number the same gate segments. A short gap can
+    // contain a missed draft whose batch result still needs its own slot.
+    const previous = NUMBERED_SEGMENT.exec(prevSeg.id);
+    const next = NUMBERED_SEGMENT.exec(nextSeg.id);
+    if (previous && next && previous[1] === next[1] && Number(next[2]) !== Number(previous[2]) + 1) return false;
     if (!sameSpeaker(prevSeg.speakerRef, nextSeg.speakerRef, prevSeg.channel, nextSeg.channel)) {
       return false;
     }
     const lastRowId = prevGroup.rowIds.at(-1);
-    const lastRow = lastRowId ? this.#rows[this.#rowMeta.get(lastRowId)?.index ?? -1] : null;
+    const lastMeta = this.#rowMeta.get(lastRowId);
+    const lastRow = this.#rows[lastMeta?.index ?? -1];
+    // If punctuation never arrives, respect the next actual gate boundary
+    // instead of repeatedly rewriting and translating the entire monologue.
+    const lastSpan = lastMeta?.pendingSpan ?? lastRow?.span;
+    if (lastSpan && lastSpan.end - lastSpan.start >= DEFAULT_GATE_POLICY.softMaxMs) return false;
     const tailText = lastRow?.text ?? prevSeg.text;
-    return endsWithContinuation(tailText);
+    return endsWithContinuation(tailText) || (gap <= 650 && gap >= -250 &&
+      (this.sourceLang === "en" || this.sourceLang === "auto") && resumesEnglish(tailText, nextSeg.text.trim()));
   }
 
   /**
@@ -1136,12 +1287,13 @@ export class TranscriptAssembler {
     }
     const oldRows = this.#rows.slice(insertAt, insertAt + group.rowIds.length);
 
-    /** @type {{ oldRow: CaptionRow | null, desc: typeof descriptors[number] | null }[]} */
+    /** @type {{ oldRow: CaptionRow | null, desc: typeof descriptors[number] | null, split?: boolean }[]} */
     let mapping;
     if (isRefineUpdate && oldRows.length && descriptors.length) {
-      mapping = alignRefineRows(oldRows, descriptors).map(({ oldIdx, newIdx }) => ({
+      mapping = alignRefineRows(oldRows, descriptors).map(({ oldIdx, newIdx, split = false }) => ({
         oldRow: oldIdx !== null ? oldRows[oldIdx] : null,
         desc: newIdx !== null ? descriptors[newIdx] : null,
+        split,
       }));
     } else {
       const maxLen = Math.max(oldRows.length, descriptors.length);
@@ -1156,11 +1308,15 @@ export class TranscriptAssembler {
     /** @type {{ row: CaptionRow, action: "created" | "updated", needsTranslation: boolean, reusedTranslation: boolean }[]} */
     const pendingEmits = [];
     /** @type {CaptionRow[]} */
+    const revised = [];
+    /** @type {CaptionRow[]} */
     const removedRows = [];
 
     for (const pair of mapping) {
       if (pair.oldRow && !pair.desc) {
         removedRows.push(pair.oldRow);
+        clearTimeout(this.#pendingFragments.get(pair.oldRow.id));
+        this.#pendingFragments.delete(pair.oldRow.id);
         this.#translations.get(pair.oldRow.id)?.controller.abort();
         this.#rowMeta.delete(pair.oldRow.id);
         continue;
@@ -1203,11 +1359,19 @@ export class TranscriptAssembler {
       const prevSpk = row.speakerRef;
 
       const textChanged = prevText !== desc.text;
+      if (isRefineUpdate && textChanged && prevStatus !== "partial" && desc.status !== "partial") {
+        revised.push(row);
+      }
       const statusChanged = prevStatus !== desc.status;
+      // Character-based timing estimates drift as every new word arrives.
+      // Keep them internally for flush(). Only resync a provisional timestamp
+      // early if the next sentence would otherwise sort ahead of this one.
+      const next = descriptors[nextGroupRows.length + 1];
+      const wouldReorder = next && prevSpan.start >= next.span.start;
+      const spanChanged = prevSpan.start !== desc.span.start || prevSpan.end !== desc.span.end;
       const metaChanged =
         prevSource !== desc.textSource ||
-        prevSpan.start !== desc.span.start ||
-        prevSpan.end !== desc.span.end ||
+        (spanChanged && (allSegmentsEnded || isRefineUpdate || wouldReorder)) ||
         prevSegIds.length !== desc.segmentIds.length ||
         prevSegIds.some((id, idx) => id !== desc.segmentIds[idx]) ||
         prevSpk.id !== desc.speakerRef.id ||
@@ -1218,6 +1382,8 @@ export class TranscriptAssembler {
       let reusedTranslation = false;
 
       if (desc.status === "partial") {
+        clearTimeout(this.#pendingFragments.get(row.id));
+        this.#pendingFragments.delete(row.id);
         if (textChanged) this.#translations.get(row.id)?.controller.abort();
         if (textChanged && row.translation) delete row.translation;
         if (textChanged && meta.translatedSource) delete meta.translatedSource;
@@ -1229,12 +1395,13 @@ export class TranscriptAssembler {
         // Previously closed/final row updated by refine or extended merge.
         const baselineSource = row.translation?.sourceText ?? meta.translatedSource ?? prevText;
         const hadTranslation = Boolean(row.translation || meta.translatedSource);
-        if (!textChanged && hadTranslation) {
+        // A later sentence's deltas must not keep restarting this row's 750 ms timer.
+        if (!textChanged && (hadTranslation || this.#pendingFragments.has(row.id))) {
           reusedTranslation = false;
           needsTranslation = false;
         } else if (
-          isRefineUpdate &&
-          hadTranslation &&
+          isRefineUpdate && !pair.split &&
+          row.translation?.status === "final" &&
           canReuseRowTranslation(baselineSource, desc.text, {
             threshold: this.refineReuseThreshold,
             glossary: this.glossary,
@@ -1253,19 +1420,21 @@ export class TranscriptAssembler {
       row.text = desc.text;
       row.status = desc.status;
       row.textSource = desc.textSource;
-      row.span = desc.span;
-      row.wall = desc.wall;
       row.speakerRef = desc.speakerRef;
-
       nextGroupRows.push(row);
 
       if (textChanged || statusChanged || metaChanged || needsTranslation) {
+        row.span = desc.span;
+        row.wall = desc.wall;
+        delete meta.pendingSpan;
         pendingEmits.push({
           row,
           action: "updated",
           needsTranslation,
           reusedTranslation,
         });
+      } else {
+        meta.pendingSpan = spanChanged ? desc.span : undefined;
       }
     }
 
@@ -1275,12 +1444,45 @@ export class TranscriptAssembler {
       for (let i = insertAt; i < this.#rows.length; i++) this.#rowMeta.get(this.#rows[i].id).index = i;
     }
 
+    // A refinement can correct the referent while the next sentence stays
+    // identical. Use only its actual previous context, never new live deltas.
+    // Route the refresh through the ordinary cancellation and language checks.
+    for (const prior of revised) {
+      const next = this.#rows[this.#rowMeta.get(prior.id).index + 1];
+      if (!next || next.status === "partial" || !LEADING_REFERENCE.test(next.text)) continue;
+      const meta = this.#rowMeta.get(next.id);
+      if (!meta?.antecedent || !meta.translatedSource || (next.translation && next.translation.status !== "final")) continue;
+      if (canReuseRowTranslation(meta.antecedent, prior.text.trim().slice(-400), {
+        threshold: this.refineReuseThreshold, glossary: this.glossary,
+      })) continue;
+      const item = pendingEmits.find(entry => entry.row === next);
+      if (item?.needsTranslation) continue;
+      delete next.translation;
+      if (item) {
+        item.needsTranslation = true;
+        item.reusedTranslation = false;
+      } else {
+        pendingEmits.push({ row: next, action: "updated", needsTranslation: true, reusedTranslation: false });
+      }
+    }
+
     for (const removed of removedRows) {
       this.#emitCaption(removed, "removed");
     }
 
     const emitted = [];
     for (const item of pendingEmits) {
+      if (item.row.status !== "partial" && this.shouldTranslate?.(item.row.text, item.row) === false) {
+        // A refinement can change the detected language. Stop both the
+        // fragment timer and any in-flight result for the previous wording.
+        const id = item.row.id;
+        this.#translations.get(id)?.controller.abort();
+        clearTimeout(this.#pendingFragments.get(id));
+        this.#pendingFragments.delete(id);
+        delete item.row.translation;
+        delete this.#rowMeta.get(id).translatedSource;
+        item.needsTranslation = item.reusedTranslation = false;
+      }
       if (item.needsTranslation) {
         this.#triggerTranslation(item.row);
       }
@@ -1300,7 +1502,7 @@ export class TranscriptAssembler {
    * `CaptionRow`s in place.
    * @param {EngineEvent} event
    * @param {SpeakerRef} [speakerRef]
-   * @param {{ channel?: ChannelId, matchBySpan?: boolean }} [meta]
+   * @param {{ channel?: ChannelId, matchBySpan?: boolean, replaceTruncatedRefine?: boolean }} [meta]
    * @returns {CaptionRow[]}
    */
   push(event, speakerRef, meta = {}) {
@@ -1314,6 +1516,9 @@ export class TranscriptAssembler {
       event.type === "final" ? event.speaker : undefined,
     );
     const text = String(event.text ?? "");
+    // An empty refinement is not a replacement, even for direct callers
+    // without the coordinator's rejection handler or with a different ID.
+    if (event.type === "final" && event.source === "refine" && !text.trim()) return [];
     const isEnded = event.type === "final";
     const source = event.type === "final" ? event.source : "stream";
     const isFinalSource = event.type === "final" ? this.#isFinalSource(event.source) : false;
@@ -1354,16 +1559,19 @@ export class TranscriptAssembler {
     }
 
     if (seg) {
-      // Revisions are local to an engine. A late live result never supersedes a refine.
-      if (seg.source === "refine" && (source !== "refine" || event.rev <= seg.rev)) return [];
+      // Revisions are local to an engine. The pipeline can explicitly select
+      // a complete live final when the second pass returned only a fragment.
+      const repair = meta.replaceTruncatedRefine === true && seg.source === "refine" &&
+        event.type === "final" && event.source === "stream";
+      if (!repair && seg.source === "refine" && (source !== "refine" || event.rev <= seg.rev)) return [];
       // Ignore stale partial revisions or partial arriving after segment already ended.
       if (event.type === "partial" && (seg.isEnded || event.rev < seg.rev)) {
         return [];
       }
-      if (event.type === "final" && event.source !== "refine" && seg.isFinalSource && event.rev < seg.rev) {
+      if (!repair && event.type === "final" && event.source !== "refine" && seg.isFinalSource && event.rev < seg.rev) {
         return [];
       }
-      const isRefineUpdate = event.type === "final" && event.source === "refine";
+      const isRefineUpdate = repair || (event.type === "final" && event.source === "refine");
       seg.text = text;
       seg.span = { ...event.span };
       seg.rev = event.rev;
@@ -1371,7 +1579,8 @@ export class TranscriptAssembler {
       seg.isEnded = isEnded;
       seg.isFinalSource = seg.isFinalSource || isFinalSource;
       seg.source = source;
-      if (speakerRef || (event.type === "final" && event.speaker)) {
+      if ((speakerRef || (event.type === "final" && event.speaker)) &&
+          (seg.speakerRef.source !== "user" || normSpeaker.source === "user")) {
         seg.speakerRef = normSpeaker;
       }
       return group ? this.#reconcileGroup(group, isRefineUpdate) : [];
@@ -1381,7 +1590,7 @@ export class TranscriptAssembler {
     const prevGroupId = this.#lastGroupByChannel.get(channel);
     const prevGroup = prevGroupId ? this.#groups.get(prevGroupId) : undefined;
 
-    if (prevGroup && this.#canMergeInto(prevGroup, { channel, span: event.span, speakerRef: normSpeaker })) {
+    if (prevGroup && this.#canMergeInto(prevGroup, { id: event.segmentId, channel, span: event.span, speakerRef: normSpeaker, text })) {
       group = prevGroup;
       group.segmentIds.push(event.segmentId);
     } else {

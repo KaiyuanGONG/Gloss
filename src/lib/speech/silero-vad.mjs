@@ -17,11 +17,13 @@ export const SILERO_INPUT_SAMPLES = SILERO_WINDOW_SAMPLES + SILERO_CONTEXT_SAMPL
 export const SILERO_STATE_SHAPE = Object.freeze([2, 1, 128]);
 export const SILERO_STATE_SIZE = 2 * 1 * 128;
 export const SILERO_WINDOW_MS = (SILERO_WINDOW_SAMPLES / SILERO_SAMPLE_RATE) * 1000; // 32 ms
+// Ten missed windows still leave room for the capture worker's 500 ms flush.
+const INFERENCE_TIMEOUT_MS = 10 * SILERO_WINDOW_MS;
 
 export const SILERO_VAD_V5 = Object.freeze({
   id: "silero-vad-v5.1.2",
   name: "silero_vad_v5.onnx",
-  url: "https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx",
+  url: "/vad/silero-v5.1.2.onnx",
   size: 2_327_524,
   sha256: "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f",
   maxBytes: 4 * 1024 * 1024,
@@ -36,6 +38,11 @@ const ENERGY_FLOOR_RISE_S = 1.5;
 const ENERGY_FLOOR_FALL_S = 0.3;
 const ENERGY_STEADY_S = 2.5;
 const ENERGY_STEADY_RISE_S = 2.0;
+const ENERGY_ONSET_WINDOWS = 12; // 384 ms of background before a possible syllable
+const ENERGY_ONSET_HOLD_MS = 750;
+const ENERGY_FAINT_RMS = 0.0005;
+const ENERGY_PITCH_GAP_MS = 7 * SILERO_WINDOW_MS;
+const ENERGY_FAINT_HOLD_MS = 850;
 
 const CACHE_NAME = "gloss-vad-models-v1";
 const IDB_NAME = "gloss-vad-models";
@@ -400,9 +407,41 @@ const ease = (dt, tau) => 1 - Math.exp(-dt / tau);
 export function createEnergyVad() {
   let floor = ENERGY_FLOOR_MIN;
   let heardSec = 0;
+  let onsetBaseline = 0;
+  let holdMs = 0;
+  let pitchGapMs = 0;
+  let pitchedRms = 0;
+  let faintHoldMs = 0;
   /** @type {number[]} */
   let recent = [];
   const steadyWindows = Math.round(ENERGY_STEADY_S / (SILERO_WINDOW_MS / 1000));
+
+  /** @param {Float32Array} samples @param {number} rms */
+  function hasVoicePeriod(samples, rms) {
+    if (samples.length !== SILERO_WINDOW_SAMPLES) return false;
+    // Reject low hum, nearly pure tones and sharp impulses before the lag search.
+    let change = 0, peak = 0;
+    for (let i = 1; i < samples.length; i++) {
+      change += (samples[i] - samples[i - 1]) ** 2;
+      peak = Math.max(peak, Math.abs(samples[i]));
+    }
+    if (peak < 1.95 * rms || peak > 8 * rms || change < samples.length * rms * rms * 0.11 ** 2) return false;
+
+    // Correlate four-sample differences to suppress steady low-frequency fan
+    // noise. Reject short-period ringing before it can match at a multiple of
+    // its period. 46–200 samples at 16 kHz corresponds to about 80–350 Hz.
+    for (let lag = 14; lag <= 200; lag++) {
+      let cross = 0, power = 0;
+      for (let i = lag + 4; i < samples.length; i += 2) {
+        const a = samples[i] - samples[i - 4];
+        const b = samples[i - lag] - samples[i - lag - 4];
+        cross += a * b;
+        power += a * a + b * b;
+      }
+      if (power > 0 && 2 * cross >= 0.4 * power) return lag >= 46;
+    }
+    return false;
+  }
 
   /**
    * Score one PCM window and return `{ prob, level }` where `prob` maps threshold to 0.50.
@@ -417,7 +456,21 @@ export function createEnergyVad() {
     }
     const threshold = Math.max(ENERGY_BASE_THRESHOLD, floor * ENERGY_MULTIPLIER);
     const active = rms > threshold;
+    const quietThreshold = Math.max(ENERGY_BASE_THRESHOLD, threshold / 2);
     if (heardSec >= ENERGY_WARMUP_S) {
+      // When the floor has adapted to a loud room, a quieter voice can stay
+      // below 3x the floor. Require two elevated windows after a distinct rise
+      // before easing the relative threshold. Keep the absolute floor and the
+      // original noise estimator, so an isolated click cannot latch the gate.
+      if (recent.length >= ENERGY_ONSET_WINDOWS && rms >= quietThreshold && rms < threshold) {
+        if (onsetBaseline && rms >= 1.5 * onsetBaseline) holdMs = ENERGY_ONSET_HOLD_MS;
+        let baseline = 0;
+        for (let i = recent.length - ENERGY_ONSET_WINDOWS; i < recent.length; i++) baseline += recent[i];
+        baseline /= ENERGY_ONSET_WINDOWS;
+        onsetBaseline = rms >= 1.8 * baseline ? baseline : 0;
+      } else {
+        onsetBaseline = 0;
+      }
       if (!active) {
         const level = clampFloor(rms);
         floor += (level - floor) * ease(dt, level < floor ? ENERGY_FLOOR_FALL_S : ENERGY_FLOOR_RISE_S);
@@ -430,7 +483,22 @@ export function createEnergyVad() {
       }
     }
     heardSec += dt;
-    const ratio = threshold > 0 ? rms / threshold : 0;
+    // Quiet lectures can sit entirely below the ordinary energy threshold.
+    // Require two periodic windows with a syllable-like change in loudness
+    // (~2 dB) within 224 ms. The brief hold bridges unvoiced consonants.
+    pitchGapMs = Math.max(0, pitchGapMs - frameMs);
+    faintHoldMs = Math.max(0, faintHoldMs - frameMs);
+    if (floor < ENERGY_BASE_THRESHOLD / 2 && rms >= ENERGY_FAINT_RMS &&
+        rms < ENERGY_BASE_THRESHOLD && hasVoicePeriod(samples, rms)) {
+      if (pitchGapMs > 0 && Math.max(rms, pitchedRms) > 1.28 * Math.min(rms, pitchedRms)) {
+        faintHoldMs = ENERGY_FAINT_HOLD_MS;
+      }
+      pitchedRms = rms;
+      pitchGapMs = ENERGY_PITCH_GAP_MS;
+    }
+    const regularThreshold = holdMs > 0 ? quietThreshold : threshold;
+    const ratio = rms / (faintHoldMs > 0 ? Math.max(ENERGY_FAINT_RMS, floor * 0.65) : regularThreshold);
+    holdMs = Math.max(0, holdMs - frameMs);
     const prob = ratio / (ratio + 1);
     return { prob, level: rms };
   }
@@ -438,6 +506,11 @@ export function createEnergyVad() {
   function reset() {
     floor = ENERGY_FLOOR_MIN;
     heardSec = 0;
+    onsetBaseline = 0;
+    holdMs = 0;
+    pitchGapMs = 0;
+    pitchedRms = 0;
+    faintHoldMs = 0;
     recent = [];
   }
 
@@ -568,11 +641,16 @@ export function createVadGate(options = {}) {
   let initPromise = null;
   const download = new AbortController();
   let disposed = false;
+  /** @type {(() => void) | undefined} */
+  let cancelInference;
 
   let pending = new Float32Array(0);
   /** @type {MonoMs | null} */
   let pendingStartAt = null;
   let lastHealthAt = -Infinity;
+  let lastBoundary = 0;
+  let faintStart = -Infinity;
+  let lastFaint = -Infinity;
   let queue = Promise.resolve();
 
   /**
@@ -581,6 +659,7 @@ export function createVadGate(options = {}) {
    */
   function publish(event, bucket) {
     if (disposed) return;
+    if (event.type === "speech-end") lastBoundary = event.at;
     bus?.emit("gate", event);
     onEvent?.(event);
     bucket?.push(event);
@@ -614,7 +693,7 @@ export function createVadGate(options = {}) {
           numThreads: 1,
         });
         if (disposed) {
-          await session.dispose();
+          void session.dispose().catch(() => {});
           session = null;
           return { vad: activeVad, fallbackReason };
         }
@@ -624,7 +703,7 @@ export function createVadGate(options = {}) {
         activeVad = "energy";
         fallbackReason = error instanceof Error ? error.message : String(error);
         if (session) {
-          await session.dispose().catch(() => {});
+          void session.dispose().catch(() => {});
           session = null;
         }
       }
@@ -692,24 +771,54 @@ export function createVadGate(options = {}) {
         const energy = energyVad.score(window, SILERO_WINDOW_MS);
         let prob = energy.prob;
         const level = energy.level;
+        // A quiet onset can precede a confident decision by several syllables.
+        // Remember only timestamps. Continuous room noise has no recent onset.
+        if (level >= ENERGY_FAINT_RMS) {
+          if (windowAt - lastFaint > 240) faintStart = windowAt;
+          lastFaint = windowAt;
+        }
 
         if (activeVad === "silero" && session) {
+          const inference = session.infer(window);
+          let timer;
           try {
-            prob = await session.infer(window);
+            prob = await Promise.race([
+              inference,
+              new Promise((_, reject) => {
+                cancelInference = () => reject(new Error("Silero VAD inference cancelled."));
+                timer = setTimeout(() => reject(new Error("Silero VAD inference timed out.")), INFERENCE_TIMEOUT_MS);
+              }),
+            ]);
           } catch (error) {
-            activeVad = "energy";
-            fallbackReason = error instanceof Error ? error.message : String(error);
             const dead = session;
             session = null;
-            await dead.dispose().catch(() => {});
+            // ORT may still own the tensors. Retire this session immediately,
+            // then release it once run() settles without blocking the PCM queue.
+            void inference.finally(() => dead.dispose()).catch(() => {});
+            if (disposed) return [];
+            activeVad = "energy";
+            fallbackReason = error instanceof Error ? error.message : String(error);
             publish({ type: "gate-health", channel, vad: "energy", level }, emitted);
             lastHealthAt = windowAt;
             prob = energy.prob;
+          } finally {
+            clearTimeout(timer);
+            cancelInference = undefined;
           }
+          if (disposed) return [];
         }
 
         const gateEvents = gate.push(channel, windowAt, prob, SILERO_WINDOW_MS);
-        for (const ev of gateEvents) publish(ev, emitted);
+        for (const ev of gateEvents) {
+          if (ev.type === "speech-start" && options.policy?.preRollMs === undefined &&
+              level < ENERGY_BASE_THRESHOLD && windowAt - faintStart <= 1280 &&
+              windowAt - lastFaint <= 64 && faintStart < ev.at) {
+            // Pull in the measured onset from the pipeline's bounded PCM tail.
+            // Never reopen the previous turn or create an extra upload.
+            ev.at = Math.max(lastBoundary, faintStart - 64);
+          }
+          publish(ev, emitted);
+        }
 
         if (windowAt - lastHealthAt >= healthIntervalMs) {
           publish({ type: "gate-health", channel, vad: activeVad, level }, emitted);
@@ -735,6 +844,7 @@ export function createVadGate(options = {}) {
         ? pendingStartAt + (pending.length / SILERO_SAMPLE_RATE) * 1000
         : undefined;
       const flushAt = Number.isFinite(at) ? at : fallbackAt;
+      faintStart = lastFaint = -Infinity;
       /** @type {GateEvent[]} */
       const emitted = [];
       for (const ev of gate.flush(flushAt, channel)) {
@@ -751,6 +861,8 @@ export function createVadGate(options = {}) {
   function reset() {
     return enqueue(async () => {
       gate.reset(channel);
+      lastBoundary = 0;
+      faintStart = lastFaint = -Infinity;
       pending = new Float32Array(0);
       pendingStartAt = null;
       session?.reset();
@@ -762,6 +874,7 @@ export function createVadGate(options = {}) {
   async function dispose() {
     disposed = true;
     download.abort();
+    cancelInference?.();
     await enqueue(async () => {
       gate.reset(channel);
       pending = new Float32Array(0);
@@ -769,7 +882,7 @@ export function createVadGate(options = {}) {
       if (session) {
         const s = session;
         session = null;
-        await s.dispose().catch(() => {});
+        void s.dispose().catch(() => {});
       }
     });
   }

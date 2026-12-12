@@ -36,13 +36,20 @@ export function StatusBar() {
     v2Metrics && (v2Metrics.active || v2Metrics.estimatedCostUsd > 0 || v2Metrics.governorAction !== "ok"),
   );
   const shownCost = Math.max(cost, v2Metrics?.estimatedCostUsd ?? 0);
+  const causes = v2Metrics?.breaches ?? [];
+  const pauseLabel = causes.includes("cost") ? t("听写预算用完，已暂停", "Paused at speech budget")
+    : causes.includes("backlog") ? t("听写积压，已暂停", "Paused due to backlog")
+    : causes.includes("reconnects") ? t("反复断线，已暂停", "Paused after disconnects")
+    : causes.includes("request-rate") ? t("请求过多，已暂停", "Paused due to request rate")
+    : causes.includes("upload-ratio") ? t("重复上传过多，已暂停", "Paused due to repeated uploads")
+    : t("已暂停收音", "Listening paused");
   const governorLabel =
     v2Metrics?.governorAction === "drop-previews"
       ? t("已停预览", "Previews off")
       : v2Metrics?.governorAction === "degrade-engine"
-        ? t("已降级分段", "Chunked fallback")
+        ? t("已切换到分段识别", "Chunked fallback")
         : v2Metrics?.governorAction === "pause-capture"
-          ? t("已达上限暂停", "Paused at limit")
+          ? pauseLabel
           : "";
   return (
     <footer

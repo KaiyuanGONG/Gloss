@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { useActions } from "@/hooks/meeting-context";
 import { tr, useTr } from "@/lib/i18n";
+import { attributedName, attributedSpeaker } from "@/lib/meeting-format.mjs";
 import { formatSpeakerDisplay } from "@/lib/speech/speaker-cluster.mjs";
 import type { SpeakerRef } from "@/lib/speech/contracts.ts";
 import { useGlossStore, type Utterance } from "@/lib/store";
@@ -22,9 +23,10 @@ export const voiceColor = (spk?: string) =>
   spk && /^[A-H]$/.test(spk) ? `var(--voice-${spk.toLowerCase()})` : "var(--voice-a)";
 
 /** "Marc", "对方 B" / "Speaker B": how a voice is shown. */
-export function voiceLabel(u: Pick<Utterance, "spk" | "speaker">, names: Record<string, { name?: string }>) {
-  if (!u.spk) return u.speaker === "me" ? tr("我", "Me") : tr("对方", "Them");
-  return names[u.spk]?.name || `${u.speaker === "them" ? tr("对方", "Them") : tr("说话人", "Speaker")} ${u.spk}`;
+export function voiceLabel(u: Pick<Utterance, "spk" | "speaker" | "speakerRef" | "speakerUncertain">, names: Record<string, { name?: string }>) {
+  const spk = attributedSpeaker(u);
+  if (!spk) return u.speaker === "me" ? tr("我", "Me") : tr("对方", "Them");
+  return attributedName(u, names) || `${u.speaker === "them" ? tr("对方", "Them") : tr("说话人", "Speaker")} ${spk}`;
 }
 
 /** Who said a line; a voice can be named, merged or corrected from here. */
@@ -37,19 +39,10 @@ export function SpeakerChip({ u, previousSpeakerRef }: { u: Utterance; previousS
   if (u.speaker === "me")
     return <span className="text-[13px] font-semibold text-muted">{t("我", "Me")}</span>;
   if (farField) {
-    const rawRef: SpeakerRef | null = u.speakerRef ?? (u.spk ? {
-      id: u.spk,
-      confirmed: Boolean(speakers[u.spk]?.name),
-      ...(speakers[u.spk]?.name ? { name: speakers[u.spk]!.name } : {}),
-      source: "embedding",
-    } : null);
-    const syncedName = (rawRef?.id && speakers[rawRef.id]?.name) || (u.spk && speakers[u.spk]?.name);
-    const effectiveRef: SpeakerRef | null = rawRef
-      ? {
-          ...rawRef,
-          ...(syncedName ? { confirmed: true, name: syncedName } : {}),
-        }
-      : null;
+    const syncedName = attributedName(u, speakers);
+    const effectiveRef: SpeakerRef | null = u.speakerRef
+      ? { ...u.speakerRef, name: u.spk ? syncedName : u.speakerRef.name }
+      : u.spk ? { id: u.spk, source: "embedding", confirmed: Boolean(syncedName), name: syncedName } : null;
     const display = formatSpeakerDisplay(effectiveRef, {
       farField: true,
       previous: previousSpeakerRef ?? null,

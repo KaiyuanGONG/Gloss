@@ -8,8 +8,9 @@ import { speakerText } from "./minutes.mjs";
 /**
  * @typedef {{ id: string, n: number, from: number, to: number, at: number,
  *   status: "pending" | "ready" | "error" | "skipped", trigger: "time" | "screen" | "final" | "manual",
- *   raw: string, title: string, points: string[], error?: string }} Checkpoint
- * @typedef {{ at: number }} Timed
+ *   raw: string, title: string, points: string[], error?: string,
+ *   coverage?: {id:string,at:number,key:string}[], needsRefresh?:boolean }} Checkpoint
+ * @typedef {{ at: number, en?:string }} Timed
  */
 
 /** Notes stream as "TITLE: …" then "- point" lines, or SKIP. */
@@ -57,7 +58,7 @@ const MIN_GAP = 45_000;
  * over the old slide; otherwise a note comes every `intervalMs`.
  * @param {{ speech: Timed[], screens: (Timed & { readyAt?: number })[], checkpoints: Checkpoint[],
  *   now: number, intervalMs: number, final?: boolean, manual?: boolean }} state
- * @returns {{ from: number, to: number, trigger: Checkpoint["trigger"] } | null}
+ * @returns {{ from: number, to: number, trigger: Checkpoint["trigger"], replaceId?:string } | null}
  */
 export function planCheckpoint({
   speech,
@@ -68,14 +69,28 @@ export function planCheckpoint({
   final = false,
   manual = false,
 }) {
-  const last = checkpoints.at(-1);
+  const repair = checkpoints.find(c => c.needsRefresh && speech.some(s => s.at >= c.from && s.at <= c.to));
+  if (repair) return { from: repair.from, to: repair.to, trigger: repair.trigger, replaceId: repair.id };
+  const sorted = [...checkpoints].sort((a, b) => a.to - b.to);
+  const last = sorted.at(-1);
   const after = last ? last.to : -Infinity;
+  // A second channel can close a turn between two notes or before the first.
+  // Do not infer this gap for legacy notes whose source rows are unknown.
+  if (last && sorted.every(c => c.coverage?.length)) {
+    const ids = new Set(sorted.flatMap(c => c.coverage?.map(row => row.at) ?? []));
+    const late = speech.find(s => s.at <= after && !ids.has(s.at));
+    if (late) {
+      const end = sorted.find(c => c.from > late.at)?.from ?? Infinity;
+      const to = speech.filter(s => s.at >= late.at && s.at < end && !ids.has(s.at)).at(-1)?.at ?? late.at;
+      return { from: late.at, to, trigger: "time" };
+    }
+  }
   const fresh = speech.filter((s) => s.at > after);
   if (!fresh.length) return null;
   const from = fresh[0].at;
   const to = fresh.at(-1).at;
   if (manual) return { from, to, trigger: "manual" };
-  if (final) return fresh.length >= 2 ? { from, to, trigger: "final" } : null;
+  if (final) return fresh.length >= 2 || fresh[0].en?.trim() ? { from, to, trigger: "final" } : null;
   const since = last ? now - last.at : now - from;
   // A slide shown after this stretch began: summarize what was said before
   // the first one that had a few sentences spoken over the previous slide.

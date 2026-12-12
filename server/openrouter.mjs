@@ -3,6 +3,7 @@
 // Every call takes the service it goes to ({ id, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { inviteModelFailure } from "../src/lib/invite-model-errors.mjs";
+import { createInviteFetch, rateLimitMessage, retrySeconds } from "../src/lib/invite-rate-limit.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget, openrouterBudgetMessage } from "../src/lib/openrouter-budget.mjs";
 import { fail } from "./errors.mjs";
 import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
@@ -15,6 +16,7 @@ export const openrouterBase = (provider) =>
     "https://openrouter.ai/api/v1"
   ).replace(/\/+$/, "");
 const base = openrouterBase;
+export const sendInviteRequest = createInviteFetch();
 const headers = (provider) => ({
   "Content-Type": "application/json",
   Authorization: `Bearer ${provider.key}`,
@@ -73,7 +75,9 @@ function modelError(provider, status, upstream) {
     return fail("provider", openrouterBudgetMessage(upstream.retryAfterSeconds), { status });
   if (provider.inviteExpiresAt && [401, 402, 403].includes(status)) {
     const failure = inviteModelFailure(status, upstream);
-    if (failure) return fail(failure.accessLost ? "config" : "provider", failure.message, { status });
+    if (failure) return fail(failure.accessLost ? "config" : "provider", failure.message, {
+      status, ...(upstream?.code === "INVITE_UPSTREAM_BILLING" ? { code: upstream.code } : {}),
+    });
     return fail("config", "邀请服务无法继续使用，请联系邀请方或选择自己的服务。", { status });
   }
   return apiError(status, upstream?.message, upstream?.metadata);
@@ -81,11 +85,21 @@ function modelError(provider, status, upstream) {
 
 function responseError(provider, response, upstream) {
   const error = withRetryAfter(modelError(provider, response.status, upstream), response);
+  if (response.status === 429 && error.kind !== "config") {
+    const invitation = Boolean(provider.inviteExpiresAt && upstream?.code === "INVITE_RATE_LIMITED");
+    const seconds = retrySeconds(response, upstream);
+    error.kind = "provider";
+    if (invitation) error.code = "INVITE_RATE_LIMITED";
+    error.message = rateLimitMessage(invitation, seconds);
+    if (seconds && error.retryAfterMs === undefined) error.retryAfterMs = seconds * 1000;
+  }
   if (canRetryOpenRouterBudget(error) && error.retryAfterMs > 0) {
     error.message = openrouterBudgetMessage(Math.ceil(error.retryAfterMs / 1000));
   }
   return error;
 }
+
+export { responseError as providerResponseError };
 
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 // Output room for thinking at each effort, on top of the answer itself.
@@ -196,7 +210,7 @@ export async function chatStream({
     signal || new AbortController().signal,
     AbortSignal.timeout(timeoutMs ?? (effort === "none" ? 30_000 : 120_000)),
   ]);
-  const response = await fetch(`${base(provider)}/chat/completions`, {
+  const response = await sendInviteRequest(fetch, `${base(provider)}/chat/completions`, {
     method: "POST",
     headers: headers(provider),
     ...(provider.inviteExpiresAt ? { redirect: "error" } : {}),
@@ -307,7 +321,7 @@ export async function transcribe(provider, audioBase64, model, signal, language,
   if (!provider.key) throw fail("config", NO_KEY_MESSAGE);
   const started = performance.now();
   const once = async () => {
-    const response = await fetch(`${base(provider)}/audio/transcriptions`, {
+    const response = await sendInviteRequest(fetch, `${base(provider)}/audio/transcriptions`, {
       method: "POST",
       headers: headers(provider),
       ...(provider.inviteExpiresAt ? { redirect: "error" } : {}),
@@ -336,7 +350,7 @@ export async function transcribe(provider, audioBase64, model, signal, language,
     const transient =
       error.message === "fetch failed" || [429, 500, 502, 503].includes(error.status) ||
       canRetryOpenRouterBudget(error);
-    if (!transient || signal?.aborted) throw error;
+    if (!transient || signal?.aborted || error.kind === "config" || error.code === "INVITE_RATE_LIMITED") throw error;
     await waitForRetry(error, 800, signal);
     data = await once();
   }

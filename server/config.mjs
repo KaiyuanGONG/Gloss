@@ -498,12 +498,21 @@ export function captureSearchRoute(raw = settings({ raw: true })) {
 export function sameSearchRoute(a, b) {
   return a.kind === b.kind && a.inviteId === b.inviteId && a.baseUrl === b.baseUrl && a.key === b.key && a.privacy === b.privacy;
 }
+export async function verifyInviteStatus(invite, key, force = false) {
+  return readInviteStatus(invite, key, { force, onExpiry(expiresAt) {
+    const raw = settings({ raw: true });
+    const found = raw.providers.find(p => p.id === invite.id && p.inviteExpiresAt && p.baseUrl === invite.baseUrl);
+    if (!found || raw.privacy || found.inviteExpiresAt !== invite.inviteExpiresAt ||
+        providerKey(found.id, found) !== key || found.inviteExpiresAt === expiresAt) return;
+    saveProviders(raw.providers.map(p => p === found ? { ...p, inviteExpiresAt: expiresAt } : p));
+  } });
+}
 export async function refreshSearchStatus(expected) {
   const current = captureSearchRoute();
   const { invite, key, privacy } = current;
   if (!invite || !key || privacy || Date.parse(invite.inviteExpiresAt) <= Date.now()) return;
   if (expected && !sameSearchRoute(current, expected)) return;
-  await readInviteStatus(invite, key);
+  await verifyInviteStatus(invite, key);
 }
 /** The search service that is set up and usable, or null. */
 export function searchSetup(raw = settings({ raw: true }), route = captureSearchRoute(raw)) {

@@ -14,7 +14,7 @@
 //
 // Recording is optional in every sense: when the browser cannot record, or
 // anything here fails, transcription goes on exactly as before.
-import { audioDuration, audioSegments } from "./audio-timeline.mjs";
+import { audioDuration, audioSegments, MAX_AUDIO_FILES } from "./audio-timeline.mjs";
 
 type Interval = { fromAt: number; toAt?: number };
 type Take = { key: string; meetingId: string; take: number; mime: string; segments: Interval[]; bytes: number; lastAt: number };
@@ -215,6 +215,9 @@ async function open(meetingId: string): Promise<Live | null> {
     closeOpen(take, take.lastAt);
     await write(take);
   }
+  // Reloading makes a new container. Never start a take that neither archive
+  // route can accept. Ordinary pause/resume continues the existing container.
+  if (takes.filter((take) => take.bytes > 0).length >= MAX_AUDIO_FILES) return null;
   const number = takes.reduce((n, take) => Math.max(n, take.take), 0) + 1;
   const context = new AudioContext();
   try {
@@ -342,7 +345,8 @@ export async function recordingSize(meetingId: string) {
     const now = Date.now();
     const seconds = all.reduce((total, take) =>
       total + take.segments.reduce((sum, s) => sum + Math.max(0, (s.toAt ?? (take === own ? now : take.lastAt)) - s.fromAt) / 1000, 0), 0);
-    return { bytes: all.reduce((total, take) => total + take.bytes, 0), seconds: Math.round(seconds) };
+    return { bytes: all.reduce((total, take) => total + take.bytes, 0), seconds: Math.round(seconds),
+      atFileLimit: all.filter((take) => take.bytes > 0).length >= MAX_AUDIO_FILES };
   } catch {
     return { bytes: 0, seconds: 0 };
   }

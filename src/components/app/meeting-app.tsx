@@ -239,6 +239,43 @@ function Banner({
   );
 }
 
+function SpeechNotice() {
+  const { tr: t } = useTr();
+  const notices = useGlossStore(s => s.speechNotices);
+  const both = useGlossStore(s => s.source === "both");
+  const [now, setNow] = useState(Date.now);
+  const which = (["mic", "system"] as const).find(k => notices[k] && !notices[k]?.recovered)
+    ?? (["mic", "system"] as const).find(k => notices[k]);
+  const notice = which && notices[which];
+  const deadline = notice?.retryAt;
+  useEffect(() => {
+    if (!deadline) return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= deadline) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [deadline]);
+  if (!which || !notice) return null;
+  const wait = Math.max(0, Math.ceil(((deadline ?? 0) - now) / 1000));
+  const since = notice.missedAt && new Date(notice.missedAt).toLocaleTimeString([], { hour12: false });
+  const label = !both ? "" : which === "mic" ? t("麦克风 · ", "Mic · ") : t("电脑声音 · ", "Computer audio · ");
+  const text = notice.recovered ? t("听写已恢复。", "Transcription resumed. ")
+    : notice.reason === "rate" && wait
+      ? t(`听写限流，${wait} 秒后自动重试。`, `Transcription rate limited. Retrying in ${wait}s. `)
+      : notice.reason === "unclear"
+        ? t("没听清，请检查音量和会议语言。", "Check the volume and meeting language. ")
+        : t("听写暂时中断，正在重试。", "Transcription interrupted. Retrying. ");
+  return <Banner tone="warn" icon={<AlertTriangle />} onDismiss={() => useGlossStore.setState(s => ({
+    speechNotices: { ...s.speechNotices, [which]: undefined },
+  }))}>
+    <span data-speech-notice={notice.reason}>{label}{text}
+      {since ? t(`${since} 附近有漏句。`, `Some speech around ${since} was missed.`) : null}
+    </span>
+  </Banner>;
+}
+
 function Banners({ onStart }: { onStart: () => void }) {
   const { tr: t } = useTr();
   const error = useGlossStore((s) => s.error);
@@ -280,6 +317,7 @@ function Banners({ onStart }: { onStart: () => void }) {
           : null;
   return (
     <>
+      {!sample && <SpeechNotice />}
       {serviceDown && (
         <Banner tone="warn" icon={<Unplug />}>
           {t(
@@ -375,7 +413,13 @@ function Resizer({ pref }: { pref: "rightWidth" | "screensWidth" }) {
 }
 
 /** The transcript, or the start screen before anything has been said. */
-function Stage({ onStart, preparing, showStrip = true }: { onStart: () => void; preparing: boolean; showStrip?: boolean }) {
+function Stage({ onStart, preparing, showStrip = true, captionFocus, toggleFocus }: {
+  onStart: () => void;
+  preparing: boolean;
+  showStrip?: boolean;
+  captionFocus?: boolean;
+  toggleFocus?: () => void;
+}) {
   // Stays on the start screen while starting up and its checks run, and
   // comes back to it when a check fails before anything was heard.
   const idle = useGlossStore(
@@ -384,9 +428,10 @@ function Stage({ onStart, preparing, showStrip = true }: { onStart: () => void; 
   const checking = useGlossStore((s) => !!s.preflight);
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      {showStrip && <PageStrip />}
+      {showStrip && !captionFocus && <PageStrip />}
       <div key={idle ? "ready" : "live"} className="swap-in relative min-h-0 flex-1">
-        {idle ? <ReadyPanel onStart={onStart} preparing={preparing} /> : <TranscriptPanel />}
+        {idle ? <ReadyPanel onStart={onStart} preparing={preparing} /> :
+          <TranscriptPanel captionFocus={captionFocus} toggleFocus={toggleFocus} />}
         {/* Restarting in the middle of a meeting: the checks float over the transcript. */}
         {!idle && checking && (
           <div className="enter-pop absolute top-3 right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-xl bg-elevated p-3 shadow-elev-2">
@@ -431,16 +476,17 @@ function RightPane() {
  * Narrow windows: the answers are a sheet under the transcript. Folded, it is
  * a 44px bar with the count and a question box; a new answer brings it up.
  */
-function AnswerSheet() {
+function AnswerSheet({ captionFocus }: { captionFocus: boolean }) {
   const { ask } = useActions();
   const { tr: t } = useTr();
   const open = useGlossStore((s) => s.answersOpen);
   const count = useGlossStore((s) => s.answers.length);
   const newest = useGlossStore((s) => s.answers[0]);
   const [draft, setDraft] = useState("");
-  // An answer that has just arrived, not the ones of a meeting loaded from disk.
+  // In focus mode only explicit questions open the sheet. The folded count
+  // still updates for automatic replies without displacing the current line.
   useEffect(() => {
-    if (newest && Date.now() - newest.at < 10_000) useGlossStore.setState({ answersOpen: true });
+    if (!captionFocus && newest && Date.now() - newest.at < 10_000) useGlossStore.setState({ answersOpen: true });
   }, [newest?.id]);
   return (
     <div
@@ -449,7 +495,7 @@ function AnswerSheet() {
       className={cn(
         "shrink-0 overflow-hidden border-t border-line bg-bg transition-[height] duration-300 ease-[var(--ease-sheet)] motion-reduce:transition-none",
         // Keep room for the transcript until the workspace needs to prioritize the question box.
-        open ? "h-[55%] max-sm:h-[min(100%,clamp(10.25rem,calc(100%-8.5rem),55%))]" : "h-11",
+        open ? "h-[min(100%,clamp(10.25rem,calc(100%-8.5rem),55%))]" : "h-11",
       )}
     >
       {/* Stays mounted while folded, so a question being typed is kept. */}
@@ -504,8 +550,15 @@ function AnswerSheet() {
   );
 }
 
-function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
+export function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boolean }) {
   const two = useMediaQuery("(min-width: 860px)");
+  const [captionFocus, setCaptionFocus] = useState(false);
+  const meetingId = useGlossStore((s) => s.meetingId);
+  useEffect(() => setCaptionFocus(false), [meetingId]);
+  function toggleFocus() {
+    if (!captionFocus) useGlossStore.setState({ answersOpen: false });
+    setCaptionFocus(!captionFocus);
+  }
   const area = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState<number | null>(null);
   useEffect(() => {
@@ -569,16 +622,12 @@ function Workspace({ onStart, preparing }: { onStart: () => void; preparing: boo
       </div>
     );
   return (
-    <div className={cn(
-      "flex min-h-0 flex-1 flex-col bg-surface max-sm:[container-type:size]",
-      // Keep the caption text in view while the question composer has focus.
-      "[@container_(max-height:24rem)]:[&:has([data-answer-sheet=open]_textarea:focus)_[data-tour=transcript]>form]:hidden",
-    )}>
-      <div className="relative min-h-0 flex-1 max-sm:overflow-hidden">
-        <Stage onStart={onStart} preparing={preparing} />
+    <div className="flex min-h-0 flex-1 flex-col bg-surface [container-type:size]">
+      <div data-mobile-stage className="relative min-h-0 flex-1 overflow-hidden">
+        <Stage onStart={onStart} preparing={preparing} captionFocus={captionFocus} toggleFocus={toggleFocus} />
         {screensOpen && <ScreensDrawer />}
       </div>
-      <AnswerSheet />
+      <AnswerSheet captionFocus={captionFocus} />
     </div>
   );
 }
