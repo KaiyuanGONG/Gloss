@@ -1,14 +1,17 @@
 import { records } from "./diagnostics.mjs";
+import { createAnnouncement } from "./announcement.mjs";
 
 const dayKinds = new Set(["extend", "restore", "extendBenefits", "restoreBenefits"]);
 const benefitKinds = new Set(["benefits", "extendBenefits", "restoreBenefits"]);
 const staffKinds = new Set(["application", "quota"]);
 const keys = ["subject", "intro", "body", "button", "footer"];
+const dayMarker = language => language === "en" ? "[Enter days]" : "【填写天数】";
 const same = (left, right) => keys.every((key) => (left?.[key] ?? "") === (right?.[key] ?? ""));
 
 export function createMail(ui) {
   const { t, el, api, node, fail, when, selectTab, button, openDetails, ask, toast, errorText } = ui;
   const kinds = {
+    announcement: t("自由通知", "Free-form notice"),
     approval: t("试用开通", "New invitation"), resend: t("重发邀请", "Resend invitation"),
     extend: t("体验延期", "Extension"), restore: t("到期恢复", "Reactivation"),
     benefits: t("增加权益", "More benefits"), extendBenefits: t("延期并增加权益", "Extension and benefits"),
@@ -33,6 +36,7 @@ export function createMail(ui) {
   const picker = el("template-kind"), lang = el("template-language"), version = el("template-version");
   for (const [label, group] of [
     [t("申请人", "Applicants"), ["approval", "resend"]],
+    [t("用户通知", "User notices"), ["announcement"]],
     [t("权益调整", "Changes to access"), ["extend", "restore", "benefits", "extendBenefits", "restoreBenefits"]],
     [t("管理员", "Administrators"), ["application", "quota"]],
   ]) {
@@ -64,6 +68,7 @@ export function createMail(ui) {
   let cache = null, current = null, previewTimer, draftTimer, latestPreview = 0;
   let signedRevision = null, currentPreview, saveTask, publishing = false, conflict = false;
   const workspace = el("template-workspace"), editor = el("template-editor");
+  const defaultHint = el("template-preview-hint").textContent;
   const field = (name) => editor.querySelector('[name="' + name + '"]');
   const fields = () => Object.fromEntries(keys.map((key) => [key, field(key).value]));
   const status = (id, value, warning = false) => {
@@ -83,6 +88,8 @@ export function createMail(ui) {
     const ready = current && !saveTask && !publishing && !conflict;
     el("template-save").disabled = !ready;
     el("template-publish").disabled = !ready || !signedRevision || signedRevision !== JSON.stringify(fields()) || same(current.fields, fields());
+    el("announcement-recipients").disabled = !current || publishing || conflict || !signedRevision || signedRevision !== JSON.stringify(fields());
+    el("announcement-new").disabled = publishing;
     for (const control of [picker, lang, version, el("template-defaults"), ...editor.querySelectorAll("input,textarea,button")])
       control.disabled = publishing;
   }
@@ -156,13 +163,26 @@ export function createMail(ui) {
     picker.value = kind;
     lang.value = item.language;
     const days = dayKinds.has(kind), benefits = benefitKinds.has(kind);
+    const notice = kind === "announcement";
+    el("announcement-copy").hidden = !days && !benefits;
+    el("notice-extension").hidden = !notice;
+    el("notice-extension").open = false;
+    el("notice-days").value = "";
+    el("announcement-recipients").hidden = !notice;
+    el("template-publish").hidden = notice;
+    el("announcement-new").hidden = notice;
+    el("template-preview-hint").textContent = notice ?
+      t("选择收件人并确认后才会发送。不会改变任何用户的权益。", "Only sent after recipient selection and confirmation. No access changes.") : defaultHint;
+    field("body").rows = notice ? 10 : 4;
     el("template-title").textContent = kinds[kind];
     el("template-button-text").hidden = staffKinds.has(kind);
     el("example-days").hidden = !days;
     el("example-benefits").hidden = !benefits;
     el("template-examples").hidden = !days && !benefits;
-    el("template-rules").textContent = days || benefits ?
-      t("仅允许新增天数和权益名称。请使用下方变量，勿填写具体用量、日期或链接。", "Use the placeholders for added days and benefits. Omit usage figures, dates and links.") :
+    el("template-rules").textContent = notice ?
+      t("可直接写版本号、日期和天数。只需填写主题和正文，按钮留空即可隐藏。", "Write versions, dates and days directly. Only the subject and message are required. Leave the button blank to hide it.") :
+      days || benefits ?
+      t("可填写版本号和日期。实际调整请用下方变量，勿填写具体用量。只想发消息可转为自由通知。", "Versions and dates are welcome. Use the placeholders for actual changes and omit usage figures. For a separate message, copy to a notice.") :
       staffKinds.has(kind) ? t("仅发送给管理员。具体情况由系统补充。", "Administrators only. Details are added automatically.") :
         t("专属邀请链接由系统添加，预览使用示例。", "The invitation link is added automatically. Preview uses an example.");
     const tokens = el("template-tokens");
@@ -171,7 +191,9 @@ export function createMail(ui) {
     for (const key of keys) field(key).onfocus = () => { target = field(key); };
     for (const token of [days && "{{daysAdded}}", benefits && "{{benefits}}"].filter(Boolean)) {
       tokens.append(button(token, "secondary", () => {
-        target.setRangeText(token, target.selectionStart, target.selectionEnd, "end");
+        const tail = target.value.slice(target.selectionEnd);
+        const unit = token !== "{{daysAdded}}" || /^\s*(天|days?\b)/i.test(tail) ? "" : item.language === "zh" ? " 天" : " days";
+        target.setRangeText(token + unit, target.selectionStart, target.selectionEnd, "end");
         target.focus();
         changed();
       }));
@@ -194,7 +216,34 @@ export function createMail(ui) {
     }
     refreshPreview();
   }
-  editor.addEventListener("input", changed);
+  editor.addEventListener("input", event => { if (event.target !== el("notice-days")) changed(); });
+  el("notice-insert").addEventListener("click", () => {
+    if (current?.kind !== "announcement" || publishing) return;
+    const control = el("notice-days"), days = control.valueAsNumber;
+    if (!Number.isSafeInteger(days) || days < 1) {
+      control.focus();
+      control.setCustomValidity(t("请填写实际增加的天数。", "Enter the number of days granted."));
+      control.reportValidity();
+      control.setCustomValidity("");
+      return;
+    }
+    const body = field("body"), en = current.language === "en";
+    const marker = dayMarker(current.language);
+    if (keys.some(key => field(key).value.includes(marker))) {
+      for (const key of keys) field(key).value = field(key).value.replaceAll(marker, String(days));
+    } else {
+      const line = en ?
+        `To thank you for your early support, we’ve extended your Gloss trial by ${days} ${days === 1 ? "day" : "days"}. The extension is already active on your account.` :
+        `为表歉意，也感谢你一直以来的支持，我们已将你的 Gloss 体验期延长 ${days} 天。延期已自动生效，无需额外操作。`;
+      const paragraphs = body.value.trim() ? body.value.trim().split(/\n\s*\n/) : [];
+      const at = body.value === current.defaults.body ? 3 : paragraphs.length;
+      paragraphs.splice(at, 0, line);
+      body.value = paragraphs.join("\n\n");
+    }
+    el("notice-extension").open = false;
+    body.focus();
+    changed();
+  });
   el("template-defaults").addEventListener("click", () => { applyFields(current.defaults); changed(); });
   version.addEventListener("change", () => {
     const prior = version.value === "live" ? current.fields : current.history?.find((h) => "v" + h.version === version.value)?.fields;
@@ -235,6 +284,65 @@ export function createMail(ui) {
     return request;
   }
   el("template-save").addEventListener("click", () => void save(false));
+  const announcement = createAnnouncement(ui, {
+    displayPreview, language,
+    completed(item) {
+      if (current?.kind !== "announcement" || current.language !== item.language) return;
+      Object.assign(current, item);
+      activate(current);
+      status("draft-status", t("已保存发送版本", "Sent version saved"));
+    },
+    history() {
+      mode(true);
+      deliveries.form.reset();
+      filter.kind.value = "announcement";
+      void deliveries.read();
+    },
+  });
+  el("announcement-recipients").addEventListener("click", async () => {
+    const item = current;
+    if (item?.kind !== "announcement" || !signedRevision || publishing || conflict) return;
+    if (!await save(false) || current !== item || signedRevision !== JSON.stringify(fields())) return;
+    void announcement.open(item);
+  });
+
+  // Invalid adjustment copy cannot be auto-saved. Offer a way out that neither
+  // publishes the adjustment nor silently replaces a different announcement draft.
+  async function copyNotice() {
+    const item = current;
+    if (!item || publishing) return;
+    const target = cache.find(row => row.kind === "announcement" && row.language === item.language);
+    if (!target) return;
+    clearTimeout(draftTimer);
+    const ticket = ++choice;
+    if (saveTask) await saveTask;
+    if (item !== current || ticket !== choice) return;
+    clearTimeout(draftTimer);
+    const copy = fields();
+    for (const key of ["subject", "intro", "button", "footer"]) {
+      if (copy[key] === item.defaults[key]) copy[key] = target.defaults[key];
+    }
+    const marker = dayMarker(item.language);
+    for (const key of keys) copy[key] = copy[key].replaceAll("{{daysAdded}}", marker)
+      .replaceAll("{{benefits}}", item.language === "en" ? "[Enter benefits]" : "【填写权益名称】");
+    if (target.draft && !same(target.draft, copy) && !await ask({
+      title: t("替换自由通知草稿？", "Replace the notice draft?"),
+      message: t("已有一份自由通知草稿。继续会用当前内容替换它，已发送的版本不受影响。", "This will replace the current notice draft. Sent versions are unchanged."),
+      ok: t("替换草稿", "Replace draft"),
+    })) {
+      picker.value = item.kind;
+      if (item === current && !conflict) void save(false);
+      return;
+    }
+    if (item !== current) return;
+    activate(target);
+    applyFields(copy);
+    el("notice-extension").open = keys.some(key => copy[key].includes(marker));
+    workspaceMode(false);
+    changed();
+    field("body").focus();
+  }
+  el("announcement-copy").addEventListener("click", () => void copyNotice());
   el("template-publish").addEventListener("click", async () => {
     if (publishing || !current) return;
     publishing = true;
@@ -255,9 +363,18 @@ export function createMail(ui) {
     const ticket = ++choice;
     const item = cache.find((i) => i.kind === kind && i.language === language);
     if (!item) return status("template-state", t("此语言的模板尚不可用。", "Template unavailable for this language."), true);
-    if (current && !await save(false)) {
-      if (ticket === choice && current) { picker.value = current.kind; lang.value = current.language; }
-      return;
+    if (current) {
+      const before = current, edits = fields();
+      const saved = await save(false);
+      if (ticket !== choice || current !== before) return;
+      // An input event during a slow save has its own pending draft. Do not
+      // cancel that timer or overwrite its text with the newly selected editor.
+      if (!saved || !same(edits, fields())) {
+        picker.value = before.kind;
+        lang.value = before.language;
+        if (!saved && kind === "announcement" && !el("announcement-copy").hidden) await copyNotice();
+        return;
+      }
     }
     if (ticket !== choice || !cache) return;
     activate(item);
@@ -272,6 +389,10 @@ export function createMail(ui) {
     }
   }
   picker.addEventListener("change", () => void choose(picker.value, lang.value));
+  el("announcement-new").addEventListener("click", () => {
+    mode(false);
+    void loadTemplates("announcement", lang.value);
+  });
   lang.addEventListener("change", () => void choose(picker.value, lang.value));
   async function loadTemplates(kind, language, targetVersion) {
     if (cache) {
@@ -381,6 +502,7 @@ export function createMail(ui) {
   }
   function mode(history) {
     el("delivery-panel").hidden = el("mail-sync").hidden = !history;
+    el("announcement-new").hidden = !history && current?.kind === "announcement";
     el("template-panel").hidden = history;
     el("show-templates").setAttribute("aria-pressed", String(!history));
     el("show-deliveries").setAttribute("aria-pressed", String(history));
@@ -410,6 +532,7 @@ export function createMail(ui) {
     } finally { control.disabled = false; }
   });
   function clear() {
+    announcement.clear();
     epoch++; pendingRead++; latestPreview++; latestCount++; choice++;
     clearTimeout(previewTimer); clearTimeout(draftTimer);
     cache = current = saveTask = signedRevision = currentPreview = null;

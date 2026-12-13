@@ -87,7 +87,7 @@ test("Mail template draft, preview, publish and rollback are private, versioned 
   assert.equal((await request("mail/templates", undefined, { signed: false })).status, 401);
   assert.equal((await request("mail/templates/publish", {}, { from: "https://elsewhere.test" })).status, 403);
   const { items } = await api("mail/templates");
-  assert.equal(items.length, 18);
+  assert.equal(items.length, 20);
   for (const { kind, language, revision, fields } of items) {
     const message = await api("mail/templates/preview", { kind, language, revision, fields });
     assert.ok(message.subject && message.text && message.html);
@@ -121,6 +121,145 @@ test("Mail template draft, preview, publish and rollback are private, versioned 
       fields: { ...input.fields, [field]: value } }, 400);
   }
   assert.equal(outbox.length, 1);
+});
+
+const notices = "mail/announcements/";
+const noticeFields = { subject: "Gloss v1.2 更新", intro: "", button: "", footer: "",
+  body: "各位用户大家好，Gloss 现已升级至 v1.2 版本！\n\n修复了 v1.1 的 Bug，已延长 20 天。\n\nEnjoy!" };
+
+async function reviewNotice(app, revision, inviteIds = [app.inviteId]) {
+  const selection = { language: "zh", revision, inviteIds };
+  const shown = await app.api(notices + "preview", selection);
+  const { previewToken, expiresAt } = shown;
+  return { shown, send: { ...selection, previewToken, expiresAt } };
+}
+
+test("A free-form draft sends only the confirmed text to the selected user, without adjusting access", async t => {
+  const app = await fixture(t);
+  const { api, request, store, path, outbox, inviteId } = app;
+  const before = await api(path);
+  const draft = await api("mail/templates/draft", { kind: "announcement", language: "zh", revision: 0, fields: noticeFields });
+  assert.deepEqual(draft.draft, noticeFields);
+  const { shown, send } = await reviewNotice(app, draft.revision);
+  assert.equal(shown.text, noticeFields.body);
+  assert.equal(shown.subject, noticeFields.subject);
+  assert.deepEqual(shown.recipients.map(r => [r.email, r.duplicate]), [[address, false]]);
+  assert.equal((await request(notices + "recipients", undefined, { signed: false })).status, 401);
+  for (const action of ["preview", "send"]) {
+    assert.equal((await request(notices + action, send, { signed: false })).status, 401);
+    assert.equal((await request(notices + action, send, { from: "https://elsewhere.test" })).status, 403);
+  }
+  await api(notices + "send", { ...send, previewToken: undefined }, 409);
+  await api(notices + "send", { ...send, expiresAt: send.expiresAt + 1 }, 409);
+  await api(notices + "send", { ...send, inviteIds: [inviteId, inviteId] }, 400);
+  assert.equal(outbox.length, 1);
+  const sent = await api(notices + "send", send);
+  assert.equal(sent.queued, 1);
+  assert.equal(sent.item.draft, null);
+  assert.deepEqual(sent.item.fields, noticeFields);
+  const again = await reviewNotice(app, sent.item.revision);
+  assert.equal(again.shown.recipients[0].duplicate, true);
+  const replay = await api(notices + "send", again.send);
+  assert.deepEqual([replay.queued, replay.skipped], [0, 1]);
+  assert.equal(outbox.length, 2);
+  const mail = outbox[1];
+  assert.deepEqual(mail.to, [address]);
+  assert.equal(mail.subject, shown.subject);
+  assert.equal(mail.text, shown.text);
+  assert.equal(mail.html, shown.html);
+  assert.doesNotMatch(mail.text + mail.html, /glinv_|#invite|secret-note|reader@|80%/);
+  const history = (await api("mail/deliveries?kind=announcement")).items;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].status, "accepted");
+  assert.equal(history[0].version, sent.item.version);
+  assert.doesNotMatch(JSON.stringify(history), /reader@|secret-note|previewToken|fake-2/);
+  assert.equal(store.listApplications()[0].mailId, "fake-1");
+  assert.deepEqual(await api(path), before);
+});
+
+test("Announcement confirmation binds the exact audience, current draft and preview lifetime", async t => {
+  const app = await fixture(t);
+  const { api, store, inviteId, outbox, move, path } = app;
+  const id = store.applyForTrial("next@example.test", "other");
+  await api("applications/" + id + "/approve", { profile: "default" });
+  const other = store.listApplications().find(row => row.id === id).inviteId;
+  const first = await reviewNotice(app, 0);
+  await api(notices + "send", { ...first.send, inviteIds: [other] }, 409);
+  await api(notices + "send", { ...first.send, previewToken: "0".repeat(64) }, 409);
+  await api(notices + "preview", { ...first.send, inviteIds: ["0".repeat(24)] }, 409);
+  move(10 * 60_000 + 1);
+  await api(notices + "send", first.send, 409);
+  const second = await reviewNotice(app, 0);
+  const draft = await api("mail/templates/draft", { kind: "announcement", language: "zh", revision: 0, fields: noticeFields });
+  await api(notices + "send", second.send, 409);
+  await api(notices + "send", { ...second.send, revision: draft.revision }, 409);
+  const batch = await reviewNotice(app, draft.revision, [other, inviteId]);
+  await api(path + "/revoke", {});
+  await api(notices + "send", batch.send, 409);
+  assert.deepEqual((await api(notices + "recipients")).items.map(r => r.inviteId), [other]);
+  assert.equal((await api("mail/deliveries?kind=announcement")).items.length, 0);
+  assert.equal(outbox.length, 2);
+});
+
+test("Removing a historical receipt cannot add a skipped user to an already reviewed announcement", async t => {
+  const app = await fixture(t);
+  const { api, store, outbox, inviteId } = app;
+  const first = await reviewNotice(app, 0);
+  await api(notices + "send", first.send);
+  const id = store.applyForTrial("new@example.test", "other");
+  await api("applications/" + id + "/approve", { profile: "default" });
+  const other = store.listApplications().find(row => row.id === id).inviteId;
+  const batch = await reviewNotice(app, 0, [inviteId, other]);
+  assert.deepEqual(batch.shown.recipients.map(r => r.duplicate), [true, false]);
+  store.mail.prune(store.mail.now() + 91 * day);
+  await api(notices + "send", batch.send, 409);
+  assert.equal(outbox.length, 3);
+});
+
+test("Only the latest issued invitation can receive an announcement and prior bounces still block it", async t => {
+  const app = await fixture(t);
+  const { store, move, api, events, outbox } = app;
+  move(8 * day);
+  const id = store.applyForTrial(address.toUpperCase(), "other");
+  assert.ok(id);
+  assert.equal((await api(notices + "recipients")).items.length, 1);
+  await api("applications/" + id + "/approve", { profile: "default" });
+  const other = store.listApplications().find(row => row.id === id).inviteId;
+  const recipients = (await api(notices + "recipients")).items;
+  assert.deepEqual(recipients.map(r => [r.inviteId, r.status]), [[other, "pending"]]);
+  const { send } = await reviewNotice(app, 0, [other]);
+  events["fake-1"] = "bounced";
+  await api("mail/deliveries/sync", {});
+  assert.deepEqual((await api(notices + "recipients")).items, []);
+  await api(notices + "send", send, 409);
+  assert.equal(outbox.length, 2);
+});
+
+test("Announcement retries keep the original version and never replay uncertain deliveries", async t => {
+  const app = await fixture(t);
+  const { api, outbox, fail } = app;
+  const first = await reviewNotice(app, 0);
+  fail(() => Response.json({}, { status: 422 }));
+  await api(notices + "send", first.send);
+  const [failed] = (await api("mail/deliveries?kind=announcement")).items;
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.canRetry, true);
+  const published = await api("mail/templates/publish", { kind: "announcement", language: "zh", revision: 0, fields: noticeFields });
+  fail(null);
+  const retry = "mail/deliveries/" + failed.id + "/retry";
+  assert.equal((await api(retry, {})).mail.status, "accepted");
+  assert.equal(outbox[2].text, first.shown.text);
+  assert.notEqual(outbox[2].key, outbox[1].key);
+  await api(retry, {}, 409);
+  const next = await reviewNotice(app, published.revision);
+  fail(() => Response.json({}, { status: 503 }));
+  await api(notices + "send", next.send);
+  const [unknown] = (await api("mail/deliveries?kind=announcement")).items;
+  assert.equal(unknown.status, "unknown");
+  assert.equal(unknown.canRetry, false);
+  await api("mail/deliveries/" + unknown.id + "/retry", {}, 409);
+  assert.equal((await api(notices + "send", next.send)).skipped, 1);
+  assert.equal(outbox.length, 4);
 });
 
 test("Adjustments accept common greetings and help text and consistently inflect custom day placeholders", async t => {

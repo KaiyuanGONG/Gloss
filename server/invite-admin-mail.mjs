@@ -1,9 +1,11 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { adjustmentVariables, isAdjustment, renderMail, validateTemplate } from "./invite-mail-templates.mjs";
 import { inviteError } from "./invite-store.mjs";
 
 const mask = email => email ? email[0] + "•••" + email.slice(email.lastIndexOf("@")) : "";
 const blocked = new Set(["bounced", "complained", "suppressed"]);
+const isNotification = kind => kind === "announcement" || isAdjustment(kind);
 const messages = {
   failed: "邮件未发送成功。 / Delivery failed.",
   unknown: "结果待核实，请先查询服务商。 / Check with the provider before resending.",
@@ -58,12 +60,13 @@ export function createMailCenter({ store, secret, send, sender, readEmail, socia
   }
 
   function verify(row) {
-    const target = mail.recipient(row.invite_id);
+    const announcement = row.kind === "announcement";
+    const target = announcement ? mail.audience(row.invite_id)[0] : mail.recipient(row.invite_id);
     if (reason(target) || binding(target) !== row.binding) return null;
-    if (target.expiresAt !== null && target.expiresAt <= mail.now()) return null;
+    if (!announcement && target.expiresAt !== null && target.expiresAt <= mail.now()) return null;
     try {
-      const variables = JSON.parse(row.variables);
-      if (variables.pending !== (target.expiresAt === null)) return null;
+      const variables = announcement ? {} : JSON.parse(row.variables);
+      if (!announcement && variables.pending !== (target.expiresAt === null)) return null;
       const selected = mail.template(row.kind, row.language, row.version);
       // Recheck even a frozen draft from an earlier release. Never substitute
       // example data or fall back to today's template when retrying old mail.
@@ -73,7 +76,7 @@ export function createMailCenter({ store, secret, send, sender, readEmail, socia
   function describe(row) {
     const admin = row.kind === "application" || row.kind === "quota";
     const target = !admin && mail.recipient(row.invite_id);
-    const canRetry = isAdjustment(row.kind) && row.status === "failed" && !!verify(row);
+    const canRetry = isNotification(row.kind) && row.status === "failed" && !!verify(row);
     return {
       id: row.id, inviteId: row.invite_id, kind: row.kind, language: row.language,
       version: row.version, status: row.status, reason: messages[row.status] ?? "",
@@ -92,7 +95,7 @@ export function createMailCenter({ store, secret, send, sender, readEmail, socia
   // is reported, not re-sent. Explicitly rejected attempts are retried by an admin.
   async function deliver(id, retry = false) {
     const entry = mail.get(id);
-    if (!entry || !isAdjustment(entry.kind)) throw inviteError(404, "未找到调整通知。 / Notification not found.");
+    if (!entry || !isNotification(entry.kind)) throw inviteError(404, "未找到通知。 / Notification not found.");
     if (retry && !describe(entry).canRetry)
       throw inviteError(409, "该通知不能重试。 / This notification cannot be retried.");
     if (!retry && entry.status !== "queued") return describe(entry);
@@ -154,12 +157,80 @@ export function createMailCenter({ store, secret, send, sender, readEmail, socia
     }
   }
 
+  const audience = () => mail.audience().filter(row => !reason(row));
+  const contact = row => ({
+    inviteId: row.inviteId, email: row.email, language: row.language, requestedAt: row.requestedAt,
+    status: row.expiresAt === null ? "pending" : row.expiresAt <= mail.now() ? "expired" : "active",
+  });
+  function prepareAnnouncement(body, admin, confirm) {
+    const { language, revision, inviteIds, previewToken, expiresAt } = body ?? {};
+    if (!["zh", "en"].includes(language) || !Array.isArray(inviteIds) || !inviteIds.length || inviteIds.length > 500 ||
+        inviteIds.some(id => typeof id !== "string" || !/^[a-f0-9]{24}$/.test(id)) ||
+        new Set(inviteIds).size !== inviteIds.length)
+      throw inviteError(400, "每批请选择 1 至 500 位用户。 / Choose 1 to 500 recipients per batch.");
+    const item = mail.announcement(language);
+    const changed = () => inviteError(409, "内容或收件人有变化，或预览已过期。请重新核对。 / The preview expired or changed. Review it again.");
+    if (revision !== item.revision) throw changed();
+    const fields = validateTemplate("announcement", language, item.draft ?? item.fields);
+    const message = renderMail({ kind: "announcement", language, fields });
+    const eligible = new Map(audience().map(row => [row.inviteId, row]));
+    const jobs = [], recipients = [];
+    for (const inviteId of inviteIds) {
+      const row = eligible.get(inviteId);
+      if (!row) throw changed();
+      const key = "announcement/" + sign("content", row.email.toLowerCase(), message.subject, message.text);
+      jobs.push({ id: "notice-" + randomUUID(), key, inviteId, applicationId: row.applicationId, binding: binding(row) });
+      recipients.push({ ...contact(row), duplicate: !!mail.getByKey(key) });
+    }
+    const until = confirm ? expiresAt : mail.now() + 10 * 60_000;
+    if (!Number.isSafeInteger(until) || until <= mail.now()) throw changed();
+    // Keep the reviewed exclusions even if old receipts get pruned before
+    // confirmation. A newer receipt may only reduce the audience.
+    const skipped = confirm ? (typeof previewToken === "string" ? previewToken.split(".", 1)[0] : "") :
+      recipients.map(row => Number(row.duplicate)).join("");
+    if (skipped.length !== recipients.length || /[^01]/.test(skipped) ||
+        recipients.some((row, i) => skipped[i] === "1" && !row.duplicate)) throw changed();
+    const token = skipped + "." + sign("announcement-preview", admin, language, revision, until, message, skipped,
+      recipients.map(({ duplicate, ...recipient }) => recipient));
+    if (confirm && token !== previewToken) throw changed();
+    return { item, fields, jobs, data: { ...message, recipients, previewToken: token, expiresAt: until } };
+  }
+
+  // A batch is durable before responding. Pace individual messages and never
+  // replay an uncertain provider attempt, including after a gateway restart.
+  let draining = false;
   async function resume() {
-    // Recovery is limited to jobs with no provider attempt. No timer owns the DB.
-    for (const { id } of mail.queued()) await deliver(id);
+    if (draining) return;
+    draining = true;
+    try {
+      let sentNotice = false;
+      for (;;) {
+        const batch = mail.queued();
+        if (!batch.length) return;
+        for (const { id } of batch) {
+          const entry = mail.get(id);
+          if (!entry) continue;
+          if (entry.kind === "announcement") {
+            if (sentNotice) await wait(1000, undefined, { ref: false });
+            sentNotice = true;
+          }
+          if (mail.get(id)?.status === "queued") await deliver(id);
+        }
+      }
+    } finally { draining = false; }
   }
 
   function register(app, api, sync) {
+    app.get(api + "/mail/announcements/recipients", (_req, res) => res.json({ items: audience().map(contact) }));
+    app.post(api + "/mail/announcements/preview", (req, res) => {
+      res.json(prepareAnnouncement(req.body, res.locals.adminToken, false).data);
+    });
+    app.post(api + "/mail/announcements/send", (req, res) => {
+      const result = mail.confirmAnnouncement(() => prepareAnnouncement(req.body, res.locals.adminToken, true),
+        "admin-" + sign("editor", res.locals.adminToken).slice(0, 8));
+      res.json(result);
+      void resume().catch(() => console.warn("Queued trial notifications could not be resumed."));
+    });
     app.get(api + "/mail/templates", (_req, res) => res.json({ items: mail.items() }));
     for (const action of ["draft", "publish", "preview"]) {
       app.post(api + "/mail/templates/" + action, (req, res) => {

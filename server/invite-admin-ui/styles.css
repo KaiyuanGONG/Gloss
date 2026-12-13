@@ -448,6 +448,32 @@ dialog.confirm p { color: var(--muted); margin: 8px 0 4px; overflow-wrap: anywhe
   padding: 12px 0 max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line-strong); }
 #draft-status { flex: 1; overflow-wrap: anywhere; }
 #template-workspace { scroll-margin-block: 65px; }
+#announcement-copy { justify-self: start; padding: 0; min-height: 36px; }
+.notice-extension-fields { display: flex; align-items: end; gap: 8px; margin: 10px 0 6px; flex-wrap: wrap; }
+.notice-extension-fields label { min-width: 0; flex: 1 1 124px; }
+#notice-days { width: 100%; }
+#announcement-dialog { width: min(94vw, 600px); max-height: min(90dvh, 830px); overflow-wrap: anywhere; }
+#announcement-dialog[open], .notice-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#announcement-heading { outline: none; }
+#announcement-dialog p:empty { display: none; }
+#announcement-dialog input, #announcement-dialog select { min-width: 0; }
+.notice-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+#announcement-list, #announcement-addresses { overflow: auto; overscroll-behavior: contain; max-height: min(36dvh, 360px); }
+#announcement-addresses { max-height: 115px; font-size: 13px; }
+#announcement-message { max-height: 36dvh; overflow-y: auto; }
+.notice-contact { padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.notice-contact:has(:checked) { background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.notice-contact .invite-checkbox { flex: 0 0 18px; }
+.notice-contact .hint { display: block; margin-top: 3px; }
+#announcement-error { color: var(--warn); }
+#announcement-count { overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .notice-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #announcement-search { grid-column: 1 / -1; }
+  #announcement-dialog button, #announcement-dialog select, #announcement-copy { min-height: 44px; }
+  #announcement-dialog input[type="search"] { font-size: 16px; }
+  .template-actions:has(#announcement-recipients:not([hidden])) #draft-status { flex: 1 0 100%; }
+}
 @media (max-width: 1080px) {
   .metrics:has(#mail-metric) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .compact-filters label { flex-basis: 145px; }

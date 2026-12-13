@@ -74,6 +74,7 @@ export function mailPanel(t) {
         <button id="show-templates" aria-pressed="true" type="button">${t("邮件模板", "Templates")}</button>
         <button id="show-deliveries" aria-pressed="false" type="button">${t("发送记录", "Delivery history")}</button>
       </div>
+      <button class="secondary" id="announcement-new" type="button">${t("写自由通知", "Write a notice")}</button>
       <button class="secondary" id="mail-sync" type="button" hidden>${t("同步投递状态", "Sync delivery status")}</button>
     </div>
     <div id="template-panel">
@@ -94,10 +95,19 @@ export function mailPanel(t) {
           <div class="editor card" id="template-editor">
             <div class="section-title"><h2 id="template-title"></h2><span class="hint" id="template-revision"></span></div>
             <p class="hint" id="template-rules"></p>
+            <button type="button" class="link" id="announcement-copy" hidden>${t("转为自由通知", "Copy to a free-form notice")}</button>
             <div id="template-tokens"></div>
             <label>${t("主题", "Subject")}<input name="subject" autocomplete="off"></label>
             <label>${t("开头", "Opening")}<textarea name="intro" rows="2"></textarea></label>
             <label>${t("正文", "Message")}<textarea name="body" rows="4"></textarea></label>
+            <details class="template-diff" id="notice-extension" hidden>
+              <summary>${t("插入延期说明", "Insert an extension note")}</summary>
+              <div class="notice-extension-fields">
+                <label>${t("已实际增加的天数", "Days already granted")}<input type="number" min="1" step="1" inputmode="numeric" id="notice-days"></label>
+                <button type="button" class="secondary" id="notice-insert">${t("插入正文", "Insert into message")}</button>
+              </div>
+              <p class="hint">${t("只插入文字。请先确认这些用户的体验已延期。", "Text only. Check that recipients have already received the extension.")}</p>
+            </details>
             <label id="template-button-text">${t("按钮文字", "Button text")}<input name="button" autocomplete="off"></label>
             <label>${t("落款和回复说明", "Signature and reply instructions")}<textarea name="footer" rows="2"></textarea></label>
             <details class="template-diff"><summary>${t("与已发布版本对比", "Compare with live version")}</summary><div id="template-changes"></div></details>
@@ -110,7 +120,7 @@ export function mailPanel(t) {
                 <option value="plain">${t("纯文本", "Plain text")}</option>
               </select>
             </div>
-            <p class="hint">${t("使用示例数据。编辑、预览和发布模板都不会发信。", "Uses sample values. Editing, previewing and publishing do not send email.")}</p>
+            <p class="hint" id="template-preview-hint">${t("使用示例数据。编辑、预览和发布模板都不会发信。", "Uses sample values. Editing, previewing and publishing do not send email.")}</p>
             <div id="template-examples" class="section-title">
               <label id="example-days">${t("示例天数", "Sample days")}<input type="number" id="sample-days" min="1" max="30" value="7"></label>
               <label id="example-benefits">${t("示例权益", "Sample benefits")}<select id="sample-benefits">
@@ -127,9 +137,54 @@ export function mailPanel(t) {
           <span id="draft-status" class="hint" role="status"></span>
           <button type="button" id="template-save" class="secondary">${t("保存草稿", "Save draft")}</button>
           <button type="button" id="template-publish" class="primary">${t("发布模板", "Publish template")}</button>
+          <button type="button" id="announcement-recipients" class="primary" hidden>${t("选择收件人", "Choose recipients")}</button>
         </div>
       </div>
     </div>
+    <dialog id="announcement-dialog" aria-labelledby="announcement-heading">
+      <div class="section-title">
+        <h2 id="announcement-heading" tabindex="-1">${t("选择收件人", "Choose recipients")}</h2>
+        <button type="button" class="link" data-close>${t("关闭", "Close")}</button>
+      </div>
+      <div id="announcement-pick" class="notice-step">
+        <p class="hint">${t("按申请时间从新到旧排列。只列出已发邀请的用户，已撤销、退信和投诉的地址会被排除。", "Newest applications first. Only invited users are listed. Revocations, bounces and complaints are excluded.")}</p>
+        <div class="notice-filters">
+          <input type="search" id="announcement-search" autocomplete="off" placeholder="${t("搜索邮箱", "Search email")}" aria-label="${t("搜索邮箱", "Search email")}">
+          <select id="announcement-filter" aria-label="${t("邀请状态", "Invitation status")}">
+            <option value="">${t("全部状态", "Any status")}</option>
+            <option value="pending">${t("未激活", "Not activated")}</option>
+            <option value="active">${t("使用中", "Active")}</option>
+            <option value="expired">${t("已到期", "Expired")}</option>
+          </select>
+          <select id="announcement-language" aria-label="${t("用户语言", "User language")}">
+            <option value="">${t("全部语言", "All languages")}</option>
+            <option value="zh">简体中文</option><option value="en">English</option>
+          </select>
+        </div>
+        <div class="section-title">
+          <label class="check-line"><input class="invite-checkbox" type="checkbox" id="announcement-all">${t("全选筛选结果", "Select matches")}</label>
+          <button type="button" class="link" id="announcement-none">${t("清空选择", "Clear selection")}</button>
+        </div>
+        <div id="announcement-list"></div>
+        <div class="section-title">
+          <span id="announcement-count" class="hint" role="status"></span>
+          <button type="button" id="announcement-review" class="primary" disabled>${t("核对通知", "Review notice")}</button>
+        </div>
+      </div>
+      <div id="announcement-check" class="notice-step" hidden>
+        <p class="hint" id="announcement-summary"></p>
+        <div id="announcement-addresses"></div>
+        <div class="mail-preview" id="announcement-message"></div>
+        <p class="hint">${t("仅限试用服务通知，请勿发送推广邮件。系统会保存这版通知并逐封发送。发信不会调整权益，请核实文中的天数。", "For trial service notices only. No promotions. This version will be saved and sent individually. Sending does not change access, so check any days mentioned.")}</p>
+        <div class="dialog-actions">
+          <button type="button" id="announcement-back" class="secondary">${t("返回选择", "Back")}</button>
+          <button type="button" id="announcement-send" class="primary">${t("确认发送", "Confirm send")}</button>
+        </div>
+      </div>
+      <p class="hint" id="announcement-error" role="alert"></p>
+      <p id="announcement-result" role="status"></p>
+      <button type="button" class="secondary" id="announcement-history" hidden>${t("查看发送记录", "View delivery history")}</button>
+    </dialog>
     <div id="delivery-panel" hidden>
       <form class="filters compact-filters" id="delivery-filters">
         <label>${t("用途", "Template")}<select name="kind"></select></label>

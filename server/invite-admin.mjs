@@ -87,7 +87,7 @@ export function attachInviteAdmin(app, {
   // Each file is named relative to its folder: a folder above it whose name
   // starts with a dot (an install under ~/.local, say) is then not refused.
   const assets = { "app.mjs": "./invite-admin-ui/", "styles.css": "./invite-admin-ui/", "favicon.svg": "../public/",
-    "mail.mjs": "./invite-admin-ui/", "diagnostics.mjs": "./invite-admin-ui/" };
+    "mail.mjs": "./invite-admin-ui/", "announcement.mjs": "./invite-admin-ui/", "diagnostics.mjs": "./invite-admin-ui/" };
   for (const [name, folder] of Object.entries(assets)) {
     const root = fileURLToPath(new URL(folder, import.meta.url));
     const type = name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
@@ -111,6 +111,7 @@ export function attachInviteAdmin(app, {
     res.json({ deleted: store.deleteRevokedInvites(ids) });
   });
   app.use(api + "/mail/templates", express.json({ limit: "24kb", inflate: false }));
+  app.use(api + "/mail/announcements", express.json({ limit: "32kb", inflate: false }));
   app.use(api, express.json({ limit: "2kb", inflate: false }));
   trialApplications?.registerAdmin(app, api);
   app.post(api + "/login", (req, res) => {

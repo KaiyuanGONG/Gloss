@@ -79,6 +79,20 @@ export function openMailStore(db, now) {
         d.kind<>'application' AND d.mail_id IS NOT NULL AND d.status IN ('bounced','complained','suppressed')) AS blocked
     FROM invite_applications a INNER JOIN invitations i ON i.id=a.invite_id WHERE i.id=?`);
   const byApp = db.prepare("SELECT invite_id FROM invite_applications WHERE id=?");
+  // An address can have several applications. Only offer its latest issued invitation,
+  // and honour opt-outs and bounces on any earlier issue of the same address.
+  const audience = db.prepare(`SELECT a.invite_id AS inviteId,a.id AS applicationId,a.email,a.language,
+      a.sent_at AS sentAt,a.requested_at AS requestedAt,i.expires_at AS expiresAt,i.revoked
+    FROM invite_applications a INNER JOIN invitations i ON i.id=a.invite_id
+    WHERE a.sent_at IS NOT NULL AND i.revoked=0 AND ($invite='' OR a.invite_id=$invite)
+      AND a.rowid=(SELECT x.rowid FROM invite_applications x WHERE x.email=a.email AND x.sent_at IS NOT NULL
+                   ORDER BY x.requested_at DESC,x.rowid DESC LIMIT 1)
+      AND NOT EXISTS (SELECT 1 FROM invite_applications x WHERE x.email=a.email
+        AND x.mail_status IN ('bounced','complained','suppressed'))
+      AND NOT EXISTS (SELECT 1 FROM invite_applications x JOIN invite_mail_deliveries d ON d.application_id=x.id
+        WHERE x.email=a.email AND d.kind NOT IN ('application','quota') AND d.mail_id IS NOT NULL
+          AND d.status IN ('bounced','complained','suppressed'))
+    ORDER BY a.requested_at DESC,a.rowid DESC`);
   const getDelivery = db.prepare("SELECT * FROM invite_mail_deliveries WHERE id=?");
   const byKey = db.prepare("SELECT * FROM invite_mail_deliveries WHERE purpose_key=?");
   const insert = db.prepare(`INSERT INTO invite_mail_deliveries
@@ -130,6 +144,30 @@ export function openMailStore(db, now) {
     return byKey.get(key);
   }
 
+  // Freeze one shared version and its individual outbox records atomically.
+  // A free-form notice has no path to either grants or the approval mail ID.
+  function confirmAnnouncement(prepare, operator) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const { item, fields, jobs } = prepare();
+      const { language, revision } = item;
+      let version = item.version;
+      const fresh = jobs.filter(job => !byKey.get(job.key));
+      if (fresh.length && item.draft) {
+        version++;
+        insertVersion.run("announcement", language, version, JSON.stringify(fields), operator, now());
+        updateTemplate.run("announcement", language, version, revision + 1, null);
+      }
+      for (const job of fresh) enqueue({ ...job, kind: "announcement", language, version });
+      const result = { queued: fresh.length, skipped: jobs.length - fresh.length, item: editor("announcement", language) };
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   function deliveries({ before, inviteId = "", status = "", kind = "", language = "", issues = "0", since = "0" }) {
     if ((before !== undefined && (typeof before !== "string" || !/^[1-9]\d*$/.test(before) || !Number.isSafeInteger(+before))) ||
       typeof since !== "string" || !/^\d+$/.test(since) || !Number.isSafeInteger(+since) || !["1", "0"].includes(issues) ||
@@ -146,6 +184,8 @@ export function openMailStore(db, now) {
   return {
     template, items: () => templateKinds.flatMap(kind => ["zh", "en"].map(language => editor(kind, language))), save,
     recipient: id => recipient.get(id), inviteForApplication: id => byApp.get(id)?.invite_id, now,
+    announcement: language => editor("announcement", language), confirmAnnouncement,
+    audience: (inviteId = "") => audience.all({ $invite: inviteId }),
     enqueue, deliveries, get: id => getDelivery.get(id), getByKey: key => byKey.get(key),
     claim(row) {
       // Approval/resend retries carry the exact same provider key. Limit
