@@ -31,6 +31,7 @@ import { inviteUsage, redeemInvite } from "./redeem-invite.mjs";
 import { providerResponseError, sendInviteRequest } from "./openrouter.mjs";
 import { archiveInput, hasArchiveContent, openSession, writeSession } from "../src/lib/session-merge.mjs";
 import { roleDefault } from "../src/lib/providers.mjs";
+import { hasNameMarker } from "../src/lib/translation-guard.mjs";
 import { speechBus } from "../src/lib/speech/bus.mjs";
 import {
   createSpeechEngine,
@@ -443,7 +444,8 @@ export function createApp() {
       });
       if (translations.size >= 500)
         translations.delete(translations.keys().next().value);
-      if (result.text?.trim()) translations.set(cacheKey, { text: result.text, model: result.model });
+      if (result.text?.trim() && !hasNameMarker(result.text))
+        translations.set(cacheKey, { text: result.text, model: result.model });
       send({ type: "done", ...result, text: undefined });
     }),
   );

@@ -167,7 +167,14 @@ test("A translation retry belongs to exactly one meeting, caption and source sen
   await line("Figma.", "incomplete", "");
   await send(await click("Figma."), [delta("Figma。"), done]);
   assert.equal((await read()).zh, "Figma。");
+  await line("Tensor flow.", "incomplete", "");
+  await send(await click("Tensor flow."), [delta("Tensor"), delta("Flow。"), done]);
+  assert.equal((await read()).zh, "TensorFlow");
+  assert.equal((await read()).translationStatus, "final");
   await line("Then.", "incomplete", "");
+  await send(await click("Then."), [delta("["), delta("[KEEP_NA"), done]);
+  assert.equal((await read()).translationStatus, "error");
+  assert.doesNotMatch(await row.textContent(), /KEEP/);
   await send(await click("Then."), [delta("Then."), done]);
   assert.equal((await read()).translationStatus, "error");
   assert.equal(await retry.count(), 1);

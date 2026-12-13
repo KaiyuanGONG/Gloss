@@ -9,7 +9,7 @@ export const translationPrompt =
   " Speech recognition may add a period in the middle of a clause. If an English clause ends before its main verb, leave it open with an ellipsis in Chinese. A trailing conditional modal does not imply desire. For example, 'Consider how this could.' means '想一想这可能会……'. Do not invent the missing action.";
 
 const repairHints = {
-  empty: "Translate even a one-word reply or a short fragment. Give its natural equivalent in the target language. Never skip or echo translatable speech. Use the customary local form of a name. Only if the ENTIRE input is one standalone proper name of a person, organization or product conventionally spelled unchanged in the target language, return exactly [[KEEP_NAME]]. Never use that marker for ordinary words or replies.",
+  empty: "Translate even a one-word reply or a short fragment. Give its natural equivalent in the target language. Never skip or echo translatable speech. Use the customary local form of a name. If recognition split a product or model identifier into words, return its conventional joined spelling with the correct capitals. Only if the ENTIRE input is a standalone proper name conventionally spelled unchanged in the target language, return exactly [[KEEP_NAME]]. Never use that marker for ordinary words or replies.",
   truncated: "Translate through the end of source_text. Include the final clause and preserve all conditions, negations, numbers and units. Do not summarize.",
   runaway: "Give only the concise literal translation of the spoken words, without background, continuation, explanation or answer.",
 };

@@ -1,7 +1,7 @@
 // Gloss v1.2.0 — v2 sentence-aligned translation service (browser + server safe).
 
 import { isCjkLang, langName } from "../languages.mjs";
-import { retainedSpellingKey } from "../translation-guard.mjs";
+import { hasNameMarker, retainedSpellingKey } from "../translation-guard.mjs";
 import { geminiNoThinkingEffort } from "../providers.mjs";
 import { evaluateTranslationGuard, translationLimit } from "./translation-guard-v2.mjs";
 
@@ -424,7 +424,7 @@ export class TranslationService {
           // Bound the replay value as well as what reaches any one listener.
           const text = typeof raw === "string" && raw.length <= 2 * limit
             ? raw.trim().replace(/[\r\n]+/g, " ") : "";
-          publish(text.replace(/\s/g, "").length > limit ? "" : text);
+          publish(text.replace(/\s/g, "").length > limit || hasNameMarker(text) ? "" : text);
         };
         return this.transport({
           ...cfg, system, user, messages, payload, source, target, rowId, attempt, retriedWithoutContext,
@@ -438,7 +438,8 @@ export class TranslationService {
       onProgress?.("");
     }
     signal?.throwIfAborted?.();
-    const translations = parseAlignedTranslations(response, sentences.length);
+    const translations = parseAlignedTranslations(response, sentences.length)
+      .map(text => hasNameMarker(text) ? "" : text);
     const meta = response && typeof response === "object" && !Array.isArray(response)
       ? /** @type {Record<string, unknown>} */ (response)
       : null;

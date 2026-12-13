@@ -53,7 +53,7 @@ import { createV2SpeechPipeline, resolveV2SpeechPlan, V2_ENGINE_RATES_PER_MIN } 
 import type { EngineConfig, EngineCredentials, SpeechEngineFactory, SpeechEngine } from "@/lib/speech/contracts.ts";
 import { attachRecording, collectRecording, discardRecording, pauseRecording, pruneRecordings } from "@/lib/meeting-recorder";
 import { adaptiveCapture, captureStrategy, SpeechDraft, splitConfirmedQuestions, trimSeamRepeat } from "@/lib/audio-segmenter.mjs";
-import { canKeepUnchanged, confirmedName, isRunawayTranslation } from "@/lib/translation-guard.mjs";
+import { canKeepUnchanged, confirmedName, hasNameMarker, isRunawayTranslation, retainedCompound } from "@/lib/translation-guard.mjs";
 import { LiveTranslation, streamedTranslation } from "@/lib/live-translation";
 import { finishesPriorQuestion, openQuestionFragment } from "@/lib/floating-questions";
 import { LiveTranscriptSegmenter } from "@/lib/live-transcript.mjs";
@@ -252,7 +252,7 @@ export function useMeeting() {
         if (packet.type === "reset") result = "";
         if (packet.type === "delta") result += packet.delta ?? "";
       }, signal);
-      return result;
+      return hasNameMarker(result) ? "" : result;
     };
     const available = () => wantListen.current && !translationQueue.current.length && !translationRequests.current.size;
     return {
@@ -334,8 +334,9 @@ export function useMeeting() {
       const priorRow = idx > 0 ? state.utterances[idx - 1] : undefined;
       const labeledPreceding = joinedFrom ? undefined : formatPreceding(preceding, priorRow, row, state.speakers);
       const inputText = joinedFrom ? lead + " " + row.en : row.en;
-      const keepEcho = (output: string) => canKeepUnchanged(inputText, target, output,
-        activeGlossaryEntries(state.glossary, config?.activePresetId), config?.myNames);
+      const entries = activeGlossaryEntries(state.glossary, config?.activePresetId);
+      const compound = (output: string) => retainedCompound(inputText, target, output, entries, state.utterances);
+      const keepEcho = (output: string) => canKeepUnchanged(inputText, target, output, entries, config?.myNames) || !!compound(output);
       const startedMode = mode;
       const controller = new AbortController();
       const ownsRow = () => {
@@ -453,11 +454,12 @@ export function useMeeting() {
               settleIfTranslating();
               return;
             }
-            if (local && !isRunawayTranslation(row.en, local, target) && (!sameText(local, inputText) || keepEcho(local))) {
+            if (local && !hasNameMarker(local) && !isRunawayTranslation(row.en, local, target) && (!sameText(local, inputText) || keepEcho(local))) {
               const ms = Math.round(performance.now() - began);
-              interpreter.translationProgress(id, local, true);
+              const translation = compound(local) || local;
+              interpreter.translationProgress(id, translation, true);
               update({
-                zh: local,
+                zh: translation,
                 status: "final",
                 firstTokenMs: ms,
                 totalMs: ms,
@@ -488,7 +490,7 @@ export function useMeeting() {
               }
               if (p.type === "delta") {
                 zh += p.delta || "";
-                if (row.captionStatus && sameText(zh, inputText) && !keepEcho(zh)) return;
+                if (hasNameMarker(zh) || (row.captionStatus && sameText(zh, inputText) && !keepEcho(zh))) return;
                 interpreter.translationProgress(id, zh);
                 visible = streamedTranslation(visible, zh);
                 state.updateUtterance(id, {
@@ -499,8 +501,9 @@ export function useMeeting() {
                 });
               }
               if (p.type === "done") {
+                zh = compound(zh) || zh;
                 const untranslated = sameText(zh, inputText) && !keepEcho(zh);
-                if (row.captionStatus && (!zh.trim() || untranslated))
+                if (hasNameMarker(zh) || (row.captionStatus && (!zh.trim() || untranslated)))
                   throw new Error(tr("未收到译文，请重试。", "No translation received. Please retry."));
                 interpreter.translationProgress(id, zh, true);
                 // Already in the user's language (auto-detected meetings): nothing to join either.
@@ -1509,14 +1512,17 @@ export function useMeeting() {
           }
           const invalidEcho = (output: string) => sameText(output, text) &&
             !canKeepUnchanged(text, target, output, glossary, liveConfig.myNames);
+          const compound = (output: string) => retainedCompound(text, target, output, glossary,
+            useGlossStore.getState().utterances, repair);
           if (liveConfig.localTranslate && isLang(source) && (!repair || liveConfig.privacy)) {
             const began = performance.now();
             const local = await Promise.race([
               translateOnDeviceIfReady(text, source, target),
               new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
             ]);
-            if (local && !invalidEcho(local) && !isRunawayTranslation(text, local, target)) {
-              translations.push(local);
+            const retained = local && compound(local);
+            if (local && !hasNameMarker(local) && (retained || !invalidEcho(local)) && !isRunawayTranslation(text, local, target)) {
+              translations.push(retained || local);
               model ??= tr("浏览器本地翻译", "Browser On-Device");
               firstTokenMs ??= Math.round(performance.now() - began);
               runningContext.push(text);
@@ -1548,12 +1554,14 @@ export function useMeeting() {
             if (error?.code === "TRANSLATION_EXPANSION") translationIssues.runaway++;
             throw error;
           });
+          const retained = compound(zh);
           const named = confirmedName(text, zh, repair, glossary);
-          if (named) zh = text;
-          else if (repair === "empty" && /\[\[|KEEP_NAME/i.test(zh)) zh = "";
+          if (retained) zh = retained;
+          else if (named) zh = text;
+          else if (hasNameMarker(zh)) zh = "";
           if (!zh.trim()) translationIssues.empty++;
           else if (isRunawayTranslation(text, zh, target)) translationIssues.runaway++;
-          else if (!named && invalidEcho(zh)) {
+          else if (!retained && !named && invalidEcho(zh)) {
             translationIssues.unchanged++;
             zh = "";
           }
