@@ -70,6 +70,24 @@ test("brief startup noise stays unassigned without capping later speakers", () =
   assert.equal(hear(t, "again", 0).speakerRef.id, "S1");
 });
 
+test("two individually distant samples do not spawn a voice inside an existing centre", () => {
+  const t = new SpeakerClusterer({ voiceprint: true });
+  const x = .93 / voiceDistance(print(1), print(0));
+  const high = print(x, 3.5), low = print(x, -3.5);
+  assert.ok(voiceDistance(high, print(0)) > .95 && voiceDistance(low, print(0)) > .95);
+  assert.ok(voiceDistance(high, low) < .95);
+  const hearPrint = (vector, id) => t.assign({ segmentId: id, embedding: vector, durationSec: 4 });
+  hearPrint(print(0), "first");
+  hearPrint(high, "higher");
+  const next = hearPrint(low, "lower");
+  assert.equal(next.speakerRef.id, "S1");
+  assert.deepEqual(next.relabels, []);
+  assert.equal(t.listClusters().length, 1);
+  // Distinct sustained evidence must still admit a second participant.
+  hearPrint(print(-6), "next");
+  assert.equal(hearPrint(print(-6), "again").speakerRef.id, "S2");
+});
+
 test("a new acoustic variant needs repeated convergence to rejoin an established, unnamed speaker", () => {
   const scale = voiceDistance(print(1), print(0));
   for (const protect of ["none", "older", "newer", "drift back"]) {

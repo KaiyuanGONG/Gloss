@@ -90,18 +90,37 @@ export class VoiceprintClusters {
     // Use the same one second of useful voice required to train an
     // existing centre before anchoring the entire meeting to its first one.
     if (!tracker.speakers.length && seconds < 1) return null;
+    let training = vector;
     // Two dissimilar turns on the edge of a known voice are not strong
     // evidence of another person. Require the same margin used to confirm
     // identities below before promoting the pending observation.
     if (tracker.pending?.vector && seconds >= 0.65) {
       const gap = voiceDistance(tracker.pending.vector, vector);
-      if (tracker.speakers.some(s => voiceDistance(s.centroid, vector) - gap <= 0.2 * tracker.threshold)) {
+      const nearest = tracker.speakers.map(s => ({ s, distance: voiceDistance(s.centroid, vector) }))
+        .sort((a, b) => a.distance - b.distance)[0];
+      if (nearest.distance - gap <= 0.2 * tracker.threshold) {
         tracker.pending = null;
         this.pending = null;
+      } else if (nearest.distance >= tracker.threshold && gap < tracker.threshold &&
+          tracker.pending.seconds >= 1 && seconds >= 1 && this.labels.get(nearest.s.id) === this.pending?.id) {
+        // Check the actual proposed centre. Pitch can move either side of
+        // the original voice, leaving both samples outside the radius even
+        // though their mean matches. Only pool observations of the same
+        // tentative owner. Confidence below still uses the unpooled signal.
+        const prior = tracker.pending.vector;
+        const proposed = vector.map((v, i) => !Number.isFinite(v) ? prior[i] :
+          !Number.isFinite(prior[i]) ? v : (v + prior[i]) / 2);
+        const distance = voiceDistance(proposed, nearest.s.centroid);
+        if (distance < tracker.threshold &&
+            tracker.speakers.every(s => s === nearest.s || voiceDistance(proposed, s.centroid) > distance)) {
+          training = proposed;
+          tracker.pending = null;
+          this.pending = null;
+        }
       }
     }
     const before = tracker.pending;
-    const ticket = tracker.observe({ vector, seconds }, this.previous);
+    const ticket = tracker.observe({ vector: training, seconds }, this.previous);
     // V2 relabels a pending segment immediately. It needs no history of
     // prior feature vectors for the v1 end-of-meeting refinement pass.
     tracker.turns.length = 0;
