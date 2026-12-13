@@ -221,6 +221,30 @@ export function TranscriptPanel({ captionFocus, toggleFocus }: { captionFocus?: 
   const lastNote = checkpoints.at(-1);
   const unsummarized = utterances.filter((u) => u.at > (lastNote?.to ?? -Infinity) && isUtteranceDownstreamReady(u)).length;
 
+  function catchUp() {
+    const el = scrollerRef.current;
+    if (!el || !stick.current || performance.now() < intentUntil.current) return;
+    if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) followToBottom(el);
+  }
+
+  // Scrollable content can grow without resizing the observed box. If the
+  // browser also defers animation frames, recover independently of either
+  // callback. Only poll a live, following view. Never move a reader in review.
+  useEffect(() => {
+    if (!listening || behind) return;
+    const check = () => {
+      if (document.visibilityState === "visible") catchUp();
+    };
+    const timer = window.setInterval(check, 350);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, [listening, behind]);
+
   // Two commits can collapse and restore the same list height before the
   // browser paints. ResizeObserver won't fire in that case, even though
   // the intermediate layout already moved the viewport up several lines.
@@ -229,9 +253,7 @@ export function TranscriptPanel({ captionFocus, toggleFocus }: { captionFocus?: 
     rowsChanging.current = true;
     const frame = requestAnimationFrame(() => {
       rowsChanging.current = false;
-      const el = scrollerRef.current;
-      if (el && stick.current && performance.now() >= intentUntil.current &&
-          el.scrollTop !== lastFollow.current?.top) followToBottom(el);
+      catchUp();
     });
     return () => {
       rowsChanging.current = false;

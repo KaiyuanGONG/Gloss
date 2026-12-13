@@ -429,5 +429,53 @@ test("Mobile captions, focus, reading position and revision-aware answers", {
     assert.equal(report.before.height, report.restored.height);
     assert.ok(report.settled.gap <= 1, JSON.stringify(report));
   });
+  await t.test("A long meeting catches up when layout callbacks stop, without overriding review", async () => {
+    if (await button("回到最新").isVisible()) await button("回到最新").click();
+    const report = await page.evaluate(async () => {
+      const { set, paint, scroller, store } = window.mobile;
+      const panel = scroller();
+      const list = panel.firstElementChild;
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const gap = () => panel.scrollHeight - panel.clientHeight - panel.scrollTop;
+      const seed = store.getState().utterances[0];
+      const rows = Array.from({length:1221}, (_,i) => ({
+        ...seed, id:"history-"+i, en:"This presentation will continue after the break.",
+        zh:"休息后继续发言。", status:"final", captionStatus:"final", translationStatus:"final", at:i*4000,
+      }));
+      set({utterances:rows, listening:true});
+      await paint();
+      const start = gap();
+      const originalFrame = window.requestAnimationFrame;
+      // Grow scrollable overflow without changing the box observed by the
+      // browser, then suppress animation frames while new sentences arrive.
+      list.style.height = list.offsetHeight + "px";
+      await paint();
+      window.requestAnimationFrame = () => 0;
+      const append = n => set({utterances:rows.concat({ ...rows[0], id:"tail", at:rows.length*4000,
+        en:"Here is the next sentence. ".repeat(n) })});
+      try {
+        append(14);
+        const lag = gap();
+        await sleep(700);
+        const caughtUp = gap();
+        panel.dispatchEvent(new WheelEvent("wheel", {bubbles:true, deltaY:-220}));
+        panel.scrollTop -= 220;
+        panel.dispatchEvent(new Event("scroll"));
+        await sleep(900);
+        const reading = panel.scrollTop;
+        append(24);
+        await sleep(700);
+        return {start, lag, caughtUp, reading, after:panel.scrollTop, behind:gap()};
+      } finally {
+        window.requestAnimationFrame = originalFrame;
+        list.style.height = "";
+      }
+    });
+    t.diagnostic(JSON.stringify(report));
+    assert.ok(report.start <= 1 && report.lag > 80);
+    assert.ok(report.caughtUp <= 1, JSON.stringify(report));
+    assert.equal(report.reading, report.after);
+    assert.ok(report.behind > 200);
+  });
   assert.deepEqual(errors, []);
 });
