@@ -195,6 +195,8 @@ test("Mobile captions, focus, reading position and revision-aware answers", {
       const chosen = panel.querySelector("[data-utterance=row-40]");
       const offset = () => chosen.getBoundingClientRect().top - panel.getBoundingClientRect().top;
       panel.scrollTop += offset() + 4;
+      // The page can become visible before the browser delivers the scroll.
+      document.dispatchEvent(new Event("visibilitychange"));
       await paint();
       const before = offset();
       set({utterances:store.getState().utterances.map(u => u.id === "row-2" ?

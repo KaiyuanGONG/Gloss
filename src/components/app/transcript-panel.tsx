@@ -224,6 +224,10 @@ export function TranscriptPanel({ captionFocus, toggleFocus }: { captionFocus?: 
   function catchUp() {
     const el = scrollerRef.current;
     if (!el || !stick.current || performance.now() < intentUntil.current) return;
+    // The viewport may already have moved while its scroll event is queued.
+    // A timer or page restoration must not undo the reader's new position.
+    const prior = lastFollow.current;
+    if (prior && !rowsChanging.current && Math.abs(el.scrollTop - prior.top) > 1) return;
     if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) followToBottom(el);
   }
 
@@ -252,8 +256,8 @@ export function TranscriptPanel({ captionFocus, toggleFocus }: { captionFocus?: 
     if (!stick.current) return;
     rowsChanging.current = true;
     const frame = requestAnimationFrame(() => {
-      rowsChanging.current = false;
       catchUp();
+      rowsChanging.current = false;
     });
     return () => {
       rowsChanging.current = false;
