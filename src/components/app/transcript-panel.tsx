@@ -227,7 +227,10 @@ export function TranscriptPanel({ captionFocus, toggleFocus }: { captionFocus?: 
     // The viewport may already have moved while its scroll event is queued.
     // A timer or page restoration must not undo the reader's new position.
     const prior = lastFollow.current;
-    if (prior && !rowsChanging.current && Math.abs(el.scrollTop - prior.top) > 1) return;
+    if (prior && !rowsChanging.current && Math.abs(el.scrollTop - prior.top) > 1) {
+      if (el.scrollHeight === prior.height && el.clientHeight === prior.viewport) handleScroll();
+      return;
+    }
     if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) followToBottom(el);
   }
 

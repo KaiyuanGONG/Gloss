@@ -197,12 +197,16 @@ test("Mobile captions, focus, reading position and revision-aware answers", {
       panel.scrollTop += offset() + 4;
       // The page can become visible before the browser delivers the scroll.
       document.dispatchEvent(new Event("visibilitychange"));
+      // A late resize can arrive before that same queued scroll event.
+      panel.style.height = (panel.clientHeight - 18) + "px";
       await paint();
       const before = offset();
       set({utterances:store.getState().utterances.map(u => u.id === "row-2" ?
         {...u, zh:"这一句在精修后补全了较长的说明。".repeat(12)} : u)});
       await paint();
-      return {before, after:offset(), gap:panel.scrollHeight-panel.clientHeight-panel.scrollTop};
+      const result = {before, after:offset(), gap:panel.scrollHeight-panel.clientHeight-panel.scrollTop};
+      panel.style.height = "";
+      return result;
     });
     assert.ok(Math.abs(result.after - result.before) < 1 && result.gap > 1000, JSON.stringify(result));
     await shot(page,"360-review");
@@ -241,7 +245,16 @@ test("Mobile captions, focus, reading position and revision-aware answers", {
         const panel = window.mobile.scroller();
         return innerWidth === width && !!document.querySelector("[data-answer-sheet]") === (width < 860) &&
           panel && panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 1;
-      }, width, {timeout: 2000});
+      }, width, {timeout: 2000}).catch(async error => {
+        const state = await page.evaluate(() => {
+          const panel = window.mobile.scroller();
+          return { width:innerWidth, sheet:!!document.querySelector("[data-answer-sheet]"),
+            gap:panel.scrollHeight - panel.clientHeight - panel.scrollTop,
+            reviewing:!!panel.nextElementSibling, visibility:document.visibilityState };
+        });
+        t.diagnostic(JSON.stringify({expected:width, ...state}));
+        throw error;
+      });
       const box = await geometry();
       await shot(page, width+"-dark");
       if (!box.fits) t.diagnostic(await page.evaluate(() => Array.from(document.querySelectorAll("body *"))
