@@ -7,19 +7,22 @@ const WINDOW_MS = 21_000;
  * @typedef {import("./contracts.ts").GateEvent} GateEvent
  * @typedef {import("./contracts.ts").PcmFrame} PcmFrame
  *
- * @param {(event: GateEvent) => void} gate
+ * @param {(event: GateEvent, detectedAt?: number) => void} gate
  * @param {(frame: PcmFrame) => void} send
  */
 export function pairedFrames(gate, send) {
   let start = null;
   let openAt = null;
+  let firstSlice = true;
   let through = -Infinity;
   let backlog = [];
 
-  function close(reason) {
+  function close(reason, detectedAt = through) {
     if (openAt === null) return;
     openAt = null;
-    gate({ type: "speech-end", channel: start.channel, at: through, reason });
+    // Both recognizers keep the bytes already on the wire. The local
+    // fingerprint can still stop at the actual speech boundary.
+    gate({ type: "speech-end", channel: start.channel, at: through, reason }, Math.min(through, detectedAt));
   }
 
   function forward(frame, until) {
@@ -32,7 +35,8 @@ export function pairedFrames(gate, send) {
       if (openAt !== null && index(openAt + WINDOW_MS) <= offset) close("hard-max");
       if (openAt === null) {
         openAt = first;
-        gate({ ...start, at: first });
+        gate({ ...start, at: first }, firstSlice ? start.at : first);
+        firstSlice = false;
       }
       const end = Math.min(limit, index(openAt + WINDOW_MS));
       through = at + end * 1000 / sampleRate;
@@ -50,7 +54,7 @@ export function pairedFrames(gate, send) {
   function end(at, reason) {
     if (!start) return;
     drain(at);
-    close(reason);
+    close(reason, at);
     start = null;
   }
 
@@ -60,6 +64,7 @@ export function pairedFrames(gate, send) {
       if (event.type === "speech-start") {
         if (start) end(event.at, "pause");
         start = event;
+        firstSlice = true;
         // A worker can post several historical gate pairs in one callback.
         // Wait at most one capture frame to see if the end is already known.
         backlog = lead;

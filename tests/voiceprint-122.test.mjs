@@ -61,6 +61,42 @@ test("Voiceprints tolerate absent pitch and reject weak, interrupted or malforme
   assert.equal(t.assign({ channel: "mic" }).speakerRef.id, "me");
 });
 
+test("brief startup noise stays unassigned without capping later speakers", () => {
+  const t = new SpeakerClusterer({ voiceprint: true });
+  assert.equal(hear(t, "noise", 12, 0.85).speakerRef.id, null);
+  assert.equal(t.listClusters().length, 0);
+  for (const [i, v] of [0, 0, 6, 6, -6, -6].entries()) hear(t, String(i), v);
+  assert.equal(t.listClusters().length, 3);
+  assert.equal(hear(t, "again", 0).speakerRef.id, "S1");
+});
+
+test("a new acoustic variant needs repeated convergence to rejoin an established, unnamed speaker", () => {
+  const scale = voiceDistance(print(1), print(0));
+  for (const protect of ["none", "older", "newer", "drift back"]) {
+    const t = new SpeakerClusterer({ voiceprint: true });
+    const observe = (id, x) => hear(t, id, x / scale);
+    for (let i = 0; i < 6; i++) observe("known" + i, 0);
+    observe("variant1", 1.01);
+    assert.equal(observe("variant2", 1.01).speakerRef.id, "S2");
+    if (protect === "older") t.nameSpeaker("S1", "Sam");
+    if (protect === "newer") t.nameSpeaker("S2", "Lee");
+    assert.equal(observe("variant3", 0.72).speakerRef.id, "S2");
+    assert.equal(t.listClusters().length, 2, "one crossing is insufficient");
+    const result = observe("variant4", protect === "drift back" ? 1.2 : .8);
+    if (protect === "none") {
+      assert.equal(result.speakerRef.id, "S1");
+      assert.equal(t.listClusters().length, 1);
+      assert.deepEqual(result.relabels.map(r => [r.from, r.to, r.segmentIds]), [
+        ["S2", "S1", ["variant1", "variant2", "variant3"]],
+      ]);
+      assert.equal(observe("again", 1.01).speakerRef.id, "S1");
+    } else {
+      assert.equal(result.speakerRef.id, "S2");
+      assert.equal(t.listClusters().length, 2);
+    }
+  }
+});
+
 test("MFCC respects configured separation and speaker cap without contaminating an established voice", () => {
   const capped = new SpeakerClusterer({ voiceprint: true, speakerMax: 1 });
   hear(capped, "a", 0);

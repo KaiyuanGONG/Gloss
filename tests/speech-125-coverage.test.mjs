@@ -6,12 +6,13 @@ import { createV2SpeechPipeline } from "../src/lib/speech/v2-pipeline.mjs";
 const rate = 16_000, channel = "mic";
 const marker = n => -(1 + n % 30000);
 
-async function fixture(t) {
+async function fixture(t, extractVoiceprint) {
   const live = [], batch = [];
   let clock = 0, current, onLive;
   const pipeline = createV2SpeechPipeline({
     meetingId: "coverage", startedAt: 0, channel, now: () => clock,
-    config: { meetingLang: "en", sttPlan: "mai-hybrid" },
+    config: { meetingLang: "en", sttPlan: "mai-hybrid", diarize: true },
+    extractVoiceprint,
     env: { hasOpenAI: true }, translateEnabled: false,
     createEngine: (id, { role, governor }) => role === "streaming" ? {
       id, async start(config, receive) { onLive = receive; },
@@ -114,4 +115,46 @@ test("stopping directly after a delayed start flushes the buffered speech to bot
   mic.until(2000);
   mic.begin(500);
   await mic.check([[500, 2000]]);
+});
+
+test("delayed VAD does not train a voice on the next speaker or lose the next onset", async t => {
+  for (const delay of [0, 340, 700]) {
+    const observed = [];
+    const mic = await fixture(t, data => { observed.push(data); return null; });
+    mic.begin(0);
+    mic.until(3000 + delay);
+    mic.end(3000);
+    mic.begin(3000);
+    mic.until(6500);
+    mic.end(6500);
+    await mic.check([[0, 6500]]);
+    assert.deepEqual(observed.map(x => x.durationSec), [3, 3.5]);
+    for (const [i, item] of observed.entries()) {
+      assert.equal(item.samples.length, item.durationSec * rate);
+      assert.equal(item.samples.findIndex((v, j) => v !== marker(i * 48000 + j)), -1);
+    }
+  }
+});
+
+test("a delayed trailing half second cannot promote a short sound to a new voice", async t => {
+  const heard = [];
+  const mic = await fixture(t, data => { heard.push(data.durationSec); return null; });
+  mic.begin(0);
+  mic.until(1200);
+  mic.end(640);
+  mic.begin(980);
+  mic.until(3400);
+  mic.end(3200);
+  await mic.check([[0, 3400]]);
+  assert.deepEqual(heard, [2.22]);
+});
+
+test("speaker samples are bounded by elapsed audio, not the number of capture frames", async t => {
+  const heard = [];
+  const mic = await fixture(t, data => { heard.push([data.samples[0], data.samples.length]); return null; });
+  mic.begin(0);
+  mic.until(23000);
+  mic.end(23000);
+  await mic.check([[0, 23000]]);
+  assert.deepEqual(heard, [[marker(0), 21 * rate], [marker(21 * rate), 2 * rate]]);
 });

@@ -58,26 +58,31 @@ export function to16k(samples, rate) {
   return out;
 }
 
-// In-place radix-2 FFT of (re, im).
+// All frames use the same zero-padded real FFT. Load the windowed samples
+// directly in bit-reversed order and keep the original double-precision roots.
+const FFT_ORDER = Uint16Array.from({ length: FRAME }, (_, i) => {
+  let j = 0;
+  for (let bit = NFFT >> 1; bit; bit >>= 1, i >>= 1) if (i & 1) j |= bit;
+  return j;
+});
+const FFT_STAGES = Array.from({ length: Math.log2(NFFT) }, (_, stage) => {
+  const half = 1 << stage;
+  const angle = (-2 * Math.PI) / (half * 2);
+  return {
+    half,
+    cos: Float64Array.from({ length: half }, (_, k) => Math.cos(angle * k)),
+    sin: Float64Array.from({ length: half }, (_, k) => Math.sin(angle * k)),
+  };
+});
+
 function fft(re, im) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
-    }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const angle = (-2 * Math.PI) / len;
-    for (let i = 0; i < n; i += len)
-      for (let k = 0; k < len / 2; k++) {
-        const wr = Math.cos(angle * k),
-          wi = Math.sin(angle * k);
+  for (const { half, cos, sin } of FFT_STAGES) {
+    for (let i = 0; i < NFFT; i += half * 2)
+      for (let k = 0; k < half; k++) {
+        const wr = cos[k],
+          wi = sin[k];
         const a = i + k,
-          b = a + len / 2;
+          b = a + half;
         const tr = re[b] * wr - im[b] * wi,
           ti = re[b] * wi + im[b] * wr;
         re[b] = re[a] - tr;
@@ -104,11 +109,15 @@ function melBank() {
       w[k] = (k - points[m]) / Math.max(1, points[m + 1] - points[m]);
     for (let k = points[m + 1]; k < points[m + 2]; k++)
       w[k] = (points[m + 2] - k) / Math.max(1, points[m + 2] - points[m + 1]);
-    return w;
+    // Both endpoints have zero weight. Keep the existing Float32 rounding.
+    return { w, start: points[m] + 1, end: points[m + 2] };
   });
   return bank;
 }
 const WINDOW = Float32Array.from({ length: FRAME }, (_, i) => 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (FRAME - 1)));
+const DCT = Array.from({ length: CEPS }, (_, n) =>
+  Float64Array.from({ length: MELS }, (_, m) => Math.cos((Math.PI * (n + 1) * (m + 0.5)) / MELS)),
+);
 
 /** Pitch of one frame by autocorrelation, or 0 when it is not voiced. */
 function pitchOf(frame) {
@@ -117,14 +126,30 @@ function pitchOf(frame) {
   if (energy < 1e-6) return 0;
   let best = 0,
     bestLag = 0;
-  for (let lag = 45; lag <= 228; lag++) {
-    let sum = 0;
-    for (let i = 0; i + lag < frame.length; i++) sum += frame[i] * frame[i + lag];
-    const r = sum / energy;
-    if (r > best) {
-      best = r;
-      bestLag = lag;
+  // The 184 lags form 46 groups of four. Reuse overlapping input samples
+  // without changing the order of addition within a lag or how ties are won.
+  for (let lag = 45; lag <= 228; lag += 4) {
+    const end = frame.length - lag;
+    let a = 0, b = 0, c = 0, d = 0;
+    let y0 = frame[lag], y1 = frame[lag + 1], y2 = frame[lag + 2];
+    for (let i = 0; i < end - 3; i++) {
+      const x = frame[i], y3 = frame[i + lag + 3];
+      a += x * y0;
+      b += x * y1;
+      c += x * y2;
+      d += x * y3;
+      y0 = y1;
+      y1 = y2;
+      y2 = y3;
     }
+    // The first three correlations have three, two and one samples left.
+    for (let i = end - 3; i < end; i++) a += frame[i] * frame[i + lag];
+    for (let i = end - 3; i < end - 1; i++) b += frame[i] * frame[i + lag + 1];
+    c += frame[end - 3] * frame[frame.length - 1];
+    if (a / energy > best) { best = a / energy; bestLag = lag; }
+    if (b / energy > best) { best = b / energy; bestLag = lag + 1; }
+    if (c / energy > best) { best = c / energy; bestLag = lag + 2; }
+    if (d / energy > best) { best = d / energy; bestLag = lag + 3; }
   }
   return best > 0.45 ? RATE / bestLag : 0;
 }
@@ -138,37 +163,17 @@ function pitchOf(frame) {
 export function voiceprint(samples) {
   const frames = Math.floor((samples.length - FRAME) / HOP) + 1;
   if (frames < 60) return null;
-  const filters = melBank();
   const energies = new Float32Array(frames);
-  const ceps = [];
-  const pitches = [];
-  const re = new Float32Array(NFFT),
-    im = new Float32Array(NFFT);
+  // The energy gate is independent of the FFT and pitch. Determine its
+  // exact Float32 frame set first so quiet frames need neither transform.
   for (let f = 0; f < frames; f++) {
     const start = f * HOP;
-    re.fill(0);
-    im.fill(0);
     let energy = 0;
     for (let i = 0; i < FRAME; i++) {
       const s = samples[start + i] - 0.97 * (samples[start + i - 1] ?? 0);
-      re[i] = s * WINDOW[i];
       energy += s * s;
     }
     energies[f] = 10 * Math.log10(energy + 1e-10);
-    fft(re, im);
-    const logMel = filters.map((w) => {
-      let sum = 0;
-      for (let k = 0; k <= NFFT / 2; k++) if (w[k]) sum += w[k] * (re[k] * re[k] + im[k] * im[k]);
-      return Math.log(sum + 1e-10);
-    });
-    const c = [];
-    for (let n = 1; n <= CEPS; n++) {
-      let sum = 0;
-      for (let m = 0; m < MELS; m++) sum += logMel[m] * Math.cos((Math.PI * n * (m + 0.5)) / MELS);
-      c.push(sum);
-    }
-    ceps.push(c);
-    pitches.push(pitchOf(samples.subarray(start, start + FRAME)));
   }
   // Voice frames only: within 30 dB of the loudest, above the quiet third.
   const sorted = [...energies].sort((a, b) => a - b);
@@ -178,16 +183,39 @@ export function voiceprint(samples) {
   if (keep.length < 40) return null;
   const mean = new Array(CEPS).fill(0),
     sq = new Array(CEPS).fill(0);
-  for (const f of keep)
-    for (let n = 0; n < CEPS; n++) {
-      mean[n] += ceps[f][n];
-      sq[n] += ceps[f][n] ** 2;
+  const filters = melBank();
+  const re = new Float32Array(NFFT), im = new Float32Array(NFFT);
+  const logMel = new Float64Array(MELS);
+  const voiced = [];
+  for (const f of keep) {
+    const offset = f * HOP;
+    re.fill(0);
+    im.fill(0);
+    for (let i = 0; i < FRAME; i++) {
+      const s = samples[offset + i] - 0.97 * (samples[offset + i - 1] ?? 0);
+      re[FFT_ORDER[i]] = s * WINDOW[i];
     }
+    fft(re, im);
+    for (let m = 0; m < MELS; m++) {
+      const { w, start, end } = filters[m];
+      let sum = 0;
+      for (let k = start; k < end; k++) sum += w[k] * (re[k] * re[k] + im[k] * im[k]);
+      logMel[m] = Math.log(sum + 1e-10);
+    }
+    for (let n = 0; n < CEPS; n++) {
+      let sum = 0;
+      for (let m = 0; m < MELS; m++) sum += logMel[m] * DCT[n][m];
+      mean[n] += sum;
+      sq[n] += sum ** 2;
+    }
+    const pitch = pitchOf(samples.subarray(offset, offset + FRAME));
+    if (pitch) voiced.push(pitch);
+  }
   for (let n = 0; n < CEPS; n++) {
     mean[n] /= keep.length;
     sq[n] = Math.sqrt(Math.max(0, sq[n] / keep.length - mean[n] ** 2));
   }
-  const voiced = keep.map((f) => pitches[f]).filter(Boolean).sort((a, b) => a - b);
+  voiced.sort((a, b) => a - b);
   const f0 = voiced.length >= 10 ? voiced[Math.floor(voiced.length / 2)] : 0;
   return {
     vector: [...mean, ...sq, f0 ? 12 * Math.log2(f0 / 100) : NaN],

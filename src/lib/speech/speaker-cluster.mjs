@@ -433,7 +433,19 @@ export class SpeakerClusterer {
     if (!match) {
       return { speakerRef: channelSpeakerRef("system"), relabels: [], action: "unassigned" };
     }
-    const target = this.getClusterInternal(match.id);
+    let target = this.getClusterInternal(match.id);
+    /** @type {SpeakerRelabel[]} */
+    const relabels = [];
+    if (match.rejoins && !target.namedByUser) {
+      const prior = this.getClusterInternal(match.rejoins);
+      if (prior && !prior.namedByUser && prior.order < target.order) {
+        const change = this.mergePair(target, prior, "merge");
+        if (change) {
+          relabels.push(change);
+          target = prior;
+        }
+      }
+    }
     const moved = match.moved;
     if (moved) {
       // The second piece of evidence reassigns only the provisional segment.
@@ -454,8 +466,6 @@ export class SpeakerClusterer {
       id: target.id, confirmed: named || (match.confident && target.durationSec >= this.confirmMinSeconds),
       source: named ? "user" : "embedding", ...(named ? { name: target.name } : {}),
     };
-    /** @type {SpeakerRelabel[]} */
-    const relabels = [];
     if (moved?.segmentId) {
       relabels.push({ from: moved.id, to: target.id, segmentIds: [moved.segmentId], reason: "merge", speakerRef });
       this.emitRelabel(relabels[0]);

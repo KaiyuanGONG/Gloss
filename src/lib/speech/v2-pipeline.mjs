@@ -443,6 +443,8 @@ export function createV2SpeechPipeline(options) {
   let gateSegSeq = 0;
   let activeGateSegId = null;
   let activeGateStartAt = 0;
+  let voiceStartAt = 0;
+  let voiceSampleCount = 0;
   /** @type {Int16Array[]} */
   let activeGateFrames = [];
 
@@ -960,6 +962,14 @@ export function createV2SpeechPipeline(options) {
     else if (activeGateSegId) sendFrame(entry);
   }
 
+  function collectVoice(samples) {
+    const remaining = 21 * 16_000 - voiceSampleCount;
+    if (remaining <= 0 || !samples.length) return;
+    const clip = samples.subarray(0, remaining);
+    activeGateFrames.push(clip);
+    voiceSampleCount += clip.length;
+  }
+
   function sendFrame(entry) {
     const skip = Math.max(0, Math.round((activeGateStartAt - entry.at) * entry.sampleRate / 1000));
     if (skip >= entry.samples.length) return;
@@ -967,8 +977,8 @@ export function createV2SpeechPipeline(options) {
       channel, at: entry.at + skip * 1000 / entry.sampleRate,
       samples: entry.samples.subarray(skip), sampleRate: entry.sampleRate,
     };
-    if (diarizeEnabled && (options.extractEmbedding || options.extractVoiceprint) && activeGateFrames.length < 1000) {
-      activeGateFrames.push(frame.samples);
+    if (diarizeEnabled && (options.extractEmbedding || options.extractVoiceprint)) {
+      collectVoice(frame.samples);
     }
 
     // Paired slices are disjoint. Standalone replay can revisit a ring entry.
@@ -986,7 +996,7 @@ export function createV2SpeechPipeline(options) {
   }
 
   /** @param {GateEvent} event */
-  function dispatchGate(event) {
+  function dispatchGate(event, detectedAt = event.at) {
     bus.emit("gate", event);
     if (mirrorToGlobal) speechBus.emit("gate", event);
 
@@ -998,6 +1008,19 @@ export function createV2SpeechPipeline(options) {
       activeGateSegId = `${captureId}:${channel}:gate-${gateSegSeq}`;
       activeGateStartAt = event.at;
       activeGateFrames = [];
+      voiceSampleCount = 0;
+      voiceStartAt = event.at;
+      // The VAD worker can return after the previous live upload has
+      // crossed this onset. Reclaim the prefix only for local speaker ID.
+      if (paired && diarizeEnabled && options.extractVoiceprint && detectedAt < event.at) {
+        for (const frame of leadIn.entries()) {
+          if (frame.endAt <= detectedAt || frame.at >= event.at) continue;
+          const begin = Math.max(0, Math.round((detectedAt - frame.at) * 16));
+          const end = Math.round((event.at - frame.at) * 16);
+          collectVoice(frame.samples.subarray(begin, end));
+        }
+        voiceStartAt -= voiceSampleCount / 16;
+      }
       if (!paired) for (const frame of leadIn.entries()) {
         if (frame.endAt > event.at) sendFrame(frame);
       }
@@ -1015,10 +1038,13 @@ export function createV2SpeechPipeline(options) {
         emitMetrics();
       }
 
-      const durationSec = (span.end - span.start) / 1000;
+      const sampleCount = Math.min(voiceSampleCount, Math.round(
+        (options.extractVoiceprint ? detectedAt - voiceStartAt : span.end - span.start) * 16,
+      ));
+      const durationSec = sampleCount / 16_000;
       const extract = options.extractVoiceprint ?? options.extractEmbedding;
       if (diarizeEnabled && extract && frames.length > 0 && durationSec >= 1.0) {
-        const samples = concatInt16(frames).subarray(0, Math.round(durationSec * 16_000));
+        const samples = concatInt16(frames).subarray(0, sampleCount);
         const task = Promise.resolve().then(() =>
           extract({
             samples,

@@ -12,11 +12,13 @@ export class VoiceprintClusters {
     // Keep acoustic centres separate from the public speaker IDs. After a
     // manual merge either sound still maps to the user's chosen speaker.
     this.labels = new Map();
+    this.enrolling = new Map();
     this.previous = undefined;
     this.pending = null;
   }
 
   merge(from, to) {
+    this.enrolling.clear();
     for (const [letter, id] of this.labels) {
       if (id === from) this.labels.set(letter, to);
     }
@@ -38,6 +40,7 @@ export class VoiceprintClusters {
 
   restore(items) {
     this.pending = null;
+    this.enrolling.clear();
     this.previous = undefined;
     this.labels.clear();
     this.tracker = new MeetingSpeakers({ threshold: this.tracker.threshold, max: this.maxPeople });
@@ -52,11 +55,51 @@ export class VoiceprintClusters {
     this.syncLimit();
   }
 
+  // Two unusual turns can form a tentative centre just outside an existing
+  // voice. Only reconsider during enrolment, after two more independent
+  // updates point back inside the same established voice's distance bound.
+  // Restored and hand-merged profiles do not start a new enrolment.
+  convergence(letter, id) {
+    const state = this.enrolling.get(id);
+    if (!state) return;
+    const { speakers, threshold } = this.tracker;
+    const current = speakers.find(s => s.id === letter);
+    if (!current || current.count === state.count) return;
+    state.count = current.count;
+    if (current.count > 5) { this.enrolling.delete(id); return; }
+    if (current.count < 3) return;
+    const others = speakers.filter(s => this.labels.get(s.id) !== id)
+      .map(s => ({ s, distance: voiceDistance(s.centroid, current.centroid) }))
+      .sort((a, b) => a.distance - b.distance);
+    const nearest = others[0];
+    if (!nearest || nearest.s.count < 4 || nearest.distance >= threshold ||
+        (others[1] && others[1].distance - nearest.distance <= 0.2 * threshold)) {
+      state.candidate = undefined;
+      return;
+    }
+    const prior = this.labels.get(nearest.s.id);
+    if (prior && state.candidate === prior) return prior;
+    state.candidate = prior;
+  }
+
   observe(embedding, seconds, segmentId, allocate) {
     if (embedding?.length !== 25 || !(seconds > 0)) return null;
     const vector = Array.from(embedding);
     if (!vector.slice(0, 24).every(Number.isFinite)) return null;
     const tracker = this.tracker;
+    // Use the same one second of useful voice required to train an
+    // existing centre before anchoring the entire meeting to its first one.
+    if (!tracker.speakers.length && seconds < 1) return null;
+    // Two dissimilar turns on the edge of a known voice are not strong
+    // evidence of another person. Require the same margin used to confirm
+    // identities below before promoting the pending observation.
+    if (tracker.pending?.vector && seconds >= 0.65) {
+      const gap = voiceDistance(tracker.pending.vector, vector);
+      if (tracker.speakers.some(s => voiceDistance(s.centroid, vector) - gap <= 0.2 * tracker.threshold)) {
+        tracker.pending = null;
+        this.pending = null;
+      }
+    }
     const before = tracker.pending;
     const ticket = tracker.observe({ vector, seconds }, this.previous);
     // V2 relabels a pending segment immediately. It needs no history of
@@ -67,6 +110,8 @@ export class VoiceprintClusters {
     const fresh = !this.labels.has(ticket.id);
     if (fresh) this.labels.set(ticket.id, allocate());
     const id = this.labels.get(ticket.id);
+    if (fresh && before) this.enrolling.set(id, { count: 2 });
+    const rejoins = this.convergence(ticket.id, id);
     const moved = fresh && before?.id === ticket.id ? this.pending : null;
     if (tracker.pending === ticket) this.pending = { id, seconds, segmentId };
     else if (!tracker.pending) this.pending = null;
@@ -82,6 +127,6 @@ export class VoiceprintClusters {
     const capped = best >= tracker.threshold && tracker.speakers.length >= tracker.max;
     const confident = !ticket.uncertain && tracker.pending !== ticket &&
       best < tracker.threshold && other - best > 0.2 * tracker.threshold;
-    return { id, moved, confident, fresh, capped };
+    return { id, moved, confident, fresh, capped, rejoins };
   }
 }
