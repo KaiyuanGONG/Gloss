@@ -11,7 +11,7 @@
   </p>
   <p>
     <a href="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml"><img src="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml/badge.svg" alt="CI build and test workflow"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-15803d" alt="MIT License"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-15803d" alt="MITNC-1.0"></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022.12-3c873a" alt="Node.js 22.12 or newer"></a>
     <a href="#editions"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Web%20PWA-555" alt="Windows Desktop App and Web App (PWA)"></a>
   </p>
@@ -106,7 +106,7 @@ Pick a mode under **New meeting** for cues, questions and notes shaped around th
 
 - **Web App (PWA)** · [Open on a phone or computer](https://app.meetgloss.com). Meetings stay in the current browser.
 - **Windows Desktop App** · Recommended on Windows. System audio from any app and screen-share exclusion. Download from [GitHub Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) or the [invitation page](https://try.meetgloss.com).
-- **Open-Source Local Build** · MIT. [Run from source](#quick-start) and save meetings as Markdown.
+- **Source-Available Local Build** · MITNC-1.0. [Run from source](#quick-start) and save meetings as Markdown.
 - **macOS Desktop App (Planned)** · Use the Web App (PWA) or Open-Source Local Build on a Mac today.
 
 <details>
@@ -245,4 +245,6 @@ Demos & updates: [Website](https://meetgloss.com) · [Douyin](https://www.douyin
 
 ## License
 
-[MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies and their licenses.
+[MITNC-1.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies and their licenses.
+
+Versions previously released under MIT remain available under their original terms.

@@ -11,7 +11,7 @@
   </p>
   <p>
     <a href="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml"><img src="https://github.com/KaiyuanGONG/Gloss/actions/workflows/ci.yml/badge.svg" alt="CI 构建和测试工作流"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-15803d" alt="MIT 许可"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-15803d" alt="MITNC-1.0"></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022.12-3c873a" alt="Node.js 22.12 或更新版本"></a>
     <a href="#版本选择"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Web%20PWA-555" alt="Windows 桌面版和在线网页版（PWA）"></a>
   </p>
@@ -106,7 +106,7 @@
 
 - **在线网页版（PWA）** · [手机、电脑打开即用](https://app.meetgloss.com)，会议库保存在当前浏览器。
 - **Windows 桌面版** · 推荐 Windows 用户使用，可收听任意软件的电脑声音，并支持共享屏幕防入画。可从 [GitHub Releases](https://github.com/KaiyuanGONG/Gloss/releases/latest) 或[邀请页](https://try.meetgloss.com)下载安装包。
-- **开源本机版** · MIT 许可。[从源码启动](#快速开始)，将会议保存为 Markdown。
+- **本机版源码可见** · MITNC-1.0。[从源码启动](#快速开始)，将会议保存为 Markdown。
 - **macOS 桌面版（规划中）** · 现在用 Mac，可选择在线网页版（PWA）或开源本机版。
 
 <details>
@@ -245,4 +245,6 @@ npm test
 
 ## 许可
 
-[MIT](LICENSE)。依赖及其许可见[第三方声明](THIRD_PARTY_NOTICES.md)。
+[MITNC-1.0](LICENSE)。依赖及其许可见[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+此前按 MIT 发布的版本仍适用原条款。

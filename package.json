@@ -3,7 +3,7 @@
   "version": "1.2.5",
   "private": true,
   "description": "Gloss: a local-first bilingual meeting copilot with live translation, glosses, screen understanding and answers.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "Kaiyuan GONG",
   "keywords": [
     "meeting-assistant",
