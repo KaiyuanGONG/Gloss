@@ -3,6 +3,8 @@
 // a webcam tile does not count as a new slide, while a slide change, a scroll
 // that has come to rest or a new bullet point does.
 
+// Maximum JPEG payload before base64 encoding on both invite paths.
+export const INVITE_IMAGE_BYTES = 2_249_940;
 export const SAMPLE_W = 192;
 export const SAMPLE_H = 108;
 const BLOCK = 6;
@@ -284,9 +286,12 @@ export class ChangeTracker {
    * Accept the latest sample as the recognized screen. (The candidate may be
    * older: changes inside blocks that were briefly masked, such as text that
    * was scrolling, only show up in the latest one.)
+   * @param {number} now
+   * @param {Uint8Array} [explicitSample] Manual captures bypass push().
    */
-  commit(now) {
-    this.lastCommittedScrolled = Boolean(this.candidate?.scrolled);
+  commit(now, explicitSample) {
+    if (explicitSample) this.last = explicitSample;
+    this.lastCommittedScrolled = !explicitSample && Boolean(this.candidate?.scrolled);
     this.reference = this.last ?? this.candidate?.sample ?? null;
     this.candidate = null;
     this.lastCommitAt = now;

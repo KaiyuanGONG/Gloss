@@ -1,5 +1,6 @@
 import { screenSystem, screenUser } from "../../server/prompts.mjs";
 import type { AiConfig } from "../lib/ai.ts";
+import { INVITE_IMAGE_BYTES } from "../lib/frame-diff.mjs";
 import { localScreen, ocrPrompt, ocrRows, ocrText, screenRoute } from "../lib/ocr-text.mjs";
 import { namedVision, parseRef } from "../lib/providers.mjs";
 import { blobToBase64, decodeBase64, imageContent, localized, runChat, text, type Send, type Ui } from "./ai-shared.ts";
@@ -13,7 +14,7 @@ const detectorConstructor = () =>
 export const isScreenId = (id: unknown): id is string => typeof id === "string" && /^[a-z0-9_]{6,64}$/i.test(id);
 export const screenOcrAvailable = () => typeof detectorConstructor() === "function";
 export const screenImage = (value: unknown, ui: Ui) => decodeBase64(value, 6_000_000, "image/jpeg", ui);
-export const INVITE_IMAGE_BYTES = 2_249_940;
+export { INVITE_IMAGE_BYTES };
 
 function frameHash(bitmap: ImageBitmap): string {
   const width = 32;
@@ -47,22 +48,8 @@ async function readText(bitmap: ImageBitmap) {
 
 function ocrUnavailable(ui: Ui) {
   return apiError(localized(ui,
-    "此浏览器没有可用的本地画面文字识别。可改用视觉模型或桌面版。",
+    "此浏览器没有可用的本机画面文字识别。可改用视觉模型或桌面版。",
     "Local screen text recognition is unavailable in this browser. Use a vision model or the desktop app."), 422, "config");
-}
-
-async function shrinkImage(image: Blob): Promise<Blob> {
-  const bitmap = await createImageBitmap(image);
-  try {
-    const scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
-    const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Unable to prepare the screen image");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
-  } finally {
-    bitmap.close();
-  }
 }
 
 /** Automatic captures use an on-device fingerprint when there is no OCR. */
@@ -141,11 +128,15 @@ export async function describeScreen(
   }
   let encoded = typeof input.image === "string" ? input.image : "";
   if (service?.inviteExpiresAt && image.size > INVITE_IMAGE_BYTES) {
-    const resized = await shrinkImage(image);
+    try {
+      const { fitInviteImage } = await import("../lib/image.ts");
+      encoded = await blobToBase64(await fitInviteImage(image, signal));
+    } catch {
+      signal.throwIfAborted();
+      throw apiError(localized(ui,
+        "无法将截图压缩到邀请服务的大小限制以内。", "Couldn't fit the screenshot within the invitation's image limit."));
+    }
     signal.throwIfAborted();
-    if (resized.size > INVITE_IMAGE_BYTES) throw apiError(localized(ui,
-      "截图超过邀请服务的大小限制。", "The screenshot exceeds the invitation's image limit."));
-    encoded = await blobToBase64(resized);
   }
   send({ type: "ocr", route: "image", reason: localized(ui, "浏览器视觉模型。", "Browser vision model.") });
   const { text: _, ...timing } = await runChat(providers, config, "screen", screenSystem(config.targetLang), [

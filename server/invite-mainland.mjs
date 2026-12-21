@@ -66,7 +66,12 @@ export function createMainlandQuote(upstream, fetcher) {
       const images = payload.messages.reduce((total, { content }) =>
         total + (Array.isArray(content) ? content.filter(({ type }) => type === "image_url").length : 0), 0);
       // UTF-8 bytes overestimate text tokens. Add space for message framing and vision tokens.
-      const input = Buffer.byteLength(JSON.stringify(payload.messages)) + 512 + images * 16_384;
+      // The image allowance covers inline bytes. Keep the actual request intact for forwarding.
+      const text = JSON.stringify(payload.messages, (_key, part) => {
+        if (part?.type !== "image_url" || !/^data:[^,]*;base64,/i.test(part.image_url?.url)) return part;
+        return { ...part, image_url: { ...part.image_url, url: "" } };
+      });
+      const input = Buffer.byteLength(text) + 512 + images * 16_384;
       cost += prices.prompt * input + prices.completion * payload.max_tokens + prices.image * images;
       payload.provider = {
         only: ["alibaba"], allow_fallbacks: false,

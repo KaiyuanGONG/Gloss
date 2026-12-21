@@ -5,6 +5,7 @@ import { tr } from "./i18n";
 import {
   bitmapFromSvg,
   blobToBase64,
+  fitInviteImage,
   shotFromBitmap,
   shotFromFile,
   type Shot,
@@ -16,10 +17,20 @@ import { cropKey, rememberedCrop, rememberCrop, useScreenPrefs } from "./screen-
 import { useGlossStore, type Crop, type ScreenCard } from "./store";
 import { uid } from "./utils";
 
-const MAX_ACTIVE = 2;
+export type AssetState = "capturing" | "storing" | "stored" | "failed" | "released";
+type SnapResult = { card: ScreenCard; stored: boolean } | null;
+const MAX_UPLOADS = 2;
 const MAX_WAITING = 6;
 const MAX_RETRY = 20;
-type ScreenJob = { card: ScreenCard; shot: Shot; manual: boolean };
+const RETRY_BYTES = 24 * 1024 * 1024;
+const STORE_TIMEOUT_MS = 12_000;
+type ScreenJob = { card: ScreenCard; shot: Shot; manual: boolean; valid: () => boolean };
+const byteSize = ({ full, thumb, colors, sample }: Shot) =>
+  full.size + thumb.size + colors.byteLength + sample.byteLength;
+
+// Both runtimes expose a collection-wide DELETE. Share the reset barrier across
+// controllers so a replacement controller cannot POST into a pending cleanup.
+let cleanup = Promise.resolve();
 const bytesToBase64 = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes));
 const errorText = (error: unknown) =>
@@ -52,7 +63,7 @@ const nextNumber = (screens: ScreenCard[]) =>
 /**
  * Turns screenshots into described screens: watches the shared screen, keeps
  * repeated screens from costing another request, and streams each new one to
- * the screen model, at most two at a time.
+ * the screen model. Only unacknowledged uploads occupy an upload slot.
  */
 export class ScreenController {
   private watcher: ScreenWatcher | null = null;
@@ -64,7 +75,15 @@ export class ScreenController {
   private samples: { key: string; sample: Uint8Array }[] = [];
   private matcher = new ChangeTracker();
   private waiting: ScreenJob[] = [];
-  private failed = new Map<string, Shot>();
+  private failed = new Map<string, ScreenJob>();
+  private retryBytes = 0;
+  private assets = new Map<string, AssetState>();
+  private waiters = new Map<string, Set<(stored: boolean) => void>>();
+  private accepted = new WeakMap<Shot, ScreenCard>();
+  private urls = new Map<string, string>();
+  private uploads = new Set<AbortController>();
+  private hasUploads = false;
+  private cropRevision = 0;
   private requests = new Map<AbortController, ScreenCard>();
   private captureEpoch = 0;
   private epoch = 0;
@@ -85,10 +104,13 @@ export class ScreenController {
     const store = useGlossStore.getState();
     if (this.watcher || store.screenState === "starting") return;
     const capture = ++this.captureEpoch;
+    const { meetingId } = store;
+    const current = () => capture === this.captureEpoch && meetingId === useGlossStore.getState().meetingId;
     useGlossStore.setState({ screenState: "starting" });
     try {
       const source = stream ?? (await requestScreen());
-      if (capture !== this.captureEpoch) {
+      if (!current()) {
+        if (capture === this.captureEpoch) this.stop();
         if (!stream) source.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -96,13 +118,18 @@ export class ScreenController {
       const track = source.getVideoTracks()[0];
       if (!track || track.readyState === "ended")
         throw new Error(tr("共享的内容里没有画面。", "No video track in the shared source."));
-      track.enabled = true;
-      const sourceKey = await cropKey(track).catch(() => null);
-      if (capture !== this.captureEpoch) return;
-      this.cropStorageKey = sourceKey;
-      const crop = rememberedCrop(this.cropStorageKey);
       const own = !stream;
       if (!own) this.sharedTrack = track;
+      track.enabled = true;
+      const sourceKey = await cropKey(track).catch(() => null);
+      if (!current()) {
+        if (capture === this.captureEpoch) this.stop();
+        return;
+      }
+      if (track.readyState !== "live")
+        throw new Error(tr("共享的内容里没有画面。", "No video track in the shared source."));
+      this.cropStorageKey = sourceKey;
+      const crop = rememberedCrop(this.cropStorageKey);
       this.trackEvents = new AbortController();
       track.addEventListener("ended", () => {
         if (capture !== this.captureEpoch) return;
@@ -113,11 +140,12 @@ export class ScreenController {
       this.watcher = new ScreenWatcher(
         track,
         (shot, manual) => {
-          if (capture !== this.captureEpoch) return;
+          if (!current() || useGlossStore.getState().cropOpen) return;
           if (manual) this.accept(shot, "screen", true);
-          else this.inspect(shot);
+          else if (!this.accepted.has(shot)) this.inspect(shot);
         },
         {
+          current,
           sensitivity: store.config?.screenSensitivity,
           crop,
           automatic: () => !useScreenPrefs.getState().manual && !useGlossStore.getState().cropOpen,
@@ -126,8 +154,7 @@ export class ScreenController {
       this.watcher.start();
       this.unsubscribeMode = useScreenPrefs.subscribe((value, before) => {
         if (value.manual === before.manual) return;
-        this.resetInspection();
-        this.watcher?.setCrop(useGlossStore.getState().crop);
+        this.changeCrop(useGlossStore.getState().crop);
       });
       if (store.config?.screenMode !== "image") void api("/api/ocr").catch(() => {});
       useScreenPrefs.setState({ choosing: true });
@@ -161,40 +188,125 @@ export class ScreenController {
     this.sharedTrack = null;
     useGlossStore.setState({ screenOn: false, screenState: "off", screenStream: null, cropOpen: false });
     // A manually imported picture is independent of the sharing permission.
+    this.cancelPending(card => card.source !== "paste");
+    this.evictScreenRetries();
+  }
+
+  private cancelPending(cancel: (card: ScreenCard) => boolean) {
     const cancelled = new Set<string>();
     this.waiting = this.waiting.filter(({ card }) => {
-      if (card.source === "paste") return true;
+      if (!cancel(card)) return true;
       cancelled.add(card.id);
       return false;
     });
     for (const [controller, card] of this.requests) {
-      if (card.source === "paste") continue;
-      cancelled.add(card.id);
+      if (!cancel(card)) continue;
       controller.abort();
+      this.uploads.delete(controller);
       this.requests.delete(controller);
+      cancelled.add(card.id);
     }
     if (cancelled.size) {
       const state = useGlossStore.getState();
-      const removed = new Set(state.screens.filter((s) => cancelled.has(s.id) && s.status === "pending").map((s) => s.id));
-      const thumbs = { ...state.thumbs };
-      for (const id of removed) {
-        if (thumbs[id]) URL.revokeObjectURL(thumbs[id]);
-        delete thumbs[id];
-      }
-      this.samples = this.samples.filter((s) => !removed.has(s.key));
-      useGlossStore.setState({ screens: state.screens.filter((s) => !removed.has(s.id)), thumbs });
+      const removed = new Set(state.screens.filter(s => cancelled.has(s.id) && s.status === "pending").map(s => s.id));
+      for (const id of cancelled) this.setAsset(id, "released");
+      this.releaseThumbs(removed);
+      this.samples = this.samples.filter(s => !removed.has(s.key));
+      useGlossStore.setState({ screens: state.screens.filter(s => !removed.has(s.id)) });
     }
     this.pump();
+  }
+
+  private releaseThumbs(ids: Iterable<string>) {
+    const thumbs = { ...useGlossStore.getState().thumbs };
+    for (const id of ids) {
+      const url = this.urls.get(id);
+      if (!url) continue;
+      URL.revokeObjectURL(url);
+      this.urls.delete(id);
+      if (thumbs[id] === url) delete thumbs[id];
+    }
+    useGlossStore.setState({ thumbs });
+  }
+
+  getAssetState(screenId: string): AssetState | undefined {
+    return this.assets.get(screenId);
+  }
+
+  private setAsset(id: string, state: AssetState) {
+    this.assets.set(id, state);
+    if (state === "capturing" || state === "storing") return;
+    this.waiters.get(id)?.forEach(finish => finish(state === "stored"));
+  }
+
+  waitForStored(screenId: string, signal?: AbortSignal): Promise<boolean> {
+    const state = this.assets.get(screenId);
+    if (signal?.aborted) return Promise.resolve(false);
+    if (state !== "capturing" && state !== "storing") return Promise.resolve(state === "stored");
+    return new Promise(resolve => {
+      const listeners = this.waiters.get(screenId) ?? new Set();
+      this.waiters.set(screenId, listeners);
+      const finish = (stored: boolean) => {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", cancel);
+        listeners.delete(finish);
+        if (!listeners.size) this.waiters.delete(screenId);
+        resolve(stored);
+      };
+      const cancel = () => finish(false);
+      const timeout = setTimeout(cancel, STORE_TIMEOUT_MS);
+      listeners.add(finish);
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+  }
+
+  /** No permission prompt. A stored JPEG is usable while its summary is pending. */
+  async snapForAsk(options: { forceFresh?: boolean } = {}): Promise<SnapResult> {
+    const watcher = this.watcher;
+    if (!watcher?.active || useGlossStore.getState().cropOpen) return null;
+    const revision = this.cropRevision;
+    const current = () => watcher === this.watcher && watcher.active && revision === this.cropRevision
+      && !useGlossStore.getState().cropOpen;
+    const previous = watcher.latestShot;
+    let card = previous && this.accepted.get(previous);
+    if (options.forceFresh !== false || !card || this.assets.get(card.id) !== "stored") {
+      const shot = await watcher.captureNow();
+      if (!shot || !current()) return null;
+      card = this.accepted.get(shot);
+    }
+    if (!card) return null;
+    const stored = await this.waitForStored(card.id);
+    if (!current()) return null;
+    const latest = useGlossStore.getState().screens.find(s => s.id === card.id);
+    return latest ? { card: latest, stored } : null;
   }
 
   async captureNow() {
     if (!this.watcher) throw new Error(tr("还没有共享屏幕。", "Screen is not shared yet."));
     await this.watcher.captureNow();
   }
+
   setCrop(crop: Crop | null) {
     rememberCrop(this.cropStorageKey, crop);
+    this.changeCrop(crop);
+  }
+
+  private changeCrop(crop: Crop | null) {
+    this.cropRevision++;
     this.resetInspection();
     this.watcher?.setCrop(crop);
+    this.cancelPending(card => card.source === "screen" && this.assets.get(card.id) !== "stored");
+    this.evictScreenRetries();
+  }
+
+  private evictScreenRetries() {
+    const evicted = [];
+    for (const [id, job] of this.failed) {
+      if (job.card.source !== "screen") continue;
+      this.forgetRetry(id);
+      if (this.assets.get(id) === "failed") evicted.push(id);
+    }
+    if (evicted.length) this.releaseThumbs(evicted);
   }
 
   private resetInspection() {
@@ -211,14 +323,18 @@ export class ScreenController {
   private inspect(shot: Shot) {
     if (this.inspectRequest) { this.nextInspection = shot; return; }
     const request = new AbortController();
+    const current = () => !request.signal.aborted && this.watcher?.active
+      && this.watcher.latestShot === shot && !this.accepted.has(shot)
+      && !useScreenPrefs.getState().manual && !useGlossStore.getState().cropOpen;
     this.inspectRequest = request;
     void (async () => {
       try {
         const image = await blobToBase64(shot.full);
+        if (!current()) return;
         const { text, boxes } = await api<{ text: string; boxes: Crop[] }>("/api/screens/inspect", {
           method: "POST", body: JSON.stringify({ image }), signal: request.signal,
         });
-        if (request.signal.aborted || useScreenPrefs.getState().manual || useGlossStore.getState().cropOpen) return;
+        if (!current()) return;
         this.watcher?.observedText(boxes);
         const status = !text.trim()
           ? "empty"
@@ -237,7 +353,7 @@ export class ScreenController {
           this.accept(shot, "screen", false, true);
         }
       } catch {
-        if (!request.signal.aborted) {
+        if (current()) {
           this.watcher?.setBackoff(++this.similar);
           useScreenPrefs.setState({ status: "unavailable" });
         }
@@ -259,52 +375,68 @@ export class ScreenController {
   /** A pasted or dropped screenshot. */
   async addImage(file: Blob) {
     const epoch = this.epoch;
+    const { meetingId } = useGlossStore.getState();
     const shot = await shotFromFile(file);
-    if (epoch === this.epoch) this.accept(shot, "paste", true);
+    if (epoch === this.epoch && meetingId === useGlossStore.getState().meetingId)
+      this.accept(shot, "paste", true);
   }
   /** A demo slide, as if it had just been shared. */
   async showSlide(svg: string) {
-    if (!useGlossStore.getState().screenOn) return;
+    const { screenOn, meetingId } = useGlossStore.getState();
+    if (!screenOn) return;
     const capture = this.captureEpoch;
     if (!this.samples.length && useGlossStore.getState().config?.screenMode !== "image")
       void api("/api/ocr").catch(() => {});
     const bitmap = await bitmapFromSvg(svg);
     try {
       const shot = await shotFromBitmap(bitmap);
-      if (capture === this.captureEpoch) this.accept(shot, "demo", true);
+      if (capture === this.captureEpoch && meetingId === useGlossStore.getState().meetingId)
+        this.accept(shot, "demo", true);
     } finally {
       bitmap.close();
     }
   }
 
   retry(id: string) {
-    const shot = this.failed.get(id);
+    const job = this.failed.get(id);
     const card = useGlossStore.getState().screens.find((s) => s.id === id);
-    if (!shot || !card) return false;
-    this.failed.delete(id);
+    if (!job || !card || !job.valid()) return false;
+    this.forgetRetry(id);
+    if (this.assets.get(id) !== "stored") this.setAsset(id, "capturing");
     useGlossStore
       .getState()
       .updateScreen(id, { status: "pending", error: undefined, raw: "" });
-    this.enqueue({ card, shot, manual: true });
+    this.enqueue({ ...job, card, manual: true });
     return true;
   }
-  canRetry = (id: string) => this.failed.has(id);
+  canRetry = (id: string) => this.failed.get(id)?.valid() ?? false;
 
   /** Cancel recognition and forget the screens (clearing the meeting). */
   reset() {
-    this.resetInspection();
     this.epoch++;
-    this.captureEpoch++;
-    for (const controller of this.requests.keys()) controller.abort();
-    this.requests.clear();
-    this.waiting = [];
+    if (this.hasUploads) {
+      this.hasUploads = false;
+      cleanup = cleanup.then(() => api("/api/screens", { method: "DELETE" })).then(() => {}, () => {});
+    }
+    for (const [id, state] of this.assets) if (state === "released") this.assets.delete(id);
+    this.cancelPending(() => true);
+    this.stop();
     this.failed.clear();
+    this.retryBytes = 0;
     this.samples = [];
-    void api("/api/screens", { method: "DELETE" }).catch(() => {});
+    this.releaseThumbs(this.urls.keys());
+    this.accepted = new WeakMap();
+    for (const id of this.assets.keys()) this.setAsset(id, "released");
   }
 
   private accept(shot: Shot, source: ScreenCard["source"], manual: boolean, textChanged = false) {
     const store = useGlossStore.getState();
+    const existing = this.accepted.get(shot);
+    if (existing && this.assets.get(existing.id) !== "released" && this.assets.get(existing.id) !== "failed") return;
+    const { epoch, captureEpoch, cropRevision } = this;
+    const { meetingId } = store;
+    const valid = () => epoch === this.epoch && meetingId === useGlossStore.getState().meetingId &&
+      (source !== "screen" || (captureEpoch === this.captureEpoch && cropRevision === this.cropRevision));
     const sameKey = manual || textChanged
       ? undefined
       : this.matcher.findSame(shot.sample, this.samples);
@@ -340,17 +472,34 @@ export class ScreenController {
     };
     this.samples.unshift({ key: card.id, sample: shot.sample });
     if (this.samples.length > 200) this.samples.pop();
-    useGlossStore.setState((s) => ({
-      thumbs: { ...s.thumbs, [card.id]: URL.createObjectURL(shot.thumb) },
-    }));
+    const url = URL.createObjectURL(shot.thumb);
+    this.urls.set(card.id, url);
+    this.accepted.set(shot, card);
+    this.setAsset(card.id, "capturing");
+    useGlossStore.setState((s) => ({ thumbs: { ...s.thumbs, [card.id]: url } }));
     store.addScreen(card);
-    this.enqueue({ card, shot, manual: manual && source !== "demo" });
+    this.enqueue({ card, shot, valid, manual: manual && source !== "demo" });
   }
 
-  private rememberForRetry(card: ScreenCard, shot: Shot) {
-    this.failed.set(card.id, shot);
-    if (this.failed.size > MAX_RETRY)
-      this.failed.delete(this.failed.keys().next().value!);
+  private forgetRetry(id: string) {
+    const job = this.failed.get(id);
+    if (!job) return;
+    this.retryBytes -= byteSize(job.shot);
+    this.failed.delete(id);
+  }
+
+  private rememberForRetry(job: ScreenJob) {
+    const id = job.card.id;
+    if (this.assets.get(id) !== "stored") this.setAsset(id, "failed");
+    if (!job.valid()) return;
+    this.forgetRetry(id);
+    this.failed.set(id, job);
+    this.retryBytes += byteSize(job.shot);
+    while (this.failed.size > MAX_RETRY || this.retryBytes > RETRY_BYTES) {
+      const oldest = this.failed.keys().next().value!;
+      this.forgetRetry(oldest);
+      if (this.assets.get(oldest) === "failed") this.releaseThumbs([oldest]);
+    }
   }
 
   private enqueue(job: ScreenJob) {
@@ -364,7 +513,7 @@ export class ScreenController {
       const oldestAutomatic = this.waiting.findIndex((waiting) => !waiting.manual);
       const index = oldestAutomatic < 0 ? this.waiting.length - 1 : oldestAutomatic;
       const [dropped] = this.waiting.splice(index, 1);
-      this.rememberForRetry(dropped.card, dropped.shot);
+      this.rememberForRetry(dropped);
       useGlossStore.getState().updateScreen(dropped.card.id, {
         status: "error",
         error: tr("等待识别的画面过多，可以稍后重试。", "Too many pictures waiting. Retry this one later."),
@@ -373,37 +522,57 @@ export class ScreenController {
     this.pump();
   }
 
+  private releaseUpload(controller: AbortController) {
+    if (this.uploads.delete(controller)) this.pump();
+  }
+
   private pump() {
-    while (this.requests.size < MAX_ACTIVE && this.waiting.length) {
+    while (this.uploads.size < MAX_UPLOADS && this.waiting.length) {
       const job = this.waiting.shift()!;
       const controller = new AbortController();
+      this.uploads.add(controller);
       this.requests.set(controller, job.card);
-      void this.recognize(job.card, job.shot, controller).finally(() => {
-        if (this.requests.delete(controller)) this.pump();
+      void this.recognize(job, controller).finally(() => {
+        this.requests.delete(controller);
+        this.releaseUpload(controller);
       });
     }
   }
 
-  private async recognize(card: ScreenCard, shot: Shot, controller: AbortController) {
+  private async recognize(job: ScreenJob, controller: AbortController) {
+    const { card, shot, valid } = job;
+    const { meetingId } = useGlossStore.getState();
+    const current = () => !controller.signal.aborted && meetingId === useGlossStore.getState().meetingId;
     const update = (patch: Partial<ScreenCard>) =>
       useGlossStore.getState().updateScreen(card.id, patch);
     let raw = "";
     try {
       const [image, thumb] = await Promise.all([
-        blobToBase64(shot.full),
+        fitInviteImage(shot.full, controller.signal).then(blobToBase64),
         blobToBase64(shot.thumb),
       ]);
+      await cleanup;
       if (controller.signal.aborted) return;
+      if (!valid() || (card.source === "screen" && (!this.watcher?.active || useGlossStore.getState().cropOpen))) {
+        this.cancelPending(pending => pending.id === card.id);
+        return;
+      }
       const previous = useGlossStore
         .getState()
         .screens.filter((s) => s.status === "ready" && !s.repeatOf)
         .slice(-3)
         .map((s) => screenMemoryText({ ...s, points: [] }));
+      this.hasUploads = true;
+      if (this.assets.get(card.id) !== "stored") this.setAsset(card.id, "storing");
       await streamRequest(
         "/api/screens",
         { id: card.id, image, thumb, previous, colors: bytesToBase64(shot.colors) },
         (p) => {
-          if (controller.signal.aborted) return;
+          if (!current()) return;
+          if (p.type === "stored") {
+            this.setAsset(card.id, "stored");
+            this.releaseUpload(controller);
+          }
           if (p.type === "ocr")
             update({ route: p.route, routeReason: p.reason, ocr: p.ocr });
           if (p.type === "delta") {
@@ -429,11 +598,16 @@ export class ScreenController {
         },
         controller.signal,
       );
+      if (current() && this.assets.get(card.id) === "storing")
+        throw new Error(tr("未收到截图保存确认。", "The screenshot was not confirmed as saved."));
     } catch (error) {
-      if (!controller.signal.aborted) {
-        this.rememberForRetry(card, shot);
+      if (current()) {
+        this.rememberForRetry(job);
         update({ status: "error", error: errorText(error) });
       }
+    } finally {
+      if (!current() && !controller.signal.aborted)
+        this.cancelPending(pending => pending.id === card.id);
     }
   }
 }

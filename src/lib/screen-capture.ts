@@ -1,10 +1,20 @@
 import { ChangeTracker, type Sensitivity } from "./frame-diff.mjs";
-import { FULL_EDGE, sampleOf, shotFromBitmap, type Shot } from "./image";
+import { pixelsOf, sampleOf, shotFromBitmap, type Shot } from "./image";
 import type { Crop } from "./store";
 
 // A sample about every 0.75 s; a new screen is captured once it has stopped
 // changing (see ChangeTracker).
 const SAMPLE_MS = 750;
+
+// Compare the authorized crop at native resolution, before lossy JPEG encoding.
+// Even a one-pixel difference can be a changed operator in a question.
+function samePixels(a: ImageData, b: ImageData) {
+  if (a.width !== b.width || a.height !== b.height) return false;
+  const left = new Uint32Array(a.data.buffer, a.data.byteOffset, a.data.length / 4);
+  const right = new Uint32Array(b.data.buffer, b.data.byteOffset, b.data.length / 4);
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+  return true;
+}
 
 type FrameProcessor = new (init: { track: MediaStreamTrack }) => {
   readable: ReadableStream<VideoFrame>;
@@ -29,6 +39,8 @@ export class ScreenWatcher {
   /** Full-size copy of the candidate screen, taken while it was new. */
   private snapshot: ImageBitmap | null = null;
   private revision = 0;
+  private latest: { pixels: ImageData; encoding: Promise<Shot>; shot?: Shot } | null = null;
+  private current: () => boolean;
   private automatic: () => boolean;
   private sensitivity: Sensitivity;
   crop: Crop | null;
@@ -40,6 +52,7 @@ export class ScreenWatcher {
       sensitivity?: Sensitivity;
       crop?: Crop | null;
       automatic?: () => boolean;
+      current?: () => boolean;
       onError?: (error: unknown) => void;
     } = {},
   ) {
@@ -48,11 +61,21 @@ export class ScreenWatcher {
       settleMs: 700,
     });
     this.crop = options.crop ?? null;
+    this.current = options.current ?? (() => true);
     this.automatic = options.automatic ?? (() => true);
     this.sensitivity = options.sensitivity ?? "normal";
     this.onError = options.onError;
   }
   private onError?: (error: unknown) => void;
+
+  get active() {
+    return !this.stopped && this.current() && this.track.readyState === "live"
+      && this.track.enabled && !this.track.muted;
+  }
+
+  get latestShot() {
+    return this.latest?.shot;
+  }
 
   start() {
     const Processor = (
@@ -73,6 +96,7 @@ export class ScreenWatcher {
 
   stop() {
     this.stopped = true;
+    this.latest = null;
     this.lifecycle.abort();
     clearInterval(this.timer);
     clearTimeout(this.quiet);
@@ -97,6 +121,7 @@ export class ScreenWatcher {
   setCrop(crop: Crop | null) {
     this.crop = crop;
     this.revision++;
+    this.latest = null;
     this.tracker = new ChangeTracker({ sensitivity: this.sensitivity, settleMs: 700 });
     clearTimeout(this.quiet);
     this.snapshot?.close();
@@ -105,25 +130,35 @@ export class ScreenWatcher {
 
   /** Capture the current screen right away, whether or not it changed. */
   async captureNow() {
-    if (this.stopped) return;
+    if (!this.active) return null;
+    const revision = this.revision;
     const video = this.ensureVideo();
     if (video.readyState < 2) {
       await new Promise<void>((resolve) => {
         const finish = () => {
+          clearTimeout(timeout);
           video.removeEventListener("loadeddata", finish);
+          video.removeEventListener("error", finish);
           this.lifecycle.signal.removeEventListener("abort", finish);
           resolve();
         };
+        const timeout = setTimeout(finish, 3000);
+        video.addEventListener("error", finish, { once: true });
         video.addEventListener("loadeddata", finish, { once: true });
         this.lifecycle.signal.addEventListener("abort", finish, { once: true });
       });
     }
-    if (this.stopped) return;
-    const { sx, sy, sw, sh } = this.region(video.videoWidth, video.videoHeight);
+    if (!this.active || revision !== this.revision || video.readyState < 2) return null;
+    const region = this.region(video.videoWidth, video.videoHeight);
+    if (!region) return null;
+    const { sx, sy, sw, sh } = region;
     const sample = sampleOf(video, sx, sy, sw, sh);
-    this.tracker.candidate = { sample, since: -Infinity };
-    this.tracker.commit(performance.now());
-    await this.emit(await this.copy(video, sx, sy, sw, sh), true);
+    const pixels = pixelsOf(video, sx, sy, sw, sh);
+    clearTimeout(this.quiet);
+    this.snapshot?.close();
+    this.snapshot = null;
+    this.tracker.commit(performance.now(), sample);
+    return this.emit(pixels, true);
   }
 
   private ensureVideo() {
@@ -142,14 +177,12 @@ export class ScreenWatcher {
     try {
       while (!this.stopped && this.reader) {
         const { value: frame, done } = await this.reader.read();
-        if (done || !frame) break;
-        const now = performance.now();
-        if (this.busy || now - this.lastSample < SAMPLE_MS) {
-          frame.close();
-          continue;
-        }
-        this.lastSample = now;
+        if (!frame) break;
         try {
+          if (done || this.stopped) break;
+          const now = performance.now();
+          if (this.busy || now - this.lastSample < SAMPLE_MS) continue;
+          this.lastSample = now;
           await this.handle(frame, frame.displayWidth, frame.displayHeight);
         } finally {
           frame.close();
@@ -161,31 +194,16 @@ export class ScreenWatcher {
   }
 
   private region(width: number, height: number) {
+    if (!width || !height) return null;
     const c = this.crop;
     if (!c) return { sx: 0, sy: 0, sw: width, sh: height };
-    const sx = Math.round(Math.min(Math.max(c.x, 0), 0.95) * width);
-    const sy = Math.round(Math.min(Math.max(c.y, 0), 0.95) * height);
-    return {
-      sx,
-      sy,
-      sw: Math.max(16, Math.min(width - sx, Math.round(c.w * width))),
-      sh: Math.max(16, Math.min(height - sy, Math.round(c.h * height))),
-    };
-  }
-
-  private copy(
-    source: VideoFrame | HTMLVideoElement,
-    sx: number,
-    sy: number,
-    sw: number,
-    sh: number,
-  ) {
-    const scale = Math.min(1, FULL_EDGE / Math.max(sw, sh));
-    return createImageBitmap(source, sx, sy, sw, sh, {
-      resizeWidth: Math.round(sw * scale),
-      resizeHeight: Math.round(sh * scale),
-      resizeQuality: "high",
-    });
+    // Round inward. Expanding a tiny or edge-aligned crop could reveal pixels
+    // the user deliberately excluded.
+    const sx = Math.ceil(Math.max(0, c.x) * width);
+    const sy = Math.ceil(Math.max(0, c.y) * height);
+    const sw = Math.floor(Math.min(1, c.x + c.w) * width) - sx;
+    const sh = Math.floor(Math.min(1, c.y + c.h) * height) - sy;
+    return sw > 0 && sh > 0 ? { sx, sy, sw, sh } : null;
   }
 
   private async handle(
@@ -193,30 +211,34 @@ export class ScreenWatcher {
     width: number,
     height: number,
   ) {
-    if (this.stopped || !width || !height || !this.automatic()) return;
+    if (this.busy || !this.active || !width || !height || !this.automatic()) return;
     const revision = this.revision;
     this.busy = true;
     try {
-      const { sx, sy, sw, sh } = this.region(width, height);
+      const region = this.region(width, height);
+      if (!region) return;
+      const { sx, sy, sw, sh } = region;
       const sample = sampleOf(source, sx, sy, sw, sh);
       const now = performance.now();
       const decision = this.tracker.push(sample, now);
-      if (decision !== "same") {
-        // Keep the newest frame of the candidate; it is what gets recognized.
-        const bitmap = await this.copy(source, sx, sy, sw, sh);
-        if (this.stopped || revision !== this.revision) {
-          bitmap.close();
-          return;
-        }
-        this.snapshot?.close();
-        this.snapshot = bitmap;
+      clearTimeout(this.quiet);
+      this.snapshot?.close();
+      this.snapshot = null;
+      if (decision === "same") return;
+      if (decision === "settled") {
+        this.tracker.commit(now);
+        await this.emit(pixelsOf(source, sx, sy, sw, sh), false, this.tracker.lastCommittedScrolled);
+        return;
       }
-      if (decision === "moving" || decision === "waiting") this.armQuiet();
-      else if (decision === "settled") await this.commit();
-      else {
-        clearTimeout(this.quiet);
-        this.snapshot?.close();
-        this.snapshot = null;
+      // A manual commit can consume the candidate while this copy is pending.
+      const candidate = this.tracker.candidate;
+      const bitmap = await createImageBitmap(source, sx, sy, sw, sh);
+      try {
+        if (!this.active || revision !== this.revision || candidate !== this.tracker.candidate) return;
+        this.armQuiet();
+        this.snapshot = bitmap;
+      } finally {
+        if (this.snapshot !== bitmap) bitmap.close();
       }
     } catch (error) {
       if (!this.stopped) this.onError?.(error);
@@ -229,30 +251,58 @@ export class ScreenWatcher {
   private armQuiet() {
     clearTimeout(this.quiet);
     this.quiet = setTimeout(() => {
-      if (this.stopped || !this.tracker.candidate || !this.automatic()) return;
-      if (this.tracker.ready(performance.now())) void this.commit();
-      else this.armQuiet();
+      const bitmap = this.snapshot;
+      if (!bitmap) return;
+      this.snapshot = null;
+      try {
+        if (!this.active || !this.tracker.candidate || !this.automatic()) return;
+        const now = performance.now();
+        if (!this.tracker.ready(now)) {
+          this.armQuiet();
+          this.snapshot = bitmap;
+          return;
+        }
+        this.tracker.commit(now);
+        void this.emit(pixelsOf(bitmap), false, this.tracker.lastCommittedScrolled).catch(error => {
+          if (!this.stopped) this.onError?.(error);
+        });
+      } catch (error) {
+        if (!this.stopped) this.onError?.(error);
+      } finally {
+        if (this.snapshot !== bitmap) bitmap.close();
+      }
     }, 1200);
   }
 
-  private async commit() {
-    clearTimeout(this.quiet);
-    const bitmap = this.snapshot;
-    this.snapshot = null;
-    this.tracker.commit(performance.now());
-    const scrolled = this.tracker.lastCommittedScrolled;
-    if (bitmap) await this.emit(bitmap, false, scrolled);
-  }
-
-  private async emit(bitmap: ImageBitmap, manual: boolean, scrolled = false) {
-    const revision = this.revision;
+  private async encode(pixels: ImageData, scrolled: boolean): Promise<Shot> {
+    const at = Date.now();
+    const bitmap = await createImageBitmap(pixels);
     try {
-      if (this.stopped) return;
-      const shot = await shotFromBitmap(bitmap);
-      shot.scrolled = scrolled;
-      if (!this.stopped && revision === this.revision && (manual || this.automatic())) this.onShot(shot, manual);
+      return { ...await shotFromBitmap(bitmap), at, scrolled };
     } finally {
       bitmap.close();
+    }
+  }
+
+  private async emit(pixels: ImageData, manual: boolean, scrolled = false) {
+    const revision = this.revision;
+    // The automatic watcher and explicit captures share one in-flight encode.
+    // Keep only the most recent crop, releasing it on stop or a crop change.
+    if (!this.latest || !samePixels(pixels, this.latest.pixels)) {
+      this.latest = { pixels, encoding: this.encode(pixels, scrolled) };
+    }
+    const frame = this.latest;
+    try {
+      const shot = await frame.encoding;
+      frame.shot = shot;
+      if (!this.active || revision !== this.revision) return null;
+      if (!manual && (!this.automatic() || this.latest !== frame)) return null;
+      this.onShot(shot, manual);
+      return shot;
+    } catch (error) {
+      if (this.latest === frame) this.latest = null;
+      if (!this.active || revision !== this.revision) return null;
+      throw error;
     }
   }
 }

@@ -1,9 +1,12 @@
-import { SAMPLE_H, SAMPLE_W, lumaSample } from "./frame-diff.mjs";
+import { INVITE_IMAGE_BYTES, SAMPLE_H, SAMPLE_W, lumaSample } from "./frame-diff.mjs";
 import { COLOR_H, COLOR_W } from "./ocr-text.mjs";
 import { tr } from "./i18n";
 
-/** Long edge of screenshots sent to models; larger images are downscaled anyway. */
-export const FULL_EDGE = 1568;
+export { INVITE_IMAGE_BYTES };
+/** Preserve full HD text while keeping the pixel budget bounded for larger shares. */
+export const FULL_EDGE = 2048;
+const TARGET_BYTES = 350 * 1024;
+const TEXT_EDGE = 1568;
 export const THUMB_WIDTH = 384;
 
 type Canvas = OffscreenCanvas | HTMLCanvasElement;
@@ -42,13 +45,25 @@ const sizeOf = (image: Drawable) =>
         ? { width: image.naturalWidth, height: image.naturalHeight }
         : { width: image.width, height: image.height };
 
-/** Re-encode an image as JPEG, fitting the long edge (or the width) into `max`. */
-export async function encodeJpeg(
-  image: ImageBitmap | HTMLImageElement,
-  max: number,
-  quality: number,
-  byWidth = false,
-) {
+/** A lossless comparison must use the authorized crop, before resizing or JPEG. */
+export function pixelsOf(
+  image: Drawable,
+  sx = 0,
+  sy = 0,
+  sw = sizeOf(image).width,
+  sh = sizeOf(image).height,
+): ImageData {
+  const c = canvas(sw, sh);
+  try {
+    const ctx = context(c);
+    ctx.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
+    return ctx.getImageData(0, 0, sw, sh);
+  } finally {
+    c.width = 0;
+  }
+}
+
+function jpegCanvas(image: ImageBitmap | HTMLImageElement, max: number, byWidth = false) {
   const { width: w, height: h } = sizeOf(image);
   const scale = Math.min(1, max / (byWidth ? w : Math.max(w, h)));
   const c = canvas(
@@ -61,7 +76,46 @@ export async function encodeJpeg(
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(image, 0, 0, c.width, c.height);
-  return toJpeg(c, quality);
+  return c;
+}
+
+/** Re-encode an image as JPEG, fitting the long edge (or the width) into `max`. */
+export async function encodeJpeg(
+  image: ImageBitmap | HTMLImageElement,
+  max: number,
+  quality: number,
+  byWidth = false,
+) {
+  return toJpeg(jpegCanvas(image, max, byWidth), quality);
+}
+
+/** Try quality changes on the same pixels before sacrificing text resolution.
+ * Dense screens may exceed the soft target. Only the invitation cap is strict. */
+async function screenJpeg(image: ImageBitmap | HTMLImageElement, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const c = jpegCanvas(image, FULL_EDGE);
+  let edge = Math.max(c.width, c.height);
+  let result = await toJpeg(c, 0.92);
+  for (const quality of [0.85, 0.78]) {
+    signal?.throwIfAborted();
+    if (result.size <= TARGET_BYTES) break;
+    result = await toJpeg(c, quality);
+  }
+  signal?.throwIfAborted();
+  if (result.size > TARGET_BYTES && edge > TEXT_EDGE) {
+    edge = Math.max(TEXT_EDGE, Math.floor(edge * Math.sqrt(TARGET_BYTES / result.size)));
+    result = await encodeJpeg(image, edge, 0.78);
+  }
+  // Always redraw from the source, without compounding JPEG artifacts.
+  while (result.size > INVITE_IMAGE_BYTES && edge > 256) {
+    signal?.throwIfAborted();
+    edge = Math.max(256, Math.floor(edge * 0.8));
+    result = await encodeJpeg(image, edge, 0.78);
+  }
+  signal?.throwIfAborted();
+  if (result.size > INVITE_IMAGE_BYTES)
+    throw new Error(tr("截图超过邀请服务的大小限制。", "The screenshot exceeds the invitation's image limit."));
+  return result;
 }
 
 let sampler: { c: Canvas; ctx: ReturnType<typeof context> } | null = null;
@@ -132,31 +186,42 @@ export async function shotFromBitmap(bitmap: ImageBitmap | HTMLImageElement): Pr
   const sample = sampleOf(bitmap);
   const colors = colorGrid(bitmap);
   const [full, thumb] = await Promise.all([
-    encodeJpeg(bitmap, FULL_EDGE, 0.82),
+    screenJpeg(bitmap),
     encodeJpeg(bitmap, THUMB_WIDTH, 0.72, true),
   ]);
   return { full, thumb, sample, colors, at: Date.now() };
 }
 
-/** Pasted or dropped image files. */
-export async function shotFromFile(file: Blob) {
+async function withImage<T>(file: Blob, process: (image: ImageBitmap | HTMLImageElement) => Promise<T>) {
   if (typeof createImageBitmap !== "function") {
     const url = URL.createObjectURL(file);
     try {
       const image = new Image();
       image.src = url;
       await image.decode();
-      return await shotFromBitmap(image);
+      return await process(image);
     } finally {
       URL.revokeObjectURL(url);
     }
   }
   const bitmap = await createImageBitmap(file);
   try {
-    return await shotFromBitmap(bitmap);
+    return await process(bitmap);
   } finally {
     bitmap.close();
   }
+}
+
+/** Pasted or dropped image files. */
+export function shotFromFile(file: Blob) {
+  return withImage(file, shotFromBitmap);
+}
+
+/** Also covers previously encoded images coming from storage or imported meetings. */
+export async function fitInviteImage(blob: Blob, signal?: AbortSignal): Promise<Blob> {
+  signal?.throwIfAborted();
+  if (blob.size <= INVITE_IMAGE_BYTES) return blob;
+  return withImage(blob, image => screenJpeg(image, signal));
 }
 
 /** Renders SVG markup (demo slides) to a bitmap. */
