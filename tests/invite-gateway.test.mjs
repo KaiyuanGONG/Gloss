@@ -1474,3 +1474,60 @@ test("Per-minute rate limit returns Retry-After and INVITE_RATE_LIMITED", async 
   assert.equal(second.headers.get("retry-after"), "45");
   assert.equal((await second.json()).error.code, "INVITE_RATE_LIMITED");
 });
+
+test("direct-invite minutes receive thinking headroom without consuming deepAnswers quota", async (t) => {
+  const store = openInviteStore(":memory:");
+  const models = {
+    chat: "gemini::gemini-2.5-flash",
+    vision: "gemini::gemini-2.5-flash",
+    deep: "openai::gpt-5.4",
+    stt: "openai::gpt-transcribe",
+  };
+  const inv = store.issue("minutes-headroom", "direct", {
+    models,
+    limits: { requests: 20, answers: 5, deepAnswers: 2, speechMinutes: 10, webSearches: 0 },
+  });
+  const token = clientToken();
+  store.redeem(inv.code, token, { directEnabled: true });
+  const upstreamBodies = [];
+  const gateway = await listenSafe(createInviteGateway({
+    store,
+    upstreamKey: "sk-router",
+    directModels: models,
+    upstreams: { openai: { key: "sk-oa" }, gemini: { key: "sk-gm" } },
+    upstreamFetch: async (_url, init) => {
+      upstreamBodies.push(JSON.parse(init.body));
+      return new Response('data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  }));
+  t.after(async () => {
+    gateway.closeAllConnections();
+    await new Promise((r) => gateway.close(r));
+    store.close();
+  });
+  const origin = "http://127.0.0.1:" + gateway.address().port + "/v1";
+  const res = await fetch(origin + "/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-5.4",
+      gloss_purpose: "minutes",
+      gloss_effort: "low",
+      gloss_output_tokens: 4000,
+      max_tokens: 6048,
+      response_format: { type: "json_object" },
+      messages: [{ role: "user", content: "Generate bilingual minutes JSON" }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  await res.text();
+  assert.equal(upstreamBodies.length, 1);
+  assert.equal(upstreamBodies[0].max_completion_tokens, 5024);
+  assert.equal(upstreamBodies[0].reasoning_effort, "low");
+  const status = await (await fetch(origin + "/invites/status", {
+    headers: { Authorization: "Bearer " + token },
+  })).json();
+  assert.equal(status.remaining.deepAnswers, 2, "minutes must not consume deepAnswers quota");
+});

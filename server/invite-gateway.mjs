@@ -228,7 +228,7 @@ function chatPayload(body, models, allowedModels, profile, purpose) {
     ...(typeof body.temperature === "number" && body.temperature >= 0 && body.temperature <= 2 ? { temperature: body.temperature } : {}),
     ...(body.response_format?.type === "json_object" ? { response_format: { type: "json_object" } } : {}),
     reasoning: meetingReasoning(body, profile),
-    ...(profile === "direct" && purpose === "deep" ? directDeepSettings(body) : {}),
+    ...(profile === "direct" && (purpose === "deep" || purpose === "minutes") ? directDeepSettings(body) : {}),
     provider: { sort: "latency" }, usage: { include: true } };
 }
 
@@ -358,7 +358,7 @@ function anthropicChatBody(target, payload, purpose) {
       }),
     });
   }
-  const effort = payload.reasoning?.effort ?? (purpose === "deep" && payload.reasoning?.enabled === false ? "none" : undefined);
+  const effort = payload.reasoning?.effort ?? ((purpose === "deep" || purpose === "minutes") && payload.reasoning?.enabled === false ? "none" : undefined);
   const thinking = claudeThinking(target.model, effort, payload.max_tokens);
   return {
     model: target.model,

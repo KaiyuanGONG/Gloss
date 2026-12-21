@@ -311,7 +311,8 @@ function questionMemory(store: LiveMeeting, automatic: boolean | undefined, pick
 export function useMeeting() {
   const wantListen = useRef(false),
     epoch = useRef(0),
-    startAttempt = useRef(0);
+    startAttempt = useRef(0),
+    pausedAttempt = useRef(0);
   const recognition = useRef<SpeechRecognition | null>(null);
   const stopSpeech = useRef<((abort?: boolean) => Promise<void>) | null>(null);
   const speechTimer = useRef<ReturnType<typeof setInterval> | undefined>(
@@ -2012,7 +2013,10 @@ export function useMeeting() {
           }
         },
         onPauseCapture: () => {
-          if (!closing && attempt === startAttempt.current) queueMicrotask(() => void stop());
+          if (!closing && attempt === startAttempt.current) {
+            pausedAttempt.current = attempt;
+            queueMicrotask(() => void stop());
+          }
         },
         onSpeechStatus: (notice) => {
           if (closing || epoch.current !== currentEpoch || attempt !== startAttempt.current) return;
@@ -2073,11 +2077,12 @@ export function useMeeting() {
       const finish = sharePendingDrain(async () => {
         closing = true;
         await stopCapture().catch(() => {});
-        const stopReason = epoch.current === currentEpoch && speechRouteKey(useGlossStore.getState().config) === routeKey ? "user" : "error";
-        await pipeline.stop(stopReason).catch(() => {});
+        const aborted = pausedAttempt.current === attempt || epoch.current !== currentEpoch ||
+          speechRouteKey(useGlossStore.getState().config) !== routeKey;
+        await pipeline.stop(aborted ? "error" : "user").catch(() => {});
         v2Pipelines.current.delete(pipeline);
         stopAudio.current.delete(finish);
-        return true;
+        return !aborted;
       });
 
       if (closing || attempt !== startAttempt.current || epoch.current !== currentEpoch) {
@@ -2188,6 +2193,7 @@ export function useMeeting() {
                 consecutiveFailures++;
                 // A missing or rejected key fails every time, and three consecutive failures stop capture.
                 if (wantListen.current && (kind === "config" || consecutiveFailures >= 3)) {
+                  pausedAttempt.current = attempt;
                   stop();
                   toast.error(stoppedMessage(kind));
                 } else if (wantListen.current && !closing && consecutiveFailures === 1) {
@@ -2307,10 +2313,12 @@ export function useMeeting() {
       });
       const finish = sharePendingDrain(async () => {
         closing = true;
-        if (epoch.current !== currentEpoch) {
+        if (epoch.current !== currentEpoch || pausedAttempt.current === attempt) {
           pending.length = 0;
+          failedTail.length = 0;
           await stopCapture();
-          return true;
+          stopAudio.current.delete(finish);
+          return epoch.current !== currentEpoch;
         }
         if (failedTail.length) {
           pending.push(...failedTail.splice(0));

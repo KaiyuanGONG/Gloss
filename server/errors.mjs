@@ -114,7 +114,8 @@ function record(entry) {
  */
 export function describeError(error, where = "") {
   const kind = errorKind(error);
-  if (kind !== "internal") return { status: 400, body: { error: redact(message(error)), kind } };
+  const code = typeof error?.code === "string" && /^INVITE_[A-Z_]{1,65}$/.test(error.code) ? error.code : undefined;
+  if (kind !== "internal") return { status: 400, body: { error: redact(message(error)), kind, ...(code ? { code } : {}) } };
   const stack = redact(String(error?.stack || error));
   record(`[${new Date().toISOString()}] ${where}\n${stack}\n\n`);
   return {

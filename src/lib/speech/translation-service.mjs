@@ -503,6 +503,11 @@ export class TranslationService {
         );
       } catch (error) {
         if (signal?.aborted) throw error;
+        const fatal = error && typeof error === "object" && (
+          error.kind === "config" ||
+          /^INVITE_[A-Z_]*QUOTA_EXHAUSTED$/.test(String(error.code ?? ""))
+        );
+        if (fatal) throw Object.assign(error, { lastModel });
         lastError = error;
       }
     }

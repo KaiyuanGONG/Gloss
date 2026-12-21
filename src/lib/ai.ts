@@ -233,6 +233,7 @@ export type StreamPacket = Timing & {
   error?: string;
   /** With `error`: what kind of failure, and for a bug the detail to report. */
   kind?: ErrorKind;
+  code?: string;
   detail?: string;
   notice?: string;
   sources?: SourceHit[];
@@ -351,13 +352,19 @@ export async function streamRequest(
   });
   if (!response.ok || !response.body) {
     const value = await response.json().catch(() => null);
-    throw new ApiError(value?.error || tr("请求失败", "Request failed"), value?.kind, value?.detail);
+    const error = new ApiError(value?.error || tr("请求失败", "Request failed"), value?.kind, value?.detail);
+    if (!response.ok) error.status = response.status;
+    if (typeof value?.code === "string" && /^INVITE_[A-Z_]{1,65}$/.test(value.code)) error.code = value.code;
+    throw error;
   }
   let complete = false;
   for await (const data of readSSE(response.body)) {
     const packet: StreamPacket = JSON.parse(data);
-    if (packet.type === "error")
-      throw new ApiError(packet.error || tr("生成失败", "Generation failed"), packet.kind, packet.detail);
+    if (packet.type === "error") {
+      const error = new ApiError(packet.error || tr("生成失败", "Generation failed"), packet.kind, packet.detail);
+      if (typeof packet.code === "string" && /^INVITE_[A-Z_]{1,65}$/.test(packet.code)) error.code = packet.code;
+      throw error;
+    }
     onPacket(packet);
     if (packet.type === "done") complete = true;
   }

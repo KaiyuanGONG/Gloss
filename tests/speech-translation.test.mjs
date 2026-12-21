@@ -902,3 +902,20 @@ test("End-to-end TranscriptAssembler + TranslationService pipeline handles early
   assert.equal(rows[1].translation?.text, "我们在 50 个节点上完成了测试。");
   assert.equal(transportCalls.length, 3);
 });
+
+test("TranslationService does not retry fallbackModel on permanent config or quota exhaustion errors", async () => {
+  for (const extra of [{ kind: "config" }, { code: "INVITE_QUOTA_EXHAUSTED", status: 429 }]) {
+    const models = [];
+    const service = new TranslationService({
+      primaryModel: "primary-model",
+      fallbackModel: "fallback-model",
+      transport: async ({ model }) => {
+        models.push(model);
+        throw Object.assign(new Error("This invitation's trial quota has been used up."), extra);
+      },
+    });
+    const result = await service.translate({ sentences: ["Quota is exhausted."] });
+    assert.equal(result.status, "error");
+    assert.deepEqual(models, ["primary-model"]);
+  }
+});
