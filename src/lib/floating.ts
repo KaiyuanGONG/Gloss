@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { toast } from "sonner";
+import { splitAnswer } from "./answer-format.mjs";
 import { tr } from "./i18n";
 import { isElectron, native } from "./platform";
+import { useGlossStore, type AnswerCard } from "./store";
 
 // The floating window stays on top of the meeting app. In Chrome / Edge it is
 // a Document Picture-in-Picture window; in the Windows app, a frameless window
@@ -33,6 +35,15 @@ function preferredLayout(): FloatingLayout {
   catch { return "compact"; }
 }
 
+/** What the floating window shows of an answer: what to say, its code and steps, or captions only. */
+export type FloatingLayer = "reply" | "detail" | "captions";
+/** Layer names for the badge in the floating window, as [中文, English]. */
+export const FLOATING_LAYER_LABELS: Record<FloatingLayer, [zh: string, en: string]> = {
+  reply: ["思路", "Approach"],
+  detail: ["代码", "Code"],
+  captions: ["字幕", "Captions"],
+};
+
 export const useFloating = create<{
   win: Window | null;
   layout: FloatingLayout;
@@ -40,12 +51,27 @@ export const useFloating = create<{
   /** Desktop app: clicks go through to the meeting app below. */
   clickThrough: boolean;
   opacity: number;
+  /** The answer the floating window shows; the latest one when unset. */
+  activeAnswerId?: string;
+  /** The layer chosen for it. Shown as the nearest layer the answer has: captions until there is an answer. */
+  activeLayer: FloatingLayer;
+  /** The reader scrolled away from the end of the text: nothing pulls the view back or swaps the answer. */
+  readingPaused: boolean;
+  /** The functions below, for callers that hold the store: global shortcuts work without focus. */
+  cycleFloatingLayer: () => void;
+  registerFloatingScroller: (el: HTMLElement | null, shows?: "answer" | "captions") => void;
+  scrollFloatingBy: (ratio?: number) => void;
 }>()(() => ({
   win: null,
   layout: preferredLayout(),
   compactHeightLocked: false,
   clickThrough: false,
   opacity: 1,
+  activeLayer: "reply",
+  readingPaused: false,
+  cycleFloatingLayer,
+  registerFloatingScroller,
+  scrollFloatingBy,
 }));
 
 let floatingStateSeq = 0;
@@ -167,6 +193,140 @@ export function cycleOpacity() {
   useFloating.setState({ opacity: next });
 }
 
+// Reading without touching the floating window: the layer on show and paging
+// are plain state here, so a global shortcut can drive them while another app
+// has the keyboard. The window is a portal of this renderer, so no IPC.
+
+/** The layers on offer, in the order the shortcut steps through them. */
+export function floatingLayers(hasAnswer: boolean, hasDetail: boolean): FloatingLayer[] {
+  if (!hasAnswer) return ["captions"];
+  return hasDetail ? ["reply", "detail", "captions"] : ["reply", "captions"];
+}
+
+/** The chosen layer, or the nearest one there is: an answer without code shows its reply. */
+export function shownFloatingLayer(active: FloatingLayer, hasAnswer: boolean, hasDetail: boolean): FloatingLayer {
+  const layers = floatingLayers(hasAnswer, hasDetail);
+  return layers.includes(active) ? active : layers[0];
+}
+
+export function nextFloatingLayer(active: FloatingLayer, hasAnswer: boolean, hasDetail: boolean): FloatingLayer {
+  const layers = floatingLayers(hasAnswer, hasDetail);
+  return layers[(layers.indexOf(shownFloatingLayer(active, hasAnswer, hasDetail)) + 1) % layers.length];
+}
+
+/** The answer in the floating window: the chosen one while it exists, else the latest. */
+export function floatingAnswer<T extends { id: string }>(answers: readonly T[], activeAnswerId?: string): T | undefined {
+  return (activeAnswerId ? answers.find((a) => a.id === activeAnswerId) : undefined) ?? answers[0];
+}
+
+// Asked on every store change by the badge; the answer text changes far less often.
+let checkedRaw: string | undefined;
+let checkedDetail = false;
+/** Whether an answer came with code and steps. An explanation is one text, without layers. */
+export function answerHasDetail(card: Pick<AnswerCard, "raw" | "mode">) {
+  if (card.mode === "explain") return false;
+  if (card.raw !== checkedRaw) {
+    // Answers gain `detail` with the layered answer format; until then it is absent.
+    const parsed = splitAnswer(card.raw) as ReturnType<typeof splitAnswer> & { detail?: string };
+    checkedRaw = card.raw;
+    checkedDetail = typeof parsed.detail === "string" && !!parsed.detail.trim();
+  }
+  return checkedDetail;
+}
+
+// An answer kept on screen for a reader in mid-text, until they finish it.
+let heldForReader: string | undefined;
+function releaseHeld(): { activeAnswerId?: undefined } {
+  const held = heldForReader;
+  heldForReader = undefined;
+  return held !== undefined && useFloating.getState().activeAnswerId === held ? { activeAnswerId: undefined } : {};
+}
+
+/** Shows one answer in the floating window (no id: the latest again), optionally on a given layer. */
+export function showFloatingAnswer(id?: string, layer?: FloatingLayer) {
+  heldForReader = undefined;
+  useFloating.setState({ activeAnswerId: id, ...(layer ? { activeLayer: layer } : {}) });
+}
+
+/** reply → code and steps → captions → reply; an answer without code skips the middle one. */
+export function cycleFloatingLayer() {
+  const { activeAnswerId, activeLayer } = useFloating.getState();
+  const card = floatingAnswer(useGlossStore.getState().answers, activeAnswerId);
+  // Nothing to step through yet: the choice waits for the first answer.
+  if (!card) return;
+  const next = nextFloatingLayer(activeLayer, true, answerHasDetail(card));
+  useFloating.setState({ activeLayer: next, ...(next === "captions" ? releaseHeld() : {}) });
+}
+
+/** One press of a paging shortcut moves the text by this share of what is visible. */
+export const FLOATING_PAGE_RATIO = 0.7;
+const END_SLACK = 24;
+let scroller: HTMLElement | null = null;
+let scrollerShows: "answer" | "captions" = "answer";
+let stopWatching: (() => void) | undefined;
+
+/** More than 24px of text lies below the view. */
+export function readingAway(el: Pick<HTMLElement, "scrollTop" | "clientHeight" | "scrollHeight">) {
+  return el.scrollHeight - el.clientHeight - el.scrollTop > END_SLACK;
+}
+
+function setReadingPaused(paused: boolean) {
+  if (useFloating.getState().readingPaused === paused) return;
+  // Back at the end of the text: an answer held for the reader gives way to the latest.
+  useFloating.setState({ readingPaused: paused, ...(paused ? {} : releaseHeld()) });
+}
+
+/**
+ * The scrolling container the floating window is showing now; null when it
+ * shows none. Paging shortcuts move it, and once the reader has scrolled it
+ * away from its end, `readingPaused` tells everything that follows new text
+ * to leave the view alone. `shows` says what is in it: only text of the
+ * answer keeps that answer in front while it is being read.
+ */
+export function registerFloatingScroller(el: HTMLElement | null, shows: "answer" | "captions" = "answer") {
+  scrollerShows = shows;
+  if (el === scroller) return;
+  stopWatching?.();
+  stopWatching = undefined;
+  scroller = el;
+  // A container nobody scrolled yet counts as followed, however long its text.
+  // An answer held for the reader stays: a redraw detaches before it attaches.
+  useFloating.setState({ readingPaused: false });
+  if (!el) return;
+  const onScroll = () => setReadingPaused(readingAway(el));
+  el.addEventListener("scroll", onScroll, { passive: true });
+  stopWatching = () => el.removeEventListener("scroll", onScroll);
+}
+
+/** Pages the text in the floating window: negative is up. Does nothing when it shows no scrolling text. */
+export function scrollFloatingBy(ratio: number = FLOATING_PAGE_RATIO) {
+  const el = scroller;
+  if (!el || !el.isConnected || !Number.isFinite(ratio) || !ratio) return;
+  el.scrollBy({ top: Math.round(el.clientHeight * ratio), behavior: "smooth" });
+}
+
+// A new answer at the head of the list. One the user asked for comes forward
+// from its first line. One for something heard must not replace text the
+// reader is in the middle of. Answers restored with a session are not new.
+useGlossStore.subscribe((state, previous) => {
+  const latest = state.answers[0];
+  const before = previous.answers[0];
+  if (!latest || latest.id === before?.id || previous.answers.some((a) => a.id === latest.id)) return;
+  const { readingPaused, activeAnswerId, activeLayer } = useFloating.getState();
+  if (latest.typed && latest.status === "pending") {
+    heldForReader = undefined;
+    // Code on show belonged to the answer before. Captions only is a choice and stays.
+    useFloating.setState({
+      activeAnswerId: undefined,
+      readingPaused: false,
+      ...(activeLayer === "detail" ? { activeLayer: "reply" as const } : {}),
+    });
+  } else if (readingPaused && !activeAnswerId && before && scrollerShows === "answer" && activeLayer !== "captions") {
+    heldForReader = before.id;
+    useFloating.setState({ activeAnswerId: before.id });
+  }
+});
+
 function copyStyles(target: Document) {
   for (const sheet of Array.from(document.styleSheets)) {
     try {
@@ -239,7 +399,8 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
     stopMirror();
     if (useFloating.getState().win === opened) {
       resetClickThrough();
-      useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
+      heldForReader = undefined;
+      useFloating.setState({ win: null, clickThrough: false, opacity: 1, activeAnswerId: undefined, readingPaused: false });
     }
   });
   useFloating.setState({ win });
@@ -270,7 +431,9 @@ export async function openTopmostOverlay() {
 export function closeFloating() {
   const win = useFloating.getState().win;
   resetClickThrough();
-  useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
+  heldForReader = undefined;
+  // Reopened, it shows the latest answer; the layer is a preference and stays.
+  useFloating.setState({ win: null, clickThrough: false, opacity: 1, activeAnswerId: undefined, readingPaused: false });
   win?.close();
 }
 

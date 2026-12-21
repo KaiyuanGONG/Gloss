@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/components/ui/segmented";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AnswerDetail, AnswerFollowups, readAnswer } from "./answer-card";
 import { AnswerMarkdown } from "./answer-markdown";
 import { ConfirmDialog } from "./confirm-dialog";
 import { AudioBar, formatDuration, ListenButton, useReplayAudio } from "./replay-audio";
@@ -38,7 +39,6 @@ import { MinutesBody } from "./minutes-dialog";
 import { voiceColor, voiceLabel } from "./speaker-chip";
 import { useMediaQuery, useWindowWidth } from "@/hooks/use-shortcuts";
 import { columnWidths } from "@/lib/columns.mjs";
-import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
 import { useAppearance } from "@/lib/appearance";
 import { archivedMinutesJob, draftArchivedEmail, readMeeting, removeMeetingAudio, streamWithSources, type HistorySource, type SavedAnswer, type SavedLine, type SavedMeeting, type SavedScreen } from "@/lib/history";
 import { minutesSceneOf } from "@/lib/meeting-markdown.mjs";
@@ -324,15 +324,28 @@ function Note({ n, c, speakers }: { n: number; c: SavedMeeting["checkpoints"][nu
 }
 
 /** Preserve what was asked at the time and link back to its corrected source. */
-function Answer({ a, i, nearest, meetingLang, onScreen, onSource }: {
+function Answer({ a, i, nearest, meetingLang, onScreen, onSource, onFollowup }: {
   a: SavedAnswer; i: number; nearest: boolean; meetingLang: string;
   onScreen: (n: number) => void; onSource?: () => void;
+  /** Asks a likely follow-up about this saved meeting. */
+  onFollowup: (question: string) => void;
 }) {
   const { lang, tr: t } = useTr();
   const explain = a.mode === "explain";
   const addressed = a.mode === "addressed";
-  const clean = stripCitations(a.raw);
-  const { chineseText, englishReply } = explain ? { chineseText: clean, englishReply: "" } : splitAnswer(clean);
+  const { chineseText, englishReply, detail, followups, format } = readAnswer(a.raw, { explain });
+  // As on the live card: a layered answer leads with what to say.
+  const replyFirst = !!detail || followups.length > 0 || format === "solve";
+  const notes = chineseText && <AnswerMarkdown text={chineseText} className={cn("mt-2.5 text-[15px] leading-[1.65] text-fg/90", !explain && "answer-points")} />;
+  const reply = englishReply && (
+    <div className="mt-3 rounded-xl bg-brand/[0.06] px-3.5 pt-2.5 pb-3 dark:bg-brand/[0.1]">
+      <p className="text-[12px] font-semibold text-brand">
+        {t("可以这样说", "You could say")}
+        {meetingLang && meetingLang !== "auto" ? <span className="font-normal opacity-75"> · {langLabel(meetingLang, lang)}</span> : ""}
+      </p>
+      <AnswerMarkdown text={englishReply} className="mt-1 text-[17px] leading-[1.6] tracking-[-0.01em] text-fg" />
+    </div>
+  );
   const kind = addressed
     ? { icon: BellRing, label: t("叫到你了", "You were addressed"), tone: "text-warn" }
     : explain
@@ -371,16 +384,9 @@ function Answer({ a, i, nearest, meetingLang, onScreen, onSource }: {
           </Button>}
         </div>
       )}
-      {chineseText && <AnswerMarkdown text={chineseText} className={cn("mt-2.5 text-[15px] leading-[1.65] text-fg/90", !explain && "answer-points")} />}
-      {englishReply && (
-        <div className="mt-3 rounded-xl bg-brand/[0.06] px-3.5 pt-2.5 pb-3 dark:bg-brand/[0.1]">
-          <p className="text-[12px] font-semibold text-brand">
-            {t("可以这样说", "You could say")}
-            {meetingLang && meetingLang !== "auto" ? <span className="font-normal opacity-75"> · {langLabel(meetingLang, lang)}</span> : ""}
-          </p>
-          <AnswerMarkdown text={englishReply} className="mt-1 text-[17px] leading-[1.6] tracking-[-0.01em] text-fg" />
-        </div>
-      )}
+      {replyFirst ? <>{reply}{notes}</> : <>{notes}{reply}</>}
+      {detail && <AnswerDetail detail={detail} raw={a.raw} />}
+      {!a.sourceRevised && <AnswerFollowups followups={followups} onAsk={onFollowup} />}
     </article>
   );
 }
@@ -526,14 +532,15 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
     const next = events[Math.min(events.length - 1, Math.max(0, current + by))];
     goTo(next.at, `screen-${next.at}`, `[data-at="${next.at}"]`);
   }
-  async function ask() {
-    const question = draft.trim();
+  /** Sends what is in the question box, or a follow-up picked from an answer. */
+  async function ask(picked?: string) {
+    const question = (picked ?? draft).trim();
     if (!question || !meeting) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const mine = Date.now();
-    setDraft("");
+    if (picked === undefined) setDraft("");
     setTab("answers");
     setSheet(true);
     setAsked((list) => [...list, { at: mine, question, raw: "", sources: [], pending: true }]);
@@ -713,6 +720,7 @@ export function ReplayView({ id, at, kind }: { id: string; at?: number; kind?: s
               i={i}
               nearest={i === nearest}
               meetingLang={meetingLang}
+              onFollowup={(question) => void ask(question)}
               onSource={a.sourceRevised && a.utteranceId && sourceLines.has(a.utteranceId) ? () => {
                 const index = sourceLines.get(a.utteranceId)!;
                 if (!two) setSheet(false);
