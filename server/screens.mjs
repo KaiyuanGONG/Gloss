@@ -64,8 +64,17 @@ export function screenImage(id) {
   }
 }
 
+// Delete only the JPEG pairs in this snapshot. Never remove the directory
+// (or files created in it after enumeration) during a meeting transition.
 export function clearScreens() {
-  rmSync(screensDir, { recursive: true, force: true });
+  let files;
+  try {
+    files = readdirSync(screensDir).filter((name) => SCREEN_FILE.test(name));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  for (const name of files) rmSync(path.join(screensDir, name), { force: true });
 }
 
 // Keep the newest screens; a long meeting cannot fill the disk.
