@@ -219,12 +219,19 @@ export function floatingAnswer<T extends { id: string }>(answers: readonly T[], 
   return (activeAnswerId ? answers.find((a) => a.id === activeAnswerId) : undefined) ?? answers[0];
 }
 
+// Asked on every store change by the badge; the answer text changes far less often.
+let checkedRaw: string | undefined;
+let checkedDetail = false;
 /** Whether an answer came with code and steps. An explanation is one text, without layers. */
 export function answerHasDetail(card: Pick<AnswerCard, "raw" | "mode">) {
   if (card.mode === "explain") return false;
-  // Answers gain `detail` with the layered answer format; until then it is absent.
-  const parsed = splitAnswer(card.raw) as ReturnType<typeof splitAnswer> & { detail?: string };
-  return !!parsed.detail?.trim();
+  if (card.raw !== checkedRaw) {
+    // Answers gain `detail` with the layered answer format; until then it is absent.
+    const parsed = splitAnswer(card.raw) as ReturnType<typeof splitAnswer> & { detail?: string };
+    checkedRaw = card.raw;
+    checkedDetail = typeof parsed.detail === "string" && !!parsed.detail.trim();
+  }
+  return checkedDetail;
 }
 
 // An answer kept on screen for a reader in mid-text, until they finish it.
@@ -280,8 +287,8 @@ export function registerFloatingScroller(el: HTMLElement | null) {
   stopWatching = undefined;
   scroller = el;
   // A container nobody scrolled yet counts as followed, however long its text.
-  if (el) useFloating.setState({ readingPaused: false });
-  else useFloating.setState({ readingPaused: false, ...releaseHeld() });
+  // An answer held for the reader stays: a redraw detaches before it attaches.
+  useFloating.setState({ readingPaused: false });
   if (!el) return;
   const onScroll = () => setReadingPaused(readingAway(el));
   el.addEventListener("scroll", onScroll, { passive: true });
@@ -305,7 +312,12 @@ useGlossStore.subscribe((state, previous) => {
   const { readingPaused, activeAnswerId } = useFloating.getState();
   if (latest.typed && latest.status === "pending") {
     heldForReader = undefined;
-    useFloating.setState({ activeAnswerId: undefined, activeLayer: "reply", readingPaused: false });
+    // Code on show belonged to the answer before. Captions only is a choice and stays.
+    useFloating.setState({
+      activeAnswerId: undefined,
+      readingPaused: false,
+      ...(useFloating.getState().activeLayer === "detail" ? { activeLayer: "reply" as const } : {}),
+    });
   } else if (readingPaused && !activeAnswerId && before) {
     heldForReader = before.id;
     useFloating.setState({ activeAnswerId: before.id });
@@ -384,7 +396,8 @@ export async function openFloating({ nearCamera = false }: { nearCamera?: boolea
     stopMirror();
     if (useFloating.getState().win === opened) {
       resetClickThrough();
-      useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
+      heldForReader = undefined;
+      useFloating.setState({ win: null, clickThrough: false, opacity: 1, activeAnswerId: undefined, readingPaused: false });
     }
   });
   useFloating.setState({ win });
@@ -415,7 +428,9 @@ export async function openTopmostOverlay() {
 export function closeFloating() {
   const win = useFloating.getState().win;
   resetClickThrough();
-  useFloating.setState({ win: null, clickThrough: false, opacity: 1 });
+  heldForReader = undefined;
+  // Reopened, it shows the latest answer; the layer is a preference and stays.
+  useFloating.setState({ win: null, clickThrough: false, opacity: 1, activeAnswerId: undefined, readingPaused: false });
   win?.close();
 }
 

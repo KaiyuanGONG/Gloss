@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Contrast,
@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { FloatingQuestionQueue, FloatingQuestionState } from "./floating-question-queue";
-import { CompactFloatingView } from "./compact-floating-view";
+import { CompactFloatingView, FloatingLayerBadge } from "./compact-floating-view";
 import { SlideCueCard } from "./slide-cues";
 import { AnswerCard } from "./answer-card";
 import { AskBox, useQuick } from "./ask-box";
@@ -28,6 +28,9 @@ import {
   compactFloatingSupported,
   closeFloating,
   cycleOpacity,
+  floatingAnswer,
+  readingAway,
+  registerFloatingScroller,
   setClickThrough,
   setFloatingLayout,
   unlockFloatingHeight,
@@ -64,12 +67,26 @@ function Captions() {
   const interimZh = useGlossStore((s) => s.cloudDraft ? s.cloudDraftZh : s.interimZh);
   const end = useRef<HTMLDivElement>(null);
   const recent = utterances.slice(-8);
+  const empty = !recent.length && !interim;
+  // New captions pull the view to the end, unless the reader scrolled up to
+  // read: then it stays until they come back to the end themselves.
+  const away = useRef(false);
+  useEffect(() => {
+    const box = end.current?.closest<HTMLElement>("[data-floating-captions]");
+    if (!box) return;
+    const onScroll = () => { away.current = readingAway(box); };
+    box.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      box.removeEventListener("scroll", onScroll);
+      away.current = false;
+    };
+  }, [empty]);
   // Braces matter: newer Chromium returns a promise from scrollIntoView, and
   // an effect may only return a cleanup function.
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    if (!away.current) end.current?.scrollIntoView({ block: "end" });
   }, [recent.length, interim, interimZh, utterances]);
-  if (!recent.length && !interim)
+  if (empty)
     return (
       <p className="px-4 py-8 text-center text-[13px] leading-6 text-faint">
         {t("开始后，原文和译文会出现在这里。", "Once you start, the original and its translation appear here.")}
@@ -148,6 +165,7 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
         </span>
         <StatusPill compact />
         <div className="no-drag ml-auto flex items-center gap-0.5">
+          {compact && <FloatingLayerBadge />}
           {compactFloatingSupported && compact && compactHeightLocked && (
             <button
               type="button"
@@ -239,7 +257,8 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   const { ask } = useActions();
   const { tr: t } = useTr();
   const screens = useGlossStore((s) => s.screens);
-  const latest = useGlossStore((s) => s.answers[0]);
+  const activeAnswerId = useFloating((s) => s.activeAnswerId);
+  const latest = useGlossStore((s) => floatingAnswer(s.answers, activeAnswerId));
   const started = useGlossStore(meetingStarted);
   const screen = currentScreen(screens.filter((s) => s.status === "ready"));
   const note = useGlossStore((s) =>
@@ -247,6 +266,18 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   );
   const quick = useQuick();
   const [tab, setTab] = useState<"captions" | "answer">("captions");
+  // Stepping through the layers (the shortcut, or the badge) turns the page
+  // here: captions, or the answer. New answers never turn it by themselves.
+  useEffect(() => useFloating.subscribe((now, before) => {
+    if (now.activeLayer !== before.activeLayer) setTab(now.activeLayer === "captions" ? "captions" : "answer");
+  }), []);
+  // Paging shortcuts move the part being read.
+  const answerBox = useRef<HTMLDivElement>(null);
+  const captionBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    registerFloatingScroller(tab === "answer" ? answerBox.current : captionBox.current);
+  }, [tab]);
+  useEffect(() => () => registerFloatingScroller(null), []);
   const [screenOpen, setScreenOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   // Someone addressed the user: the whole window glows for a moment.
@@ -334,7 +365,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           ))}
         </div>
       </div>
-      <div className="min-h-0 max-h-[45%] overflow-y-auto">
+      <div ref={answerBox} className="min-h-0 max-h-[45%] overflow-y-auto">
         <FloatingQuestionQueue />
         {tab === "answer" && (latest ? (
           <div className="p-2">
@@ -346,7 +377,7 @@ function FloatingView({ onStart }: { onStart: () => void }) {
           </p>
         ))}
       </div>
-      <div data-floating-captions className="min-h-12 flex-1 overflow-y-auto"><Captions /></div>
+      <div ref={captionBox} data-floating-captions className="min-h-12 flex-1 overflow-y-auto"><Captions /></div>
       <AskBox floating />
     </div>
   );

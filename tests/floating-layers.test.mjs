@@ -200,7 +200,7 @@ test("Registering another container, or none, starts from following and stops wa
   assert.equal(second.calls.length, 0);
 });
 
-test("A question the user asks brings back the reply layer, the latest answer and following", () => {
+test("A question the user asks brings its answer forward from the first line, and following back", () => {
   const { floating, state, ask } = load();
   ask({ id: "a1", raw: withDetail });
   const el = scroller();
@@ -209,8 +209,18 @@ test("A question the user asks brings back the reply layer, the latest answer an
   floating.showFloatingAnswer("a1");
   el.moveTo(300);
   assert.deepEqual([state().activeLayer, state().activeAnswerId, state().readingPaused], ["detail", "a1", true]);
+  // The code on show belonged to the previous answer; the new one starts with what to say.
   ask({ id: "a2", typed: true });
   assert.deepEqual([state().activeLayer, state().activeAnswerId, state().readingPaused], ["reply", undefined, false]);
+});
+
+test("Captions only is a choice that a new question does not undo", () => {
+  const { floating, state, ask } = load();
+  ask({ id: "a1", raw: plain });
+  floating.cycleFloatingLayer();
+  assert.equal(state().activeLayer, "captions");
+  ask({ id: "a2", typed: true });
+  assert.equal(state().activeLayer, "captions");
 });
 
 test("While the reader is mid-text, an answer to something heard does not replace what is on screen", () => {
@@ -248,7 +258,7 @@ test("Stepping from the held answer's reply to its code keeps that answer; capti
   assert.deepEqual([state().activeLayer, state().activeAnswerId], ["captions", undefined]);
 });
 
-test("Closing the text on screen lets a held answer go", () => {
+test("A held answer survives a redraw of its container and goes when the floating window closes", () => {
   const { floating, state, ask } = load();
   ask({ id: "a1", raw: plain });
   const el = scroller();
@@ -256,8 +266,15 @@ test("Closing the text on screen lets a held answer go", () => {
   el.moveTo(300);
   ask({ id: "a2", raw: plain, utteranceId: "u2" });
   assert.equal(state().activeAnswerId, "a1");
+  // React detaches a container before attaching its replacement.
   floating.registerFloatingScroller(null);
+  assert.deepEqual([state().activeAnswerId, state().readingPaused], ["a1", false]);
+  floating.closeFloating();
   assert.equal(state().activeAnswerId, undefined);
+  // The layer is a preference and stays.
+  floating.showFloatingAnswer("a1", "detail");
+  floating.closeFloating();
+  assert.deepEqual([state().activeAnswerId, state().activeLayer], [undefined, "detail"]);
 });
 
 test("An answer heard while the reader follows along comes forward as before", () => {
