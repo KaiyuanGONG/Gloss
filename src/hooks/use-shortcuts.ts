@@ -3,13 +3,23 @@ import { toast } from "sonner";
 import { focusAskBox, QUICK } from "@/components/app/ask-box";
 import { resolvedTheme, useAppearance } from "@/lib/appearance";
 import {
+  cycleFloatingLayer,
+  FLOATING_PAGE_RATIO,
   openFloating,
+  scrollFloatingBy,
   setClickThrough,
   toggleFloating,
   useFloating,
 } from "@/lib/floating";
 import { tr, type UiLang } from "@/lib/i18n";
 import { isElectron, native } from "@/lib/platform";
+import {
+  formatAccelerator,
+  GLOBAL_SHORTCUT_LABELS,
+  resolveGlobalShortcuts,
+  type ShortcutAction,
+  type ShortcutBindings,
+} from "@/lib/shortcut-config.mjs";
 import { meetingStarted, useGlossStore } from "@/lib/store";
 import type { Meeting } from "./use-meeting";
 import { effectiveWidth, scaledQuery } from "@/lib/ui-scale.mjs";
@@ -29,17 +39,47 @@ export function shortcutsList(lang: UiLang): [string, string][] {
     ["?", en ? "Show keyboard shortcuts" : "显示快捷键"],
   ];
 }
+
+type ShortcutStatus = { unavailable: string[]; clickThroughAvailable: boolean };
+type ShortcutBridge = NonNullable<typeof native> & {
+  platform?: string;
+  syncGlobalShortcuts?: (overrides: ShortcutBindings) => Promise<ShortcutStatus>;
+  getShortcutStatus?: () => Promise<ShortcutStatus>;
+};
+const shortcutBridge = native as ShortcutBridge | undefined;
+export const shortcutPlatform = shortcutBridge?.platform ?? "win32";
+
+/** Only flag bindings actually attempted by the shell, never unsaved edits. */
+export function useUnavailableShortcuts(open: boolean, saved?: ShortcutBindings) {
+  const [unavailable, setUnavailable] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void shortcutBridge?.getShortcutStatus?.().then((status) => {
+      if (active) setUnavailable(status.unavailable);
+    }).catch(() => { if (active) setUnavailable([]); });
+    return () => { active = false; };
+  }, [open, saved]);
+  return unavailable;
+}
+
 /** Desktop app only: work while another app (the meeting) has focus. */
-export function globalShortcutsList(lang: UiLang): [string, string][] {
+export function globalShortcutsList(
+  lang: UiLang,
+  overrides: ShortcutBindings = useGlossStore.getState().config?.globalShortcuts ?? {},
+  unavailable: string[] = [],
+): [string, string][] {
   if (!isElectron) return [];
-  const en = lang === "en";
-  return [
-    ["Ctrl+Alt+Shift+G", en ? "Show / hide floating window" : "显示 / 隐藏悬浮窗"],
-    ["Ctrl+Alt+Shift+H", en ? "Quick assist: What should I say?" : "一键求助：我现在该怎么说？"],
-    ["Ctrl+Alt+Shift+S", en ? "Capture screen now" : "立即识别屏幕"],
-    ["Ctrl+Alt+Shift+L", en ? "Start / stop listening" : "开始 / 停止聆听"],
-    ["Ctrl+Alt+Shift+T", en ? "Toggle floating click-through" : "悬浮窗鼠标穿透 开 / 关"],
-  ];
+  const t = (zh: string, en: string) => lang === "en" ? en : zh;
+  const { bindings } = resolveGlobalShortcuts(overrides, shortcutPlatform);
+  return Object.entries(bindings).map(([name, accelerator]) => {
+    const label = t(...GLOBAL_SHORTCUT_LABELS[name as ShortcutAction]);
+    const key = formatAccelerator(accelerator, shortcutPlatform);
+    return [
+      key || t("已停用", "Disabled"),
+      key && unavailable.includes(name) ? t(`${label}（已占用）`, `${label} (in use)`) : label,
+    ];
+  });
 }
 
 /** "What should I say?" about the meeting so far; nothing to go on before it starts. */
@@ -124,9 +164,41 @@ export function useShortcuts(
 
 /** Global shortcuts from the desktop app (see electron/main.mjs). */
 export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
+  // Register only the saved configuration, never a partial edit in Settings.
+  // A settings refresh may replace the object without changing any chords.
+  useEffect(() => {
+    if (!isElectron || !shortcutBridge?.syncGlobalShortcuts) return;
+    const sync = shortcutBridge.syncGlobalShortcuts;
+    let last: string | undefined;
+    function apply({ config }: ReturnType<typeof useGlossStore.getState>) {
+      if (!config) return;
+      const overrides = config.globalShortcuts ?? {};
+      const signature = JSON.stringify(overrides);
+      if (signature === last) return;
+      const changed = last !== undefined;
+      last = signature;
+      void sync(overrides).then(({ unavailable }) => {
+        if (!changed || last !== signature || !unavailable.length) return;
+        const labels = unavailable.map((action) => tr(...GLOBAL_SHORTCUT_LABELS[action as ShortcutAction]));
+        toast.warning(tr(`以下全局快捷键被占用或不可用：${labels.join("、")}`, `Global shortcuts in use or unavailable: ${labels.join(", ")}`));
+      }).catch(() => {
+        if (last !== signature) return;
+        last = undefined;
+        toast.error(tr("无法更新全局快捷键，请检查桌面版设置。", "Could not update global shortcuts. Check the desktop app settings."));
+      });
+    }
+    apply(useGlossStore.getState());
+    const unsubscribe = useGlossStore.subscribe((state, previous) => {
+      if (state.config !== previous.config) apply(state);
+    });
+    return () => {
+      last = undefined;
+      unsubscribe();
+    };
+  }, []);
   useEffect(
     () =>
-      native?.onShortcut?.((name) => {
+      native?.onShortcut?.((name: string) => {
         if (useGlossStore.getState().sample) return;
         const fail = (err: unknown) =>
           toast.error(err instanceof Error ? err.message : tr("操作失败", "Action failed"));
@@ -135,7 +207,17 @@ export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
           // Show the answer where the user is looking.
           void openFloating().catch(fail);
           quickReply(meeting);
-        } else if (name === "capture") void meeting.captureScreen();
+        } else if (name === "assistSnap") {
+          void openFloating().catch(fail);
+          const current = meeting as Meeting & { snapSolve?: () => void };
+          if (current.snapSolve) void Promise.resolve(current.snapSolve()).catch(fail);
+          else if (useGlossStore.getState().screenState === "on")
+            void Promise.resolve(meeting.captureScreen()).then(() => quickReply(meeting)).catch(fail);
+          else toast.message(tr("请先开启读屏。", "Start screen reading first."));
+        } else if (name === "cycleLayer") cycleFloatingLayer();
+        else if (name === "scrollUp") scrollFloatingBy(-FLOATING_PAGE_RATIO);
+        else if (name === "scrollDown") scrollFloatingBy(FLOATING_PAGE_RATIO);
+        else if (name === "capture") void meeting.captureScreen();
         else if (name === "listen") onStart();
         else if (name === "clickthrough")
           setClickThrough(!useFloating.getState().clickThrough);

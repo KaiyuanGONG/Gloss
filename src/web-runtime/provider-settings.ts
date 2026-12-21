@@ -1,3 +1,4 @@
+import { GLOBAL_SHORTCUT_LABELS } from "../lib/shortcut-config.mjs";
 import { cleanNames } from "../lib/addressed.mjs";
 import { isLang, isMeetingLang } from "../lib/languages.mjs";
 import {
@@ -42,6 +43,7 @@ const defaults: Settings = {
   autoGlossary: true, checkpoints: true, checkpointMinutes: 2, autoMinutes: true,
   understood: [], annotateLevel: "fewer", diarize: true, speakerMax: 0, separation: "normal",
   scene: "general", sceneNote: "", privacy: false, localStt: "onnx-community/whisper-base", hfMirror: "",
+  privacyAllowCompanion: false, globalShortcuts: {},
   replyStyle: DEFAULT_REPLY_STYLE, presets: [], activePresetId: null,
 };
 
@@ -67,6 +69,19 @@ export const fields = (value: unknown): Record<string, unknown> =>
 export const mask = (key = "") => !key ? null : "…" + (key.length > 4 ? key.slice(-4) : "");
 export const secretKey = (id: string) => "provider:" + id;
 
+// Keep the raw accelerator, including "" for disabled. Resolution and conflicts
+// depend on the desktop platform, so validate only the stored shape here.
+function desktopSettings(source: Record<string, unknown>, fallback = defaults) {
+  const { privacyAllowCompanion, globalShortcuts } = source;
+  return {
+    privacyAllowCompanion: typeof privacyAllowCompanion === "boolean" ? privacyAllowCompanion : fallback.privacyAllowCompanion,
+    globalShortcuts: globalShortcuts && typeof globalShortcuts === "object" && !Array.isArray(globalShortcuts)
+      ? Object.fromEntries(Object.entries(globalShortcuts).filter(([action, key]) =>
+          Object.hasOwn(GLOBAL_SHORTCUT_LABELS, action) && typeof key === "string" && key.length <= 60))
+      : { ...fallback.globalShortcuts },
+  };
+}
+
 export async function settings(db: WebStorage): Promise<Settings> {
   const saved = await db.get<Settings>("settings", CONFIG);
   const browserLang = !saved && typeof window !== "undefined" ? window.navigator.language.split("-")[0].toLowerCase() : "";
@@ -74,6 +89,7 @@ export async function settings(db: WebStorage): Promise<Settings> {
   return {
     ...defaults, targetLang, ...saved, ...readMeetingPresetSettings(saved ?? {}),
     ...readProviderSettings(saved ?? {}, defaults),
+    ...desktopSettings(saved ?? {}),
   };
 }
 
@@ -197,6 +213,7 @@ export function patchSettings(next: Settings, body: Record<string, unknown>, lan
   if (typeof body.speakerMax === "number" && Number.isInteger(body.speakerMax) && body.speakerMax >= 0 && body.speakerMax <= 8)
     next.speakerMax = body.speakerMax;
   if (typeof body.hfMirror === "string") next.hfMirror = body.hfMirror.trim() ? providerAddress(body.hfMirror, "openai", lang) : "";
+  Object.assign(next, desktopSettings(body, next));
   patchLocal(next, body, lang);
   patchMeetingPresetSettings(next, body, lang);
 }

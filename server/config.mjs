@@ -10,6 +10,7 @@ import {
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
+import { GLOBAL_SHORTCUT_LABELS } from "../src/lib/shortcut-config.mjs";
 import { cleanNames } from "../src/lib/addressed.mjs";
 import { SPEECH_PIPELINES, STT_PLANS } from "../src/lib/speech/defaults.mjs";
 import { DEFAULT_REPLY_STYLE, patchMeetingPresetSettings, readMeetingPresetSettings } from "../src/lib/meeting-presets.mjs";
@@ -116,6 +117,8 @@ export const defaults = {
    * cloud service.
    */
   privacy: false,
+  privacyAllowCompanion: false,
+  globalShortcuts: {},
   /** Speech recognition model run in the browser (Whisper, ONNX). */
   localStt: "onnx-community/whisper-base",
   /** Optional Hugging Face mirror URL for browser Whisper download. */
@@ -285,6 +288,19 @@ export function providerUsable(provider) {
 }
 const withUsable = (list) => list.map((p) => ({ ...p, usable: providerUsable(p) }));
 
+// Keep the raw accelerator, including "" for disabled. Resolution and conflicts
+// depend on the desktop platform, so validate only the stored shape here.
+function desktopSettings(source, fallback = defaults) {
+  const { privacyAllowCompanion, globalShortcuts } = source;
+  return {
+    privacyAllowCompanion: typeof privacyAllowCompanion === "boolean" ? privacyAllowCompanion : fallback.privacyAllowCompanion,
+    globalShortcuts: globalShortcuts && typeof globalShortcuts === "object" && !Array.isArray(globalShortcuts)
+      ? Object.fromEntries(Object.entries(globalShortcuts).filter(([action, key]) =>
+          Object.hasOwn(GLOBAL_SHORTCUT_LABELS, action) && typeof key === "string" && key.length <= 60))
+      : { ...fallback.globalShortcuts },
+  };
+}
+
 /**
  * Settings as requests use them: with the model each job resolves to (as
  * `translateModel`, `qaModel`, …; "" when no service can do it). In privacy
@@ -298,6 +314,7 @@ export function settings({ raw = false } = {}) {
     ...stored,
     ...readMeetingPresetSettings(stored),
     ...readProviderSettings(stored, defaults),
+    ...desktopSettings(stored),
   };
   if (raw) return saved;
   const resolved = resolveRoles({ ...saved, providers: withUsable(saved.providers) });
@@ -321,12 +338,13 @@ export function settings({ raw = false } = {}) {
 
 /** Saves settings that have their own validation elsewhere. */
 export function patchSettings(patch) {
-  saveJson("settings.json", { ...settings({ raw: true }), ...patch });
+  const raw = settings({ raw: true });
+  saveJson("settings.json", { ...raw, ...patch, ...desktopSettings(patch, raw) });
 }
 export function saveProviders(providers, patch = {}) {
   const raw = settings({ raw: true });
   const removedActiveInvite = selectedInvite(raw) && !providers.some((p) => p.id === raw.inviteService);
-  saveJson("settings.json", { ...raw, ...(removedActiveInvite ? { inviteService: null } : {}), ...patch, providers });
+  saveJson("settings.json", { ...raw, ...(removedActiveInvite ? { inviteService: null } : {}), ...patch, ...desktopSettings(patch, raw), providers });
 }
 
 /** The local service the privacy page shows: the first one, or where one would be. */
@@ -437,6 +455,7 @@ export function updateSettings(body, lang = "zh") {
   if (Number.isInteger(body.speakerMax) && body.speakerMax >= 0 && body.speakerMax <= 8)
     next.speakerMax = body.speakerMax;
   if (typeof body.privacy === "boolean") next.privacy = body.privacy;
+  Object.assign(next, desktopSettings(body, next));
   applyLocalFields(next, body);
   if (typeof body.hfMirror === "string") {
     const url = body.hfMirror.trim().replace(/\/+$/, "");
@@ -557,6 +576,7 @@ export function publicConfig(raw = settings({ raw: true })) {
   const view = (r) => (r ? { ref: r.ref, provider: r.provider.id, name: r.provider.name, model: r.model, auto: r.auto } : null);
   return {
     ...raw,
+    ...desktopSettings(raw),
     providers,
     resolved: Object.fromEntries(Object.entries(resolved).map(([role, r]) => [role, view(r)])),
     ...localView(raw),

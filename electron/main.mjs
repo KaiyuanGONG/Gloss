@@ -15,6 +15,7 @@ import {
   session,
   shell,
 } from "electron";
+import { acceleratorMap, resolveGlobalShortcuts } from "../src/lib/shortcut-config.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +39,9 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let main = null;
 /** @type {BrowserWindow | null} */
 let floating = null;
-const CLICK_THROUGH_KEY = "CommandOrControl+Alt+Shift+T";
+let clickThroughKey = "";
+let unavailableShortcuts = [];
+let registeredBindings;
 let clickThroughKeyReady = false;
 let clickThrough = false;
 let floatingLayout = "full";
@@ -138,7 +141,7 @@ ipcMain.on("attention", () => {
 // Restoring the mouse must work even when that key is no longer registered.
 function setFloatingClickThrough(on) {
   if (!floating || floating.isDestroyed()) return false;
-  const enable = on && clickThroughKeyReady && globalShortcut.isRegistered(CLICK_THROUGH_KEY);
+  const enable = on && clickThroughKeyReady && globalShortcut.isRegistered(clickThroughKey);
   floating.setIgnoreMouseEvents(enable, { forward: true });
   clickThrough = enable;
   return enable;
@@ -470,14 +473,54 @@ function createWindow(url) {
   void main.loadURL(url);
 }
 
-// Another application can already own any of these shortcuts.
-const SHORTCUTS = {
-  "CommandOrControl+Alt+Shift+G": "floating",
-  "CommandOrControl+Alt+Shift+H": "assist",
-  "CommandOrControl+Alt+Shift+S": "capture",
-  "CommandOrControl+Alt+Shift+L": "listen",
-  [CLICK_THROUGH_KEY]: "clickthrough",
-};
+function getShortcutStatus() {
+  return { unavailable: [...unavailableShortcuts], clickThroughAvailable: clickThroughKeyReady };
+}
+
+function dispatchShortcut(name) {
+  // Recover in the main process even if the page ignores shortcut events.
+  if (name === "clickthrough" && clickThrough) return restoreFloatingMouse();
+  if (name === "hide") {
+    const hide = main?.isVisible() || floating?.isVisible();
+    for (const win of [main, floating]) {
+      if (!win || win.isDestroyed()) continue;
+      if (hide) win.hide();
+      else win.showInactive();
+    }
+    return;
+  }
+  main?.webContents.send("shortcut", name);
+}
+
+function syncGlobalShortcuts(overrides) {
+  const resolved = resolveGlobalShortcuts(overrides, process.platform);
+  const signature = JSON.stringify(resolved.bindings);
+  if (signature === registeredBindings && !unavailableShortcuts.length &&
+      (!clickThroughKeyReady || globalShortcut.isRegistered(clickThroughKey))) return getShortcutStatus();
+  clickThroughKeyReady = false;
+  if (registeredBindings) globalShortcut.unregisterAll();
+  registeredBindings = signature;
+  clickThroughKey = resolved.bindings.clickthrough || "";
+  unavailableShortcuts = [];
+  for (const [accelerator, name] of Object.entries(acceleratorMap(resolved.bindings))) {
+    try {
+      if (globalShortcut.register(accelerator, () => dispatchShortcut(name))) continue;
+    } catch {
+      // A refused accelerator must not prevent registration of the others.
+    }
+    unavailableShortcuts.push(name);
+  }
+  clickThroughKeyReady = resolved.clickThroughAvailable && !unavailableShortcuts.includes("clickthrough");
+  if (clickThrough && !clickThroughKeyReady) restoreFloatingMouse();
+  return getShortcutStatus();
+}
+
+ipcMain.handle("sync-global-shortcuts", (event, overrides) =>
+  event.sender === main?.webContents ? syncGlobalShortcuts(overrides) : null,
+);
+ipcMain.handle("get-shortcut-status", (event) =>
+  event.sender === main?.webContents ? getShortcutStatus() : null,
+);
 
 app.on("second-instance", () => {
   if (!main) return;
@@ -507,18 +550,15 @@ app.whenReady().then(async () => {
   origin = new URL(url).origin;
   loadFloatingState();
   setupSession();
-  for (const [accelerator, name] of Object.entries(SHORTCUTS)) {
-    try {
-      const registered = globalShortcut.register(accelerator, () => {
-        // Recover in the main process even if the page ignores shortcut events.
-        if (name === "clickthrough" && clickThrough) return restoreFloatingMouse();
-        main?.webContents.send("shortcut", name);
-      });
-      if (name === "clickthrough") clickThroughKeyReady = registered;
-    } catch {
-      // A refused accelerator must not prevent registration of the others.
-    }
-  }
+  // A separate Gloss process may own the server. Use its saved preferences
+  // before the renderer loads, then follow subsequent changes over IPC.
+  const config = await fetch(`${origin}/api/config`, { signal: AbortSignal.timeout(2000), redirect: "error" })
+    .then((response) => response.json()).catch(() => null);
+  // Servers predating rebinds serve a renderer with only the original actions.
+  // Leave newer chords free until a capable renderer syncs its own bindings.
+  if (config) syncGlobalShortcuts(config.globalShortcuts ?? {
+    assistSnap: "", cycleLayer: "", scrollUp: "", scrollDown: "", hide: "",
+  });
   createWindow(url);
 });
 app.on("will-quit", () => {

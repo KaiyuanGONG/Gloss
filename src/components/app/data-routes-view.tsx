@@ -21,6 +21,7 @@ import {
 import { useTr } from "@/lib/i18n";
 import { useRouteEnv } from "@/lib/route-env";
 import { cn } from "@/lib/utils";
+import { useCompanion } from "./companion-dialog";
 
 // The online version has no Gloss process on the computer: what stays local stays in the browser.
 const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
@@ -73,7 +74,8 @@ export function PlaceChip({ place, children, className }: { place: Place; childr
 export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (section: "ai" | "privacy") => void }) {
   const { lang, tr: t } = useTr();
   const env = useRouteEnv();
-  const { mode, routes } = dataRoutes(config, env);
+  const companionActive = useCompanion((s) => s.running);
+  const { mode, routes } = dataRoutes(config, { ...env, companionActive });
   const diagnostics = mode === "trial" ? diagnosticStorageNote(activeInvite(config), lang) : "";
   const link = "font-medium text-brand underline-offset-2 hover:underline";
   return (

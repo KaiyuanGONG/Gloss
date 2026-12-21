@@ -1,4 +1,5 @@
 import { readSSE } from "./stream-events.mjs";
+import type { ShortcutBindings } from "./shortcut-config.mjs";
 import type { SpeechPipeline, SttPlan } from "./speech/contracts.ts";
 export type { SpeechPipeline, SttPlan };
 
@@ -153,6 +154,10 @@ export type AiConfig = {
   activePresetId: string | null;
   /** Privacy mode: local speech recognition, local models, local OCR only. */
   privacy: boolean;
+  /** Explicit opt-in for paired LAN screens while privacy mode is on. */
+  privacyAllowCompanion: boolean;
+  /** Missing actions use their platform defaults. An empty string disables one. */
+  globalShortcuts: ShortcutBindings;
   /** The local service the privacy page edits: its address and models. */
   localBaseUrl: string;
   localModel: string;

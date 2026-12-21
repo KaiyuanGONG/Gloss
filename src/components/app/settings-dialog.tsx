@@ -12,6 +12,7 @@ import {
   Cpu,
   FolderOpen,
   Info,
+  Keyboard,
   Languages,
   LoaderCircle,
   Palette,
@@ -63,6 +64,11 @@ import { UnderstoodLanguageChips, langOption } from "./session-fields";
 import { ROLES, makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
 import { speechSupported as browserSpeech } from "@/lib/speech";
 import { isElectron } from "@/lib/platform";
+import { shortcutPlatform, useUnavailableShortcuts } from "@/hooks/use-shortcuts";
+import {
+  formatAccelerator, GLOBAL_SHORTCUT_ACTIONS, GLOBAL_SHORTCUT_LABELS, knownShortcutWarnings,
+  normalizeAccelerator, resolveGlobalShortcuts, type ShortcutAction,
+} from "@/lib/shortcut-config.mjs";
 import { saveConfig } from "@/lib/config-client";
 import { LOCAL_STT_MODELS, loadLocalStt, useLocalStt } from "@/lib/local-stt";
 import { useGlossStore } from "@/lib/store";
@@ -106,7 +112,7 @@ const VOICE_SAMPLE: Record<string, string> = {
 };
 
 type TestKind = "translate" | "qa" | "deep" | "screen";
-type Section = "language" | "presets" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "advanced" | "help";
+type Section = "language" | "presets" | "ai" | "library" | "privacy" | "routes" | "me" | "look" | "shortcuts" | "advanced" | "help";
 type SetDraft = (patch: Partial<AiConfig>) => void;
 type T = (zh: string, en: string) => string;
 
@@ -120,6 +126,7 @@ const SECTIONS: { id: Section; icon: typeof Languages; zh: string; en: string; b
   { id: "routes", icon: Route, zh: "数据去向", en: "Where data goes", basic: true },
   { id: "me", icon: BellRing, zh: "称呼与提醒", en: "Name & alerts", basic: true },
   { id: "look", icon: Palette, zh: "外观", en: "Appearance", basic: true },
+  { id: "shortcuts", icon: Keyboard, zh: "全局快捷键", en: "Global shortcuts", basic: false },
   { id: "advanced", icon: SlidersHorizontal, zh: "高级", en: "Advanced", basic: false },
   { id: "help", icon: CircleHelp, zh: "使用帮助", en: "Help", basic: false },
 ];
@@ -598,7 +605,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
               <Callout tone="ok">
                 <ShieldCheck />
                 <span>
-                  {t("本地隐私模式已开启：只使用本机服务，翻译、回答、读屏和笔记都交给本机模型", "Privacy mode is on: only local services are used, and every job goes to the local model")}{" "}
+                  {t("本机隐私模式已开启：只使用本机服务，翻译、回答、读屏和笔记都交给本机模型", "Privacy mode is on: only local services are used, and every job goes to the local model")}{" "}
                   <span className="font-mono">{shown.answer?.model ?? t("（还没选）", "(none chosen)")}</span>
                   {config?.privacy ? t("。", ".") : t("（保存后生效）。", " (after you save).")}
                   <button type="button" className="ml-1 font-medium underline underline-offset-2" onClick={() => setSection("privacy")}>
@@ -717,7 +724,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
     privacy: (
       <>
         <Heading title={t("隐私", "Privacy")}>
-          {t("打开本地隐私模式后，语音、模型和读屏都留在这台电脑上。", "With privacy mode on, speech, models and screen reading stay on this computer.")}
+          {t("开启本机隐私模式后，听写、翻译、回答和读屏都不调用云端服务。", "Privacy mode keeps speech recognition, translation, answers and screen reading off the cloud.")}
         </Heading>
         <PrivacySettings draft={draft} set={set} onChanged={loadModels} />
       </>
@@ -747,6 +754,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
         </Group>
       </>
     ),
+    shortcuts: isElectron && <ShortcutSettings draft={draft} set={set} />,
     help: <HelpSection onShortcuts={onHelp} />,
     advanced: (
       <>
@@ -1092,7 +1100,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
           {[true, false].map((basic) => (
             <div key={String(basic)} className={cn("flex gap-1 sm:grid sm:gap-0.5", !basic && "sm:mt-3 sm:border-t sm:border-line sm:pt-3")}>
               {basic && <p className="hidden px-2.5 pb-1 text-[12px] font-semibold text-faint sm:block">{t("基础", "Basics")}</p>}
-              {SECTIONS.filter((s) => s.basic === basic).map((s) => (
+              {SECTIONS.filter((s) => s.basic === basic && (s.id !== "shortcuts" || isElectron)).map((s) => (
                 <button
                   key={s.id}
                   type="button"
@@ -1162,6 +1170,101 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
         </footer>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Preserve normal editing keys and let the user type any chord the OS intercepts. */
+function recordedShortcut(event: React.KeyboardEvent<HTMLInputElement>) {
+  if (event.repeat || event.nativeEvent.isComposing || event.getModifierState("AltGraph")) return;
+  const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
+  if (!ctrlKey && !metaKey && !altKey && !/^F\d{1,2}$/.test(key)) return;
+  if (!altKey && (ctrlKey || metaKey) && /^(?:[acvxyz]|Backspace|Delete|Home|End|ArrowLeft|ArrowRight)$/i.test(key)) return;
+  const last = key === " " ? "Space" : key === "+" ? "Plus" : key.replace(/^Arrow/, "");
+  const chord = [ctrlKey && "Ctrl", metaKey && (shortcutPlatform === "darwin" ? "Command" : "Super"),
+    altKey && "Alt", shiftKey && "Shift", last].filter(Boolean).join("+");
+  if (normalizeAccelerator(chord)) return chord;
+}
+
+/** Accelerator text stays editable even when an existing system binding intercepts the chord. */
+function ShortcutSettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
+  const { tr: t } = useTr();
+  const saved = useGlossStore((s) => s.config?.globalShortcuts);
+  const unavailable = useUnavailableShortcuts(true, saved);
+
+  const overrides = draft.globalShortcuts ?? {};
+  const defaults = resolveGlobalShortcuts({}, shortcutPlatform).bindings;
+  const current = resolveGlobalShortcuts(saved, shortcutPlatform).bindings;
+  const { bindings, errors, clickThroughAvailable } = resolveGlobalShortcuts(overrides, shortcutPlatform);
+  const warnings = knownShortcutWarnings(bindings, shortcutPlatform);
+  const actions: ShortcutAction[] = shortcutPlatform === "darwin" ? [...GLOBAL_SHORTCUT_ACTIONS, "hide"] : GLOBAL_SHORTCUT_ACTIONS;
+  const edit = (action: ShortcutAction, value?: string) => {
+    const next = { ...overrides };
+    if (value === undefined) delete next[action];
+    else next[action] = value;
+    set({ globalShortcuts: next });
+  };
+  return (
+    <>
+      <Heading title={t("全局快捷键", "Global shortcuts")}>
+        {t("在其他应用中也能使用。按下组合键或输入写法（如 Ctrl+Alt+K），保存后立即生效。", "These work in other apps too. Press a shortcut or type it out (e.g. Ctrl+Alt+K). Save to apply it immediately.")}
+      </Heading>
+      <Group>
+        {actions.map((action) => {
+          const label = t(...GLOBAL_SHORTCUT_LABELS[action]);
+          const error = errors.find((item) => item.action === action);
+          const warning = warnings.find((item) => item.action === action);
+          const occupied = current[action] === bindings[action] && unavailable.includes(action);
+          const disabled = !bindings[action];
+          const effective = formatAccelerator(bindings[action], shortcutPlatform);
+          return (
+            <div key={action} data-shortcut={action} className="grid gap-1.5 px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <label htmlFor={`shortcut-${action}`} className="text-[15px] font-medium">{label}</label>
+                <span className={cn("text-[13px]", occupied ? "text-warn" : "text-muted")}>
+                  {occupied ? t("系统占用或不可用", "In use or unavailable") : disabled ? t("已停用", "Disabled") : effective}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Input
+                  id={`shortcut-${action}`}
+                  className="min-w-32 flex-1 font-mono text-[13px]"
+                  maxLength={60}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={t("已停用", "Disabled")}
+                  value={overrides[action] ?? defaults[action] ?? ""}
+                  aria-invalid={!!error}
+                  onKeyDown={(event) => {
+                    const chord = recordedShortcut(event);
+                    if (!chord) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    edit(action, chord);
+                  }}
+                  onChange={(event) => edit(action, event.target.value)}
+                />
+                <Button size="sm" variant="ghost" aria-label={t(`停用${label}`, `Disable ${label}`)}
+                  disabled={overrides[action] === ""} onClick={() => edit(action, "")}>
+                  {t("停用", "Disable")}
+                </Button>
+                <Button size="sm" variant="ghost" aria-label={t(`恢复默认快捷键 · ${label}`, `Reset shortcut for ${label}`)}
+                  disabled={overrides[action] === undefined} onClick={() => edit(action)}>
+                  <RotateCcw />{t("默认", "Reset")}
+                </Button>
+              </div>
+              {error && <p role="status" className="text-[13px] text-danger">{t(...error.message)}</p>}
+              {warning && <p className="text-[13px] leading-5 text-muted">{t(...warning.message)}</p>}
+              {action === "clickthrough" && (!clickThroughAvailable || occupied) && (
+                <p className="text-[13px] text-warn">{t("恢复键不可用时，悬浮窗会保留鼠标操作。", "The floating window stays interactive without a working recovery shortcut.")}</p>
+              )}
+            </div>
+          );
+        })}
+      </Group>
+      <Button variant="secondary" size="sm" className="justify-self-start" onClick={() => set({ globalShortcuts: {} })}>
+        <RotateCcw />{t("恢复全部默认快捷键", "Reset all shortcuts")}
+      </Button>
+    </>
   );
 }
 
@@ -1302,7 +1405,7 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
     <>
       <Group>
         <Row
-          label={t("本地隐私模式", "Privacy mode")}
+          label={t("本机隐私模式", "Privacy mode")}
           hint={t(
             "打开后什么都不发到云端：语音在浏览器里识别，翻译、回答、小结和会后整理都交给本机模型，屏幕只用本机识别。效果和速度取决于你的电脑和所选的模型。",
             "Nothing goes to the cloud: speech is recognized in the browser; translation, answers, notes and minutes use a local model; screens are read on this computer. Quality and speed depend on your computer and model.",
@@ -1310,6 +1413,18 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
         >
           <Switch checked={draft.privacy} onCheckedChange={(on) => set({ privacy: on })} aria-label={t("本地隐私模式", "Privacy mode")} />
         </Row>
+        {!isWebOnly && (
+          <Row
+            label={t("隐私模式下允许已配对的局域网手机副屏", "Allow paired local-network companion screen in privacy mode")}
+            hint={t("仅通过当前局域网向你手动批准的手机加密同步当场字幕、回答与提词。仍会阻止所有公网和云端请求。", "Only phones you approve receive live captions, answers and speaker cues over an encrypted connection on this network. Public internet and cloud requests stay blocked.")}
+          >
+            <Switch
+              checked={draft.privacyAllowCompanion === true}
+              onCheckedChange={(on) => set({ privacyAllowCompanion: on })}
+              aria-label={t("隐私模式下允许已配对的局域网手机副屏", "Allow paired local-network companion screen in privacy mode")}
+            />
+          </Row>
+        )}
       </Group>
       <Group title={t("本机模式需要的三样", "What privacy mode needs")}>
         <Readiness

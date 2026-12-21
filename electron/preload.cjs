@@ -4,6 +4,13 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("glossNative", {
   // Every window is hidden from screen sharing (setContentProtection).
   captureProtected: true,
+  platform: process.platform,
+  syncGlobalShortcuts(overrides) {
+    return ipcRenderer.invoke("sync-global-shortcuts", overrides);
+  },
+  getShortcutStatus() {
+    return ipcRenderer.invoke("get-shortcut-status");
+  },
   onShortcut(handler) {
     const listener = (_, name) => handler(name);
     ipcRenderer.on("shortcut", listener);
