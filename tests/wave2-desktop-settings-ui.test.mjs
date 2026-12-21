@@ -129,8 +129,8 @@ test("preload and main IPC rebind independently and immediately restore the mous
   const previous = process.env.GLOSS_DOCUMENTS_DIR;
   const url = new URL("../electron/main.mjs", import.meta.url).href;
   const mock = `export const { globalShortcut, ipcMain } = globalThis.__glossDesktopMock;
-    export const app = { getPath: () => "", requestSingleInstanceLock: () => true, on() {}, whenReady: () => ({ then() {} }) };
-    export let BrowserWindow, desktopCapturer, dialog, Menu, nativeTheme, screen, session, shell;`;
+    export const app = { getPath: () => "", requestSingleInstanceLock: () => true, on() {}, whenReady: () => ({ then() { return { catch() {} }; } }) };
+    export let BrowserWindow, desktopCapturer, dialog, Menu, nativeTheme, screen, session, shell, systemPreferences;`;
   globalThis.__glossDesktopMock = { globalShortcut, ipcMain, main, floating };
   const hooks = registerHooks({
     resolve(specifier, context, next) {

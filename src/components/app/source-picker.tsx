@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppWindow, Monitor } from "lucide-react";
 import {
   Dialog,
@@ -7,8 +7,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { macShareHint } from "@/lib/desktop-ui";
 import { useTr } from "@/lib/i18n";
-import { native, type ShareSource } from "@/lib/platform";
+import { isMacDesktop, native, type ShareSource } from "@/lib/platform";
 
 type Request = {
   sources: ShareSource[];
@@ -17,20 +18,35 @@ type Request = {
 };
 
 /** Desktop app: choose which screen or window to share with Gloss. */
-export function SourcePicker() {
+export function SourcePicker({ enabled = true }: { enabled?: boolean } = {}) {
   const { tr: t } = useTr();
   const [request, setRequest] = useState<Request | null>(null);
-  useEffect(
-    () =>
-      native?.onPickSource?.(
-        (sources, audio) =>
-          new Promise<string | null>((resolve) => setRequest({ sources, audio, resolve })),
-      ),
-    [],
-  );
-  if (!native?.onPickSource) return null;
+  const pending = useRef<Request | null>(null);
+  useEffect(() => {
+    const unsubscribe = native?.onPickSource?.((sources, audio) =>
+      new Promise<string | null>((resolve) => {
+        pending.current?.resolve(null);
+        pending.current = { sources, audio, resolve };
+        setRequest(pending.current);
+      }));
+    return () => {
+      unsubscribe?.();
+      pending.current?.resolve(null);
+      pending.current = null;
+    };
+  }, []);
+  // Keep the IPC listener attached before a click. A timeout or explicit
+  // cancellation also releases a picker that is already on screen.
+  useEffect(() => {
+    if (enabled || !request) return;
+    request.resolve(null);
+    pending.current = null;
+    setRequest(null);
+  }, [enabled, request]);
+  if (!native?.onPickSource || !enabled) return null;
   const close = (id: string | null) => {
     request?.resolve(id);
+    pending.current = null;
     setRequest(null);
   };
   const group = (kind: ShareSource["kind"]) =>
@@ -60,7 +76,14 @@ export function SourcePicker() {
         <DialogHeader>
           <DialogTitle>{t("选择要共享给 Gloss 的内容", "Choose what to share with Gloss")}</DialogTitle>
           <DialogDescription>
-            {request?.audio
+            {isMacDesktop ? (
+              <>
+                {request?.audio
+                  ? t("即使只选一个窗口，也可能收录所有应用的声音。", "Even if you choose one window, audio from all apps may be captured.")
+                  : t("本次只读取所选画面。", "Only the selected picture is requested.")}
+                <span className="mt-1 block text-warn">{macShareHint(t)}</span>
+              </>
+            ) : request?.audio
               ? t(
                   "电脑播放的所有声音都会一起收录，选单个窗口也可以。Gloss 自己的窗口不会出现在任何屏幕共享里。",
                   "All computer audio is captured too, even with a single window. Gloss's own windows never appear in any screen share.",

@@ -1,5 +1,6 @@
 import { AudioSegmenter, localDraftCapture } from "./audio-segmenter.mjs";
 import { monitorCapture } from "./capture-health.ts";
+import { inputAudioContext } from "./platform.ts";
 import { speechBus } from "./speech/bus.mjs";
 import type {
   ChannelId,
@@ -41,6 +42,8 @@ export type CaptureAudioOptions = {
   onInputLost?: () => void;
   onInputRestored?: () => void;
   onInputLag?: (cause: "stalled" | "slow" | null) => void;
+  /** Optional, synchronous level monitor. It must not retain audio samples. */
+  onSamples?: (samples: Int16Array | Float32Array) => void;
   onGateEvent?: (event: GateEvent) => void;
   dualTrackDebug?: boolean | DualTrackDebugOptions;
 };
@@ -251,7 +254,7 @@ async function resolveOrtWasmPaths(): Promise<{ mjs: string; wasm: string } | un
 // Request one 20 ms PCM frame per buffer. The browser still chooses its
 // supported size, and the worklet handles arbitrary render quantum lengths.
 function captureContext() {
-  return new AudioContext({ sampleRate: 16000, latencyHint: 0.020 });
+  return inputAudioContext({ sampleRate: 16000, latencyHint: 0.020 });
 }
 
 export async function captureAudioV2(stream: MediaStream, options: CaptureAudioOptions = {}) {
@@ -487,6 +490,7 @@ export async function captureAudioV2(stream: MediaStream, options: CaptureAudioO
         samples: msg.samples,
       };
       recorder?.push("processed", msg.samples);
+      options.onSamples?.(msg.samples);
       options.onFrame?.(frame);
       if (worker && !workerClosed) {
         pendingFrames.push(frame);
@@ -623,6 +627,7 @@ export async function captureAudio(
       else {
         const frame = event.data as Float32Array;
         if (frame.length) health.frame(frame.length, context.sampleRate);
+        options?.onSamples?.(frame);
         if (!stopped && live) {
           if (!localDrafts) localDrafts = segmenter.startLocalDrafts((carry: Float32Array) => live!.push(carry));
           if (localDrafts) live.push(frame);

@@ -2,9 +2,26 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("glossNative", {
-  // Every window is hidden from screen sharing (setContentProtection).
-  captureProtected: true,
   platform: process.platform,
+  // ScreenCaptureKit may include protected windows in a Mac screen share.
+  captureProtected: process.platform === "win32",
+  ...(process.platform === "darwin" && {
+    ...(process.argv?.includes("--gloss-preview-check") && {
+      previewDevice: () => ipcRenderer.invoke("mac-preview-device"),
+      previewLibraries: () => ipcRenderer.invoke("mac-preview-libraries"),
+      cancelPreviewPick: () => ipcRenderer.send("mac-preview-cancel-pick"),
+    }),
+    getMediaAccessStatus: (type) => ipcRenderer.invoke("mac-media-access", type),
+    requestMicrophone: () => ipcRenderer.invoke("mac-request-mic"),
+    openMediaSettings: (type) => ipcRenderer.invoke("mac-media-settings", type),
+    getUnavailableShortcuts: () => ipcRenderer.invoke("mac-unavailable-shortcuts"),
+    hideWindows: () => ipcRenderer.send("mac-hide-windows"),
+    onOpenMacCheck(handler) {
+      const listener = () => handler();
+      ipcRenderer.on("open-mac-check", listener);
+      return () => ipcRenderer.removeListener("open-mac-check", listener);
+    },
+  }),
   syncGlobalShortcuts(overrides) {
     return ipcRenderer.invoke("sync-global-shortcuts", overrides);
   },
@@ -32,7 +49,7 @@ contextBridge.exposeInMainWorld("glossNative", {
   setFloatingOpacity(value) {
     ipcRenderer.send("floating-opacity", Number(value));
   },
-  ...(process.platform === "win32" && {
+  ...((process.platform === "win32" || process.platform === "darwin") && {
     setFloatingLayout(layout, height) {
       ipcRenderer.send("floating-layout", layout, height);
     },

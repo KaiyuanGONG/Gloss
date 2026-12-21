@@ -129,6 +129,7 @@ function fixture() {
   const { ScreenController } = load("src/lib/screen-controller.ts", {
     sonner: { toast: { message() {} } }, "./ai": transport, "./frame-diff.mjs": diff,
     "./i18n": i18n, "./image": image, "./screen-capture": watcher,
+    "./shared-audio": { MacAccessError: class MacAccessError extends Error {}, screenAccessError: async (e) => e },
     "./screen-content.mjs": { shouldSkipAutoScreenText: () => false },
     "./screen-format.mjs": { parseScreen: raw => ({ title: raw, summary: "", points: [] }), screenMemoryText: s => s.title },
     "./screen-prefs": { useScreenPrefs: store({ manual: false }), cropKey: async () => null, rememberedCrop: () => null, rememberCrop() {} },

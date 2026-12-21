@@ -13,6 +13,9 @@
 | Windows 桌面版 | Windows Desktop App |
 | 开源本机版 | Open-Source Local Build |
 | macOS 桌面版（规划中） | macOS Desktop App (Planned) |
+| macOS 桌面版（预览版） | macOS Desktop App (Beta) |
+
+真机双架构公开分发验收前，官网公开下载入口继续标注「macOS 桌面版（规划中）」；私发内测包与预览说明使用「macOS 桌面版（预览版）」或 **Gloss Preview**，并如实说明 macOS 共享整屏时窗口可能入画。
 
 仓库公开前，面向体验用户的入口使用「本机自部署版」和 **Local Self-Hosted Build**。公开后改用开源版本名，并显示 GitHub 入口。
 

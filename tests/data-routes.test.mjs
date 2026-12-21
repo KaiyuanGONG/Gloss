@@ -163,6 +163,17 @@ test("English computer audio in the Windows app gets a local draft; notes can be
   assert.equal(byJob(dataRoutes(config({ checkpoints: false })).routes).notes.place, "off");
 });
 
+test("Mac v1 reports local Vosk drafts only for eligible cloud English computer audio", () => {
+  const env = { desktop: true, mac: true, source: "both" };
+  const speech = (settings, surface = {}) => byJob(dataRoutes(config(settings), { ...env, ...surface }).routes).stt;
+  assert.equal(speech({ speechPipeline: "v1" }).draft, true);
+  for (const lang of ["zh", "en"]) assert.match(describeRoute(speech({}), lang, { mac: true }), /Vosk/);
+  for (const settings of [{ privacy: true }, { meetingLang: "zh" }, { sttEngine: "local" }, { speechPipeline: "v2" }])
+    assert.equal(speech(settings).draft, undefined);
+  assert.equal(speech({}, { source: "mic" }).draft, undefined);
+  assert.equal(speech({}, { desktop: false }).draft, undefined);
+});
+
 test("Web search: off in privacy mode and when not set up, otherwise straight to the search service", () => {
   const tavily = { kind: "tavily", name: "Tavily", key: "…wxyz", usable: true };
   const on = byJob(dataRoutes(config({ search: tavily })).routes).web;

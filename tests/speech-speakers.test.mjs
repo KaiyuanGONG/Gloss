@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -224,6 +224,53 @@ test("web-runtime compatibility wraps engine speakers and falls back to channel 
   const b = clusterer.assign({ engineSpeaker: { label: "", sessionId: "s1" }, segmentId: "seg2", durationSec: 5 });
   assert.equal(b.action, "channel");
   assert.deepEqual(b.speakerRef, { id: null, confirmed: false, source: "channel" });
+});
+
+test("CAM++ pins the November 2026 asset and accepts only known size and hash pairs", async () => {
+  // GitHub release asset 766772763 replaced the file under the same name on 2026-11-19.
+  assert.equal(CAMPPLUS_MODEL.size, 29_596_979);
+  assert.equal(CAMPPLUS_MODEL.sha256, "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5");
+  assert.deepEqual(CAMPPLUS_MODEL.previous, [
+    { size: 29_596_978, sha256: "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b" },
+  ]);
+
+  const current = Buffer.from("cam012"), older = Buffer.from("cam01");
+  const spec = data => ({ size: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+  const model = { name: "voice.onnx", url: "https://models.example.invalid/cam", ...spec(current), previous: [spec(older)] };
+  for (const data of [older, current]) {
+    const dir = mkdtempSync(path.join(rootDir, "revision-"));
+    let fetches = 0;
+    const cache = createModelFileCache({ dir, model, privacy: false, fetcher: async () => {
+      fetches++;
+      return new Response(data);
+    } });
+    const [file, concurrent] = await Promise.all([cache.ensure(), cache.ensure()]);
+    assert.equal(file, concurrent);
+    assert.equal(fetches, 1);
+    assert.deepEqual(readFileSync(file), data);
+    assert.deepEqual(await readdir(dir), [model.name]);
+    const offline = createModelFileCache({ dir, model, privacy: true, fetcher: () => assert.fail("offline") });
+    assert.equal(await offline.ensure(), file);
+    assert.equal(offline.status().received, data.length);
+    assert.equal(offline.status().total, data.length);
+    await writeFile(file, Buffer.alloc(data.length));
+    await utimes(file, 100, 100); // Ensure a distinct timestamp even on coarse filesystems.
+    assert.equal(await offline.ensure(), null);
+    assert.equal(offline.status().phase, "blocked-privacy");
+  }
+
+  for (const bytes of [Buffer.alloc(older.length), Buffer.alloc(current.length), Buffer.concat([current, Buffer.of(0)])]) {
+    const dir = mkdtempSync(path.join(rootDir, "wrong-revision-"));
+    const cache = createModelFileCache({ dir, model, privacy: false, fetcher: async () => new Response(bytes) });
+    await assert.rejects(cache.ensure(), /checksum mismatch|exceeds the expected size/);
+    assert.deepEqual(await readdir(dir), []);
+  }
+  const swapped = { ...model, sha256: spec(older).sha256, previous: [{ ...spec(older), sha256: model.sha256 }] };
+  const dir = mkdtempSync(path.join(rootDir, "wrong-size-"));
+  await assert.rejects(createModelFileCache({
+    dir, model: swapped, privacy: false, fetcher: async () => new Response(current),
+  }).ensure(), /checksum mismatch/);
+  assert.deepEqual(await readdir(dir), []);
 });
 
 test("desktop speaker-embedder enforces >=1s VAD gate, caches model atomically, and respects privacy mode", async () => {

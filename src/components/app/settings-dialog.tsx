@@ -63,7 +63,7 @@ import { TARGET_LANGS, langLabel, sttModelFor } from "@/lib/languages.mjs";
 import { UnderstoodLanguageChips, langOption } from "./session-fields";
 import { ROLES, makeRef, parseRef, pickSttEngine, resolveRoles } from "@/lib/providers.mjs";
 import { speechSupported as browserSpeech } from "@/lib/speech";
-import { isElectron } from "@/lib/platform";
+import { isElectron, isMacDesktop } from "@/lib/platform";
 import { shortcutPlatform, useUnavailableShortcuts } from "@/hooks/use-shortcuts";
 import {
   formatAccelerator, GLOBAL_SHORTCUT_ACTIONS, GLOBAL_SHORTCUT_LABELS, knownShortcutWarnings,
@@ -181,7 +181,7 @@ function Fold({ id, title, summary, children, initiallyOpen = false }: { id: str
   );
 }
 
-export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
+export function SettingsDialog({ onHelp, onMacCheck }: { onHelp: () => void; onMacCheck?: () => void }) {
   const { lang, tr: t } = useTr();
   const open = useGlossStore((s) => s.settingsOpen);
   const trigger = useRef<HTMLElement | null>(null);
@@ -755,7 +755,7 @@ export function SettingsDialog({ onHelp }: { onHelp: () => void }) {
       </>
     ),
     shortcuts: isElectron && <ShortcutSettings draft={draft} set={set} />,
-    help: <HelpSection onShortcuts={onHelp} />,
+    help: <HelpSection onShortcuts={onHelp} onMacCheck={onMacCheck} />,
     advanced: (
       <>
         <Heading title={t("高级", "Advanced")}>
@@ -1213,7 +1213,7 @@ function ShortcutSettings({ draft, set }: { draft: AiConfig; set: SetDraft }) {
           const label = t(...GLOBAL_SHORTCUT_LABELS[action]);
           const error = errors.find((item) => item.action === action);
           const warning = warnings.find((item) => item.action === action);
-          const occupied = current[action] === bindings[action] && unavailable.includes(action);
+          const occupied = current[action] === bindings[action] && Boolean(unavailable?.includes(action));
           const disabled = !bindings[action];
           const effective = formatAccelerator(bindings[action], shortcutPlatform);
           return (
@@ -1396,6 +1396,10 @@ function PrivacySettings({ draft, set, onChanged }: { draft: AiConfig; set: SetD
           ? t(`已就绪 · 用 ${local(chosen.id)} 看图`, `Ready · ${local(chosen.id)} reads the images`)
           : isWebOnly
             ? t("这个浏览器没有自带的文字识别，读屏需要选一个能看图的本机模型。", "This browser has no text recognition of its own; screen reading needs a local model that reads images.")
+          : isMacDesktop
+            ? ocr.engine === "paddle"
+              ? t("PaddleOCR 尚未下载。隐私模式下不会下载模型，可选择已就绪的本机看图模型。", "PaddleOCR is not cached. Privacy mode blocks downloads. You can choose a local vision model that is already available.")
+              : t("无法检测本机文字识别，请重新检测或选择本机看图模型。", "Could not check on-device text recognition. Retry or choose a local vision model.")
           : ocr.engine === "paddle"
             ? t("首次读屏将下载本机 PaddleOCR 模型，下载完成后可离线使用。", "The first screen read downloads PaddleOCR. The cached model works offline.")
           : ocr.supported
@@ -1618,7 +1622,7 @@ function InterpreterSettings({ targetLang, draftPrivacy }: { targetLang: string;
 
 
 
-/** How screens are read; on-device OCR exists only on Windows. */
+/** How screens are read, including the on-device PaddleOCR fallback. */
 function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
   const { tr: t } = useTr();
   const [ocr, setOcr] = useState<OcrInfo | null>(null);
@@ -1666,6 +1670,8 @@ function ScreenModeField({ draft, set }: { draft: AiConfig; set: SetDraft }) {
         ) : ocr.engine === "paddle" ? (
           <p className="text-[13px] leading-5 text-muted">
             {ocr.languages.length ? t("PaddleOCR 本机模型已就绪。", "The on-device PaddleOCR model is ready.")
+              : isMacDesktop && draft.privacy
+                ? t("本机没有缓存 PaddleOCR。隐私模式下不会下载模型。", "PaddleOCR is not cached. Privacy mode blocks model downloads.")
               : t("首次读屏将下载本机 PaddleOCR 模型，之后可离线识字。", "The first read downloads the on-device PaddleOCR model. It then works offline.")}
           </p>
         ) : unsupported ? (
@@ -1701,7 +1707,9 @@ function NameAndAlert({ draft, set }: { draft: AiConfig; set: SetDraft }) {
       </Row>
       <Row
         label={t("被点名时提醒", "Alert me when addressed")}
-        hint={t("悬浮窗闪一下并显示回答卡。桌面版还会闪任务栏，悬浮窗没开时自动弹出（不抢焦点）。", "The floating window flashes and shows the answer card. The desktop app also flashes the taskbar and opens the floating window without taking focus.")}
+        hint={isMacDesktop
+          ? t("程序坞中的 Gloss 图标会提醒你。已打开的悬浮窗会显示回答卡，未打开时不会自动弹出。", "The Gloss icon in the Dock alerts you. Answers appear in the floating window only if you opened it.")
+          : t("悬浮窗闪一下并显示回答卡。桌面版还会闪任务栏，悬浮窗没开时自动弹出（不抢焦点）。", "The floating window flashes and shows the answer card. The desktop app also flashes the taskbar and opens the floating window without taking focus.")}
       >
         <Switch checked={draft.alertOn} onCheckedChange={(on) => set({ alertOn: on })} aria-label={t("被点名时提醒", "Alert me when addressed")} />
       </Row>
@@ -1770,7 +1778,7 @@ function ScreensColumnRow() {
   );
 }
 
-function HelpSection({ onShortcuts }: { onShortcuts: () => void }) {
+function HelpSection({ onShortcuts, onMacCheck }: { onShortcuts: () => void; onMacCheck?: () => void }) {
   const { tr: t } = useTr();
   const [step, setStep] = useState<number | null>(null);
   const steps = [
@@ -1805,6 +1813,11 @@ function HelpSection({ onShortcuts }: { onShortcuts: () => void }) {
               </Button>
             </div>
           </div>
+        )}
+        {onMacCheck && (
+          <Row label={t("设备与收音自检", "Mac audio & device check")} hint={t("在本机检查芯片、组件与两路收音电平。", "Check CPU, components and audio input levels on this Mac.")}>
+            <Button size="sm" variant="secondary" onClick={onMacCheck}>{t("检查这台 Mac", "Check this Mac")}</Button>
+          </Row>
         )}
         <Row label={t("快捷键", "Keyboard shortcuts")}>
           <Button size="sm" variant="secondary" onClick={onShortcuts}>{t("查看快捷键", "View shortcuts")}</Button>

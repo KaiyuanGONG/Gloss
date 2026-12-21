@@ -14,15 +14,40 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
 } from "electron";
 import { acceleratorMap, resolveGlobalShortcuts } from "../src/lib/shortcut-config.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPrivacyModeReader, installPrivacyRequestGuard } from "./privacy-guard.mjs";
+import {
+  isMainFrame,
+  macShareSources,
+  macWindowControls,
+  mediaAccessStatus,
+  mediaSettingsURL,
+  microphoneAccess,
+  startupMessage,
+} from "./mac-desktop.mjs";
+import { deviceInfo, probeLibraries } from "./mac-device.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
+const isMac = process.platform === "darwin";
+const macPreview = isMac && Boolean(app.isPackaged);
+const macSmoke = macPreview && process.env.GLOSS_MAC_SMOKE === "1";
+const hideAtStartup = macSmoke || process.env.GLOSS_HIDE_WINDOWS === "1";
+// Never fall through to a real profile if the smoke flag was set by hand.
+if (macSmoke) {
+  const profile = app.commandLine.getSwitchValue("user-data-dir");
+  const dirs = [profile, process.env.GLOSS_DATA_DIR, process.env.GLOSS_LIBRARY_DIR, process.env.GLOSS_DOCUMENTS_DIR];
+  if (!dirs.every((dir) => dir && path.isAbsolute(dir) && path.dirname(dir) === process.env.TMPDIR)) {
+    console.error("GLOSS_MAC_SMOKE_FAILED isolated profile required");
+    process.exit(1);
+  }
+  app.setPath("userData", profile);
+}
 // Window and taskbar icon; Windows takes the multi-size .ico, other platforms the PNG.
 const appIcon = path.join(here, process.platform === "win32" ? "icon.ico" : "icon.png");
 
@@ -30,8 +55,11 @@ const appIcon = path.join(here, process.platform === "win32" ? "icon.ico" : "ico
 // run from the project folder, it shares the web version's data folder.
 if (app.isPackaged)
   process.env.GLOSS_DATA_DIR ??= path.join(app.getPath("userData"), "data");
-// Saved meetings go to a Gloss folder in the system's Documents by default.
-process.env.GLOSS_DOCUMENTS_DIR ??= app.getPath("documents");
+// library.mjs appends "Gloss". Give the preview its own default without
+// locking the user out of choosing a different folder in Settings.
+process.env.GLOSS_DOCUMENTS_DIR ??= macPreview
+  ? path.join(app.getPath("documents"), "Gloss Preview")
+  : app.getPath("documents");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -54,6 +82,47 @@ let compactHeightLocked = DEFAULT_COMPACT_SIZE.locked;
 let programmaticResize = false;
 let saveFloatingTimer = null;
 let origin = "";
+const macWindows = isMac ? macWindowControls(() => ({ main, floating })) : null;
+let smokeStage = "startup";
+let pickerGeneration = 0;
+
+if (isMac) {
+  const trusted = (event) => !macSmoke && isMainFrame(event, main, origin);
+  let libraries;
+  ipcMain.handle("mac-preview-device", (event) => {
+    if (!trusted(event)) return null;
+    return deviceInfo(process.getSystemVersion(), process.arch, app.runningUnderARM64Translation);
+  });
+  ipcMain.handle("mac-preview-libraries", (event) => {
+    if (!trusted(event)) return null;
+    return libraries ??= probeLibraries(process.resourcesPath).catch(() => null);
+  });
+  ipcMain.on("mac-preview-cancel-pick", (event) => {
+    if (!trusted(event)) return;
+    // Permission prompts and OS window enumeration can outlive a preflight.
+    pickerGeneration++;
+    for (const finish of picks.values()) finish(null);
+    picks.clear();
+  });
+  ipcMain.handle("mac-media-access", (event, type) =>
+    trusted(event) ? mediaAccessStatus(systemPreferences, type) : "unknown");
+  ipcMain.handle("mac-request-mic", (event) =>
+    trusted(event) && !macWindows.isHidden() ? microphoneAccess(systemPreferences) : "denied");
+  ipcMain.handle("mac-media-settings", async (event, type) => {
+    const url = mediaSettingsURL(type);
+    if (!url || !trusted(event)) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle("mac-unavailable-shortcuts", (event) => trusted(event) ? [...unavailableShortcuts] : []);
+  ipcMain.on("mac-hide-windows", (event) => {
+    if (trusted(event)) macWindows.hide();
+  });
+}
 
 function floatingStatePath() {
   return path.join(app.getPath("userData"), "floating-window.json");
@@ -134,6 +203,7 @@ function applyFloatingBounds(bounds, minSize) {
 
 // Someone addressed the user: flash every window that is not in front.
 ipcMain.on("attention", () => {
+  if (macWindows?.isHidden()) return;
   for (const win of [main, floating])
     if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true);
 });
@@ -234,8 +304,10 @@ async function isGloss(url) {
 
 /** Reuses a Gloss server that is already running, or starts one in-process. */
 async function startServer() {
-  const preferred = Number(process.env.PORT || 3210);
-  if (await isGloss(`http://127.0.0.1:${preferred}`)) return `http://127.0.0.1:${preferred}`;
+  // Keep the Mac preview's origin stable for IndexedDB without ever attaching
+  // its privileged bridge to another Gloss server (or to an older release).
+  const preferred = macPreview ? 3221 : Number(process.env.PORT || 3210);
+  if (!macPreview && await isGloss(`http://127.0.0.1:${preferred}`)) return `http://127.0.0.1:${preferred}`;
   // Imported only now, after GLOSS_DATA_DIR is set.
   const [{ createApp }, { default: express }, { modelCatalog }] = await Promise.all([
     import("../server/app.mjs"),
@@ -245,13 +317,14 @@ async function startServer() {
   const server = createApp();
   server.use(express.static(path.join(root, "dist")));
   server.get("/{*path}", (_, res) => res.sendFile(path.join(root, "dist", "index.html")));
-  for (const port of [preferred, 3219, 0]) {
+  const ports = macSmoke ? [0] : macPreview ? [preferred, 0] : [preferred, 3219, 0];
+  for (const port of ports) {
     try {
       const listening = await new Promise((resolve, reject) => {
-        const s = server.listen(port, "127.0.0.1", () => resolve(s));
+        const s = server.listen(port, "127.0.0.1", (error) => error ? reject(error) : resolve(s));
         s.on("error", reject);
       });
-      modelCatalog().catch(() => {});
+      if (!macPreview) modelCatalog().catch(() => {});
       return `http://127.0.0.1:${listening.address().port}`;
     } catch {
       /* port taken: try the next one */
@@ -264,12 +337,13 @@ async function startServer() {
 // thumbnails); the main process waits for the choice.
 const picks = new Map();
 let pickSeq = 0;
-ipcMain.on("source-picked", (_, { id, choice }) => {
+ipcMain.on("source-picked", (event, { id, choice }) => {
+  if (isMac && !isMainFrame(event, main, origin)) return;
   picks.get(id)?.(choice);
   picks.delete(id);
 });
 function askForSource(sources, audio) {
-  if (!main) return Promise.resolve(null);
+  if (!main || macWindows?.isHidden() || !sources.length) return Promise.resolve(null);
   const id = ++pickSeq;
   main.show();
   main.focus();
@@ -282,22 +356,27 @@ function askForSource(sources, audio) {
 function setupSession() {
   const ses = session.defaultSession;
   const settingsFile = path.join(process.env.GLOSS_DATA_DIR || path.join(root, "data"), "settings.json");
-  installPrivacyRequestGuard(ses.webRequest, createPrivacyModeReader({ settingsFile }));
+  installPrivacyRequestGuard(ses.webRequest, macSmoke ? true : createPrivacyModeReader({ settingsFile }));
   ses.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(
-      sameOrigin(details.requestingUrl ?? "") &&
+      !macSmoke && sameOrigin(details.requestingUrl ?? "") &&
         ["media", "display-capture", "clipboard-sanitized-write", "clipboard-read"].includes(permission),
     ),
   );
   ses.setDisplayMediaRequestHandler(
     async (request, callback) => {
+      if (macSmoke || macWindows?.isHidden() || (isMac && !sameOrigin(request.securityOrigin))) {
+        return callback({});
+      }
       try {
+        const generation = pickerGeneration;
         const sources = await desktopCapturer.getSources({
           types: ["screen", "window"],
           thumbnailSize: { width: 320, height: 180 },
         });
-        const choices = sources
-          .filter((s) => !/^Gloss/.test(s.name))
+        if (generation !== pickerGeneration) return callback({});
+        const selectable = isMac ? macShareSources(sources, [main, floating]) : sources.filter((s) => !/^Gloss/.test(s.name));
+        const choices = selectable
           .map((s) => ({
             id: s.id,
             name: s.name,
@@ -305,8 +384,8 @@ function setupSession() {
             thumbnail: s.thumbnail.toDataURL(),
           }));
         const chosen = await askForSource(choices, request.audioRequested);
-        const source = sources.find((s) => s.id === chosen);
-        if (!source) return callback({});
+        const source = selectable.find((s) => s.id === chosen);
+        if (generation !== pickerGeneration || !source || macWindows?.isHidden()) return callback({});
         // "loopback" is everything the computer plays, whichever window is shared.
         callback({ video: source, ...(request.audioRequested ? { audio: "loopback" } : {}) });
       } catch {
@@ -338,7 +417,7 @@ function guardNavigation(contents, allowFloating = false) {
   });
   contents.setWindowOpenHandler(({ url: target, frameName, features }) => {
     if (allowFloating && frameName === "gloss-floating" && target === "about:blank") {
-      const compact = process.platform === "win32" && /\bglosscompact=1\b/i.test(features);
+      const compact = (process.platform === "win32" || isMac) && /\bglosscompact=1\b/i.test(features);
       // An interview: top centre, under a laptop's webcam.
       const camera = compact && /\bglosscamera=1\b/i.test(features);
       floatingLayout = compact ? "compact" : "full";
@@ -377,7 +456,7 @@ function guardNavigation(contents, allowFloating = false) {
 function createWindow(url) {
   main = new BrowserWindow({
     // Automated checks run without putting a window on the screen.
-    show: process.env.GLOSS_HIDE_WINDOWS !== "1",
+    show: !hideAtStartup,
     width: 1440,
     height: 900,
     minWidth: 380,
@@ -388,6 +467,7 @@ function createWindow(url) {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
+      ...(isMac && !macSmoke && { additionalArguments: ["--gloss-preview-check"] }),
       contextIsolation: true,
       sandbox: true,
       // Keep transcription and screen watching running behind the meeting app.
@@ -402,8 +482,9 @@ function createWindow(url) {
     guardNavigation(child.webContents);
     child.setAlwaysOnTop(true, "screen-saver");
     child.setContentProtection(true);
+    if (isMac) child.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     // Typing in the meeting app's chat must not end up in Gloss.
-    if (process.env.GLOSS_HIDE_WINDOWS !== "1") child.showInactive();
+    if (!hideAtStartup && !macWindows?.isHidden()) child.showInactive();
     floating = child;
     clickThrough = false;
     sendFloatingState();
@@ -470,7 +551,7 @@ function createWindow(url) {
   main.on("closed", () => {
     main = null;
   });
-  void main.loadURL(url);
+  return main.loadURL(url);
 }
 
 function getShortcutStatus() {
@@ -478,9 +559,10 @@ function getShortcutStatus() {
 }
 
 function dispatchShortcut(name) {
-  // Recover in the main process even if the page ignores shortcut events.
+  // Recover natively even if the page ignores shortcut events.
   if (name === "clickthrough" && clickThrough) return restoreFloatingMouse();
   if (name === "hide") {
+    if (isMac) return macWindows.toggle();
     const hide = main?.isVisible() || floating?.isVisible();
     for (const win of [main, floating]) {
       if (!win || win.isDestroyed()) continue;
@@ -524,16 +606,31 @@ ipcMain.handle("get-shortcut-status", (event) =>
 
 app.on("second-instance", () => {
   if (!main) return;
+  if (isMac) return macWindows.show();
   if (main.isMinimized()) main.restore();
   main.focus();
 });
-app.whenReady().then(async () => {
+if (isMac && !hideAtStartup) app.on("activate", () => macWindows.show());
+
+async function startDesktop() {
   const isZh = app.getLocale().toLowerCase().startsWith("zh");
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
         label: "Gloss",
         submenu: [
+          ...(isMac ? [
+            { label: isZh ? "隐藏 Gloss" : "Hide Gloss", accelerator: "Command+H", click: macWindows.hide },
+            { label: isZh ? "显示 Gloss" : "Show Gloss", click: macWindows.show },
+            {
+              label: isZh ? "检查这台 Mac…" : "Check this Mac…",
+              click: () => {
+                macWindows.show();
+                main?.webContents.send("open-mac-check");
+              },
+            },
+            { type: "separator" },
+          ] : []),
           { label: isZh ? "恢复悬浮窗鼠标操作" : "Restore floating window interaction", click: restoreFloatingMouse },
           ...(!app.isPackaged ? [
             { role: "reload", label: isZh ? "重新加载" : "Reload" },
@@ -546,20 +643,42 @@ app.whenReady().then(async () => {
       { role: "editMenu", label: isZh ? "编辑" : "Edit" },
     ]),
   );
+  smokeStage = "server";
   const url = await startServer();
   origin = new URL(url).origin;
   loadFloatingState();
   setupSession();
-  // A separate Gloss process may own the server. Use its saved preferences
-  // before the renderer loads, then follow subsequent changes over IPC.
-  const config = await fetch(`${origin}/api/config`, { signal: AbortSignal.timeout(2000), redirect: "error" })
-    .then((response) => response.json()).catch(() => null);
-  // Servers predating rebinds serve a renderer with only the original actions.
-  // Leave newer chords free until a capable renderer syncs its own bindings.
-  if (config) syncGlobalShortcuts(config.globalShortcuts ?? {
-    assistSnap: "", cycleLayer: "", scrollUp: "", scrollDown: "", hide: "",
-  });
-  createWindow(url);
+  if (!macSmoke) {
+    // A separate Gloss process may own the server. Use its saved preferences
+    // before the renderer loads, then follow subsequent changes over IPC.
+    const config = await fetch(`${origin}/api/config`, { signal: AbortSignal.timeout(2000), redirect: "error" })
+      .then((response) => response.json()).catch(() => null);
+    // Servers predating rebinds serve a renderer with only the original actions.
+    // Leave newer chords free until a capable renderer syncs its own bindings.
+    if (config || isMac) {
+      syncGlobalShortcuts(config?.globalShortcuts ?? (isMac ? {} : {
+        assistSnap: "", cycleLayer: "", scrollUp: "", scrollDown: "", hide: "",
+      }));
+    }
+  }
+  smokeStage = "window";
+  await createWindow(url);
+  if (macSmoke) {
+    const { verifyMacPreview } = await import("./mac-smoke.mjs");
+    await verifyMacPreview(main.webContents, url, (stage) => { smokeStage = stage; });
+    process.stdout.write("GLOSS_MAC_SMOKE_OK\n", () => app.exit(0));
+  }
+}
+
+app.whenReady().then(startDesktop).catch((error) => {
+  if (macPreview && !macSmoke) {
+    dialog.showErrorBox("Gloss Preview", startupMessage(smokeStage, app.getLocale().toLowerCase().startsWith("zh")));
+    app.exit(1);
+    return;
+  }
+  if (!macSmoke) throw error;
+  console.error("GLOSS_MAC_SMOKE_FAILED", smokeStage, error?.code || error?.name);
+  app.exit(1);
 });
 app.on("will-quit", () => {
   if (saveFloatingTimer) saveFloatingState();

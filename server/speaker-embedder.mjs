@@ -24,8 +24,14 @@ export const CAMPPLUS_MODEL = Object.freeze({
   id: "3dspeaker-campplus-en-voxceleb",
   name: "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
   url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
-  size: 29_596_978,
-  sha256: "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b",
+  // Upstream replaced this asset in place on 2026-11-19 (GitHub asset 766772763).
+  // Existing offline caches and mirrors may still hold the previous verified file.
+  size: 29_596_979,
+  sha256: "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+  previous: Object.freeze([Object.freeze({
+    size: 29_596_978,
+    sha256: "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b",
+  })]),
 });
 
 /**
@@ -92,7 +98,7 @@ function downloadUrl(value) {
  * Verified, atomic on-demand model file cache with privacy-mode network guard.
  * @param {{
  *   dir?: string,
- *   model?: { id?: string, name: string, url: string, size: number, sha256: string },
+ *   model?: { id?: string, name: string, url: string, size: number, sha256: string, previous?: ReadonlyArray<{size: number, sha256: string}> },
  *   url?: string,
  *   bundled?: string | null,
  *   sourceFile?: string | null,
@@ -110,25 +116,27 @@ export function createModelFileCache({
   privacy = () => Boolean(settings({ raw: true }).privacy),
 } = {}) {
   const destination = path.join(dir, model.name);
+  const revisions = [model, ...(model.previous ?? [])];
+  const maxBytes = Math.max(...revisions.map(item => item.size));
+  const accepted = (size, sha256) => revisions.some(item => item.size === size && item.sha256 === sha256);
   let state = { phase: "idle", received: 0, total: model.size };
   let pending = null;
   let verified = null;
   let checked = "";
 
-  const signature = (file) =>
-    stat(file)
-      .then((s) => (s.isFile() && s.size === model.size ? [file, s.size, s.mtimeMs, s.ctimeMs].join("|") : ""))
-      .catch(() => "");
+  let verifiedSize = 0;
 
   async function good(file) {
     if (!file) return false;
-    const stamp = await signature(file);
-    if (!stamp) return false;
+    const info = await stat(file).catch(() => null);
+    if (!info?.isFile() || !revisions.some(item => item.size === info.size)) return false;
+    const stamp = [file, info.size, info.mtimeMs, info.ctimeMs].join("|");
     if (verified === file && checked === stamp) return true;
     const hash = createHash("sha256");
     for await (const bytes of createReadStream(file)) hash.update(bytes);
-    if (hash.digest("hex") !== model.sha256) return false;
+    if (!accepted(info.size, hash.digest("hex"))) return false;
     verified = file;
+    verifiedSize = info.size;
     checked = stamp;
     return true;
   }
@@ -167,7 +175,7 @@ export function createModelFileCache({
       const verify = new Transform({
         transform(bytes, _encoding, done) {
           state.received += bytes.length;
-          if (state.received > model.size) {
+          if (state.received > maxBytes) {
             return done(new Error("Speaker model exceeds the expected size."));
           }
           digest.update(bytes);
@@ -175,7 +183,7 @@ export function createModelFileCache({
         },
       });
       await pipeline(input, verify, createWriteStream(part, { flags: "wx", mode: 0o600 }));
-      if (state.received !== model.size || digest.digest("hex") !== model.sha256) {
+      if (!accepted(state.received, digest.digest("hex"))) {
         throw new Error("Speaker model checksum mismatch.");
       }
       if (!(await good(destination))) {
@@ -184,9 +192,8 @@ export function createModelFileCache({
         } catch (error) {
           if (!(await good(destination))) throw error;
         }
+        if (!(await good(destination))) throw new Error("Speaker model checksum mismatch.");
       }
-      verified = destination;
-      checked = await signature(destination);
       return destination;
     } finally {
       await rm(part, { force: true });
@@ -202,7 +209,7 @@ export function createModelFileCache({
         .then(
           (file) => {
             if (!file) return null;
-            state = { phase: "ready", received: model.size, total: model.size };
+            state = { phase: "ready", received: verifiedSize, total: verifiedSize };
             return file;
           },
           (error) => {

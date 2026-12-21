@@ -19,6 +19,7 @@ import {
   type Place,
 } from "@/lib/data-routes.mjs";
 import { useTr } from "@/lib/i18n";
+import { isMacDesktop } from "@/lib/platform";
 import { useRouteEnv } from "@/lib/route-env";
 import { cn } from "@/lib/utils";
 import { useCompanion } from "./companion-dialog";
@@ -108,7 +109,12 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
               <span className="text-[15px] text-fg">{jobLabel(route.job, lang)}</span>
               <PlaceChip place={route.place} className="ml-auto" />
             </div>
-            <p className="text-[13px] leading-[1.5] text-muted">{describeRoute(route, lang)}</p>
+            <p className="text-[13px] leading-[1.5] text-muted">{describeRoute(route, lang, { mac: isMacDesktop })}</p>
+            {isMacDesktop && route.job === "stt" && (
+              <p className="text-[13px] leading-[1.5] text-muted">
+                {t("打开电脑声音后，即使只选一个窗口，也可能收录所有应用的声音。", "When computer audio is on, choosing one window may still capture audio from all apps.")}
+              </p>
+            )}
           </div>
         ))}
         <div data-scan-route className="grid gap-1 px-3.5 py-2.5">
@@ -133,7 +139,7 @@ export function DataRoutesView({ config, onGo }: { config: AiConfig; onGo: (sect
       </Group>
       <Group title={isWebOnly ? t("始终留在这个浏览器里", "Always in this browser") : t("始终在这台电脑上", "Always on this computer")}>
         <ul className="grid gap-1.5 px-3.5 py-3 text-[13px] leading-5 text-muted">
-          {(isWebOnly ? alwaysInBrowser(t) : alwaysLocal(lang, { windows: env.windows })).map((line) => (
+          {(isWebOnly ? alwaysInBrowser(t) : alwaysLocal(lang, { windows: env.windows, mac: isMacDesktop })).map((line) => (
             <li key={line} className="flex gap-2">
               <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-live" aria-hidden />
               {line}

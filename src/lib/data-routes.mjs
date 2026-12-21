@@ -14,7 +14,7 @@ import { v2SpeechRoutes } from "./speech/v2-pipeline.mjs";
  * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search" | "web" | "companion"} Job
  * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string, gateway?: string }} Where
  * @typedef {Where & { job: Job, refine?: Omit<Where, "how">, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
- * @typedef {{ source?: string, companionActive?: boolean, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
+ * @typedef {{ source?: string, companionActive?: boolean, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, mac?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
  *   What this computer and browser can do: `ocr` is text recognition built into
  *   the system (Windows), `browserTranslator` the browser's on-device translator.
  */
@@ -147,10 +147,10 @@ export function dataRoutes(config, env = {}) {
       .filter((channel) => engines[channel])
       .map((channel) => ({ channel, ...heard(engines[channel]) }));
     const { channel: _, ...widest } = parts.reduce((a, b) => (OUTWARD.indexOf(b.place) > OUTWARD.indexOf(a.place) ? b : a));
-    // English computer audio on Windows gets a first draft from Vosk on this
+    // English computer audio on Windows and Mac gets a first draft from Vosk on this
     // computer while a service makes the text that is kept (audio-segmenter).
     const draft =
-      !!env.desktop && !!env.windows && !config.privacy && config.meetingLang === "en" &&
+      !!env.desktop && (env.windows || env.mac) && !config.privacy && config.meetingLang === "en" &&
       parts.some((p) => p.channel === "system" && p.how === "cloud" && p.place !== "device" && p.place !== "lan");
     routes.push({
       job: "stt",
@@ -333,8 +333,16 @@ function sentence(job, w, lang) {
 }
 
 /** What happens to the data of one job, in a sentence or two. */
-export function describeRoute(route, lang = "zh") {
+export function describeRoute(route, lang = "zh", { mac = false } = {}) {
   const say = (zh, en) => pick(lang, zh, en);
+  if (mac && route.job === "screen") {
+    if (route.how === "ocrOnly") return say("PaddleOCR 在本机识别文字，画面留在这台电脑上。", "PaddleOCR reads text on this Mac. Screens stay on this computer.");
+    if (route.how === "noReader") return say("本机文字识别尚未就绪，目前无法读屏。", "On-device text recognition is not ready. Screen reading is unavailable.");
+    if (route.how === "vision") {
+      const to = toWhom(route, lang);
+      return say(`本机文字识别尚未就绪，截图${to}。`, `On-device text recognition is not ready. Screenshots are ${to}.`);
+    }
+  }
   let text = route.parts
     ? route.parts.map((p) => `${p.channel === "mic" ? say("麦克风：", "Microphone: ") : say("电脑声音：", "Computer audio: ")}${sentence(route.job, p, lang)}`).join(" ")
     : sentence(route.job, route, lang);
@@ -395,11 +403,16 @@ export function describeMode(mode, lang = "zh", invite = null) {
 }
 
 /** What never leaves this computer, whatever the settings. */
-export function alwaysLocal(lang = "zh", { windows = false } = {}) {
+export function alwaysLocal(lang = "zh", { windows = false, mac = false } = {}) {
   const list = lang === "en"
     ? ["Splitting speech and detecting silence", "Telling the other speakers apart by voice", "Sound-alike term correction", "Name alerts", "Reading the text out of documents (PDF, Word, PowerPoint, Excel, web pages), scanned pages and pictures included", "Keyword search", "The meeting library: every meeting is saved as files in a folder you choose"]
     : ["切分语音、检测静音", "按声音区分对方的说话人", "音近术语纠错", "点名提醒", "从资料里取出文字（PDF、Word、PowerPoint、Excel、网页），扫描页和图片也在本机识别", "关键词检索", "会议库：每场会议存成你选的文件夹里的文件"];
   if (windows) list.splice(5, 0, lang === "en" ? "Windows' own text recognition (screens and scanned PDFs)" : "Windows 自带的文字识别（读屏、扫描版 PDF）");
+  if (mac) list.splice(5, 0,
+    pick(lang, "Mac 自检在本机读取系统版本、芯片架构和组件状态。仅在你点测试后检测声音，不保存画面或音频。复制结果只会写入剪贴板。", "The Mac check reads the system version, CPU architecture and component status on this Mac. Audio checks run on request and save no images or audio. Copying results writes only to the clipboard."),
+    pick(lang, "PaddleOCR 的文字识别在本机运行", "PaddleOCR text recognition runs on this Mac"),
+    pick(lang, "麦克风和电脑声音的电平根据收音数据实时计算，只在本机暂时显示，不保存或上传电平值。", "Microphone and computer audio levels are calculated from the live input and shown only on this Mac. Level readings are never saved or uploaded."),
+  );
   return list;
 }
 

@@ -35,7 +35,10 @@
     "screenshots": "vite build && node --experimental-strip-types scripts/readme-screenshots.mjs",
     "app": "vite build && electron .",
     "invite": "node --experimental-sqlite scripts/invite-gateway.mjs",
-    "app:dist": "vite build --outDir dist-app --emptyOutDir && node scripts/prepare-vosk.mjs --package && electron-builder --win"
+    "app:dist": "vite build --outDir dist-app --emptyOutDir && node scripts/prepare-vosk.mjs --package && electron-builder --win",
+    "app:dist:mac": "node scripts/build-macos.mjs",
+    "app:preview:mac": "node scripts/macos-dual.mjs",
+    "app:check:mac": "node scripts/check-macos.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

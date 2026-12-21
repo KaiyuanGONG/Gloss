@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
 import { CompanionDialog } from "./companion-dialog";
@@ -50,8 +50,10 @@ import {
 import { RIGHT_MIN, SCREENS_MIN, THREE_COLUMN_MIN, columnWidths } from "@/lib/columns.mjs";
 import { api } from "@/lib/ai";
 import { useAppearance, watchAppearance } from "@/lib/appearance";
+import { macHideHint } from "@/lib/desktop-ui";
 import { tr, useTr } from "@/lib/i18n";
 import { interpreter } from "@/lib/interpreter";
+import { isMacDesktop, native } from "@/lib/platform";
 import { usePresentationTracker } from "@/lib/presentation";
 import { SAMPLE_DOC_NAME, SAMPLE_DOC_TEXT } from "@/lib/sample-knowledge";
 import { addService, openSettings, showMeeting, useGlossStore } from "@/lib/store";
@@ -59,6 +61,7 @@ import { cn } from "@/lib/utils";
 
 // The online version has no Gloss service on this computer to watch.
 const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
+const LazyMacDeviceCheck = isWebOnly ? null : lazy(() => import("./mac-device-check"));
 // Clear of a phone's rounded corners, notch and home indicator (iOS with viewport-fit=cover).
 const safeArea =
   "pb-[calc(env(safe-area-inset-bottom)/var(--ui-zoom,1))] pl-[calc(env(safe-area-inset-left)/var(--ui-zoom,1))] pr-[calc(env(safe-area-inset-right)/var(--ui-zoom,1))]";
@@ -70,10 +73,14 @@ export function MeetingApp() {
   const [preparing, setPreparing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [help, setHelp] = useState(false);
+  const [macCheckOpen, setMacCheckOpen] = useState(false);
   const library = useGlossStore((s) => s.view === "library");
   const listening = useGlossStore((s) => s.listening);
+  const captureActive = useGlossStore((s) => s.listening || s.starting || s.screenState !== "off");
+  const canOpenMacCheck = Boolean(LazyMacDeviceCheck && isMacDesktop && native?.previewDevice);
 
   useEffect(() => watchAppearance(), []);
+  useEffect(() => (canOpenMacCheck ? native?.onOpenMacCheck?.(() => setMacCheckOpen(true)) : undefined), [canOpenMacCheck]);
   useEffect(() => {
     const frame = app.current;
     const viewport = window.visualViewport;
@@ -183,10 +190,33 @@ export function MeetingApp() {
           <KnowledgeDialog />
           <GlossaryDialog />
           <MinutesDialog />
-          <SettingsDialog onHelp={showHelp} />
+          <SettingsDialog
+            onHelp={showHelp}
+            onMacCheck={canOpenMacCheck ? () => {
+              useGlossStore.setState({ settingsOpen: false });
+              setMacCheckOpen(true);
+            } : undefined}
+          />
           <MemoryDialog />
           <CropDialog />
           <ShortcutsDialog open={help} onOpenChange={setHelp} />
+          {canOpenMacCheck && LazyMacDeviceCheck && (
+            <Dialog open={macCheckOpen} onOpenChange={setMacCheckOpen}>
+              <DialogContent className="max-w-[780px] p-0">
+                <DialogHeader className="sr-only">
+                  <DialogTitle>{t("检查这台 Mac", "Check this Mac")}</DialogTitle>
+                  <DialogDescription>{t("在本机检测系统版本、组件状态与两路音频电平。", "Check macOS version, components and audio input levels on this Mac.")}</DialogDescription>
+                </DialogHeader>
+                <Suspense fallback={null}>
+                  <LazyMacDeviceCheck
+                    embedded
+                    captureActive={captureActive}
+                    onContinue={() => setMacCheckOpen(false)}
+                  />
+                </Suspense>
+              </DialogContent>
+            </Dialog>
+          )}
           <EndMeetingDialog
             open={confirmClear}
             onOpenChange={setConfirmClear}
@@ -681,6 +711,7 @@ function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           <DialogTitle>{t("快捷键", "Keyboard shortcuts")}</DialogTitle>
           <DialogDescription>
             {t("焦点不在输入框时可用，在悬浮窗里也有效。", "Work when you are not typing in a field, in the floating window too.")}
+            {isMacDesktop && <span className="mt-1 block">{macHideHint(t, unavailable)}</span>}
           </DialogDescription>
         </DialogHeader>
         <dl className="divide-y divide-line overflow-y-auto rounded-xl bg-surface dark:bg-white/[0.04] text-[15px] shadow-[0_0_0_1px_var(--line)]">

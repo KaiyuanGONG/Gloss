@@ -1,4 +1,6 @@
-import { captureComputerAudio, clearAudioRepair, useSharedAudio } from "@/lib/shared-audio";
+import { captureComputerAudio, clearAudioRepair, MacAccessError, missingInput, useSharedAudio } from "@/lib/shared-audio";
+import { liveAudioTracks, sharePendingDrain } from "@/lib/mac-signal.mjs";
+import { clearMacInputs, connectMacInput, macInputReceiving, requestMicrophone, sampleMonitor, showMacAccessError } from "@/lib/mac-audio";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import {
@@ -76,7 +78,7 @@ import {
   wavSamples,
 } from "@/lib/voiceprint.mjs";
 import { MeetingSpeakers, SEGMENT_SEPARATION } from "@/lib/meeting-speakers.mjs";
-import { isElectron, isWebOnly } from "@/lib/platform";
+import { isElectron, isMacDesktop, isWebOnly } from "@/lib/platform";
 import { slideForQuestion, stepSlide } from "@/lib/presentation";
 import { isLoopbackUrl, namedVision, pickSttEngine } from "@/lib/providers.mjs";
 import { speechBus } from "@/lib/speech/bus.mjs";
@@ -1278,6 +1280,7 @@ export function useMeeting() {
 
   const stop = useCallback((): Promise<boolean> => {
     clearAudioRepair();
+    if (isMacDesktop) clearMacInputs();
     if (draining.current) return draining.current;
     const store = useGlossStore.getState();
     const id = store.meetingId;
@@ -1574,6 +1577,13 @@ export function useMeeting() {
       return;
     }
     lost.add(channel);
+    // A Mac lane may have been denied, ended or replaced since the last
+    // interruption. Only a current stream with real samples counts as a peer.
+    const other = channel === "mic" ? "system" : "mic";
+    if (isMacDesktop && state.source === "both") {
+      if (macInputReceiving(other)) lost.delete(other);
+      else lost.add(other);
+    }
     if (origin?.channel === "mic" && !useSharedAudio.getState().repair && !lost.has("system")) {
       toast.warning(tr(
         "麦克风信号中断。请检查麦克风，电脑声音会继续收录。",
@@ -1626,7 +1636,8 @@ export function useMeeting() {
       const store = useGlossStore.getState();
       const config = store.config;
       if (!config) return;
-      if (!media.current.includes(stream)) media.current.push(stream);
+      // Mac input wrappers are owned and released per track by connectMacInput.
+      if (!isMacDesktop && !media.current.includes(stream)) media.current.push(stream);
 
       const channel = origin?.channel ?? "system";
       const noticeKey = origin?.channel ?? "mic";
@@ -2045,6 +2056,7 @@ export function useMeeting() {
           channel,
           signal: pipeline.captureSignal,
           privacy: Boolean(config.privacy),
+          onSamples: sampleMonitor(stream),
           onFrame: (frame) => pipeline.pushFrame(frame),
           onInputLag: cause => inputLag(origin, attempt, currentEpoch, cause),
           onInputLost: () => inputLost(origin, attempt, currentEpoch),
@@ -2058,7 +2070,7 @@ export function useMeeting() {
         stopAudio.current.delete(cancelStartup);
       }
 
-      const finish = async () => {
+      const finish = sharePendingDrain(async () => {
         closing = true;
         await stopCapture().catch(() => {});
         const stopReason = epoch.current === currentEpoch && speechRouteKey(useGlossStore.getState().config) === routeKey ? "user" : "error";
@@ -2066,13 +2078,14 @@ export function useMeeting() {
         v2Pipelines.current.delete(pipeline);
         stopAudio.current.delete(finish);
         return true;
-      };
+      });
 
       if (closing || attempt !== startAttempt.current || epoch.current !== currentEpoch) {
         await finish();
       } else {
         stopAudio.current.add(finish);
         void attachRecording(store.meetingId, stream);
+        return finish;
       }
     },
     [autoAnswer, maybeAlert, stop, inputLost],
@@ -2092,7 +2105,7 @@ export function useMeeting() {
         return transcribeStreamV2(stream, origin, attempt, currentEpoch);
       }
       const store = useGlossStore.getState();
-      if (!media.current.includes(stream)) media.current.push(stream);
+      if (!isMacDesktop && !media.current.includes(stream)) media.current.push(stream);
       let serial = 0,
         next = 0,
         active = 0;
@@ -2117,7 +2130,7 @@ export function useMeeting() {
       let draftSeq: number | undefined;
       const config = store.config;
       const localService = config?.providers.find(p => p.id === config.resolved.stt?.provider)?.kind === "local";
-      const englishDesktopAudio = isElectron && /Windows NT/i.test(navigator.userAgent) &&
+      const englishDesktopAudio = isElectron && (isMacDesktop || /Windows NT/i.test(navigator.userAgent)) &&
         config?.meetingLang === "en" && origin?.channel === "system";
       // In a two-source call the self microphone must never displace the
       // interviewer's question. A standalone room microphone has no speaker tag.
@@ -2287,11 +2300,12 @@ export function useMeeting() {
         }
         pumpAudio();
       }, strategy, displayDraft, {
+        onSamples: sampleMonitor(stream),
         onInputLag: cause => inputLag(origin, attempt, currentEpoch, cause),
         onInputLost: () => inputLost(origin, attempt, currentEpoch),
         onInputRestored: () => inputLost(origin, attempt, currentEpoch, true),
       });
-      const finish = async () => {
+      const finish = sharePendingDrain(async () => {
         closing = true;
         if (epoch.current !== currentEpoch) {
           pending.length = 0;
@@ -2309,12 +2323,13 @@ export function useMeeting() {
         if (failedTail.length) return false;
         stopAudio.current.delete(finish);
         return true;
-      };
+      });
       if (attempt !== startAttempt.current) void stopCapture();
       else {
         stopAudio.current.add(finish);
         // A compressed copy for the meeting's recording, on this device only.
         void attachRecording(store.meetingId, stream);
+        return finish;
       }
     },
     [ingestFinal, stop, updateInterim, previews, whoIsSpeaking, transcribeStreamV2, inputLost],
@@ -2456,8 +2471,16 @@ export function useMeeting() {
           owned.push(shared);
           media.current.push(shared);
           shared.getTracks().forEach((t) => {
+            if (isMacDesktop && t.kind === "audio") return;
             t.addEventListener("ended", () => {
               if (attempt !== startAttempt.current) return;
+              if (isMacDesktop && both) {
+                // End only the audio owned by this share. A replacement track
+                // and the microphone have their own independent lifetimes.
+                shared?.getAudioTracks().forEach(track => track.stop());
+                toast.message(tr("原屏幕共享已结束，请检查当前收音来源。", "The original screen share ended. Check your active audio inputs."));
+                return;
+              }
               stop();
               toast.message(tr("屏幕共享已结束，收音已停止。", "Screen sharing ended; audio capture stopped."));
             });
@@ -2474,31 +2497,36 @@ export function useMeeting() {
           // The share picker needs the click's gesture, before the microphone.
           try {
             await screen.start();
-          } catch {
+          } catch (error) {
             if (attempt !== startAttempt.current) { releaseOwned(); return; }
             useGlossStore.setState({ screenOn: false });
+            if (error instanceof MacAccessError) showMacAccessError(error);
             toast.message(tr("未启用读屏，继续使用麦克风。", "Screen reading is off. Continuing with the microphone."));
           }
         }
         if (attempt !== startAttempt.current) { releaseOwned(); return; }
         if (usesMic) {
-          mic = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true },
-          });
+          try {
+            mic = await requestMicrophone(() => attempt === startAttempt.current);
+          } catch (error) {
+            if (!isMacDesktop) throw error;
+            // A joint session can continue with the already selected system lane.
+            if (!shared || !liveAudioTracks(shared).length) throw missingInput("mic");
+          }
           if (attempt !== startAttempt.current) {
-            mic.getTracks().forEach((t) => t.stop());
+            mic?.getTracks().forEach((t) => t.stop());
             releaseOwned();
             return;
           }
-          if (micInBrowser) {
+          if (mic && micInBrowser) {
             // Only to know the microphone can be had: the browser's own
             // recognizer opens it itself.
             mic.getTracks().forEach((t) => t.stop());
             mic = undefined;
-          } else {
+          } else if (mic) {
             owned.push(mic);
             media.current.push(mic);
-            mic.getAudioTracks().forEach((t) => {
+            if (!isMacDesktop) mic.getAudioTracks().forEach((t) => {
               t.addEventListener("ended", () => {
                 if (attempt !== startAttempt.current) return;
                 if (both && !interruptedInputs.current.has("system") &&
@@ -2520,6 +2548,11 @@ export function useMeeting() {
             });
           }
         }
+        const requireMacInput = () => {
+          if (isMacDesktop && ![shared, mic].some(s => s && liveAudioTracks(s).length))
+            throw missingInput(shared ? "system" : "mic");
+        };
+        requireMacInput();
         check("audio", { status: "ok" });
         // 2. Speech recognition: keys and model, or the local model. No paid request.
         step = "stt";
@@ -2532,11 +2565,15 @@ export function useMeeting() {
         check("ai", { status: "checking" });
         translationReady(config);
         check("ai", { status: "ok" });
+        if (isMacDesktop) step = "audio";
+        requireMacInput();
+        const current = () => attempt === startAttempt.current && currentEpoch === epoch.current;
         // Computer audio is the other side, with or without the microphone.
         if (shared) {
           const startSystem = (stream: MediaStream) =>
             transcribeStream(stream, { channel: "system", speaker: "them" }, attempt, currentEpoch, engines.system ?? "cloud");
-          if (shared.getAudioTracks().length) await startSystem(shared);
+          if (isMacDesktop) await connectMacInput("system", shared, startSystem, current);
+          else if (liveAudioTracks(shared).length) await startSystem(shared);
           else useSharedAudio.setState({
             surface: shared.getVideoTracks()[0]?.getSettings().displaySurface ?? "",
             repair: async stream => {
@@ -2551,7 +2588,9 @@ export function useMeeting() {
         if (attempt !== startAttempt.current) { releaseOwned(); return; }
         if (usesMic) {
           const origin: Origin | undefined = both ? { channel: "mic", speaker: "me" } : undefined;
-          if (micInBrowser) listenInBrowser(origin, attempt);
+          if (isMacDesktop) await connectMacInput("mic", mic, stream =>
+            transcribeStream(stream, origin, attempt, currentEpoch, engines.mic ?? "cloud"), current);
+          else if (micInBrowser) listenInBrowser(origin, attempt);
           else await transcribeStream(mic!, origin, attempt, currentEpoch, engines.mic ?? "cloud");
         }
         if (attempt !== startAttempt.current) { releaseOwned(); return; }
@@ -2585,7 +2624,8 @@ export function useMeeting() {
           fix: error instanceof PreflightFailure ? error.fix : undefined,
         });
       stop();
-      toast.error(failure.message);
+      if (error instanceof MacAccessError) showMacAccessError(error);
+      else toast.error(failure.message);
     }
   }, [stop, listenInBrowser, transcribeStream, playDemo, screen, notes]);
 
@@ -2598,10 +2638,11 @@ export function useMeeting() {
     try {
       if (store.source === "demo" && store.listening) return;
       // Reuse the screen already shared for computer audio.
-      const shared = media.current.find((m) => m.getVideoTracks().length);
+      const shared = media.current.find((m) => m.getVideoTracks().some(track => track.readyState === "live"));
       await screen.start(shared);
     } catch (error) {
-      toast.error(errorText(error));
+      if (error instanceof MacAccessError) showMacAccessError(error);
+      else toast.error(errorText(error));
     }
   }, [screen]);
   const stopScreen = useCallback(() => {

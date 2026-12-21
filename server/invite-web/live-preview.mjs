@@ -57,6 +57,7 @@ export async function openLivePreview({ onText, signal }) {
       signal?.addEventListener("abort", cancel, { once: true });
       worker.onerror = () => settle(reject, new Error("Speech preview worker unavailable"));
       worker.onmessage = ({ data }) => {
+        if (!data) return;
         if (data.event === "download-progress" && data.total > 0) {
           clientBytes = true;
           update("downloading", data.received, data.total);
@@ -78,7 +79,8 @@ export async function openLivePreview({ onText, signal }) {
   reset();
   progress("hidden");
   worker.onmessage = ({ data }) => {
-    if (closed || data.recognizerId !== recognizer) return;
+    // The bundled worker posts an empty acknowledgement on create/reset.
+    if (closed || !data || data.recognizerId !== recognizer) return;
     if (data.event === "result" && data.result?.text) committed = [committed, data.result.text].filter(Boolean).join(" ");
     const text = [committed, data.result?.partial].filter(Boolean).join(" ");
     if (text) onText(text);

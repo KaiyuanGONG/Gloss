@@ -25,6 +25,7 @@ import { useActions } from "@/hooks/meeting-context";
 import { useFresh } from "@/hooks/use-fresh";
 import { formatCost } from "@/lib/ai";
 import { useTr } from "@/lib/i18n";
+import { isMacDesktop } from "@/lib/platform";
 import { describedScreen, useGlossStore, type ScreenCard } from "@/lib/store";
 import { cn, formatClock } from "@/lib/utils";
 
@@ -169,7 +170,9 @@ export function ScreenPanel({ onClose }: { onClose?: () => void }) {
               }}
             />
             <span
-              title={t("添加截图（也可以 Ctrl+V 粘贴或拖进来）", "Add a screenshot (or paste with Ctrl+V, or drop one here)")}
+              title={isMacDesktop
+                ? t("添加截图（也可以 ⌘V 粘贴或拖进来）", "Add a screenshot, paste with ⌘V or drop one here")
+                : t("添加截图（也可以 Ctrl+V 粘贴或拖进来）", "Add a screenshot (or paste with Ctrl+V, or drop one here)")}
               className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors peer-focus-visible:shadow-focus hover:bg-surface-2 hover:text-fg [&_svg]:size-4"
             >
               <ImagePlus />
@@ -259,7 +262,9 @@ function EmptyScreens({ sharing, onStart }: { sharing: boolean; onStart: () => v
         </Button>
       )}
       <p className="mt-1 text-[13px] leading-6 text-faint">
-        {t("也可以按 Ctrl+V 粘贴截图，或把图片拖到这里。", "You can also paste a screenshot with Ctrl+V or drop an image here.")}
+        {isMacDesktop
+          ? t("也可以按 ⌘V 粘贴截图，或把图片拖到这里。", "You can also paste a screenshot with ⌘V or drop an image here.")
+          : t("也可以按 Ctrl+V 粘贴截图，或把图片拖到这里。", "You can also paste a screenshot with Ctrl+V or drop an image here.")}
       </p>
     </div>
   );

@@ -12,7 +12,7 @@ import {
   useFloating,
 } from "@/lib/floating";
 import { tr, type UiLang } from "@/lib/i18n";
-import { isElectron, native } from "@/lib/platform";
+import { isElectron, isMacDesktop, native } from "@/lib/platform";
 import {
   formatAccelerator,
   GLOBAL_SHORTCUT_LABELS,
@@ -30,12 +30,12 @@ export function shortcutsList(lang: UiLang): [string, string][] {
     ["L", en ? "Start / stop listening" : "开始 / 停止聆听"],
     ["/", en ? "Focus question box" : "到提问框"],
     ["Enter", en ? "Send question (Shift+Enter for newline)" : "在提问框里发送（Shift+Enter 换行）"],
-    ["Ctrl+Enter", en ? "Quick assist: What should I say?" : "一键求助：我现在该怎么说？"],
+    [isMacDesktop ? "⌘+Enter" : "Ctrl+Enter", en ? "Quick assist: What should I say?" : "一键求助：我现在该怎么说？"],
     ["S", en ? "Capture current screen now" : "立即识别当前屏幕"],
     ["P", en ? "Toggle floating window" : "打开 / 关闭悬浮窗"],
     ["T", en ? "Toggle light / dark theme" : "切换浅色 / 深色"],
     ["Esc", en ? "Stop active answer generation" : "停止正在生成的回答"],
-    ["Ctrl+V", en ? "Paste screenshot to analyze" : "粘贴截图并识别"],
+    [isMacDesktop ? "⌘+V" : "Ctrl+V", en ? "Paste screenshot to analyze" : "粘贴截图并识别"],
     ["?", en ? "Show keyboard shortcuts" : "显示快捷键"],
   ];
 }
@@ -50,14 +50,19 @@ const shortcutBridge = native as ShortcutBridge | undefined;
 export const shortcutPlatform = shortcutBridge?.platform ?? "win32";
 
 /** Only flag bindings actually attempted by the shell, never unsaved edits. */
-export function useUnavailableShortcuts(open: boolean, saved?: ShortcutBindings) {
-  const [unavailable, setUnavailable] = useState<string[]>([]);
+export function useUnavailableShortcuts(open = true, saved?: ShortcutBindings) {
+  const [unavailable, setUnavailable] = useState<string[] | null>(() => (isMacDesktop ? null : []));
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void shortcutBridge?.getShortcutStatus?.().then((status) => {
-      if (active) setUnavailable(status.unavailable);
-    }).catch(() => { if (active) setUnavailable([]); });
+    const read = shortcutBridge?.getShortcutStatus
+      ? shortcutBridge.getShortcutStatus().then((status) => status.unavailable)
+      : isMacDesktop && native?.getUnavailableShortcuts
+        ? native.getUnavailableShortcuts()
+        : Promise.resolve<string[] | null>(isMacDesktop ? null : []);
+    void read
+      .then((list) => { if (active) setUnavailable(list); })
+      .catch(() => { if (active) setUnavailable(isMacDesktop ? null : []); });
     return () => { active = false; };
   }, [open, saved]);
   return unavailable;
@@ -67,7 +72,7 @@ export function useUnavailableShortcuts(open: boolean, saved?: ShortcutBindings)
 export function globalShortcutsList(
   lang: UiLang,
   overrides: ShortcutBindings = useGlossStore.getState().config?.globalShortcuts ?? {},
-  unavailable: string[] = [],
+  unavailable: readonly string[] | null = [],
 ): [string, string][] {
   if (!isElectron) return [];
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
@@ -75,9 +80,10 @@ export function globalShortcutsList(
   return Object.entries(bindings).map(([name, accelerator]) => {
     const label = t(...GLOBAL_SHORTCUT_LABELS[name as ShortcutAction]);
     const key = formatAccelerator(accelerator, shortcutPlatform);
+    const occupied = Boolean(key) && (unavailable === null ? isMacDesktop : unavailable.includes(name));
     return [
       key || t("已停用", "Disabled"),
-      key && unavailable.includes(name) ? t(`${label}（已占用）`, `${label} (in use)`) : label,
+      occupied ? t(`${label}（已占用）`, `${label} (in use)`) : label,
     ];
   });
 }
@@ -204,11 +210,11 @@ export function useGlobalShortcuts(meeting: Meeting, onStart: () => void) {
           toast.error(err instanceof Error ? err.message : tr("操作失败", "Action failed"));
         if (name === "floating") void toggleFloating().catch(fail);
         else if (name === "assist") {
-          // Show the answer where the user is looking.
-          void openFloating().catch(fail);
+          // Show the answer where the user is looking (on macOS, only when already open).
+          if (!isMacDesktop) void openFloating().catch(fail);
           quickReply(meeting);
         } else if (name === "assistSnap") {
-          void openFloating().catch(fail);
+          if (!isMacDesktop) void openFloating().catch(fail);
           const current = meeting as Meeting & { snapSolve?: () => void };
           if (current.snapSolve) void Promise.resolve(current.snapSolve()).catch(fail);
           else if (useGlossStore.getState().screenState === "on")

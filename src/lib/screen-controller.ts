@@ -12,6 +12,7 @@ import {
 } from "./image";
 import { parseScreen, screenMemoryText } from "./screen-format.mjs";
 import { ScreenWatcher } from "./screen-capture";
+import { MacAccessError, screenAccessError } from "./shared-audio";
 import { shouldSkipAutoScreenText } from "./screen-content.mjs";
 import { cropKey, rememberedCrop, rememberCrop, useScreenPrefs } from "./screen-prefs";
 import { useGlossStore, type Crop, type ScreenCard } from "./store";
@@ -50,6 +51,8 @@ export async function requestScreen() {
       surfaceSwitching: "include",
     } as DisplayMediaStreamOptions);
   } catch (error) {
+    const failure = await screenAccessError(error);
+    if (failure instanceof MacAccessError) throw failure;
     if (error instanceof DOMException && error.name === "NotAllowedError")
       throw new Error(tr("共享已取消，没有开始识别屏幕。", "Screen sharing cancelled."));
     throw error;

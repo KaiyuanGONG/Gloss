@@ -22,10 +22,11 @@ import { Switch } from "@/components/ui/switch";
 import { useActions } from "@/hooks/meeting-context";
 import type { AiConfig, AiConfigPatch } from "@/lib/ai";
 import { saveConfig } from "@/lib/config-client";
-import { clickThroughSupported, compactFloatingSupported, openTopmostOverlay } from "@/lib/floating";
+import { macShareHint } from "@/lib/desktop-ui";
+import { clickThroughSupported, compactFloatingSupported, openFloating, openTopmostOverlay, setFloatingLayout } from "@/lib/floating";
 import { tr, useTr, type UiLang } from "@/lib/i18n";
 import { LANGUAGES, MEETING_LANGS, TARGET_LANGS, langLabel } from "@/lib/languages.mjs";
-import { isElectron, screenCaptureSupported } from "@/lib/platform";
+import { isElectron, isMacDesktop, native, screenCaptureSupported } from "@/lib/platform";
 import { pickSttEngine } from "@/lib/providers.mjs";
 import { v2SpeechRoutes } from "@/lib/speech/v2-pipeline.mjs";
 import { SCENE_IDS, normalizeScene, sceneDefaults, sceneHint, sceneLabel, sceneSubtitle } from "@/lib/scenes.mjs";
@@ -62,6 +63,11 @@ export function saveSetting(patch: AiConfigPatch) {
 type Translate = (zh: string, en: string) => string;
 /** Hint under the audio source: what will be captured and how. */
 function sourceHint(t: Translate, source: CaptureSource, config: AiConfig) {
+  if (isMacDesktop && source === "tab")
+    return t(
+      "选择会议窗口，并在 macOS 提示时允许录制屏幕和系统音频。电脑声音可能包含其他应用的声音。",
+      "Choose the meeting window and allow screen and system audio recording when macOS asks. Audio may include other apps.",
+    );
   if (source === "tab" && isElectron)
     return t("在 Gloss 的共享选择器中选择会议窗口。Windows 桌面版可同时收录电脑声音（任意软件系统音频）。", "Choose the meeting window in the Gloss picker. The Windows Desktop App can also capture system audio from any app.");
   if (source === "tab")
@@ -545,15 +551,20 @@ export function SceneHint({ className }: { className?: string }) {
   );
 }
 
-/** Use the compact, click-through overlay under the webcam during interviews. */
+/** Keep the Mac overlay interactive until the user chooses click-through. */
 export function InterviewOverlayTip() {
   const { tr: t } = useTr();
-  if (!isElectron || !/\bWindows\b/.test(navigator.userAgent) || !compactFloatingSupported || !clickThroughSupported) return null;
+  if (!compactFloatingSupported || !clickThroughSupported || (!isMacDesktop && !native?.captureProtected)) return null;
+  function showOverlay() {
+    if (!isMacDesktop) return openTopmostOverlay();
+    setFloatingLayout("compact");
+    return openFloating({ nearCamera: true });
+  }
   return (
     <div data-tip="interview-overlay" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-brand/[0.06] px-3.5 py-2.5 text-[13px] leading-[1.5]">
       <PictureInPicture2 className="size-4 shrink-0 text-brand" />
       <span className="min-w-0 flex-1 basis-56 text-fg/85">
-        {t(
+        {isMacDesktop ? macShareHint(t) : t(
           "Windows 桌面版的主窗口与悬浮窗不进入共享画面。可在摄像头下方打开紧凑悬浮窗，开启鼠标穿透，边看要点边操作会议软件。",
           "The main window and floating window of the Windows Desktop App stay out of your screen share. Open a compact, click-through overlay below your webcam to glance at notes while using your meeting app.",
         )}
@@ -562,7 +573,7 @@ export function InterviewOverlayTip() {
         size="xs"
         variant="secondary"
         onClick={() =>
-          void openTopmostOverlay().catch((e) => toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open floating window")))
+          void showOverlay().catch((e) => toast.error(e instanceof Error ? e.message : t("无法打开悬浮窗", "Could not open floating window")))
         }
       >
         {t("打开置顶悬浮窗", "Open top-most overlay")}

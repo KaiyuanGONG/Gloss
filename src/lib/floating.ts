@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { splitAnswer } from "./answer-format.mjs";
 import { tr } from "./i18n";
-import { isElectron, native } from "./platform";
+import { isElectron, isMacDesktop, native } from "./platform";
 import { useGlossStore, type AnswerCard } from "./store";
 
 // The floating window stays on top of the meeting app. In Chrome / Edge it is
@@ -148,9 +148,10 @@ function resetClickThrough() {
 if (clickThroughSupported) native?.onFloatingMouseRestored?.(resetClickThrough);
 
 function warnClickThrough() {
+  const key = isMacDesktop ? "⌘⌥⇧T" : "Ctrl+Alt+Shift+T";
   toast.error(tr(
-    "Ctrl+Alt+Shift+T 被占用或不可用，未开启鼠标穿透。请释放快捷键后重启 Gloss。",
-    "Ctrl+Alt+Shift+T is in use or unavailable. Click-through is off. Free the shortcut and restart Gloss.",
+    `${key} 被占用或不可用，未开启鼠标穿透。请释放快捷键后重启 Gloss。`,
+    `${key} is in use or unavailable. Click-through is off. Free the shortcut and restart Gloss.`,
   ));
 }
 
@@ -162,7 +163,7 @@ export async function setClickThrough(on: boolean) {
     const enabled = await native.setClickThrough(on);
     if (request !== mouseRequest || useFloating.getState().win !== win) return;
     // Older desktop shells only support a manual toggle, without a reply.
-    if (!(enabled ?? on)) {
+    if (!(enabled ?? (!isMacDesktop && on))) {
       resetClickThrough();
       if (on) warnClickThrough();
       return;

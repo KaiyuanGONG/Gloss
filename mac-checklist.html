@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Gloss Preview · 1.2.5 R8 · Mac</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--text:#142734;--sub:#526676;--line:#dce4e7;--green:#006451;--blue:#125cbf}
+body{margin:0;color:var(--text);background:#f4f6f7;font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(920px,94%);margin:26px auto 60px}
+header,.row,.tools,.hint,.step,.summary{display:flex;align-items:center;gap:12px}
+header,.row{justify-content:space-between}
+.brand{font-size:17px;font-weight:650;letter-spacing:-.3px}.brand svg{vertical-align:middle;margin-right:10px}
+h1,h2,p{margin:0}h1{font-size:clamp(28px,5vw,43px);line-height:1.2;letter-spacing:-1.3px;margin:17px 0 10px}
+h2{font-size:20px;letter-spacing:-.4px}small,.muted,.step p{color:var(--sub)}
+header{flex-wrap:wrap}
+.languages{display:inline-flex;gap:2px;padding:3px;border:1px solid #c6d3db;border-radius:12px;background:white}
+.languages button{padding:5px 12px;border:0;border-radius:8px;font-size:14px}
+.languages button[aria-pressed=true]{background:var(--green);color:white}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:3px}
+.tools a{display:inline-flex;align-items:center;font-size:14px;font-weight:600;min-height:40px;padding:6px 12px;background:#eff5f5;color:var(--green);border-radius:9px;text-decoration:none}
+.tools a.primary{background:var(--green);color:white}
+.tools a:hover{box-shadow:inset 0 0 0 1px var(--green)}
+section[id],details[id]{scroll-margin-top:16px}
+section>details{background:#f8fafb;font-size:14px;padding:10px 14px}
+#diagnostic{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+#quick>label{margin-top:12px}
+#parsed:empty{display:none}
+#parsed{font-size:14px;color:var(--green)}
+@media(max-width:500px){.jump a{flex-grow:1;justify-content:center}.tools a{padding:7px 10px}.languages button{padding:5px 9px}}
+header small{margin-left:7px;letter-spacing:.2px}
+section,details{margin-top:16px;border:1px solid var(--line);border-radius:16px;background:white;padding:22px 26px}
+details{padding:16px 26px}summary{cursor:pointer;font-weight:650}
+details p,section>p{margin-top:8px}
+button,input,textarea,select{font:inherit;color:inherit;background:white;border:1px solid #c6d3db;border-radius:9px;padding:8px 11px;min-width:0}
+button,select{cursor:pointer;font-weight:550}button:hover,select:hover{border-color:var(--green)}button.primary{background:var(--green);border-color:var(--green);color:white}
+:focus-visible{outline:3px solid #77affd;outline-offset:3px}
+.hint{background:#fff7e7;color:#714403;margin-top:14px;padding:12px 16px;border-radius:12px;font-size:14px}
+section.hero{padding:26px;background:#fff;border-top:4px solid var(--green)}
+.hero small,.summary{color:var(--green);font-weight:600}
+.tools,.summary{flex-wrap:wrap}.tools{margin-top:12px;gap:8px}
+.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:15px}
+label{display:block;font-size:14px;font-weight:550}.fields select{width:100%;margin-top:5px}input,textarea{width:100%;margin-top:5px;font-weight:400}
+textarea{resize:vertical;min-height:75px}
+.step{justify-content:space-between;padding:18px 0;border-top:1px solid var(--line);align-items:flex-start;gap:16px}
+.step:last-child{padding-bottom:0}.step p{margin-top:3px;font-size:14px}.step strong{font-size:16px}.step select{min-width:116px;max-width:100%}
+.step select[data-value="1"]{color:#006451;background:#edf9f3;border-color:#96d6bd}
+.step select[data-value="2"]{color:#a12722;background:#fff2ee;border-color:#eca7a1}
+.step select[data-value="3"]{color:#62538e;background:#f4f0ff}
+.num{font:600 13px ui-monospace,monospace;letter-spacing:1px;color:var(--green);margin-right:9px}
+.step .main{flex:1}
+progress{width:100%;height:9px;accent-color:var(--green);display:block;margin:13px 0 18px}
+#report{background:#f7f9fa;min-height:158px;font-size:14px}
+#message,#playing{color:var(--green);font-size:14px}
+footer{text-align:center;margin:20px 0;color:var(--sub);font-size:13px}
+@media(max-width:620px){main{margin-top:15px}section,section.hero,details{padding:17px}header small{display:none}.fields{grid-template-columns:1fr}.step{flex-direction:column;gap:8px}.step select{width:100%}.row{flex-wrap:wrap;gap:4px}.tools button{font-size:14px}.hero p{font-size:14px}h2{font-size:18px}}
+@media print{body{background:white}main{width:auto}button,progress,details,footer,.tools{display:none}.step,section{break-inside:avoid}section{padding:10px}textarea{height:auto}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Gloss"><title>Gloss</title><rect width="32" height="32" rx="7.2" fill="#1C1C1E"/><g transform="translate(2.9 4.6) scale(0.82)"><path d="M3 3.5 L4.2 11.2 Q9.25 4.8 16 11.2" fill="none" stroke="#0A84FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M29 3.5 L27.8 11.2 Q22.75 4.8 16 11.2" fill="none" stroke="#FF9F0A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.21 14.98 A4.6 4.6 0 1 0 13.85 18.5" fill="none" stroke="#0A84FF" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><line x1="10.45" y1="18.5" x2="13.85" y2="18.5" fill="none" stroke="#0A84FF" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="22.75" cy="18.5" r="5.85" fill="#FF9F0A"/><path d="M14.2 21.7 L17.8 21.7 L16 25.1 Z" fill="#F2F2F4" stroke="#F2F2F4" stroke-width="1.2" stroke-linejoin="round"/></g></svg>Gloss <small>Preview · 1.2.5 R8</small></div><div class="languages" role="group" aria-label="中文 / English"><button lang="zh-CN" id="zh" aria-pressed="true">中文</button><button lang="en" id="en" aria-pressed="false">English</button></div></header>
+<section class="hero">
+<small>INTEL　+　APPLE SILICON　 /　 macOS 13+</small>
+<h1 data-en="Test Gloss on your Mac">在 Mac 上试用 Gloss</h1>
+<p data-en="Start with a quick sound check. Gloss detects the Mac and macOS version. You can send the results straight away or stay for the full checklist.">先做一次收音自检。Gloss 会自动识别芯片和系统版本。测完就能反馈，也可以继续做完整测试。</p>
+<div class="tools jump"><a href="#setup" data-en="1　Open the app">1　打开应用</a><a href="#sound" data-en="2　Check audio">2　测试收音</a><a href="#quick" data-en="3　Send feedback">3　整理反馈</a></div>
+</section>
+<section id="setup">
+<h2 data-en="1　Open Gloss Preview">1　打开 Gloss Preview</h2>
+<p data-en="Unzip with a double-click in Finder. Drag Gloss Preview.app to Applications, then open it there. Keep this page open in Safari. No Terminal, account or developer tools needed.">在访达双击解压 ZIP，把 Gloss Preview.app 拖到「应用程序」，从那里打开。请在 Safari 中保留此页面。不需要终端、账号或开发工具。</p>
+<p class="muted" data-en="Already have a copy? Quit it with ⌘Q and keep it separate. If the app cannot start, check Apple menu → About This Mac. Versions before macOS 13 cannot run it.">已有同名应用时先按 ⌘Q 退出，保留原件，分开放置。若无法打开，在苹果菜单 →「关于本机」查看系统版本。低于 macOS 13 无法运行。</p>
+<div class="hint" data-en="This private build is ad-hoc signed and has no Apple notarization. Only open a copy you trust. Stop if macOS reports damage, malware or harm. Send the exact warning after removing personal details.">这是临时签名、未经 Apple 公证的内测包。请只打开来源可信的副本。若提示「已损坏」、恶意软件或会损害电脑，立即停止，反馈已脱敏的提示原文。</div>
+<details id="gate">
+<summary data-en="macOS cannot verify the developer or the app">提示「无法验证开发者」或「Apple 无法验证」</summary>
+<p data-en="Only if you trust the sender and have confirmed the file, try opening it once. In System Settings → Privacy &amp; Security, find Gloss Preview and choose Open Anyway. Confirm for this app alone.">仅当你信任发送者并已确认文件来源时，先尝试打开一次，再到「系统设置 → 隐私与安全性」找到 Gloss Preview，点「仍要打开」，只确认此应用。</p>
+<p data-en="If this option is missing, the device is managed, or the warning changes to damage or malware, stop. Keep system protection enabled.">若没有这个选项、设备受单位管理，或提示变为损坏或恶意软件，请停下。保持系统安全防护开启。</p>
+<a id="apple" href="https://support.apple.com/zh-cn/102445" target="_blank" rel="noopener noreferrer" data-en="Read Apple's guidance (opens online)">查看 Apple 官方说明（联网打开）</a>
+</details>
+</section>
+<section id="sound">
+<h2 data-en="2　Check audio in the app">2　在应用里测试收音</h2>
+<p data-en="First launch opens the check page automatically (reopen anytime via Gloss → Check this Mac…). Select Test microphone, allow access and read B aloud. It stops on sound or after 10 seconds.">首次打开会自动进入自检页（之后也可在菜单栏 Gloss → 检查这台 Mac… 重新打开）。点「测试麦克风」，允许权限后读出 B。收到声音后自动停止，最多持续 10 秒。</p>
+<p lang="en"><strong>B　The green bus arrives at six on Monday.</strong></p>
+<p data-en="Next, select Test computer audio. Allow screen and system audio recording if asked. Choose this Safari window, then click Play A below. Stay silent. Below macOS 14.2 you can skip this test.">再点「测试电脑声音」。按提示允许录屏和系统音频，选择这个 Safari 窗口，回到这里点「播放 A」，自己保持安静。低于 macOS 14.2 可跳过这项。</p>
+<p lang="en"><strong>A　The blue train leaves at nine on Friday.</strong></p>
+<div class="tools"><button id="play" class="primary" data-en="Play A">播放 A</button><button id="tone" data-en="Use test tones">改用测试音</button><button id="halt" data-en="Stop">停止播放</button><span id="playing" role="status"></span></div>
+<p class="muted" data-en="A uses a local English voice. If none is installed, play the tones for the level check. Tones do not test transcription. Wear headphones at a comfortable volume.">A 使用本机英语音色。没有可用音色时可改用测试音，只检查电平，不能验证字幕。请戴耳机，使用舒适的音量。</p>
+<div class="hint" data-en="Computer audio can include all apps. Close private windows and silence notifications. Use only these test sentences. Both Gloss windows may appear in a screen share.">电脑声音可能包含其他应用。关闭私人窗口和消息提醒，只用虚构测试句。共享屏幕时，主窗和悬浮窗都可能入画。</div>
+<details>
+<summary data-en="No signal or permission denied">没收到声音或权限被拒绝</summary>
+<p data-en="Use Open System Settings in the app. In Privacy &amp; Security, check Microphone and Screen &amp; System Audio Recording (Screen Recording on some versions). Follow any relaunch prompt, then retry. Silence alone does not mean access was denied.">在应用点「打开系统设置」，到「隐私与安全性」检查「麦克风」和「屏幕与系统音频录制」（部分版本称「屏幕录制」）。按提示退出重开再测。没有听到声音也可能只是静音。</p>
+</details>
+</section>
+<section id="quick">
+<h2 data-en="3　Collect your results">3　整理反馈</h2>
+<p data-en="Select Copy check results in Gloss, then paste here with ⌘V. Only the expected device and test fields are accepted. You can also fill in the details by hand.">点应用里的「复制自检结果」，再用 ⌘V 粘贴到这里。只接受规定格式的设备和测试状态。打不开应用时可手动填写。</p>
+<label><span data-en="App check result">应用自检结果</span><input id="diagnostic" autocomplete="off" spellcheck="false" maxlength="256" placeholder="Gloss 1.2.5-r8 | CPU=…"></label>
+<p id="parsed" role="status" class="muted"></p>
+<div class="fields">
+<label><span data-en="Chip">芯片</span><input id="chip" placeholder="Intel / Apple Silicon" maxlength="30" autocomplete="off"></label>
+<label>macOS<input id="os" placeholder="14.2" maxlength="30" autocomplete="off"></label>
+<label><span data-en="Meeting app / version (optional)">会议软件 / 版本（可选）</span><input id="client" placeholder="Zoom / Teams / Chrome" maxlength="50" autocomplete="off"></label>
+</div>
+<div class="tools"><a class="primary" href="#feedback" data-en="Go to feedback">直接去反馈</a><a href="#full-test" data-en="Continue full test">继续完整测试</a></div>
+</section>
+<details id="full-test">
+<summary data-en="Optional · Set up captions for a full test">可选 · 准备字幕，继续完整测试</summary>
+<p data-en="Choose Open Gloss. In Settings → Advanced → Recognition &amp; translation, choose On-device Whisper and v2. In Privacy → Local speech model, click Download and load. This first download uses the internet. Skip if you prefer.">点「进入 Gloss」。在「设置 → 高级 → 识别与翻译」选本机 Whisper、v2。在「隐私 → 本机语音模型」点「下载并加载」。第一次下载需要联网，不方便可跳过。</p>
+<p data-en="Once ready, enable privacy mode and save. Start a test meeting in English with No translation. Leave original audio saving off. A and B above are the sample lines. A check mark for sound alone does not confirm captions.">就绪后开启隐私模式并保存。新建英语测试会议，选「不翻译」，保持原音保存关闭。使用上方的 A 和 B。收到声音只表示有信号，字幕需另测。</p>
+<p data-en="For optional tests with other people, use only a private test call with their permission. A muted second device can show what others actually see. Mark unavailable tests as Skipped.">涉及其他人时，经对方同意后只用测试通话。可用另一台静音设备观察共享效果。条件不具备就选「跳过」。</p>
+</details>
+<section>
+<div class="row"><h2 data-en="Test results">逐项测试</h2><div class="summary" id="counter" aria-live="polite"></div></div>
+<progress id="progress" value="0" max="10" aria-label="Progress"></progress>
+<div id="items"></div>
+</section>
+<section id="feedback">
+<h2 data-en="Feedback">反馈</h2>
+<p class="muted" data-en="Use the second device to record which windows were visible before hiding Gloss. These observations do not imply guaranteed protection.">从第二台设备记录隐藏前实际看见的 Gloss 窗口。单次测试结果无法保证其他软件也有相同表现。</p>
+<div class="fields">
+<label><span data-en="Single window">共享单窗</span><select id="single"></select></label>
+<label><span data-en="Entire screen">共享整屏</span><select id="full"></select></label>
+<label><span data-en="After hiding Gloss">隐藏 Gloss 后</span><select id="hidden"></select></label>
+</div>
+<label style="margin-top:14px"><span data-en="First failed step, redacted error and whether retry helped">首次异常的步骤、脱敏提示和重试结果</span><textarea id="notes" maxlength="550" autocomplete="off"></textarea></label>
+<p class="muted" data-en="Do not include keys, recordings, meeting text, private links or full logs. The page does not save or send feedback. Copy it before closing or reloading.">不要填写密钥、原音、会议原文、私人链接或完整日志。页面不会保存或发送反馈，刷新或关闭前请复制。</p>
+<textarea id="report" readonly aria-label="Report" spellcheck="false"></textarea>
+<div class="tools"><button id="copy" class="primary" data-en="Copy report">复制反馈</button><span id="message" role="status"></span></div>
+</section>
+<footer>Gloss Preview · 1.2.5 R8 · Intel + Apple Silicon</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let en = !/^zh\b/i.test(navigator.language||"zh");
+const t = (zh,english) => en ? english : zh;
+const checks = [
+["安装与启动","从访达打开，自检页显示正确的芯片和系统版本。没有白屏、崩溃或自动开麦。","Launch","Launch from Finder. Check that the CPU and macOS version are correct. No blank screen, crash or automatic mic access."],
+["授权和恢复","先单独开麦。再选电脑声音，取消一次共享，再重新选择。若拒绝权限，按提示到系统设置 → 隐私与安全性授权，必要时退出重开。","Permissions","Try the mic alone. Try computer audio, cancel once and select again. After denial, recover in System Settings → Privacy & Security. Relaunch if prompted."],
+["电脑声音 A","选麦克风和电脑声音两路，播放 A。检查电平和字幕，留意静音、回声、重复。低于 macOS 14.2 可跳过，之后只测麦克风。","System input A","Select both inputs and play A. Check levels and captions for dropouts, echoes or duplicates. Below macOS 14.2 you can skip this step and use the mic alone."],
+["麦克风 B","停止播放，读 B。麦克风有电平、出现 B 的字幕。安静 10 秒后再说话，不应误报权限失败。","Microphone B","Stop playback, read B and check the mic meter and captions. Wait quietly for 10 seconds, then speak again. Silence must not be reported as a denial."],
+["中断与重连","另开一个无敏感内容的窗口，选择共享后再关闭它，或断开外接麦克风。保留此清单窗口。观察另一路是否继续，按提示补选或重新连接。没有可用设备时选「跳过」。","Reconnect","Close a separate shared test window or disconnect an external mic. Keep this checklist open. The healthy input should continue. Retry the lost input. Skip if unavailable."],
+["字幕跟随与回看","连续说几段话，超过一屏后往上翻。新字幕不应抢回位置。点「回到最新」，切换应用再返回，确认继续跟随。","Caption follow","Fill more than one screen. Review earlier lines while speaking. Stay in place until you select Jump to latest. Switch apps and back and check follow resumes."],
+["悬浮窗与快捷键","全屏并切换桌面，试 ⌘⌥⇧G 开关悬浮窗、⌘⌥⇧A 抓屏解题、⌘⌥⇧D 切换思路/代码/字幕、⌘⌥⇧T 切换穿透。若恢复键被占用，穿透应禁用。必要时用 Gloss 菜单「恢复悬浮窗鼠标操作」。","Floating window and shortcuts","Switch Spaces in full screen. Test ⌘⌥⇧G (overlay), ⌘⌥⇧A (solve from screen), ⌘⌥⇧D (cycle layers) and ⌘⌥⇧T (click-through). Click-through should be disabled on key conflict. Use Restore floating window interaction from the Gloss menu if needed."],
+["对方视角与隐藏","用会议软件共享单窗、整屏，再按 ⌘⌥⇧B 隐藏。另一台设备观察并在下方记录。快捷键冲突可用「更多」隐藏、点 Dock 恢复。隐藏期间仍在收音。","Remote view and hide","In the meeting app share a window, then a display. Hide Gloss with ⌘⌥⇧B. Record the second device’s view below. Try More to hide and Dock to restore. Hiding keeps audio running."],
+["暂停与结束","读完最后一句再暂停，确认末句保留、系统采集指示消失。恢复后说一句新话，再结束测试会议。","Pause and end","Pause after a full sentence. Check the final line and that capture indicators stop. Resume, say one new sentence and end the meeting."],
+["重开和保存","退出再打开测试记录。核对顺序、末句、重复和原音保存。未主动保存原音时，应没有可回放的原音。","Reopen","Quit and reopen the saved test meeting. Check ordering, final line and duplicates. With audio saving off, there should be no recording to replay."],
+["可选 · 本机读屏","已有本机 PaddleOCR 模型时，只选清单窗口，检查能否读出 A 和 B。缺少模型可跳过，无需为本次测试关闭隐私模式。","Optional · Screen text","With PaddleOCR already available, select only this guide and look for A and B. Skip if no model is available. Leave privacy mode on."],
+["可选 · 本机语音与说话人","有语音包时试播一句。有可用的说话人模型时，用两段虚构对话检查区分结果。缺少模型可跳过，请在备注中分开记录。","Optional · Speech and speakers","If available, play one line using the on-device voice pack. With a speaker model, try two speakers reading test lines. Note results separately. Skip unavailable features."],
+["可选 · 手机扫码副屏","在同一局域网点顶部手机图标，选网卡后用手机扫码并在桌面批准连接，检查实时字幕与提词翻页。首次打开自签 HTTPS 需核对指纹。网络隔离或不便联网时选「跳过」。","Optional · Phone companion","On the same Wi-Fi, open Companion in the top bar, pick an interface, scan the QR code on your phone and approve on Mac. Check live captions and cue paging. Verify the certificate fingerprint on first HTTPS prompt. Skip on isolated networks."]
+];
+const labels = () => en ? ["Untested","Pass","Issue","Skipped"] : ["未测","通过","异常","跳过"];
+const views = () => en ? ["Untested","Neither","Main only","Floating only","Both","Unclear"] : ["未观察","都不可见","仅主窗","仅悬浮窗","都可见","不确定"];
+const share = ["single","full","hidden"];
+const statuses = checks.map((c,i) => {
+  const block = document.createElement('div');
+  block.className = 'step';
+  block.innerHTML = '<div class="main"><strong><span class="num">'+String(i+1).padStart(2,'0')+'</span><span></span></strong><p></p></div><select></select>';
+  $('items').append(block);
+  return block.querySelector('select');
+});
+function options(s,choices) {
+  const index = Math.max(0,s.selectedIndex);
+  s.replaceChildren(...choices.map((v,i)=>new Option(v,String(i))));
+  s.selectedIndex = index;
+}
+function render(){
+  document.documentElement.lang=en?'en':'zh-CN';
+  $('zh').setAttribute('aria-pressed',String(!en));
+  $('en').setAttribute('aria-pressed',String(en));
+  $('progress').setAttribute('aria-label',t("测试进度","Progress"));
+  $('report').setAttribute('aria-label',t("反馈内容","Report"));
+  $('apple').href='https://support.apple.com/'+(en?'en-us':'zh-cn')+'/102445';
+  document.querySelectorAll('[data-en]').forEach(node=>{
+    if(!node.dataset.zh) node.dataset.zh=node.textContent;
+    node.textContent=t(node.dataset.zh,node.dataset.en);
+  });
+  statuses.forEach((s,i)=>{
+    const row=s.closest('.step'), c=checks[i], name=t(c[0],c[2]);
+    row.querySelector('strong span:last-child').textContent=name;
+    row.querySelector('p').textContent=t(c[1],c[3]);
+    s.setAttribute('aria-label',name);
+    options(s,labels());
+  });
+  share.forEach(id=>options($(id),views()));
+  describeCheck();
+  update();
+}
+function update(){
+  const n=statuses.filter(s=>s.selectedIndex>0).length;
+  const count=i=>statuses.filter(s=>s.selectedIndex===i).length;
+  const totals=[1,2,3].map(i=>labels()[i]+' '+count(i)).join(' · ');
+  $('counter').textContent=n+' / '+checks.length+'　'+totals;
+  $('progress').value=n;
+  $('progress').max=checks.length;
+  const lines=['Gloss Preview 1.2.5 R8 · Mac',
+    ['chip','os','client'].map(id=>$(id).value.trim()||'—').join(' / '),totals];
+  if(diagnostic) lines.push(diagnostic);
+  statuses.forEach((s,i)=>{
+    s.dataset.value=s.value;
+    lines.push((i+1)+'. '+t(checks[i][0],checks[i][2])+'　'+labels()[s.selectedIndex]);
+  });
+  lines.push(share.map((id,i)=>t(['单窗','整屏','隐藏后'][i],['Window','Display','Hidden'][i])+' '+views()[$(id).selectedIndex]).join(' / '));
+  if($('notes').value.trim()) lines.push($('notes').value.trim());
+  $('report').value=lines.join('\n');
+  $('message').textContent='';
+}
+async function copy(id,out){
+  const target=$(id);
+  try{
+    await navigator.clipboard.writeText(target.value||target.textContent);
+    $(out).textContent=t('已复制','Copied');
+  }catch{
+    if(target.select)target.select();
+    else {
+      const r=document.createRange();r.selectNodeContents(target);
+      window.getSelection().removeAllRanges();window.getSelection().addRange(r);
+    }
+    $(out).textContent=t('已选中，按 ⌘C 复制','Selected. Press ⌘C.');
+  }
+}
+let diagnostic='';
+const signature=/^Gloss 1\.2\.5-r8 \| CPU=(x64|arm64|unknown) \| macOS=(\d{1,2}\.\d{1,2}(?:\.\d{1,3})?|unknown) \| Rosetta=([01]) \| Sherpa=(ok|failed|unknown) \| Canvas=(ok|failed|unknown) \| Mic=(idle|signal|quiet|denied|missing|ended|cancelled|error) \| System=(idle|signal|quiet|denied|missing|ended|cancelled|error)$/;
+function describeCheck(){
+  const raw=$('diagnostic').value.trim(), data=signature.exec(raw);
+  if(!data) {
+    $('parsed').textContent=raw?t("格式不匹配，这段内容不会写进反馈。请重新复制自检结果。","Unrecognized format. This text is omitted from feedback. Copy the check result again."):"";
+    return;
+  }
+  const [major,minor]=data[2].split('.').map(Number);
+  const old=major<14 || (major===14&&minor<2);
+  const values={
+    idle:t("未测","untested"),signal:t("收到声音","signal detected"),quiet:t("安静","quiet"),denied:t("未获授权","access denied"),
+    missing:t("缺少音轨","no track"),ended:t("已中断","disconnected"),cancelled:t("已取消","cancelled"),error:t("未完成","incomplete")
+  };
+  $('parsed').textContent=[
+    data[4]==='ok'&&data[5]==='ok'?t("组件已载入","Components loaded"):t("请反馈组件状态","Please report the component status"),
+    t("麦克风","Microphone")+' · '+values[data[6]],t("电脑声音","Computer audio")+' · '+values[data[7]],
+    old?t("电脑声音可跳过","Computer audio is optional"):""
+  ].filter(Boolean).join("　/　");
+}
+function readCheck(){
+  const raw=$('diagnostic').value.trim(), data=signature.exec(raw);
+  if(diagnostic){$('chip').value=$('os').value=''}
+  diagnostic=data?raw:"";
+  if(data){
+    $('chip').value=data[3]==='1'?'Apple Silicon (Rosetta)':data[1]==='x64'?'Intel':data[1]==='arm64'?'Apple Silicon':'';
+    $('os').value=data[2]==='unknown'?'':data[2];
+  }
+  describeCheck();
+}
+$('diagnostic').addEventListener('input',readCheck);
+$('diagnostic').addEventListener('change',readCheck);
+$('en').onclick=()=>{en=true;render()};
+$('zh').onclick=()=>{en=false;render()};
+document.querySelector('[href="#full-test"]').addEventListener('click',()=>{$('full-test').open=true});
+$('copy').onclick=()=>copy('report','message');
+document.addEventListener('input',update);
+document.addEventListener('change',update);
+let speaker=null,tone=null;
+function stop(){
+  if(speaker){speaker.onstart=speaker.onend=speaker.onerror=null;window.speechSynthesis?.cancel();speaker=null}
+  if(tone){tone.close().catch(()=>{});tone=null}
+  $('playing').textContent='';
+}
+$('halt').onclick=stop;
+$('play').onclick=()=>{
+  stop();
+  const synth=window.speechSynthesis;
+  const voice=synth?.getVoices().find(v=>v.localService && /^en(?:[-_]|$)/i.test(v.lang));
+  const fallback=()=>{$('playing').textContent=t('没有可用音色，请改用测试音。','No local voice. Try the test tones.')};
+  if(!voice || !window.SpeechSynthesisUtterance)return fallback();
+  const line=new SpeechSynthesisUtterance('The blue train leaves at nine on Friday.');
+  speaker=line;
+  line.voice=voice;line.lang=voice.lang;line.rate=.88;
+  line.onstart=()=>{$('playing').textContent=t('正在播放 A','Playing A')};
+  line.onend=()=>{$('playing').textContent=t('A 已播放完毕','Finished playing A');speaker=null};
+  line.onerror=fallback;
+  try{synth.speak(line)}catch{fallback()}
+};
+$('tone').onclick=async()=>{
+  stop();
+  try{
+    const audio=new AudioContext();
+    tone=audio;
+    await audio.resume();
+    if(tone!==audio)return;
+    $('playing').textContent=t("正在播放三声测试音","Playing three tones");
+    [330,392,494].forEach((frequency,i)=>{
+      const osc=audio.createOscillator(),gain=audio.createGain(),start=audio.currentTime+.05+i*.72;
+      osc.frequency.value=frequency;
+      osc.connect(gain);gain.connect(audio.destination);
+      gain.gain.setValueAtTime(0,start);
+      gain.gain.linearRampToValueAtTime(.055,start+.04);
+      gain.gain.setValueAtTime(.055,start+.46);
+      gain.gain.linearRampToValueAtTime(0,start+.52);
+      osc.start(start);osc.stop(start+.55);
+      if(i===2)osc.onended=()=>{if(tone===audio){stop();$('playing').textContent=t("测试音已结束","Tones finished")}};
+    });
+  }catch{stop();$('playing').textContent=t("请改播离线音频。","Play an offline audio clip instead.")}
+};
+window.addEventListener('pagehide',stop);
+render();
+</script>
+</body>
+</html>

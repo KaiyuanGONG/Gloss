@@ -10,6 +10,7 @@ import {
   CircleHelp,
   Download,
   Ellipsis,
+  EyeOff,
   LibraryBig,
   FileText,
   Images,
@@ -40,16 +41,17 @@ import { Segmented } from "@/components/ui/segmented";
 import { SmoothWidth } from "@/components/ui/smooth-width";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useActions } from "@/hooks/meeting-context";
-import { useMediaQuery } from "@/hooks/use-shortcuts";
+import { useMediaQuery, useUnavailableShortcuts } from "@/hooks/use-shortcuts";
 import { formatCost } from "@/lib/ai";
 import { useAppearance } from "@/lib/appearance";
+import { macHideHint, macKey, macShareHint } from "@/lib/desktop-ui";
 import { downloadText, meetingMarkdown } from "@/lib/export";
 import { floatingSupported, toggleFloating, useFloating } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
 import { activeGlossaryEntries } from "@/lib/glossary.mjs";
 import { langLabel } from "@/lib/languages.mjs";
 import { estimateTokens } from "@/lib/memory.mjs";
-import { isElectron } from "@/lib/platform";
+import { isElectron, isMacDesktop, native } from "@/lib/platform";
 import { presetLabel } from "@/lib/scenes.mjs";
 import { openSettings, showLibrary, showMeeting, showScreens, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -317,7 +319,7 @@ function UsageSummary() {
 function ShareHelp() {
   const [open, setOpen] = useState(false);
   const { tr: t } = useTr();
-  const isWindowsDesktop = isElectron && /\bWindows\b/.test(navigator.userAgent);
+  const unavailable = useUnavailableShortcuts();
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger>
@@ -334,14 +336,18 @@ function ShareHelp() {
         <div className="grid gap-2 px-3 py-2.5 text-[13px] leading-relaxed text-muted">
           <p className="text-[15px] font-semibold text-fg">{t("怎么共享最合适", "How best to share")}</p>
           <p>{t("只需共享画面时，可选择会议软件的窗口或网页会议的标签页。", "To share only the picture, choose the meeting app's window or the browser tab with the meeting.")}</p>
-          <p>{isElectron
+          <p>{isMacDesktop
+            ? t("收录电脑声音时，请允许 macOS 录制系统音频。选择单个窗口也可能收录其他应用的声音。", "Allow system audio recording on macOS to capture computer audio. Selecting a window may still include audio from other apps.")
+            : isElectron
             ? t("在 Gloss 选择会议窗口或屏幕，电脑播放的声音会一起收录。", "Choose the meeting window or screen in Gloss. Audio playing on the computer is included.")
             : t("需要声音时，在浏览器的共享选择框里选会议标签页或可分享系统音频的屏幕，勾选同时分享音频。", "For audio, choose the meeting tab or a screen that offers system audio in the browser picker, then enable audio sharing.")}</p>
           <p>{t("选好共享来源后可以框出幻灯片。会中点「改读屏范围」可以重选。", "After choosing a source, mark the slide area. Use Change area during the meeting to select it again.")}</p>
           <p>{t("画面停稳约 1 秒后识别；连续变化的视频和摄像头画面会被忽略，只有 Gloss 自己的界面时会自动跳过。", "A screen is read after it holds still for about a second; video and camera feeds are ignored, and a screen showing only Gloss is skipped.")}</p>
           <p className="flex items-start gap-1.5 text-fg/80">
             <Info className="mt-0.5 size-3.5 shrink-0" />
-            {isWindowsDesktop
+            {isMacDesktop
+              ? <span>{macShareHint(t)} {macHideHint(t, unavailable)}</span>
+              : isElectron && native?.captureProtected
               ? t("Windows 桌面版支持共享屏幕防入画，主窗口与悬浮窗均不进入共享画面（Windows 10 2004 及以上）。", "In the Windows Desktop App, the main window and floating window stay out of your screen share (Windows 10 version 2004 and later).")
               : t("共享屏幕防入画仅适用于 Windows 桌面版。在线网页版（PWA）共享整屏时，悬浮窗会进入共享画面。", "Screen share exclusion is available only in the Windows Desktop App. Sharing your entire screen in the Web App (PWA) includes the floating window.")}
           </p>
@@ -436,6 +442,7 @@ export function TopBar({
   const sample = useGlossStore((s) => s.sample);
   const library = useGlossStore((s) => s.view === "library");
   const floating = useFloating((s) => !!s.win);
+  const unavailable = useUnavailableShortcuts();
   const narrow = !useMediaQuery("(min-width: 480px)");
   const busy = listening || starting;
   const onReadyScreen = !library && !hasContent && !busy && !audioOnly && !draining;
@@ -536,6 +543,7 @@ export function TopBar({
   );
   const floatingButton = canFloat && (
     <BarButton label={floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
+      tip={isMacDesktop && !floating ? macShareHint(t) : undefined}
       icon={<PictureInPicture2 />} aria-pressed={floating} onClick={toggleFloatingWindow} />
   );
   // The library and a replay have no live meeting to share a screen with or start.
@@ -578,6 +586,13 @@ export function TopBar({
         <TooltipContent>{t("更多", "More")}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="min-w-64">
+        {isMacDesktop && native?.hideWindows && (
+          <DropdownMenuItem onSelect={() => native?.hideWindows?.()} title={macHideHint(t, unavailable)}>
+            <EyeOff />
+            {t("隐藏 Gloss", "Hide Gloss")}
+            <span className={hint}>{macKey("hide", unavailable) ?? t("点程序坞恢复", "Restore from Dock")}</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => useAppearance.getState().set({ uiLang: lang === "en" ? "zh" : "en" })}>
           <Languages />
           {t("界面语言 · English", "Interface language · 中文")}

@@ -33,7 +33,7 @@ import { activeGlossaryEntries } from "@/lib/glossary.mjs";
 import { useTr } from "@/lib/i18n";
 import { langLabel } from "@/lib/languages.mjs";
 import { presetConfigOptions, presetSessionOptions } from "@/lib/meeting-preset-client";
-import { screenCaptureSupported } from "@/lib/platform";
+import { isMacDesktop, screenCaptureSupported } from "@/lib/platform";
 import { backgroundCopy, documentsHint, normalizeScene, sceneDefaults, SCENES } from "@/lib/scenes.mjs";
 import { useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -615,7 +615,9 @@ function Documents() {
             void navigator.clipboard
               .readText()
               .then(addText)
-              .catch(() => toast.message(t("读不到剪贴板。点一下上面的框，再按 Ctrl+V。", "The clipboard could not be read. Click the box above, then press Ctrl+V.")))
+              .catch(() => toast.message(isMacDesktop
+                ? t("读不到剪贴板。点一下上面的框，再按 ⌘V。", "Click the box above and press ⌘V to paste.")
+                : t("读不到剪贴板。点一下上面的框，再按 Ctrl+V。", "The clipboard could not be read. Click the box above, then press Ctrl+V.")))
           }
         >
           <ClipboardPaste className="size-4" />

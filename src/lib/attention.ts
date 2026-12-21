@@ -1,6 +1,6 @@
 import { openFloating, useFloating } from "./floating";
 import { tr } from "./i18n";
-import { isElectron, native } from "./platform";
+import { isElectron, isMacDesktop, native } from "./platform";
 import { useGlossStore, type Alert } from "./store";
 
 let audio: AudioContext | null = null;
@@ -51,7 +51,7 @@ export function flashTitle(text: string) {
 /**
  * Someone turned to the user: the floating window flashes and shows the
  * answer, the title blinks, and the desktop app flashes its taskbar button
- * (opening the floating window, without taking focus, if it was closed).
+ * (on macOS, only the user may open the floating window).
  */
 export function raiseAlert(alert: Alert) {
   const store = useGlossStore.getState();
@@ -63,6 +63,6 @@ export function raiseAlert(alert: Alert) {
       : tr("有人在问你", "Question for you"),
   );
   native?.attention?.();
-  if (isElectron && !useFloating.getState().win)
+  if (isElectron && !isMacDesktop && !useFloating.getState().win)
     void openFloating().catch(() => {});
 }

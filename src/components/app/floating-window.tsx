@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Contrast,
+  EyeOff,
   ListChecks,
   Maximize2,
   Minimize2,
@@ -23,6 +24,8 @@ import { TermText } from "./term-text";
 import { StatusPill } from "./top-bar";
 import { Segmented } from "@/components/ui/segmented";
 import { useActions } from "@/hooks/meeting-context";
+import { useUnavailableShortcuts } from "@/hooks/use-shortcuts";
+import { macClicksHint, macHideHint, macKey, macShareHint } from "@/lib/desktop-ui";
 import {
   clickThroughSupported,
   compactFloatingSupported,
@@ -37,7 +40,7 @@ import {
   useFloating,
 } from "@/lib/floating";
 import { useTr } from "@/lib/i18n";
-import { isElectron } from "@/lib/platform";
+import { isElectron, isMacDesktop, native } from "@/lib/platform";
 import { formatSpeakerDisplay } from "@/lib/speech/speaker-cluster.mjs";
 import { currentScreen, meetingStarted, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -145,8 +148,10 @@ function Captions() {
 
 function FloatingHeader({ onStart, compact = false }: { onStart: () => void; compact?: boolean }) {
   const { tr: t } = useTr();
+  const unavailable = useUnavailableShortcuts();
   const busy = useGlossStore((s) => s.listening || s.starting);
   const clickThrough = useFloating((s) => s.clickThrough);
+  const clickThroughBlocked = isMacDesktop && !macKey("clickthrough", unavailable);
   const opacity = useFloating((s) => s.opacity);
   const compactHeightLocked = useFloating((s) => s.compactHeightLocked);
   const layoutLabel = compact ? t("切换到完整视图", "Switch to full view") : t("切换到紧凑视图", "Switch to compact view");
@@ -201,12 +206,16 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
               <button
                 type="button"
                 onClick={() => setClickThrough(true)}
+                disabled={clickThroughBlocked}
                 aria-label={t("鼠标穿透", "Click-through")}
-                title={t(
+                title={clickThroughBlocked ? t(
+                  "恢复操作的快捷键不可用，已禁用鼠标穿透。请释放 ⌘⌥⇧T 后重启 Gloss。",
+                  "Click-through is disabled because its recovery shortcut is unavailable. Free ⌘⌥⇧T and restart Gloss.",
+                ) : isMacDesktop ? macClicksHint(t, unavailable) : t(
                   "鼠标穿透：点击会落到下面的会议窗口。需要拖动或调整大小时按 Ctrl+Alt+Shift+T 恢复操作",
                   "Click-through: clicks pass to the window below. Press Ctrl+Alt+Shift+T to restore interaction when moving or resizing",
                 )}
-                className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <MousePointerClick className="size-4" />
               </button>
@@ -244,9 +253,24 @@ function FloatingHeader({ onStart, compact = false }: { onStart: () => void; com
           </button>
         </div>
       </header>
+      {isMacDesktop && !clickThrough && (
+        <div data-share-warning className="flex shrink-0 items-center justify-between gap-2 bg-warn/[0.08] px-2.5 text-[12px] leading-4 text-warn">
+          <span title={macShareHint(t)}>{t("共享整屏时，别人可能看到此窗口", "This window may appear in screen shares")}</span>
+          {native?.hideWindows && (
+            <button type="button" className="no-drag inline-flex min-h-7 shrink-0 items-center gap-1 font-medium hover:underline"
+              onClick={() => native?.hideWindows?.()} title={macHideHint(t, unavailable)}>
+              <EyeOff className="size-3.5" />
+              {t("隐藏 Gloss", "Hide Gloss")}
+              <span className="hidden min-[440px]:inline">{macKey("hide", unavailable)}</span>
+            </button>
+          )}
+        </div>
+      )}
       {clickThrough && (
         <p data-click-through-banner className="shrink-0 bg-brand/10 px-3 py-1 text-center text-[13px] text-brand">
-          {t("鼠标穿透中 · 需要拖动或调整大小时按 Ctrl+Alt+Shift+T 恢复操作", "Click-through active · Press Ctrl+Alt+Shift+T to restore interaction when moving or resizing")}
+          {isMacDesktop
+            ? <>{t("鼠标穿透中 · ", "Click-through active · ")}{macClicksHint(t, unavailable)}</>
+            : t("鼠标穿透中 · 需要拖动或调整大小时按 Ctrl+Alt+Shift+T 恢复操作", "Click-through active · Press Ctrl+Alt+Shift+T to restore interaction when moving or resizing")}
         </p>
       )}
     </>

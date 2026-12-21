@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type InviteUsage, type Provider } from "@/lib/ai";
 import type { RouteEnv } from "@/lib/data-routes.mjs";
-import { isElectron } from "@/lib/platform";
+import { isElectron, isMacDesktop } from "@/lib/platform";
 import { refreshInvitationSearch } from "@/lib/search-client";
 import { speechSupported } from "@/lib/speech";
 import { useGlossStore } from "@/lib/store";
@@ -30,6 +30,7 @@ export function useRouteEnv(): RouteEnv {
     source,
     browserSpeech: speechSupported(),
     desktop: isElectron,
+    mac: isMacDesktop,
     windows: typeof navigator !== "undefined" && /Windows NT/.test(navigator.userAgent),
     ocr,
     browserTranslator: typeof window !== "undefined" && "Translator" in window,
