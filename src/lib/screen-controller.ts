@@ -546,6 +546,7 @@ export class ScreenController {
     const update = (patch: Partial<ScreenCard>) =>
       useGlossStore.getState().updateScreen(card.id, patch);
     let raw = "";
+    let completed = false;
     try {
       const [image, thumb] = await Promise.all([
         fitInviteImage(shot.full, controller.signal).then(blobToBase64),
@@ -582,6 +583,8 @@ export class ScreenController {
             update({ raw, title, summary, points, firstTokenMs: p.firstTokenMs, model: p.model });
           }
           if (p.type === "done") {
+            completed = true;
+            if (this.assets.get(card.id) === "storing") this.setAsset(card.id, "failed");
             const parsed = parseScreen(raw);
             const timing = { totalMs: p.totalMs, model: p.model, usage: p.usage };
             if (parsed.skip) update({ status: "skipped", raw, ...timing });
@@ -599,7 +602,7 @@ export class ScreenController {
         },
         controller.signal,
       );
-      if (current() && this.assets.get(card.id) === "storing")
+      if (!completed && current() && this.assets.get(card.id) === "storing")
         throw new Error(tr("未收到截图保存确认。", "The screenshot was not confirmed as saved."));
     } catch (error) {
       if (current()) {

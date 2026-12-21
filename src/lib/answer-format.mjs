@@ -97,6 +97,22 @@ export function joinContinuation(priorRaw, nextChunk) {
   return priorRaw + nextChunk;
 }
 
+/**
+ * Join a previous truncated HTTP response with a resumed stream. Preserve exact
+ * indentation, open fences, solve layers, partial markers and mid-word splits,
+ * while separating resumed prose clauses into a fresh paragraph.
+ */
+export function continueAnswerText(priorRaw, nextStream) {
+  if (!priorRaw || !nextStream) return priorRaw + nextStream;
+  const parsed = splitAnswer(priorRaw);
+  const separateParagraph = !parsed.incomplete &&
+    parsed.format !== "solve" &&
+    !/\s$/.test(priorRaw) &&
+    !/^[\s,.;:!?，。；：！？)\]}]/.test(nextStream) &&
+    (/[.!?。！？；;”"’']$/.test(priorRaw) || /^[A-Z\p{Script=Han}]/u.test(nextStream));
+  return separateParagraph ? `${priorRaw}\n\n${nextStream}` : priorRaw + nextStream;
+}
+
 /** Omit even unlabelled fenced code from an assistant suggestion for minutes. */
 export function withoutCodeBlocks(text) {
   let prose = "";

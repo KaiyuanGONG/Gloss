@@ -594,6 +594,13 @@ export function TopBar({
             {floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
           </DropdownMenuItem>
         )}
+        {narrow && !isWebOnly && (
+          <DropdownMenuItem onSelect={() => useCompanion.setState({ open: true })}>
+            <Smartphone />
+            {t("手机副屏", "Companion")}
+            {companionConnected && <span className={hint}>{t("已连接", "Connected")}</span>}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => useGlossStore.getState().setKnowledgeOpen(true)}>
           <BookOpen />
@@ -675,7 +682,6 @@ export function TopBar({
           {badges}
           <div className="ml-auto flex shrink-0 items-center">
             <SessionButton preparing={preparing} icon />
-            {companionButton}
             {moreMenu}
             {settingsButton}
           </div>
@@ -727,7 +733,7 @@ export function TopBar({
         {!(compactTools && narrow) && floatingButton}
         {shareButton}
         {minutesButton}
-        {companionButton}
+        {!narrow && companionButton}
         {moreMenu}
         {settingsButton}
         {startButton}

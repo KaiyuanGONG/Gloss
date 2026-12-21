@@ -13,9 +13,9 @@ import { cn } from "@/lib/utils";
 // material and device details stay in the host UI, never in meeting storage.
 export const useCompanion = create(() => ({ open: false, running: false, connected: false }));
 
-type Device = { name?: string; deviceName?: string; ip?: string; address?: string; id?: string; requestId?: string };
+type Device = { name?: string; deviceName?: string; remoteIp?: string; ip?: string; address?: string; id?: string; requestId?: string };
 type Network = { name?: string; address?: string; ipv4?: string };
-type Pairing = { qrSvg?: string; expiresAt?: string | number };
+type Pairing = { qrSvg?: string | null; expiresAt?: string | number | null };
 type PairingCodeData = { qrSvg: string; expiresAt: number };
 type HostStatus = Pairing & {
   running: boolean;
@@ -36,8 +36,8 @@ type Command = "start" | "stop" | "renew" | "approve" | "disconnect";
 const host = "/api/companion/host/";
 
 function pairingCode(status: Partial<HostStatus>, previous?: PairingCodeData): PairingCodeData | undefined {
-  const svg = status.pairing?.qrSvg ?? status.qrSvg;
-  if (status.running === false || status.connected || status.connectedDevice || status.device) return;
+  const svg = status.pairing?.qrSvg !== undefined ? status.pairing.qrSvg : status.qrSvg;
+  if (status.running === false || status.connected || status.connectedDevice || status.device || svg === null) return;
   // Some hosts return the pairing secret only when starting or renewing.
   if (!svg || typeof svg !== "string") return previous;
   const expiry = status.pairing?.expiresAt ?? status.pairingExpiresAt ?? status.expiresAt;
@@ -154,10 +154,15 @@ export function CompanionDialog() {
         setCode(undefined);
         setStatus(undefined);
         useCompanion.setState({ running: false, connected: false });
+      } else if (command === "disconnect") {
+        setCode(undefined);
       } else if (command === "renew" || command === "start") {
         setCode(result ? pairingCode(result) : undefined);
       }
-      if (command === "approve") setStatus((s) => s && { ...s, pending: undefined, pendingRequest: undefined });
+      if (command === "approve") {
+        setCode(undefined);
+        setStatus((s) => s && { ...s, pending: undefined, pendingRequest: undefined });
+      }
     } catch (error) {
       setFailure(error instanceof ApiError && error.status === 404 ? "missing" : "action");
     } finally {
@@ -180,7 +185,7 @@ export function CompanionDialog() {
   const fingerprint = status?.fingerprint256 ?? status?.tlsFingerprint ?? status?.fingerprint;
   const describe = (phone?: Device) => {
     const name = phone?.deviceName || phone?.name || t("手机", "Phone");
-    const ip = phone?.ip || phone?.address;
+    const ip = phone?.remoteIp || phone?.ip || phone?.address;
     return ip ? `${name} (${ip})` : name;
   };
   const approval = running && !!requestId && (

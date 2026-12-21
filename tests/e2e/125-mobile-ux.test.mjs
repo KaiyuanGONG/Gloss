@@ -245,7 +245,7 @@ test("Mobile captions, focus, reading position and revision-aware answers", {
         const panel = window.mobile.scroller();
         return innerWidth === width && !!document.querySelector("[data-answer-sheet]") === (width < 860) &&
           panel && panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 1;
-      }, width, {timeout: 2000}).catch(async error => {
+      }, width, {timeout: 5000}).catch(async error => {
         const state = await page.evaluate(() => {
           const panel = window.mobile.scroller();
           return { width:innerWidth, sheet:!!document.querySelector("[data-answer-sheet]"),

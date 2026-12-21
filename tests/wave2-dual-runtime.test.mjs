@@ -204,7 +204,7 @@ test("the host hook projects display text, polls at 150ms and dispatches only li
   assert.equal(first.route, "/api/companion/host/snapshot");
   assert.equal(first.body.sessionEpoch, meetingId);
   assert.deepEqual(first.body.answer, { id: answer.id, reply: "Hi", detail: "Data", followups: ["Why?"], status: "streaming" });
-  assert.deepEqual(first.body.currentCue, { title: "Agenda", text: "Introduce", index: 1, total: 3 });
+  assert.deepEqual(first.body.currentCue, { title: "Agenda", text: "Introduce", index: 2, total: 3 });
   assert.deepEqual(first.body.captions, [{ en: "Hi", zh: "你好" }]);
   assert.doesNotMatch(JSON.stringify(first.body), /omit|raw|defaults|imageRequested/);
   actions = [
@@ -500,7 +500,7 @@ test("loopback host controls pairing, TLS snapshot delivery, actions, disconnect
   const sessionEpoch = meetingId;
   const snapshot = { sessionEpoch, revision: 1, captions: [{ speaker: "A", en: "Hi", zh: "你好" }],
     answer: { id: "a1", reply: "ok", detail: "details", followups: ["why?"], status: "done" },
-    currentCue: { title: "Agenda", text: "Introduce", index: 0, total: 1 } };
+    currentCue: { title: "Agenda", text: "Introduce", index: 1, total: 1 } };
   await json(host("snapshot", { ...snapshot, image: "never shared" }));
   const delivered = await phone(start, "stream", undefined, token);
   assert.deepEqual(delivered, { ...snapshot, uiLang: "zh" });

@@ -513,12 +513,14 @@ export const AnswerCard = memo(function AnswerCard({
                 question: card.question,
                 mode: card.mode ?? "reply",
                 deep: card.deep,
+                retryId: card.id,
                 // A failed card has no record of a screenshot being sent. Left
                 // unset, the retry would count as a manual question and send one.
                 attach: (card as Card & { imageRequested?: boolean }).imageRequested ?? Boolean(card.imageAttached),
                 utteranceId: card.utteranceId,
                 asker: card.typed ? "typed" : "them",
                 screenId: card.screenId,
+                excludeScreen: !card.screenId,
                 web: !!card.searchKind && card.searchKind === useGlossStore.getState().config?.search?.kind,
               })
             }

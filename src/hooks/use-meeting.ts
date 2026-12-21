@@ -63,7 +63,7 @@ import { saveMeetingAudio, saveMeetingToHistory, waitForMeeting } from "@/lib/hi
 import { screenMemoryText } from "@/lib/screen-format.mjs";
 import { questionScreen, referencesProblem, referencesVisual } from "@/lib/question-screen.mjs";
 import { classifyAnswerIntent, decideAnswerPolicy } from "@/lib/answer-policy.mjs";
-import { splitAnswer } from "@/lib/answer-format.mjs";
+import { continueAnswerText, splitAnswer } from "@/lib/answer-format.mjs";
 import { useScreenPrefs } from "@/lib/screen-prefs";
 import { captionContext, formatPreceding } from "@/lib/caption-context.mjs";
 import { recentStableLanguages, shouldDropForeignScriptClip } from "@/lib/speech-script-guard.mjs";
@@ -261,7 +261,7 @@ function companionSnapshot(store: LiveMeeting) {
     } : null,
     currentCue: cue ? {
       title: cue.title, text: cue.points.map(point => point.text).join("\n"),
-      index: cue.n - 1, total: cue.total,
+      index: cue.n, total: cue.total,
     } : null,
   };
 }
@@ -769,6 +769,7 @@ export function useMeeting() {
         store.updateUtterance(input.utteranceId, { answered: true });
       const previousText = prior?.raw ?? "";
       let requestedWeb = false;
+      let streamed = "";
       let raw = previousText;
       // Some mobile connections neither close nor deliver an SSE error. Free
       // the slot even when the transport ignores abort. A continuation can
@@ -848,6 +849,7 @@ export function useMeeting() {
           (p: StreamPacket) => {
             if (!active()) return;
             if (p.type === "reset") {
+              streamed = "";
               raw = previousText;
               store.updateAnswer(id, { raw });
             }
@@ -861,7 +863,12 @@ export function useMeeting() {
               store.updateAnswer(id, { web: { query: p.query ?? "", service: p.service ?? "", results: p.results ?? [] } });
             if (p.type === "delta") {
               if (p.delta) watch();
-              raw += p.delta ?? "";
+              streamed += p.delta ?? "";
+              raw = previousText
+                ? (typeof continueAnswerText === "function"
+                  ? continueAnswerText(previousText, streamed)
+                  : `${previousText}\n\n${streamed}`)
+                : streamed;
               store.updateAnswer(id, {
                 raw,
                 firstTokenMs: p.firstTokenMs,

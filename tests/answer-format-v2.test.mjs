@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { joinContinuation, splitAnswer, stripCitations } from "../src/lib/answer-format.mjs";
+import { continueAnswerText, joinContinuation, splitAnswer, stripCitations } from "../src/lib/answer-format.mjs";
 
 const code = [
   "```python",
@@ -123,4 +123,9 @@ test("continuation preserves partial fences, indentation, line endings and marke
     assert.equal(splitAnswer(joined).detail, code);
   }
   assert.equal(splitAnswer("---DETAIL---\n    if n:\n        ").detail, "    if n:\n        ");
+  assert.equal(continueAnswerText("---DETAIL---\n```py\nif x:\n    ", "return x"), "---DETAIL---\n```py\nif x:\n    return x");
+  assert.equal(continueAnswerText("---REPLY---\nThink.\n---DET", "AIL---\ncode"), "---REPLY---\nThink.\n---DETAIL---\ncode");
+  assert.equal(continueAnswerText("The complexity is logarith", "mic in n."), "The complexity is logarithmic in n.");
+  assert.equal(continueAnswerText("第一部分给出了合同期限。", "第二部分补充了续约条款。"), "第一部分给出了合同期限。\n\n第二部分补充了续约条款。");
+  assert.equal(continueAnswerText("First", "Second"), "First\n\nSecond");
 });

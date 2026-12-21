@@ -146,9 +146,9 @@ test("Every mode has six quick questions: three on show, three under More", () =
   assert.deepEqual(shown("general"), ["我该怎么说？", "我错过了什么？", "这页讲什么？"]);
   assert.deepEqual(shown("lecture"), ["这页讲什么？", "没听懂刚才那段", "解释术语与公式"]);
   assert.deepEqual(shown("presentation"), ["这题怎么简短答？", "这页还差哪点没讲？", "帮我顺一句过渡话"]);
-  assert.deepEqual(shown("interview"), ["按简历怎么答？", "给个项目例子", "面试官在考什么？"]);
+  assert.deepEqual(shown("interview"), ["按简历怎么答？", "给个项目例子", "看屏讲思路"]);
   assert.deepEqual(shown("business"), ["核对资料怎么回？", "拿不准怎么缓兵？", "这页数据怎么解读？"]);
-  assert.deepEqual(quickQuestions("lecture").slice(QUICK_SHOWN).map((q) => q.label[1]), ["Key takeaways so far", "How do I answer this?", "Quiz me on this"]);
+  assert.deepEqual(quickQuestions("lecture").slice(QUICK_SHOWN).map((q) => q.label[1]), ["Key takeaways so far", "Solve what's on screen", "Quiz me on this"]);
   for (const [id, list] of Object.entries(QUICK_QUESTIONS)) {
     assert.equal(list.length, 6, id);
     assert.equal(new Set(list.map((q) => q.id)).size, 6, `${id}: ids are unique`);
@@ -158,7 +158,7 @@ test("Every mode has six quick questions: three on show, three under More", () =
     }
   }
   // A lecture's box opens on Explain, but "How do I answer this?" drafts a reply.
-  assert.equal(quickQuestions("lecture").find((q) => q.label[0] === "老师问这题怎么答？").mode, "reply");
+  assert.equal(quickQuestions("lecture").find((q) => q.label[0] === "屏幕上这题怎么答？").mode, "reply");
   assert.equal(quickQuestions("lecture").filter((q) => q.mode === "reply").length, 1);
   assert.deepEqual(quickQuestions("client"), quickQuestions("business"));
   assert.ok(quickQuestions("business").find((q) => q.id === "read-slide").attach, "reading a slide sends the screen");
