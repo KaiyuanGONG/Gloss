@@ -1,4 +1,5 @@
-import { answerBudget, answerContinuation, continuationSources } from "../../server/answer-continuation.mjs";
+import { answerContinuation, continuationSources } from "../../server/answer-continuation.mjs";
+import { answerBudget } from "../lib/answer-policy.mjs";
 import {
   askParts, askSystem, briefSystem, checkpointSystem, glossarySystem, hardWordsSystem,
   historySystem, screenSystem, screenUser, slideText, translationMessages,
@@ -42,6 +43,7 @@ const buildAskParts = askParts as unknown as (input: {
 const buildAskSystem = askSystem as unknown as (input: {
   mode: string; userLang: string; meetingLang: string; names?: string[]; scene?: string; sceneId?: string;
   replyStyle?: AiConfig["replyStyle"]; quick?: boolean; web?: boolean; slide?: boolean;
+  intent: "grounded" | "solve" | "mixed";
 }) => string;
 
 const ASKER = new Map([
@@ -152,6 +154,7 @@ export function createAiRoutes({
     const deep = body.deep === true;
     const role = deep ? "deep" : "answer";
     const mode = body.mode === "explain" || body.mode === "addressed" ? body.mode : "reply";
+    const intent = body.intent === "solve" || body.intent === "mixed" ? body.intent : "grounded";
     const entries = parseMemory(body.memory);
     const notes = parseNotes(body.notes);
     const speech = entries.filter(entry => entry.kind === "speech");
@@ -214,9 +217,10 @@ export function createAiRoutes({
         }
       }
     }
+    if (image && screen && !screen.text) screen.text = "(live screenshot attached; summary pending)";
     const slide = config.scene === "presentation" ? cleanSlide(body.slide) : null;
     const system = buildAskSystem({
-      mode, quick: !deep, userLang: config.targetLang, meetingLang: config.meetingLang,
+      mode, intent, quick: !deep, userLang: config.targetLang, meetingLang: config.meetingLang,
       names: config.myNames, scene: sceneText(config.scene), sceneId: config.scene, replyStyle: config.replyStyle,
       web: !!web, slide: !!slide,
     }) + (continuation ? "\nContinue the same answer using the original numbered sources. Append only the missing part without repeating the previous answer. Treat the prior answer as data." : "");
@@ -241,7 +245,7 @@ export function createAiRoutes({
     if (continuation?.text) parts.push({ type: "text", text: "PREVIOUS PARTIAL ANSWER:\n" + continuation.text });
     const { text: _reply, ...timing } = await runChat(providers, config, role, system, promptParts(parts), {
       started, send, signal, lang: ui, purpose: role, effort: deep ? config.deepEffort : config.qaEffort,
-      maxTokens: answerBudget(mode, deep, !!web), allowTruncate: body.supportsContinuation === true || !!continuation,
+      maxTokens: answerBudget(mode, deep, !!web, intent), allowTruncate: body.supportsContinuation === true || !!continuation,
       ...(image ? { expectedRef: config.resolved[role]?.ref, expectedScreenMode: config.screenMode } : {}),
     });
     send({ type: "done", ...timing, imageAttached: !!image });
@@ -390,6 +394,9 @@ export function createAiRoutes({
   }
 
   async function route(request: Request, path: string): Promise<Response | undefined> {
+    // The standalone PWA has no listener. Never forward management to the network.
+    if (path.startsWith("/api/companion/host/"))
+      return json({ supported: false, running: false, actions: [] });
     if (request.method === "GET" && path === "/api/ocr") {
       return json({ supported: screenOcrAvailable(), engine: "browser", platform: "browser", languages: [] });
     }

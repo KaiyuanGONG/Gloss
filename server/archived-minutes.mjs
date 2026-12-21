@@ -7,6 +7,7 @@ import { complete, completeJson } from "./tasks.mjs";
 import { checkpointLine } from "../src/lib/checkpoints.mjs";
 import { AUTO, langName } from "../src/lib/languages.mjs";
 import { memoryLine, speakerMapFromParticipants } from "../src/lib/memory.mjs";
+import { minutesAnswers } from "../src/lib/session-merge.mjs";
 import { archiveNotes } from "../src/lib/transcript-revision.mjs";
 import { outdatedMinutes } from "../src/lib/meeting-markdown.mjs";
 import { cleanMinutes, generatedMinutes, speakerText } from "../src/lib/minutes.mjs";
@@ -32,7 +33,7 @@ function batches(lines) {
 const minutesScene = (template, config) => normalizeScene(isKnownScene(template) ? template : config.scene);
 
 export async function writeMeetingMinutes({ entries, notes = [], participants = [], config, template, signal, answers = [] }, run = { complete, completeJson }) {
-  answers = answers.filter(a => !a.sourceRevised && !a.incomplete);
+  answers = minutesAnswers(answers);
   if (entries.length < 2 && !notes.length && !answers.length && !entries.some(e => e.kind === "screen"))
     throw new Error("会议内容太少，还不能整理。");
   const scene = minutesScene(template, config);
@@ -43,7 +44,7 @@ export async function writeMeetingMinutes({ entries, notes = [], participants = 
   const excerpts = entries.map(e => ({ at: e.at, kind: e.kind, line: memoryLine(e, speakers) }));
   const other = [
     ...notes.map(n => ({ at: n.from, line: checkpointLine(n, speakers) })),
-    ...answers.filter(a => a.question && a.raw).map(a => ({ at: a.at, line: "Q&A (suggested answer): " + a.question + "\n" + speakerText(a.raw, speakers, "en") })),
+    ...answers.map(a => ({ at: a.at, line: "Q&A (suggested answer): " + a.question + "\n" + speakerText(a.raw, speakers, "en") })),
   ];
   const long = [...excerpts, ...other].reduce((n, e) => n + e.line.length + 1, 0) > inputChars;
   const covered = (e) => e.kind === "speech" && notes.some(n => !n.incomplete && n.from <= e.at && e.at <= n.to && n.points?.length);
