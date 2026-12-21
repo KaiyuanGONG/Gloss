@@ -275,7 +275,8 @@ function FloatingView({ onStart }: { onStart: () => void }) {
   const answerBox = useRef<HTMLDivElement>(null);
   const captionBox = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    registerFloatingScroller(tab === "answer" ? answerBox.current : captionBox.current);
+    if (tab === "answer") registerFloatingScroller(answerBox.current);
+    else registerFloatingScroller(captionBox.current, "captions");
   }, [tab]);
   useEffect(() => () => registerFloatingScroller(null), []);
   const [screenOpen, setScreenOpen] = useState(false);

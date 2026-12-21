@@ -59,7 +59,7 @@ export const useFloating = create<{
   readingPaused: boolean;
   /** The functions below, for callers that hold the store: global shortcuts work without focus. */
   cycleFloatingLayer: () => void;
-  registerFloatingScroller: (el: HTMLElement | null) => void;
+  registerFloatingScroller: (el: HTMLElement | null, shows?: "answer" | "captions") => void;
   scrollFloatingBy: (ratio?: number) => void;
 }>()(() => ({
   win: null,
@@ -262,6 +262,7 @@ export function cycleFloatingLayer() {
 export const FLOATING_PAGE_RATIO = 0.7;
 const END_SLACK = 24;
 let scroller: HTMLElement | null = null;
+let scrollerShows: "answer" | "captions" = "answer";
 let stopWatching: (() => void) | undefined;
 
 /** More than 24px of text lies below the view. */
@@ -279,9 +280,11 @@ function setReadingPaused(paused: boolean) {
  * The scrolling container the floating window is showing now; null when it
  * shows none. Paging shortcuts move it, and once the reader has scrolled it
  * away from its end, `readingPaused` tells everything that follows new text
- * to leave the view alone.
+ * to leave the view alone. `shows` says what is in it: only text of the
+ * answer keeps that answer in front while it is being read.
  */
-export function registerFloatingScroller(el: HTMLElement | null) {
+export function registerFloatingScroller(el: HTMLElement | null, shows: "answer" | "captions" = "answer") {
+  scrollerShows = shows;
   if (el === scroller) return;
   stopWatching?.();
   stopWatching = undefined;
@@ -309,16 +312,16 @@ useGlossStore.subscribe((state, previous) => {
   const latest = state.answers[0];
   const before = previous.answers[0];
   if (!latest || latest.id === before?.id || previous.answers.some((a) => a.id === latest.id)) return;
-  const { readingPaused, activeAnswerId } = useFloating.getState();
+  const { readingPaused, activeAnswerId, activeLayer } = useFloating.getState();
   if (latest.typed && latest.status === "pending") {
     heldForReader = undefined;
     // Code on show belonged to the answer before. Captions only is a choice and stays.
     useFloating.setState({
       activeAnswerId: undefined,
       readingPaused: false,
-      ...(useFloating.getState().activeLayer === "detail" ? { activeLayer: "reply" as const } : {}),
+      ...(activeLayer === "detail" ? { activeLayer: "reply" as const } : {}),
     });
-  } else if (readingPaused && !activeAnswerId && before) {
+  } else if (readingPaused && !activeAnswerId && before && scrollerShows === "answer" && activeLayer !== "captions") {
     heldForReader = before.id;
     useFloating.setState({ activeAnswerId: before.id });
   }

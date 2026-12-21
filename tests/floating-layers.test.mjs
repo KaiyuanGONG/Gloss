@@ -277,6 +277,34 @@ test("A held answer survives a redraw of its container and goes when the floatin
   assert.deepEqual([state().activeAnswerId, state().activeLayer], [undefined, "detail"]);
 });
 
+test("Scrolling back through captions holds no answer: only text of the answer itself does", () => {
+  const { floating, state, ask } = load();
+  ask({ id: "a1", raw: plain });
+  const captions = scroller();
+  floating.registerFloatingScroller(captions, "captions");
+  captions.moveTo(300);
+  assert.equal(state().readingPaused, true);
+  ask({ id: "a2", raw: plain, utteranceId: "u2" });
+  assert.equal(state().activeAnswerId, undefined);
+  // The same container can come to show the answer (the full window's page turns).
+  floating.registerFloatingScroller(captions, "answer");
+  captions.moveTo(200);
+  ask({ id: "a3", raw: plain, utteranceId: "u3" });
+  assert.equal(state().activeAnswerId, "a2");
+});
+
+test("On the captions layer nothing of an answer is on screen, so none is held", () => {
+  const { floating, state, ask } = load();
+  ask({ id: "a1", raw: plain });
+  const body = scroller();
+  floating.registerFloatingScroller(body);
+  floating.cycleFloatingLayer();
+  assert.equal(state().activeLayer, "captions");
+  body.moveTo(300);
+  ask({ id: "a2", raw: plain, utteranceId: "u2" });
+  assert.equal(state().activeAnswerId, undefined);
+});
+
 test("An answer heard while the reader follows along comes forward as before", () => {
   const { floating, state, ask } = load();
   ask({ id: "a1", raw: plain });
