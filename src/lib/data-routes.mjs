@@ -5,16 +5,16 @@ import { namedVision, pickSttEngine } from "./providers.mjs";
 import { v2SpeechRoutes } from "./speech/v2-pipeline.mjs";
 
 /**
- * device: on this computer · lan: a model server on the local network ·
+ * device: on this computer · lan: a model or companion on the local network ·
  * service: a service the user added, reached directly · trial: the Gloss trial
  * gateway, which forwards to the providers of the invitation · browser: the
  * browser's own speech service (Google in Chrome, Microsoft in Edge) ·
  * off: not done · none: nothing set up can do it.
  * @typedef {"device" | "lan" | "service" | "trial" | "browser" | "off" | "none"} Place
- * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search" | "web"} Job
+ * @typedef {"stt" | "translate" | "answer" | "deep" | "notes" | "screen" | "search" | "web" | "companion"} Job
  * @typedef {{ place: Place, how: string, service?: string, model?: string, upstream?: string, gateway?: string }} Where
  * @typedef {Where & { job: Job, refine?: Omit<Where, "how">, parts?: (Where & { channel: "mic" | "system" })[], draft?: boolean }} Route
- * @typedef {{ source?: string, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
+ * @typedef {{ source?: string, companionActive?: boolean, browserSpeech?: boolean, desktop?: boolean, windows?: boolean, ocr?: boolean, browserTranslator?: boolean }} RouteEnv
  *   What this computer and browser can do: `ocr` is text recognition built into
  *   the system (Windows), `browserTranslator` the browser's on-device translator.
  */
@@ -202,6 +202,10 @@ export function dataRoutes(config, env = {}) {
   else if (config.search.kind === "trial") routes.push({ job: "web", place: "trial", gateway: customGateway(activeInvite(config)), service: config.search.name, upstream: config.search.provider ? config.search.name : undefined, how: "trialQuery" });
   else routes.push({ job: "web", place: "service", service: config.search.name, how: "query" });
 
+  // Permission alone does not mean a phone is currently receiving data.
+  if (env.companionActive || config.privacyAllowCompanion === true)
+    routes.push({ job: "companion", place: "lan", how: env.companionActive ? "companion" : "permitted" });
+
   return { mode: dataMode(config), routes };
 }
 
@@ -233,6 +237,7 @@ export const JOB_TEXT = {
   screen: ["读屏", "Screen reading"],
   search: ["资料检索", "Document search"],
   web: ["联网查询", "Web search"],
+  companion: ["手机副屏", "Companion"],
 };
 const JOB_SHORT = { stt: ["听写", "Speech"], translate: ["翻译", "Translation"], answer: ["回答", "Answers"], screen: ["读屏", "Screens"] };
 
@@ -303,6 +308,16 @@ function sentence(job, w, lang) {
       if (w.how === "ocrTextOnly") return say(`先在本机识别文字，只把文字${to}；这个模型不能看图，图表页也只用识别出的文字。`, `Text is read on this computer and only the text is ${to}; this model can't see images, so charts are read as text too.`);
       if (w.how === "image") return say(`每个画面的截图${to}。`, `A screenshot of every screen is ${to}.`);
       return say(`这台电脑没有自带的文字识别，截图${to}。`, `This computer has no built-in text recognition, so screenshots are ${to}.`);
+    case "companion": {
+      const t = say;
+      const state = w.how === "permitted"
+        ? t("隐私模式下也允许连接。", "Connections are allowed even in privacy mode. ")
+        : t("手机副屏已开启。", "Companion is on. ");
+      return state + t(
+        "只有你手动批准的手机才能在同一局域网内通过自签名 HTTPS 接收当场字幕、回答与提词。副屏只在内存中显示，不写入磁盘，关闭副屏即清除。",
+        "Only a phone you approve on the same local network receives live captions, answers and speaker cues over HTTPS with a self-signed certificate. The phone keeps them in memory only and clears them when you close the companion screen.",
+      );
+    }
     case "web":
       if (w.how === "privacy") return say("隐私模式下不联网查询。", "Privacy mode never searches the web.");
       if (w.how === "trialUnavailable") return say("当前邀请的联网查询不可用。", "Web search is unavailable for this invitation.");

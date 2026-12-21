@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronUp, ShieldAlert, Unplug, X } from "lucide-react";
 import { toast } from "sonner";
+import { CompanionDialog } from "./companion-dialog";
 import { CropDialog } from "./crop-dialog";
 import { dropMeetingDocuments, refreshDocuments } from "./document-actions";
 import { EndMeetingDialog, type SaveOutcome } from "./end-meeting-dialog";
@@ -39,6 +40,7 @@ import { useMeeting } from "@/hooks/use-meeting";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import {
   globalShortcutsList,
+  useUnavailableShortcuts,
   shortcutsList,
   useGlobalShortcuts,
   useMediaQuery,
@@ -168,6 +170,7 @@ export function MeetingApp() {
             preparing={preparing}
             onClear={() => setConfirmClear(true)}
           />
+          {!isWebOnly && <CompanionDialog />}
           {!library && <CompactSession preparing={preparing} />}
           {!library && <SharedAudioNotice />}
           <Banners onStart={onStart} />
@@ -669,19 +672,21 @@ function useServiceWatch() {
 
 function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const { lang, tr: t } = useTr();
+  const overrides = useGlossStore((s) => s.config?.globalShortcuts);
+  const unavailable = useUnavailableShortcuts(open, overrides);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[calc(100dvh/var(--ui-zoom,1)-2rem)] max-w-lg grid-rows-[auto_minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>{t("快捷键", "Keyboard shortcuts")}</DialogTitle>
           <DialogDescription>
             {t("焦点不在输入框时可用，在悬浮窗里也有效。", "Work when you are not typing in a field, in the floating window too.")}
           </DialogDescription>
         </DialogHeader>
-        <dl className="divide-y divide-line overflow-hidden rounded-xl bg-surface dark:bg-white/[0.04] text-[15px] shadow-[0_0_0_1px_var(--line)]">
-          {[...shortcutsList(lang), ...globalShortcutsList(lang)].map(([key, label]) => (
-            <div key={key} className="flex items-center gap-4 px-3.5 py-2">
-              <dt className="order-2 flex shrink-0 gap-1">
+        <dl className="divide-y divide-line overflow-y-auto rounded-xl bg-surface dark:bg-white/[0.04] text-[15px] shadow-[0_0_0_1px_var(--line)]">
+          {[...shortcutsList(lang), ...globalShortcutsList(lang, overrides, unavailable)].map(([key, label]) => (
+            <div key={`${key}-${label}`} className="flex items-center gap-4 px-3.5 py-2">
+              <dt className="order-2 flex max-w-[60%] shrink-0 flex-wrap justify-end gap-1">
                 {key.split("+").map((k) => (
                   <Kbd key={k}>{k}</Kbd>
                 ))}

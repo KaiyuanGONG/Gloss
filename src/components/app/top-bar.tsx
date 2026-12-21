@@ -22,6 +22,7 @@ import {
   PictureInPicture2,
   Settings,
   ShieldCheck,
+  Smartphone,
   Square,
   Ticket,
 } from "lucide-react";
@@ -52,6 +53,7 @@ import { isElectron } from "@/lib/platform";
 import { presetLabel } from "@/lib/scenes.mjs";
 import { openSettings, showLibrary, showMeeting, showScreens, useGlossStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { useCompanion } from "./companion-dialog";
 import { GlossMark } from "./gloss-mark";
 import {
   MeetingLanguageSelect,
@@ -71,6 +73,8 @@ import {
 import { enCount } from "@/lib/count.mjs";
 import { activeInvite, describeMode } from "@/lib/data-routes.mjs";
 import { daysLeft } from "@/lib/route-env";
+
+const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 
 /** Known costs for this meeting, including cloud transcription. */
 export function useSessionCost() {
@@ -436,6 +440,8 @@ export function TopBar({
   const busy = listening || starting;
   const onReadyScreen = !library && !hasContent && !busy && !audioOnly && !draining;
   const stacked = narrow && !library && !onReadyScreen;
+  const compactTools = !useMediaQuery("(min-width: 640px)") && !isWebOnly;
+  const companionConnected = useCompanion((s) => s.connected);
   const watching = screenOn || screenState !== "off";
   const showScreen = useScreenControls();
   // A floating window floats over a desktop; a phone has none.
@@ -454,7 +460,7 @@ export function TopBar({
   const brand = (
     <span className="flex shrink-0 items-center gap-1.5 select-none">
       <GlossMark className="size-[26px]" />
-      <span className="hidden font-display text-[15px] font-semibold tracking-[-0.02em] w460:inline">Gloss</span>
+      {!compactTools && <span className="hidden font-display text-[15px] font-semibold tracking-[-0.02em] w460:inline">Gloss</span>}
     </span>
   );
   const libraryButton = (
@@ -485,7 +491,7 @@ export function TopBar({
             </button>
           </TooltipTrigger>
           <TooltipContent className="max-w-64">
-            {t("本地隐私模式：语音、模型和读屏都在这台电脑上，不发到云端。", "Privacy mode: speech, models and screen reading stay on this computer.")}
+            {t("本机隐私模式已开启，语音、模型和读屏都不使用云端服务。", "Privacy mode is on. Speech, models and screen reading use no cloud services.")}
           </TooltipContent>
         </Tooltip>
       )}
@@ -582,7 +588,7 @@ export function TopBar({
           <span className={hint}>{screenCount}</span>
         </DropdownMenuItem>
         {/* The phone's bar keeps its second row for the meeting; the floating window waits here. */}
-        {stacked && canFloat && (
+        {(stacked || (compactTools && narrow)) && canFloat && (
           <DropdownMenuItem onSelect={toggleFloatingWindow}>
             <PictureInPicture2 />
             {floating ? t("关闭悬浮窗", "Close floating window") : t("悬浮窗", "Floating window")}
@@ -616,6 +622,20 @@ export function TopBar({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+  const companionButton = !isWebOnly && (
+    <BarButton
+      data-action="open-companion"
+      label={t("手机副屏", "Companion")}
+      tip={companionConnected ? t("手机副屏已连接", "Companion connected") : undefined}
+      aria-haspopup="dialog"
+      className={cn("relative", narrow && menuSize)}
+      icon={<>
+        <Smartphone />
+        {companionConnected && <span role="img" aria-label={t("已连接", "Connected")} className="absolute top-1 right-1 size-2 rounded-full bg-live ring-2 ring-bg" />}
+      </>}
+      onClick={() => useCompanion.setState({ open: true })}
+    />
+  );
   const settingsButton = (
     <BarButton data-action="open-settings" label={t("设置", "Settings")} icon={<Settings />} className={cn(narrow && menuSize)} onClick={() => openSettings()} />
   );
@@ -638,7 +658,7 @@ export function TopBar({
           <Mic className="size-4" />
         )}
         {/* The phone's second row has room for the word, next to the photo. */}
-        <span key={busy ? "stop" : "start"} className={cn("swap-in", !stacked && "hidden w480:inline")}>
+        <span key={busy ? "stop" : "start"} className={cn("swap-in", !stacked && (compactTools ? "hidden" : "hidden w480:inline"))}>
           {draining ? t("收尾中", "Finishing") : busy ? t("暂停", "Pause") : t("开始", "Start")}
         </span>
       </SmoothWidth>
@@ -655,6 +675,7 @@ export function TopBar({
           {badges}
           <div className="ml-auto flex shrink-0 items-center">
             <SessionButton preparing={preparing} icon />
+            {companionButton}
             {moreMenu}
             {settingsButton}
           </div>
@@ -690,7 +711,7 @@ export function TopBar({
           {title}
         </span>
       )}
-      <StatusPill />
+      <StatusPill dense={compactTools} />
       {badges}
       {!library && (
         <>
@@ -703,9 +724,10 @@ export function TopBar({
       <div className="ml-auto flex shrink-0 items-center gap-0 two:gap-0.5">
         {pictures}
         {endButton}
-        {floatingButton}
+        {!(compactTools && narrow) && floatingButton}
         {shareButton}
         {minutesButton}
+        {companionButton}
         {moreMenu}
         {settingsButton}
         {startButton}
