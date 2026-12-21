@@ -152,7 +152,9 @@ export function resolveRoles({ providers = [], roles = {}, privacy = false, invi
       screen: found(provider, defaults.vision, false), notes: found(provider, defaults.chat, false), embed: null,
     };
   }
-  const pool = providers.filter((p) => (!privacy || p.kind === "local") && (inviteService === undefined || !p.inviteExpiresAt));
+  const pool = providers.filter((p) =>
+    (!privacy || (p.kind === "local" && isLoopbackUrl(p.baseUrl))) &&
+    (inviteService === undefined || !p.inviteExpiresAt));
   const auto = (role) => {
     for (const provider of pool) {
       if (provider.usable === false) continue;
@@ -198,6 +200,19 @@ export function capsOf(provider) {
     stt: caps.stt ?? !!defaults.stt,
     embed: caps.embed ?? !!defaults.embed,
   };
+}
+
+// Strict privacy permits only literal loopback authorities. URL alone would
+// normalize aliases such as 127.1, 0x7f000001 and percent-encoded hostnames.
+export function isLoopbackUrl(url) {
+  if (typeof url !== "string" ||
+      !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(url)) return false;
+  try {
+    const { hostname } = new URL(url);
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
 }
 
 // Only addresses on this computer or the local network count as local. A
