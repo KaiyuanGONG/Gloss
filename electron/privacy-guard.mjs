@@ -1,8 +1,7 @@
 import fs from "node:fs";
+import { isLoopbackUrl } from "../src/lib/providers.mjs";
 
 const ALLOWED_LOCAL_SCHEMES = new Set(["file:", "devtools:", "data:", "blob:"]);
-const ALLOWED_NETWORK_SCHEMES = new Set(["http:", "https:", "ws:", "wss:"]);
-const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
 /**
  * Determine whether a request URL is strictly local/loopback and permitted in privacy mode.
@@ -11,15 +10,15 @@ const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"
  */
 export function isAllowedInPrivacyMode(url) {
   if (typeof url !== "string" || !url.trim()) return false;
-  let parsed;
+  // Network requests use the same policy as provider routing. Keep the
+  // shell's non-network resources separate from eligible service URLs.
+  if (isLoopbackUrl(url)) return true;
   try {
-    parsed = new URL(url);
+    const parsed = new URL(url);
+    return ALLOWED_LOCAL_SCHEMES.has(parsed.protocol) && (parsed.protocol !== "file:" || !parsed.hostname);
   } catch {
     return false;
   }
-  if (ALLOWED_LOCAL_SCHEMES.has(parsed.protocol)) return true;
-  if (!ALLOWED_NETWORK_SCHEMES.has(parsed.protocol)) return false;
-  return ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
 }
 
 /**
