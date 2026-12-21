@@ -230,7 +230,10 @@ export function CompactFloatingView({ header }: { header: ReactNode }) {
       setFloatingContentHeight(node.getBoundingClientRect().height);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // The floating window's own observer: one made in the main window reports
+    // only when the main window draws, and that window may be idle or covered
+    // while a shortcut changes what is shown here.
+    const observer = new (view?.ResizeObserver ?? ResizeObserver)(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, [locked]);
