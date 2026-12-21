@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   BellRing,
   Check,
@@ -19,6 +19,7 @@ import { focusScreen } from "./transcript-panel";
 import { useActions } from "@/hooks/meeting-context";
 import { formatCost } from "@/lib/ai";
 import { splitAnswer, stripCitations } from "@/lib/answer-format.mjs";
+import { useFloating } from "@/lib/floating";
 import { tr, useTr } from "@/lib/i18n";
 import { LANGUAGES, langLabel } from "@/lib/languages.mjs";
 import { useGlossStore, type AnswerCard as Card } from "@/lib/store";
@@ -48,6 +49,238 @@ function speak(text: string, lang: string) {
   speechSynthesis.speak(utterance);
 }
 
+/** An answer in its parts. `detail` and `followups` come with the layered answer format. */
+export type AnswerParts = {
+  /** Notes in the user's language. */
+  chineseText: string;
+  /** What to say, in the meeting language. */
+  englishReply: string;
+  /** Code and steps, as Markdown; "" when the answer has none. */
+  detail: string;
+  /** Questions likely to come next, three at most. */
+  followups: string[];
+  format: string | undefined;
+};
+type Parsed = ReturnType<typeof splitAnswer> & { detail?: string; followups?: string[]; format?: string };
+
+/**
+ * Splits an answer for display. Notes and reply lose their [n] markers unless
+ * the answer had documents to cite (`citations`). Code, steps and follow-ups
+ * are always read from the text as it arrived: there `a[0]` is an index.
+ */
+export function readAnswer(raw: string, { citations = false, explain = false } = {}): AnswerParts {
+  const clean = citations ? raw : stripCitations(raw);
+  if (explain) return { chineseText: clean, englishReply: "", detail: "", followups: [], format: undefined };
+  const shown = splitAnswer(clean) as Parsed;
+  const exact = clean === raw ? shown : (splitAnswer(raw) as Parsed);
+  const followups: string[] = [];
+  for (const item of Array.isArray(exact.followups) ? exact.followups : []) {
+    const question = typeof item === "string" ? item.trim() : "";
+    if (question && !followups.includes(question) && followups.length < 3) followups.push(question);
+  }
+  return {
+    chineseText: shown.chineseText,
+    englishReply: shown.englishReply,
+    detail: typeof exact.detail === "string" && exact.detail.trim() ? exact.detail : "",
+    followups,
+    format: typeof exact.format === "string" ? exact.format : undefined,
+  };
+}
+
+/** Prose and fenced code in turn. A fence still open at the end holds what has arrived of it. */
+export function detailSegments(markdown: string): { code: boolean; text: string }[] {
+  const segments: { code: boolean; text: string }[] = [];
+  let prose: string[] = [];
+  let code: string[] | null = null;
+  let fence = "";
+  let indent = 0;
+  const endProse = () => {
+    while (prose.length && !prose[0].trim()) prose.shift();
+    while (prose.length && !prose[prose.length - 1].trim()) prose.pop();
+    if (prose.length) segments.push({ code: false, text: prose.join("\n") });
+    prose = [];
+  };
+  for (const line of markdown.split(/\r?\n/)) {
+    if (code) {
+      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
+        segments.push({ code: true, text: code.join("\n") });
+        code = null;
+        continue;
+      }
+      // A block inside a list is indented with it; that part is not code.
+      let cut = 0;
+      while (cut < indent && (line[cut] === " " || line[cut] === "\t")) cut++;
+      code.push(line.slice(cut));
+      continue;
+    }
+    const open = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open && !(open[2][0] === "`" && open[3].includes("`"))) {
+      endProse();
+      code = [];
+      fence = open[2];
+      indent = open[1].length;
+      continue;
+    }
+    prose.push(line);
+  }
+  if (code) segments.push({ code: true, text: code.join("\n") });
+  else endProse();
+  return segments;
+}
+
+/** The fenced code blocks of a Markdown text, each exactly as written between its fences. */
+export function fencedCode(markdown: string): string[] {
+  return detailSegments(markdown).filter((segment) => segment.code && segment.text.trim()).map((segment) => segment.text);
+}
+
+/**
+ * What "Copy code" puts on the clipboard: the code blocks alone, or the whole
+ * text when nothing is fenced. Each block is taken from `raw`, the answer as
+ * it arrived, so nothing done to the text on its way here (a citation filter
+ * turns `a[0] + dp[1][2]` into `a + dp`) can reach the copy.
+ */
+export function codeToCopy(detail: string, raw: string = detail): string {
+  const blocks = fencedCode(detail);
+  if (!blocks.length) return detail.trim();
+  const originals = new Map(fencedCode(raw).map((block) => [stripCitations(block), block]));
+  return blocks.map((block) => originals.get(stripCitations(block)) ?? block).join("\n\n");
+}
+
+/** The clipboard of the window the control is in: the floating window is a document of its own. */
+const clipboardOf = (control: Element) => (control.ownerDocument.defaultView ?? window).navigator.clipboard;
+
+/** Code and steps. While they arrive, code is plain preformatted text: no Markdown or KaTeX pass per token. */
+export const AnswerDetailBody = memo(function AnswerDetailBody({
+  detail,
+  pending,
+  className = "",
+}: {
+  detail: string;
+  pending: boolean;
+  className?: string;
+}) {
+  const segments = useMemo(() => (pending ? detailSegments(detail) : []), [detail, pending]);
+  if (!pending)
+    return (
+      <div data-detail-render="markdown" className={className}>
+        <AnswerMarkdown text={detail} className="text-[15px] leading-[1.6] text-fg/90" />
+      </div>
+    );
+  return (
+    <div data-detail-render="stream" className={cn("grid gap-[0.6em] text-[15px] leading-[1.6] text-fg/90", className)}>
+      {segments.map((segment, i) =>
+        segment.code ? (
+          <div key={i} className="answer-markdown min-w-0">
+            <pre><code>{segment.text}</code></pre>
+          </div>
+        ) : (
+          // Finished pieces keep their text, so only the last one is parsed again.
+          <AnswerMarkdown key={i} text={segment.text} pending />
+        ),
+      )}
+    </div>
+  );
+});
+
+export function CopyCodeButton({ detail, raw, className }: { detail: string; raw: string; className?: string }) {
+  const { tr: t } = useTr();
+  const [copied, setCopied] = useState(false);
+  const fenced = useMemo(() => fencedCode(detail).length > 0, [detail]);
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      data-copy-code
+      className={cn("text-muted hover:text-fg", className)}
+      aria-label={copied ? t("已复制", "Copied") : t("复制代码", "Copy code")}
+      title={fenced
+        ? t("只复制代码，不带说明文字", "Copies the code only, without the notes")
+        : t("这里没有代码块，复制全文", "No code block here: copies the whole text")}
+      onClick={(e) =>
+        void clipboardOf(e.currentTarget)
+          .writeText(codeToCopy(detail, raw))
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1600);
+          })
+          .catch(() => toast.error(t("复制失败", "Could not copy")))
+      }
+    >
+      <span key={copied ? "y" : "n"} className="swap-in inline-flex">
+        {copied ? <Check /> : <Copy />}
+      </span>
+      {copied ? t("已复制", "Copied") : t("复制代码", "Copy code")}
+    </Button>
+  );
+}
+
+/** The middle of the card: code and steps, folded or open, with the code one press away. */
+export function AnswerDetail({
+  detail,
+  raw,
+  pending = false,
+  compact = false,
+}: {
+  detail: string;
+  /** The whole answer as it arrived; code is copied from it. */
+  raw: string;
+  pending?: boolean;
+  /** In the floating window: open while its code layer is the one on show. */
+  compact?: boolean;
+}) {
+  const { tr: t } = useTr();
+  const layer = useFloating((s) => s.activeLayer);
+  const [chosen, setChosen] = useState<boolean>();
+  // Stepping through the layers decides again.
+  useEffect(() => {
+    if (compact) setChosen(undefined);
+  }, [compact, layer]);
+  const open = chosen ?? (compact ? layer === "detail" : true);
+  return (
+    <section data-answer-detail className="mt-3 rounded-xl bg-surface-2/60">
+      <div className="flex min-h-9 items-center gap-1 pr-1 pl-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setChosen(!open)}
+          className="inline-flex h-8 min-w-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+        >
+          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform duration-300", open && "rotate-90")} />
+          <span className="truncate">{t("代码与步骤", "Code & steps")}</span>
+        </button>
+        <CopyCodeButton detail={detail} raw={raw} className="ml-auto shrink-0" />
+      </div>
+      {open && <AnswerDetailBody detail={detail} pending={pending} className="px-3.5 pb-3" />}
+    </section>
+  );
+}
+
+/** The foot of the card: questions likely to come next, each one press to ask. */
+export function AnswerFollowups({ followups, onAsk }: { followups: string[]; onAsk: (question: string) => void }) {
+  const { tr: t } = useTr();
+  if (!followups.length) return null;
+  return (
+    <section data-answer-followups className="mt-3">
+      <p className="text-[12px] font-semibold text-muted">{t("可能的追问", "Likely follow-ups")}</p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {followups.slice(0, 3).map((question) => (
+          <button
+            key={question}
+            type="button"
+            data-followup
+            title={t("就这个追问再问一次", "Ask this follow-up")}
+            onClick={() => onAsk(question)}
+            className="min-h-8 max-w-full rounded-2xl bg-surface px-3 py-1.5 text-left text-[14px] leading-snug break-words text-fg/85 shadow-[0_0_0_1px_var(--line)] transition-colors hover:bg-surface-2 hover:text-fg dark:bg-white/[0.04]"
+          >
+            {question}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** The reply to say out loud: the most important thing on the card. */
 function ReplyBox({ text, lang, pending }: { text: string; lang: string; pending: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -75,8 +308,8 @@ function ReplyBox({ text, lang, pending }: { text: string; lang: string; pending
           className="text-brand/80 hover:bg-brand/10 hover:text-brand"
           aria-label={copied ? t("已复制", "Copied") : t("复制回复", "Copy reply")}
           title={copied ? t("已复制", "Copied") : t("复制", "Copy")}
-          onClick={() =>
-            void navigator.clipboard
+          onClick={(e) =>
+            void clipboardOf(e.currentTarget)
               .writeText(text)
               .then(() => {
                 setCopied(true);
@@ -134,12 +367,22 @@ export const AnswerCard = memo(function AnswerCard({
     (s) => s.alert?.answerId === card.id && Date.now() - s.alert.at < 8000,
   );
   const pending = card.status === "pending";
-  const clean = card.sources.length ? card.raw : stripCitations(card.raw);
   const explain = card.mode === "explain";
   const addressed = card.mode === "addressed";
-  const { chineseText, englishReply } = explain
-    ? { chineseText: clean, englishReply: "" }
-    : splitAnswer(clean);
+  const { chineseText, englishReply, detail: steps, followups, format } = readAnswer(card.raw, {
+    citations: card.sources.length > 0,
+    explain,
+  });
+  // A layered answer leads with what to say; any other keeps its notes on top.
+  const replyFirst = !!steps || followups.length > 0 || format === "solve";
+  const notes = chineseText && (
+    <AnswerMarkdown
+      text={chineseText}
+      pending={pending}
+      className={cn("mt-2.5 text-[15px] leading-[1.65] text-fg/90", !explain && "answer-points")}
+    />
+  );
+  const reply = englishReply && <ReplyBox text={englishReply} lang={meetingLang} pending={pending} />;
   const who = addressed
     ? card.name
       ? t(`叫了「${card.name}」`, `Said "${card.name}"`)
@@ -228,14 +471,17 @@ export const AnswerCard = memo(function AnswerCard({
         />
       )}
       {card.notice && <p className="mt-2 text-[13px] text-warn">{card.notice}</p>}
-      {chineseText && (
-        <AnswerMarkdown
-          text={chineseText}
-          pending={pending}
-          className={cn("mt-2.5 text-[15px] leading-[1.65] text-fg/90", !explain && "answer-points")}
+      {replyFirst ? <>{reply}{notes}</> : <>{notes}{reply}</>}
+      {steps && <AnswerDetail detail={steps} raw={card.raw} pending={pending} compact={compact} />}
+      {!pending && !card.sourceRevised && (
+        <AnswerFollowups
+          followups={followups}
+          // The screen this answer was about, whatever is on screen by now.
+          onAsk={(question) =>
+            ask({ question, mode: "reply", screenId: card.screenId, attach: Boolean(card.imageAttached), asker: "typed" })
+          }
         />
       )}
-      {englishReply && <ReplyBox text={englishReply} lang={meetingLang} pending={pending} />}
       {card.truncated && !pending && !card.sourceRevised && <Button variant="secondary" size="sm" className="mt-2"
         onClick={() => ask({ question: card.question, mode: card.mode ?? "reply", deep: card.deep,
           asker: card.typed ? "typed" : "them", utteranceId: card.utteranceId, continueId: card.id })}>
@@ -254,7 +500,9 @@ export const AnswerCard = memo(function AnswerCard({
                 question: card.question,
                 mode: card.mode ?? "reply",
                 deep: card.deep,
-                attach: card.imageAttached,
+                // A failed card has no record of a screenshot being sent. Left
+                // unset, the retry would count as a manual question and send one.
+                attach: (card as Card & { imageRequested?: boolean }).imageRequested ?? Boolean(card.imageAttached),
                 utteranceId: card.utteranceId,
                 asker: card.typed ? "typed" : "them",
                 screenId: card.screenId,
