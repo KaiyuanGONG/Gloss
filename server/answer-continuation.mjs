@@ -1,4 +1,5 @@
 import { cleanResults } from "./search-services.mjs";
+export { answerBudget } from "../src/lib/answer-policy.mjs";
 
 /** Reuse the web results in their original citation order; never fetch them again. */
 export function answerContinuation(value) {
@@ -8,11 +9,6 @@ export function answerContinuation(value) {
     ? { query: web.query.slice(0, 300), results: cleanResults(web.results.slice(0, 5)), service: String(web.service ?? "").slice(0, 60) }
     : null;
   return { text: value.text.slice(-12_000), web: sources };
-}
-
-export function answerBudget(mode, deep, withWeb) {
-  if (deep) return withWeb ? 2400 : 1800;
-  return mode === "explain" ? 1100 : mode === "addressed" ? 500 : 900;
 }
 
 // Keep citation numbers fixed. Only re-use excerpts still present in the
