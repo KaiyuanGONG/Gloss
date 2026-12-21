@@ -28,7 +28,7 @@ export const QUICK_QUESTIONS = {
     { id: "last-part", label: ["没听懂刚才那段", "Explain the last part"], question: ["刚才老师讲的那一段我没听懂，请用简单的话重新解释，分清老师的原话和补充解释。", "I didn't follow the last part. Explain it again simply, keeping what the lecturer said apart from extra background."], mode: "explain" },
     { id: "formulas", label: ["解释术语与公式", "Terms & formulas"], question: ["解释刚才出现的专业术语和公式：每个符号是什么意思，公式在说什么。", "Explain the terms and formulas just mentioned: what each symbol means and what the formula says."], mode: "explain" },
     { id: "takeaways", label: ["本节重点是什么？", "Key takeaways so far"], question: ["到目前为止，这节课的核心概念是什么？老师强调了哪些重点、可能的考点？", "What are the core concepts so far, and what did the lecturer stress or hint might be on the exam?"], mode: "explain" },
-    { id: "class-answer", label: ["老师问这题怎么答？", "How do I answer this?"], question: ["老师刚才提的问题，我在课堂上可以怎么简短回答？", "How could I briefly answer the lecturer's last question in class?"], mode: "reply" },
+    { id: "class-answer", label: ["屏幕上这题怎么答？", "Solve what's on screen"], question: ["屏幕上这道题，我在课堂上该怎么简短讲清思路？再给我具体步骤。", "How can I briefly explain my approach to this problem on screen in class? Then show the steps."], mode: "reply", attach: true },
     { id: "quiz", label: ["出 2 道题考考我", "Quiz me on this"], question: ["根据刚才讲的内容出 2 道小题考考我，答案和解析放在最后。", "Give me 2 short questions on what was just taught, with the answers and explanations at the end."], mode: "explain" },
   ],
   presentation: [
@@ -42,7 +42,7 @@ export const QUICK_QUESTIONS = {
   interview: [
     { id: "cv", label: ["按简历怎么答？", "Answer from my CV"], question: ["面试官刚才的问题，按我简历里的真实经历该怎么答？", "How should I answer the interviewer's last question using real experience from my CV?"], mode: "reply" },
     { id: "star", label: ["给个项目例子", "Give a STAR example"], question: ["从我的资料里找一个真实的项目例子，用 STAR（情境、任务、行动、结果）回答刚才的问题。", "Give me a real project example from my documents to answer the last question, using STAR (situation, task, action, result)."], mode: "reply" },
-    { id: "testing", label: ["面试官在考什么？", "What are they testing?"], question: ["面试官问这个问题想考察什么能力？回答时该突出什么？", "What is the interviewer testing with this question, and what should my answer highlight?"], mode: "explain" },
+    { id: "testing", label: ["看屏讲思路", "Solve what's on screen"], question: ["针对屏幕上这道题的考点，我该怎么向面试官讲清思路？再给我具体解法。", "How should I explain my approach to this problem on screen, highlighting what the interviewer is testing? Then show the solution."], mode: "reply", attach: true },
     { id: "ask-back", label: ["这个问题怎么追问/反问？", "Good questions for them"], question: ["结合这个岗位和刚才的对话，给我 3 个可以反问面试官的好问题，用会议语言写出来，并附上中文意思。", "Based on the role and the conversation, give me 3 good questions to ask the interviewer, in the meeting language, each with a translation."], mode: "explain" },
     { id: "shorter", label: ["换个更简短的说法", "Make it shorter"], question: ["把我对刚才这个问题的回答换成更简短的说法。", "Give me a shorter way to answer the last question."], mode: "reply" },
     { id: "pivot", label: ["如果我不会怎么接话？", "Honest pivot reply"], question: ["如果我不会这个问题，怎样诚实又得体地接话，并引到我真实做过的相关经历？", "If I don't know this one, how can I respond honestly and gracefully, and pivot to related experience I really have?"], mode: "reply" },

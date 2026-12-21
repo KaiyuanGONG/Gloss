@@ -59,6 +59,10 @@ export function screenSearchExcerpt(text, ocr, terms, tokenize) {
   return heading.includes(best) ? heading : `${heading}\n${best}`;
 }
 const ready = (item) => item.status === undefined || item.status === "ready";
+function screenTitle(screen, ui) {
+  const [zh, en] = screen.summaryPending ? ["摘要未完成", "Summary pending"] : ["（无标题）", "(untitled)"];
+  return screen.title || pick(ui, zh, en);
+}
 
 /** Who said a line: a named voice, "Other B", "Me", or "". */
 export function speakerOf(u, speakers = {}, ui = "zh") {
@@ -89,7 +93,7 @@ export function screensMarkdown(screens = [], ui = "zh") {
         const d = screens.find((x) => x.id === s.repeatOf) ?? s;
         return en ? `- ${clockOf(s.at)} Back to Screen ${d.n}: "${d.title}"` : `- ${clockOf(s.at)} 回到画面 ${d.n}「${d.title}」`;
       }
-      return `### ${pick(ui, "画面", "Screen")} ${s.n} · ${s.title}${en ? ` (${clockOf(s.at)})` : `（${clockOf(s.at)}）`}\n${s.summary}\n${s.points.map((p) => `- ${p}`).join("\n")}`;
+      return `### ${pick(ui, "画面", "Screen")} ${s.n} · ${screenTitle(s, ui)}${en ? ` (${clockOf(s.at)})` : `（${clockOf(s.at)}）`}\n${s.summary}\n${s.points.map((p) => `- ${p}`).join("\n")}`;
     })
     .join("\n\n");
 }
@@ -106,15 +110,28 @@ export function transcriptMarkdown(utterances = [], speakers = {}, ui = "zh") {
     .join("\n\n");
 }
 
+function answerBody(raw, ui) {
+  const { format, notes, reply, detail, followups } = splitAnswer(raw);
+  if (format !== "solve")
+    return notes + (reply ? `\n\n**${pick(ui, "可以这样说：", "Suggested reply:")}**\n\n${reply}` : "");
+
+  const section = ([zh, en], text) => text && `**${pick(ui, zh, en)}**\n\n${text}`;
+  return [
+    section(["口语思路", "Suggested reply"], reply),
+    section(["依据", "Notes"], notes),
+    section(["代码与推演", "Code and reasoning"], detail),
+    section(["预测追问", "Predicted follow-up questions"], followups.map(q => `- ${q}`).join("\n")),
+  ].filter(Boolean).join("\n\n");
+}
+
 /** Questions and their answers, oldest first (they are kept newest first). */
 export function answersMarkdown(answers = [], ui = "zh") {
   const en = ui === "en";
   return [...answers]
     .reverse()
     .map((a) => {
-      const { chineseText, englishReply } = splitAnswer(a.raw);
       const kind = a.mode === "explain" ? pick(ui, "帮我理解", "Explain") : pick(ui, "帮我回答", "Help me reply");
-      return `### ${a.question}\n*${kind}${a.deep ? ` · ${pick(ui, "深度思考", "Deep")}` : ""}${a.screenN ? ` · ${pick(ui, "画面", "Screen")} ${a.screenN}` : ""}*\n\n${chineseText}${englishReply ? `\n\n**${pick(ui, "可以这样说：", "Suggested reply:")}**\n\n${englishReply}` : ""}${a.sources?.length ? `\n\n${pick(ui, "参考：", "Sources: ")}${a.sources.map((s) => s.title).join(en ? ", " : "、")}` : ""}${a.web?.results?.length ? `\n\n${pick(ui, `联网来源（${a.web.service}，「${a.web.query}」）：`, `Web sources (${a.web.service}, "${a.web.query}"):`)}\n${a.web.results.map((r, i) => `- [W${i + 1}] [${r.title.replace(/[[\]]/g, "")}](${r.url})`).join("\n")}` : ""}`;
+      return `### ${a.question}\n*${kind}${a.deep ? ` · ${pick(ui, "深度思考", "Deep")}` : ""}${a.screenN ? ` · ${pick(ui, "画面", "Screen")} ${a.screenN}` : ""}*\n\n${answerBody(a.raw, ui)}${a.sources?.length ? `\n\n${pick(ui, "参考：", "Sources: ")}${a.sources.map((s) => s.title).join(en ? ", " : "、")}` : ""}${a.web?.results?.length ? `\n\n${pick(ui, `联网来源（${a.web.service}，「${a.web.query}」）：`, `Web sources (${a.web.service}, "${a.web.query}"):`)}\n${a.web.results.map((r, i) => `- [W${i + 1}] [${r.title.replace(/[[\]]/g, "")}](${r.url})`).join("\n")}` : ""}`;
     })
     .join("\n\n");
 }
@@ -163,7 +180,7 @@ export function screensDocument(meeting, ui = "zh") {
     // A page that filled in step by step is pictured by its last state.
     const image = s.image ?? meeting.screens.find((x) => x.n === s.imageOf)?.image;
     return [
-      `## ${pick(ui, "画面", "Screen")} ${s.n} · ${s.title || pick(ui, "（无标题）", "(untitled)")}`,
+      `## ${pick(ui, "画面", "Screen")} ${s.n} · ${screenTitle(s, ui)}`,
       `${clockOf(s.at)}`,
       s.summary,
       s.points?.length ? s.points.map((p) => `- ${p}`).join("\n") : "",

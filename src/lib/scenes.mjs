@@ -16,7 +16,7 @@
  *   label: string, labelEn: string, subtitle: string, subtitleEn: string, hint: string, hintEn: string,
  *   autoAnswer: boolean, ask: "reply" | "explain", emailOnDemand?: boolean, role: string,
  *   background: { title: Text, placeholder: Text, preferences: Text[] }, documents: Text, headings: MinutesHeadings,
- *   reply: string, replyLength: string, replyWords: number,
+ *   reply: string, replyLength: string, replyWords: number, technical?: string,
  *   quick?: (M: string, replyStyle: "concise" | "balanced" | "detailed") => string,
  *   notes: string, condense: string,
  *   prep: (M: string, U: string) => string[],
@@ -100,6 +100,7 @@ export const SCENES = {
     autoAnswer: true,
     ask: "reply",
     role: "This is a job interview and the user is the candidate.",
+    technical: "Explain the candidate's approach to the interviewer. A job description establishes the role's requirements only. Never use it as evidence of the candidate's experience.",
     background: {
       title: ["面试岗位与轮次（可选）", "Role and round (optional)"],
       placeholder: [
@@ -162,6 +163,7 @@ export const SCENES = {
     autoAnswer: false,
     ask: "reply",
     role: "This is a business negotiation or client call and the user represents their company or team.",
+    technical: "Distinguish a proposed design from features already available to this client. Offer to confirm undocumented terms in writing after the call.",
     background: {
       title: ["洽谈背景与底线（可选）", "Deal context and guardrails (optional)"],
       placeholder: [
@@ -219,6 +221,7 @@ export const SCENES = {
     autoAnswer: false,
     ask: "reply",
     role: "The user is the presenter (a talk, a report or a defense) and takes questions afterwards.",
+    technical: "Use the current slide when available. Distinguish the presenter's reported results from new inferences.",
     background: {
       title: ["汇报背景与备注（可选）", "Presentation context (optional)"],
       placeholder: [
@@ -277,6 +280,7 @@ export const SCENES = {
     ask: "explain",
     emailOnDemand: true,
     role: "This is a class, lecture or training and the user is a student in the audience.",
+    technical: "Explain at a student's level. Keep what the lecturer actually said separate from any new derivation.",
     background: {
       title: ["课程背景（可选）", "Course context (optional)"],
       placeholder: [
