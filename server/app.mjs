@@ -15,9 +15,11 @@ import {
   dataDir,
 } from "./config.mjs";
 import { createSessionStore } from "./session-journal.mjs";
+import { createCompanionService, listLanInterfaces } from "./companion.mjs";
 import {
   abortCloudRequests,
   captureChatRoute,
+  guardProvider,
   fetchCloudResource,
   chat,
   invalidateCatalog,
@@ -30,7 +32,7 @@ import { checkProvider, createProvider, deleteProvider, updateProvider } from ".
 import { inviteUsage, redeemInvite } from "./redeem-invite.mjs";
 import { providerResponseError, sendInviteRequest } from "./openrouter.mjs";
 import { archiveInput, hasArchiveContent, openSession, writeSession } from "../src/lib/session-merge.mjs";
-import { roleDefault } from "../src/lib/providers.mjs";
+import { isLoopbackUrl, roleDefault } from "../src/lib/providers.mjs";
 import { hasNameMarker } from "../src/lib/translation-guard.mjs";
 import { speechBus } from "../src/lib/speech/bus.mjs";
 import {
@@ -138,7 +140,8 @@ import { isLang, isMeetingLang } from "../src/lib/languages.mjs";
 import { supportsOpenAiSpeech } from "../src/lib/providers.mjs";
 import { sanitizeKeywords, toRealtimeUrl } from "../src/lib/speech/transcription-hints.mjs";
 import { speechLanguages } from "./transcription-languages.mjs";
-import { answerContinuation, answerBudget, continuationSources } from "./answer-continuation.mjs";
+import { answerContinuation, continuationSources } from "./answer-continuation.mjs";
+import { answerBudget } from "../src/lib/answer-policy.mjs";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -306,6 +309,141 @@ function recentLines(entries, ms, participants) {
   return speech.filter((e) => e.at >= last - ms).slice(-30).map((e) => memoryLine(e, participants));
 }
 
+// The LAN listener owns TLS, credentials and action validation. Only this
+// loopback router can grant approval or take an action out of the queue.
+function attachCompanionHost(app) {
+  const host = express.Router();
+  let running = null, pending = null, connectedDevice = null, privacyBlocked = false;
+  let sessionEpoch = null, publisher = null, actions = [];
+  const companion = createCompanionService({
+    onPairRequest(request) {
+      if (!running || privacyBlocked) return;
+      pending = { request, until: Date.now() + 90_000 };
+      clearPairCode();
+    },
+    onAction(action, { signal }) {
+      if (signal.aborted || !connectedDevice || action.sessionEpoch !== sessionEpoch) return;
+      actions = actions.filter(item => !item.signal.aborted && item.until > Date.now());
+      if (actions.length >= 32) throw new Error("Companion action queue full");
+      actions.push({ action, signal, until: Date.now() + 5000 });
+    },
+  });
+  function clearPairCode() {
+    if (running) Object.assign(running, { pairUrl: null, qrSvg: null, expiresAt: null });
+  }
+  function reset() {
+    running = pending = connectedDevice = sessionEpoch = publisher = null;
+    actions = [];
+  }
+  function stop() {
+    reset();
+    return companion.stop();
+  }
+  function enforcePrivacy(cfg) {
+    privacyBlocked = cfg.privacy === true && !cfg.privacyAllowCompanion;
+    if (privacyBlocked) reset();
+    return companion.enforcePrivacy(cfg.privacy, Boolean(cfg.privacyAllowCompanion));
+  }
+  function status() {
+    if (pending && Date.now() >= pending.until) pending = null;
+    if (running?.expiresAt && Date.now() >= running.expiresAt) clearPairCode();
+    return {
+      supported: true, running: !!running, interfaces: listLanInterfaces(),
+      selectedIpv4: null, port: null, pairUrl: null, qrSvg: null, fingerprint: null, expiresAt: null,
+      ...running, pendingRequest: pending?.request ?? null, connectedDevice, privacyBlocked,
+    };
+  }
+  const reject = (res, code, zh, en) => res.status(code).json({ error: res.locals.english ? en : zh });
+  host.use(async (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    // A LAN caller can forge Host and Origin. Never trust a forwarded address.
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress))
+      return reject(res, 403, "副屏管理仅限本机访问。", "Manage the companion on this computer only.");
+    await enforcePrivacy(settings({ raw: true }));
+    next();
+  });
+  host.get("/status", (_, res) => res.json(status()));
+  // Background checks need neither pairing secrets nor interface details.
+  host.get("/active", (_, res) => res.json({ active: !!connectedDevice }));
+  host.post("/start", async (req, res) => {
+    if (privacyBlocked)
+      return reject(res, 403, "隐私模式已阻止副屏连接。", "Privacy mode blocks companion connections.");
+    const selectedIpv4 = req.body?.selectedIpv4 ?? listLanInterfaces()[0]?.address;
+    if (!listLanInterfaces().some(item => item.address === selectedIpv4))
+      return reject(res, 400, "请选择局域网 IPv4 地址。", "Select a private LAN IPv4 address.");
+    try {
+      running = await companion.start({ selectedIpv4 });
+    } catch {
+      return reject(res, 409, "副屏未能启动，请检查网络和运行状态。", "Could not start the companion. Check the network and service status.");
+    }
+    res.json(status());
+  });
+  host.post("/stop", async (_, res) => {
+    await stop();
+    res.json(status());
+  });
+  host.post("/renew", (_, res) => {
+    if (!running) return reject(res, 409, "副屏未启动。", "The companion is offline.");
+    pending = null;
+    Object.assign(running, companion.renewPairing());
+    res.json(status());
+  });
+  host.post("/approve", (req, res) => {
+    const { requestId, allowed } = req.body ?? {};
+    if (typeof allowed !== "boolean" || !pending || requestId !== pending.request.requestId ||
+        !companion.approvePairing(requestId, allowed))
+      return reject(res, 409, "配对请求无效或已过期。", "Invalid or expired pairing request.");
+    if (allowed) {
+      const { deviceName, remoteIp } = pending.request;
+      connectedDevice = { deviceName, remoteIp };
+      publisher = null;
+      actions = [];
+    }
+    pending = null;
+    res.json(status());
+  });
+  host.post("/disconnect", (_, res) => {
+    companion.disconnect();
+    if (sessionEpoch !== null) companion.publishSnapshot({ sessionEpoch });
+    pending = connectedDevice = sessionEpoch = publisher = null;
+    actions = [];
+    clearPairCode();
+    res.json(status());
+  });
+  host.post(["/snapshot", "/actions"], (req, res) => {
+    if (!connectedDevice) return res.json({ active: false, actions: [] });
+    const body = req.body ?? {};
+    const currentId = app.locals.sessionStore.read()?.meetingId;
+    if (currentId && currentId !== body.sessionEpoch)
+      return reject(res, 409, "会议已切换。", "The active meeting has changed.");
+    // Only one local tab should publish or consume actions. Prefer the tab
+    // with an active capture, then let another tab take over after a close.
+    const now = Date.now();
+    const priority = body.sharing ? 2 : body.listening ? 1 : 0;
+    const id = text(body.hostId, 64);
+    if (publisher && publisher.id !== id && publisher.until > now &&
+        publisher.priority >= priority && sessionEpoch === body.sessionEpoch)
+      return res.json({ active: false, actions: [] });
+    if (req.path === "/snapshot") {
+      const validEpoch = typeof body.sessionEpoch === "string"
+        ? /^(?!sk-|AIza)[\w:-]{1,128}$/.test(body.sessionEpoch)
+        : Number.isSafeInteger(body.sessionEpoch) && body.sessionEpoch >= 0;
+      if (!validEpoch || !companion.publishSnapshot(body))
+        return reject(res, 409, "会议快照已过期。", "This meeting snapshot is out of date.");
+      sessionEpoch = body.sessionEpoch;
+    } else if (!publisher || publisher.id !== id || sessionEpoch !== body.sessionEpoch) {
+      return res.json({ active: true, needsSnapshot: true, actions: [] });
+    }
+    publisher = { id, priority, until: now + 2500 };
+    const batch = actions.splice(0)
+      .filter(({ action, signal, until }) => !signal.aborted && until > Date.now() && action.sessionEpoch === sessionEpoch)
+      .map(({ action }) => ({ action, actionId: action.actionId, sessionEpoch }));
+    res.json({ active: true, actions: batch });
+  });
+  app.use("/api/companion/host", host);
+  return { enforcePrivacy, stop };
+}
+
 export function createApp() {
   const app = express();
   const sessionStore = createSessionStore({
@@ -324,6 +462,7 @@ export function createApp() {
   const listen = app.listen.bind(app);
   app.listen = (...args) => {
     const server = listen(...args);
+    server.once("close", () => void companion.stop());
     attachSpeechRealtimeProxy(server);
     return server;
   };
@@ -340,6 +479,7 @@ export function createApp() {
     next();
   });
   app.use(express.json({ limit: "16mb" }));
+  const companion = attachCompanionHost(app);
   attachLocalVoice(app);
   attachVoskRoutes(app, "/asr-preview", createVoskCache({ fetcher: fetchCloudResource }));
   app.get("/api/health", (_, res) =>
@@ -351,9 +491,10 @@ export function createApp() {
   });
   app.put("/api/config", async (req, res) => {
     const updated = updateSettings(req.body ?? {}, res.locals.english ? "en" : "zh");
+    if (req.body?.privacy === true) abortCloudRequests();
+    await companion.enforcePrivacy(updated);
     if (req.body?.presetAction?.type === "delete" && req.body.presetAction.id)
       forgetPreset(req.body.presetAction.id);
-    if (req.body?.privacy === true) abortCloudRequests();
     await refreshSearchStatus();
     res.json(publicConfig(req.body?.presetAction ? updated : undefined));
   });
@@ -374,7 +515,13 @@ export function createApp() {
     const found = await searchWeb("Gloss meeting assistant", { signal: requestSignal(res) });
     res.json({ ok: true, service: found.service, count: found.results.length, ms: Math.round(performance.now() - began) });
   });
-  app.post("/api/providers/check", async (req, res) => res.json(await checkProvider(req.body ?? {})));
+  app.post("/api/providers/check", async (req, res) => {
+    const body = req.body ?? {};
+    const raw = settings({ raw: true });
+    const kind = body.kind ?? raw.providers.find(item => item.id === body.id)?.kind;
+    if (kind === "local" && body.baseUrl && raw.privacy) guardProvider({ kind, baseUrl: body.baseUrl }, true);
+    res.json(await checkProvider(body));
+  });
   app.post("/api/providers", (req, res) => {
     const created = createProvider(req.body ?? {});
     invalidateCatalog();
@@ -492,7 +639,8 @@ export function createApp() {
     const started = performance.now();
     const config = settings();
     const continuation = answerContinuation(body.continuation);
-    const searchRoute = !continuation && body.web === true ? captureSearchRoute(config) : null;
+    const searchRoute = !config.privacy && !continuation && body.web === true ? captureSearchRoute(config) : null;
+    const intent = body.intent === "solve" || body.intent === "mixed" ? body.intent : "grounded";
     const mode = ["explain", "addressed"].includes(body.mode) ? body.mode : "reply";
     const deep = body.deep === true;
     const model = deep ? config.deepModel : config.qaModel;
@@ -530,7 +678,7 @@ export function createApp() {
     send({ type: "sources", sources: hits, retrievalMode });
     // Web search, only when asked for this question: one short query to the
     // search service; a failed search leaves the answer to the meeting and the documents.
-    let web = continuation?.web ?? null;
+    let web = config.privacy ? null : continuation?.web ?? null;
     if (searchRoute) {
       try {
         await refreshSearchStatus(searchRoute);
@@ -581,6 +729,7 @@ export function createApp() {
         });
       else image = screenImage(screen.id)?.toString("base64") ?? null;
     }
+    if (image && !screen.text) screen.text = "(live screenshot attached; summary pending)";
     const retrievalMs = performance.now() - started;
     // Presenting: the slide on screen, from the user's own cues.
     const slide = config.scene === "presentation" ? cleanSlide(body.slide) : null;
@@ -592,7 +741,7 @@ export function createApp() {
       effort: deep ? config.deepEffort : config.qaEffort,
       priority: body.automatic === true ? "caption" : "live",
       system: askSystem({
-        mode,
+        mode, intent,
         quick: !deep,
         userLang: config.targetLang,
         meetingLang: config.meetingLang,
@@ -618,7 +767,7 @@ export function createApp() {
         web: web ? webResultsText(web.query, web.results) : "",
         slide: slideText(slide),
       }), ...(continuation?.text ? [{ type: "text", text: "PREVIOUS PARTIAL ANSWER:\n" + continuation.text }] : [])],
-      maxTokens: answerBudget(mode, deep, !!web),
+      maxTokens: answerBudget(mode, deep, !!web, intent),
       signal,
       onDelta: (delta, info) => {
         firstDeltaMs ??= info.firstTokenMs;
@@ -647,6 +796,7 @@ export function createApp() {
   app.post("/api/minutes", async (req, res) => {
     res.json(await writeMeetingMinutes({
       entries: parseMemory(req.body?.memory), notes: parseNotes(req.body?.notes),
+      answers: Array.isArray(req.body?.answers) ? req.body.answers : [],
       participants: req.body?.participants, config: settings(), template: req.body?.template,
       signal: requestSignal(res),
     }));
@@ -800,6 +950,10 @@ export function createApp() {
     const local = raw.providers.find((p) => p.kind === "local");
     const baseUrl = local?.baseUrl ?? LOCAL_URL;
     // An address saved before addresses were checked is never asked.
+    if (raw.privacy && !isLoopbackUrl(baseUrl))
+      return res.json({ baseUrl, reachable: false, models: [], code: "address", error: res.locals.english
+        ? "In privacy mode, use 127.0.0.1, localhost or [::1] for local models."
+        : "隐私模式下，本机模型地址只能使用 127.0.0.1、localhost 或 [::1]。" });
     if (!isLocalUrl(baseUrl))
       return res.json({ baseUrl, reachable: false, models: [], code: "address", error: "本机模型地址必须是本机或局域网地址。" });
     try {

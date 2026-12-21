@@ -4,7 +4,7 @@ import { sanitizeKeywords, toRealtimeUrl } from "../lib/speech/transcription-hin
 import { supportsOpenAiSpeech } from "../lib/providers.mjs";
 import { sttModelFor } from "../lib/languages.mjs";
 import {
-  isLocalUrl, makeRef, namedVision, OPENROUTER_MODELS, parseRef, presetOf, resolveRoles,
+  isLocalUrl, isLoopbackUrl, makeRef, namedVision, OPENROUTER_MODELS, parseRef, presetOf, resolveRoles,
 } from "../lib/providers.mjs";
 import type { AiConfig, InviteUsage, ModelCatalog, ModelOption, Role, SearchService } from "../lib/ai.ts";
 import type { WebStorage } from "./storage.ts";
@@ -44,6 +44,20 @@ type LeaseGrant = {
 const INVITE_CODE = /^glinv_[a-f0-9]{32}$/;
 const DEFAULT_GATEWAY = "https://try.meetgloss.com/v1";
 const INVITE_SEED = "invite-seed";
+
+type Endpoint = Pick<SavedProvider, "kind" | "baseUrl">;
+const onDevice = (provider: Endpoint) => provider.kind === "local" && isLoopbackUrl(provider.baseUrl);
+
+function permittedAddress(provider: Endpoint, privacy: boolean) {
+  return privacy ? onDevice(provider) : provider.kind !== "local" || isLocalUrl(provider.baseUrl);
+}
+
+function addressError(privacy: boolean, lang?: string) {
+  return privacy
+    ? configError(lang, "隐私模式下，本机模型地址只能使用 127.0.0.1、localhost 或 [::1]。",
+      "In privacy mode, use 127.0.0.1, localhost or [::1] for local models.")
+    : configError(lang, "本机模型地址必须是本机或局域网地址。", "Use an address on this computer or the local network for local models.");
+}
 
 function gatewayEndpoint(value: string) {
   if (!URL.canParse(value)) return "";
@@ -339,6 +353,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       throw configError(opts.lang, "请先在「设置 → AI 服务」中连接此功能使用的模型。", "Connect a model for this feature in Settings → AI services.");
     if (saved.privacy && provider.kind !== "local")
       throw configError(opts.lang, "本地隐私模式下只使用本机模型。", "Local privacy mode uses local models only.");
+    if (!permittedAddress(provider, saved.privacy)) throw addressError(saved.privacy, opts.lang);
     if (provider.inviteExpiresAt && opts.purpose === "minutes") model = provider.defaults.deep ?? provider.defaults.chat ?? model;
     return { provider, model, key: keys.get(provider.id) ?? "" };
   }
@@ -366,7 +381,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
           prior.provider.baseUrl !== target.provider.baseUrl || prior.key !== target.key || prior.model !== target.model)
           throw configError(opts.lang, "AI 服务已切换，请重新提问。", "The AI service changed. Please ask again.");
       } else initial = snap;
-      const signal = target.provider.kind === "local" ? opts.signal : cloudSignal(cancel, opts.signal);
+      const signal = onDevice(target.provider) ? opts.signal : cloudSignal(cancel, opts.signal);
       const purpose = target.provider.inviteExpiresAt ? chatPurpose(role, opts, target.provider, target.model) : undefined;
       try {
         for await (const delta of chatStream(metered(target), target, target.model, messages, { ...opts, signal }, purpose)) {
@@ -393,7 +408,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       : target.provider.kind === "openrouter" && !target.provider.inviteExpiresAt
         ? sttModelFor(opts.meetingLang ?? snap.saved.meetingLang, target.model)
         : target.model;
-    const signal = target.provider.kind === "local" ? opts.signal : cloudSignal(cancel, opts.signal);
+    const signal = onDevice(target.provider) ? opts.signal : cloudSignal(cancel, opts.signal);
     return transcribeAudio(metered(target), target, model, audio, { ...opts, signal });
   }
 
@@ -571,6 +586,11 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     const key = (saved?.inviteExpiresAt ? "" : str(body.key)) || (saved && saved.baseUrl === next.baseUrl ? snap.keys.get(saved.id) : "") || "";
     if (snap.saved.privacy && next.kind !== "local")
       throw configError(lang, "本地隐私模式下不连接云端服务。", "Local privacy mode does not connect to cloud services.");
+    // URL parsing can canonicalize a non-literal host such as 127.1.
+    // Check the typed address as well as the actual destination of the probe.
+    if (!permittedAddress(next, snap.saved.privacy) ||
+        (snap.saved.privacy && str(body.baseUrl) && !isLoopbackUrl(str(body.baseUrl))))
+      throw addressError(snap.saved.privacy, lang);
     if (next.inviteExpiresAt && !publicProvider(next, key, gateway).usable)
       return { ok: false, code: "auth", message: localize(lang, "邀请已到期或不可用。", "The invitation expired or is unavailable.") };
     if (!key && next.kind !== "local" && !next.inviteExpiresAt)
@@ -578,7 +598,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     let models: ModelRecord[];
     let noList = false;
     try {
-      const targetSignal = next.kind === "local" ? signal : cloudSignal(cancel, signal);
+      const targetSignal = onDevice(next) ? signal : cloudSignal(cancel, signal);
       const [, fetched] = await Promise.all([
         verifyRouterKey(send, { provider: next, key }, targetSignal, lang),
         fetchModels(send, { provider: next, key }, targetSignal, lang),
@@ -608,11 +628,11 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       const result: ModelCatalog = { chat: [], stt: [], embed: [], services: [], privacy: snap.saved.privacy };
       const items = await Promise.all(snap.saved.providers.map(async (provider) => {
         const p = snap.providers.find((item) => item.id === provider.id)!;
-        if (!p.usable || (snap.saved.privacy && p.kind !== "local"))
+        if (!p.usable || !permittedAddress(provider, snap.saved.privacy))
           return { p, usable: false, models: [] as ModelRecord[] };
         const defaults = modelDefaults(provider);
         try {
-          const models = await fetchModels(send, { provider, key: snap.keys.get(provider.id) ?? "" }, p.kind === "local" ? undefined : cancel, lang);
+          const models = await fetchModels(send, { provider, key: snap.keys.get(provider.id) ?? "" }, onDevice(provider) ? undefined : cancel, lang);
           const known = new Map(models.map((model) => [model.id, model]));
           for (const model of defaults) known.set(model.id, { ...model, ...known.get(model.id) });
           return { p, usable: true, models: [...known.values()] };
@@ -637,11 +657,15 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
   }
 
   async function localStatus(signal: AbortSignal, lang?: string) {
+    const cancel = cloud.signal;
     const snap = await snapshot();
     const local = snap.saved.providers.find((p) => p.kind === "local");
     const provider = local ?? { id: "local", name: "Ollama", kind: "local" as const, baseUrl: LOCAL_URL, defaults: {} };
+    if (!permittedAddress(provider, snap.saved.privacy))
+      return { baseUrl: provider.baseUrl, reachable: false, models: [], code: "address", error: addressError(snap.saved.privacy, lang).message };
     try {
-      const models = await fetchModels(send, { provider, key: snap.keys.get(provider.id) ?? "" }, signal, lang, 2500);
+      const targetSignal = onDevice(provider) ? signal : cloudSignal(cancel, signal);
+      const models = await fetchModels(send, { provider, key: snap.keys.get(provider.id) ?? "" }, targetSignal, lang, 2500);
       return { baseUrl: provider.baseUrl, reachable: true, models };
     } catch (error) {
       return { baseUrl: provider.baseUrl, reachable: false, models: [],

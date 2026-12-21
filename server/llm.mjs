@@ -16,25 +16,33 @@ import {
 import { anthropicModels, anthropicStream, directVision } from "./anthropic.mjs";
 import { compatChatStream, compatModels, compatTranscribe } from "./openai-compat.mjs";
 import { FALLBACK_STT, sttModelFor } from "../src/lib/languages.mjs";
-import { OPENROUTER_MODELS, isLocalUrl, makeRef, namedVision, parseRef } from "../src/lib/providers.mjs";
+import { OPENROUTER_MODELS, isLocalUrl, isLoopbackUrl, makeRef, namedVision, parseRef } from "../src/lib/providers.mjs";
 
 const NO_SERVICE_MESSAGE = "还没有能做这件事的 AI 服务。请在 设置 → AI 服务 里添加一个，或给已有的服务选一个模型。";
 const PRIVATE_MESSAGE = "本地隐私模式不会调用云端模型。请在 设置 → 隐私 里选择本机模型。";
 const LOCAL_ADDRESS_MESSAGE = "本机模型地址必须是本机或局域网地址。";
+const loopbackMessage = [
+  "隐私模式下，本机模型地址只能使用 127.0.0.1、localhost 或 [::1]。",
+  "In privacy mode, use 127.0.0.1, localhost or [::1] for local models.",
+].join(" / ");
 
 /**
  * Whether a request may go to this service at all. Every way out to a model
  * service (chat, speech, screens, embeddings, model lists, checks) asks here,
- * so privacy mode has one rule to keep: only local services, and a "local"
- * service only at an address on this computer or the local network.
+ * so privacy mode restricts local services to loopback. LAN models are
+ * available only outside privacy mode.
  * @param {{ kind?: string, baseUrl?: string } | undefined} provider
  * @param {boolean} privacy
  * @param {string} [privateMessage] what to say when privacy mode refuses it
  */
 export function guardProvider(provider, privacy, privateMessage = PRIVATE_MESSAGE) {
   if (privacy && provider?.kind !== "local") throw fail("config", privateMessage);
-  if (provider?.kind === "local" && !isLocalUrl(provider.baseUrl)) throw fail("config", LOCAL_ADDRESS_MESSAGE);
+  if (provider?.kind === "local" && !(privacy ? isLoopbackUrl(provider.baseUrl) : isLocalUrl(provider.baseUrl)))
+    throw fail("config", privacy ? loopbackMessage : LOCAL_ADDRESS_MESSAGE);
 }
+
+// LAN calls also need to stop when the user enables privacy mid-stream.
+const onDevice = (provider) => provider.kind === "local" && isLoopbackUrl(provider.baseUrl);
 /** guardProvider as a yes or no. */
 export function allowed(provider, privacy) {
   try {
@@ -193,7 +201,7 @@ async function runChat(options, queueMs, verify) {
   const { provider, model } = target(options.model);
   verify({ provider, model });
   const call = STREAMS[provider.kind];
-  const cloud = provider.kind !== "local" ? registerCloudAbort(options.signal) : null;
+  const cloud = onDevice(provider) ? null : registerCloudAbort(options.signal);
   const combinedSignal = cloud ? cloud.signal : options.signal;
   let streamed = false;
   let watch;
@@ -268,7 +276,7 @@ export async function transcribeAudio(audioBase64, ref, signal, language, hint, 
       if (provider.kind === "anthropic")
         throw fail("config", `「${provider.name}」不提供语音识别。请在 设置 → AI 服务 里给「听写」换一个服务。`);
       const recognize = provider.kind === "openrouter" ? transcribe : compatTranscribe;
-      const cloud = provider.kind !== "local" ? registerCloudAbort(signal) : null;
+      const cloud = onDevice(provider) ? null : registerCloudAbort(signal);
       const combinedSignal = cloud ? cloud.signal : signal;
       try {
         const result = await recognize(provider, audioBase64, model, combinedSignal, language, hint, languages);

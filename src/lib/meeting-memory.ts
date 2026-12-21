@@ -1,6 +1,7 @@
 import type { MemoryEntry } from "./memory.mjs";
 import { attributedSpeaker } from "./meeting-format.mjs";
 import { screenMemoryText } from "./screen-format.mjs";
+import { hasScreenSummary } from "./session-merge.mjs";
 import {
   describedScreen,
   type ScreenCard,
@@ -26,8 +27,9 @@ export function buildMemory(
     text: u.en,
   }));
   for (const s of screens) {
-    if (s.status !== "ready") continue;
+    if (s.status !== "ready" || !hasScreenSummary(s)) continue;
     const shown = describedScreen(screens, s);
+    if (!hasScreenSummary(shown)) continue;
     // The exact words and numbers read from the screen, when there are any.
     const words = shown.ocr ? ` 屏幕原文：${shown.ocr.replace(/\n/g, " / ").slice(0, 600)}` : "";
     const text = screenMemoryText(shown) + (s.repeatOf ? "" : words);

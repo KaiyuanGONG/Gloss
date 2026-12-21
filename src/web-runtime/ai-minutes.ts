@@ -2,9 +2,10 @@ import { minutesEmailSystem, minutesSystem } from "../../server/prompts.mjs";
 import type { AiConfig, Usage } from "../lib/ai.ts";
 import { checkpointLine } from "../lib/checkpoints.mjs";
 import { memoryLine, speakerMapFromParticipants } from "../lib/memory.mjs";
+import { minutesAnswers } from "../lib/session-merge.mjs";
 import { generatedMinutes, speakerText, type MinutesData } from "../lib/minutes.mjs";
 import { emailOnDemand, isKnownScene, minutesHeadings, normalizeScene, sceneContext, sceneRules } from "../lib/scenes.mjs";
-import { localized, outputLimit, parseMemory, parseNotes, participantsLine, runChat, runJson, text, totalUsage, type Ui } from "./ai-shared.ts";
+import { localized, outputLimit, parseMemory, parseNotes, participantsLine, runChat, runJson, totalUsage, type Ui } from "./ai-shared.ts";
 import { apiError } from "./http.ts";
 import type { BrowserProviders } from "./providers.ts";
 
@@ -42,14 +43,9 @@ export async function makeMinutes(
   const speakers = speakerMapFromParticipants(body.participants) ?? {};
   const entries = parseMemory(body.memory ?? body.entries);
   const notes = parseNotes(body.notes);
-  const answers: { at: number; line: string }[] = Array.isArray(body.answers) ? body.answers.slice(-300).flatMap(answer => {
-    if (answer?.sourceRevised || answer?.incomplete) return [];
-    const question = text(answer?.question, 1000);
-    const reply = speakerText(text(answer?.raw, 1800), speakers, "en");
-    return Number.isFinite(answer?.at) && question && reply
-      ? [{ at: answer.at, line: `Q&A (suggested answer): ${question}\n${reply}` }]
-      : [];
-  }) : [];
+  const answers: { at: number; line: string }[] = minutesAnswers(body.answers).map(answer => ({
+    at: answer.at, line: `Q&A (suggested answer): ${answer.question}\n${speakerText(answer.raw, speakers, "en")}`,
+  }));
   if (entries.length < 2 && !notes.length && !answers.length && !entries.some(entry => entry.kind === "screen")) {
     throw apiError(localized(ui, "会议内容太少，还不能整理。", "There is too little meeting content to generate minutes."));
   }

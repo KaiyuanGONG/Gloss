@@ -1,4 +1,7 @@
-import { archiveInput, hasArchiveContent, numberArchivedScreens, rowKey, withEarlierRows, writeSession } from "../lib/session-merge.mjs";
+import {
+  archiveCards, archiveInput, hasArchiveContent, hasScreenSummary, legacyMinutesSignatureInput,
+  mergeArchivedAnswer, mergeArchivedScreen, minutesAnswers, numberArchivedScreens, rowKey, withEarlierRows, writeSession,
+} from "../lib/session-merge.mjs";
 import { parseCheckpoint } from "../lib/checkpoints.mjs";
 import { archiveNotes, cleanCoverage, cleanWithdrawn, finalSpeech, mergeSavedSpeech, retainedSpeech, reviseArchive } from "../lib/transcript-revision.mjs";
 import type { SavedMeeting, SavedLine, SearchHit } from "../lib/history.ts";
@@ -83,10 +86,7 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
     });
   const cards = list(s.screens).filter((card) =>
     card?.status === "ready" && Number.isInteger(card.n) && card.n > 0 && card.n < 10000);
-  const screens = cards.filter((card) => !card.repeatOf).map((card) => ({
-    id: card.id, at: card.at, n: card.n, title: trim(card.title, 200), summary: trim(card.summary, 8000),
-    points: strings(card.points), ocr: card.ocr,
-  }));
+  const { screens, answers }: Pick<SavedMeeting, "screens" | "answers"> = archiveCards(s);
   const byId = new Map(cards.map((card) => [card.id, card.n]));
   const returns = cards.flatMap((card) => {
     const n = card.repeatOf ? byId.get(card.repeatOf) : undefined;
@@ -101,16 +101,13 @@ function compact(s: Snapshot, id: string, ui: Ui): BrowserMeeting {
       ...(draft ? { incomplete: true, draft: c.raw } : {}),
     };
   });
-  const answers = list(s.answers).filter((a) => typeof a?.raw === "string" && a.raw.trim()).map((a) => ({
-    ...a, question: trim(a.question, 3000), incomplete: a.status !== "ready",
-  }));
   const times = [...utterances.map((u) => u.at), ...screens.map((c) => c.at), ...answers.map((a) => a.at),
     ...checkpoints.flatMap((c) => [c.from, c.to])].filter(Number.isFinite);
   const minutes = s.minutes?.data ?? null;
   const firstFinal = utterances.find(finalSpeech);
   return {
     id, format: hasFormat3Fields(s, utterances) ? MEETING_FORMAT_VERSION : 2, scene: trim(s.scene, 24) || undefined, archiveLang: ui,
-    title: trim(s.title, 200) || (!outdatedMinutes(s) && minutes?.title) || checkpoints[0]?.title || screens[0]?.title ||
+    title: trim(s.title, 200) || (!outdatedMinutes(s) && minutes?.title) || checkpoints[0]?.title || screens.find(hasScreenSummary)?.title ||
       firstFinal?.zh?.slice(0, 40) || firstFinal?.en.slice(0, 60) || answers[0]?.question.slice(0, 60) || (ui === "en" ? "Meeting" : "会议"),
     startedAt: times.length ? Math.min(...times) : Date.now(),
     endedAt: times.length ? Math.max(...times) : Date.now(),
@@ -137,9 +134,8 @@ function mergeMeeting(previous: BrowserMeeting, next: BrowserMeeting) {
     ? MEETING_FORMAT_VERSION
     : Math.max(previous.format ?? 2, next.format ?? 2);
   next.screens = mergeRows(previous.screens, next.screens, rowKey.screens,
-    (old, row) => ({ ...row, image: old.image, imageOf: old.imageOf })).sort((a, b) => a.n - b.n);
-  next.answers = mergeRows(previous.answers, next.answers, rowKey.answers,
-    (old, row) => row.incomplete && !old.incomplete && old.raw.startsWith(row.raw) ? old : row).sort((a, b) => b.at - a.at);
+    (old, row) => ({ ...mergeArchivedScreen(old, row), image: old.image, imageOf: old.imageOf })).sort((a, b) => a.n - b.n);
+  next.answers = mergeRows(previous.answers, next.answers, rowKey.answers, mergeArchivedAnswer).sort((a, b) => b.at - a.at);
   next.checkpoints = mergeRows(previous.checkpoints, next.checkpoints, rowKey.checkpoints).sort((a, b) => a.from - b.from);
   next.returns = mergeRows(previous.returns ?? [], next.returns ?? [], (s) => JSON.stringify([s.at, s.n])).sort((a, b) => a.at - b.at);
   next.startedAt = Math.min(previous.startedAt, next.startedAt);
@@ -182,7 +178,7 @@ function passages(m: BrowserMeeting) {
     const who = u.speaker === "me" ? "ME" : name || (spk ? `THEM-${spk}` : "THEM");
     out.push({ kind: "speech", at: u.at, who, name, speaker: u.speaker, spk, text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
   }
-  for (const s of m.screens) out.push({
+  for (const s of m.screens.filter(hasScreenSummary)) out.push({
     kind: "screen", at: s.at, who: `Screen ${s.n}`, n: s.n, extra: s.ocr,
     text: [s.title, s.summary, ...list(s.points)].filter(Boolean).join(" · ") || s.ocr || "",
   });
@@ -211,10 +207,10 @@ function tokenize(value: string) {
 function minutesInput(m: BrowserMeeting) {
   const entries = [
     ...m.utterances.filter(finalSpeech).map((u) => ({ at: u.at, kind: "speech", who: u.speaker, spk: attributedSpeaker(u), text: u.en })),
-    ...m.screens.map((s) => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...list(s.points), s.ocr].filter(Boolean).join("\n") })),
+    ...m.screens.filter(hasScreenSummary).map((s) => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...list(s.points), s.ocr].filter(Boolean).join("\n") })),
   ].sort((a, b) => a.at - b.at);
   return {
-    entries, notes: archiveNotes(m), answers: m.answers.filter(a => !a.sourceRevised && !a.incomplete), template: m.minutesTemplate || m.scene,
+    entries, notes: archiveNotes(m), answers: minutesAnswers(m.answers), template: m.minutesTemplate || m.scene,
     participants: Object.entries(m.speakers).filter(([, p]) => p?.name && !("confirmed" in p && p.confirmed === false))
       .map(([id, p]) => ({ id, name: p.name })),
   };
@@ -227,8 +223,13 @@ async function signature(source: ReturnType<typeof minutesInput>) {
 
 // Run WebCrypto after reading, never while an IndexedDB transaction is active.
 async function verifyMinutes(m: BrowserMeeting) {
-  if (m.minutes && m.minutesSource && m.minutesSource !== await signature(minutesInput(m))) m.minutesOutdated = true;
-  else delete m.minutesOutdated;
+  delete m.minutesOutdated;
+  if (m.minutes && m.minutesSource) {
+    const source = minutesInput(m);
+    if (await signature(source) !== m.minutesSource && (!m.answers.length ||
+        await signature(legacyMinutesSignatureInput(source, m.answers)) !== m.minutesSource))
+      m.minutesOutdated = true;
+  }
   return m;
 }
 

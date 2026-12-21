@@ -1,4 +1,7 @@
-import { hasArchiveContent, numberArchivedScreens, rowKey, withEarlierRows } from "../src/lib/session-merge.mjs";
+import {
+  archiveCards, hasArchiveContent, hasScreenSummary, legacyMinutesSignatureInput, mergeArchivedAnswer,
+  mergeArchivedScreen, minutesAnswers, numberArchivedScreens, rowKey, withEarlierRows,
+} from "../src/lib/session-merge.mjs";
 // Past meetings: each finished meeting is a folder in the library (see
 // library.mjs) with meeting.json, Markdown files to read, and optionally the
 // screenshots. Meetings are searchable across the library (BM25 over what was
@@ -93,17 +96,7 @@ export function compactMeeting(session, id, ui = "zh") {
         ...(translationStatus ? { translationStatus } : {}),
       };
     });
-  const screens = (session.screens ?? [])
-    .filter((s) => s?.status === "ready" && !s.repeatOf && validNumber(s.n))
-    .map((s) => ({
-      ...(s.id ? { id: str(s.id, 100) } : {}),
-      at: s.at,
-      n: s.n,
-      title: str(s.title, 200),
-      summary: str(s.summary),
-      points: (s.points ?? []).filter(p => typeof p === "string"),
-      ...(s.ocr ? { ocr: str(s.ocr) } : {}),
-    }));
+  const { screens, answers } = archiveCards(session);
   // Going back to an earlier screen: when, and to which one.
   const numberOf = new Map((session.screens ?? []).map((s) => [s?.id, validNumber(s?.n) ? s.n : undefined]));
   const returns = (session.screens ?? [])
@@ -118,40 +111,6 @@ export function compactMeeting(session, id, ui = "zh") {
         points: (c.points?.length ? c.points : partial?.points ?? []).filter(p => typeof p === "string"),
         ...(partial ? { incomplete: true, draft: str(c.raw) } : {}) };
     });
-  const answers = (session.answers ?? [])
-    .filter((a) => typeof a?.raw === "string" && a.raw.trim())
-    .map((a) => ({
-      ...(a.id ? { id: str(a.id, 100) } : {}),
-      ...(a.utteranceId ? { utteranceId: str(a.utteranceId, 100) } : {}),
-      ...(typeof a.sourceKey === "string" ? { sourceKey: str(a.sourceKey, 32) } : {}),
-      ...(a.sourceSegments ? { sourceSegments: cleanSegmentIds(a.sourceSegments) } : {}),
-      ...(a.sourceRevised === true ? { sourceRevised: true } : {}),
-      at: a.at,
-      question: str(a.question),
-      raw: a.raw,
-      ...(a.status !== "ready" ? { incomplete: true } : {}),
-      ...(a.truncated === true ? { truncated: true } : {}),
-      ...(a.screenLabel ? { screenLabel: str(a.screenLabel, 200) } : {}),
-      mode: a.mode,
-      ...(a.deep ? { deep: true } : {}),
-      ...(Number.isInteger(a.screenN) ? { screenN: a.screenN } : {}),
-      ...(Array.isArray(a.sources) && a.sources.length ? { sources: a.sources.filter(source => typeof source?.title === "string")
-        .map(source => ({ title: source.title, excerpt: str(source.excerpt), ...(source.docId ? { docId: str(source.docId, 100) } : {}),
-          ...(Number.isInteger(source.offset) ? { offset: source.offset } : {}) })) } : {}),
-      // The web results an answer cites as [W1]…: their titles and addresses.
-      ...(Array.isArray(a.web?.results) && a.web.results.length
-        ? {
-            web: {
-              query: str(a.web.query, 300),
-              service: str(a.web.service, 40),
-              results: a.web.results
-                .filter((r) => typeof r?.url === "string" && /^https?:\/\//.test(r.url))
-                .slice(0, 5)
-                .map((r) => ({ title: str(r.title, 200), url: str(r.url, 2000) })),
-            },
-          }
-        : {}),
-    }));
   const speakers = Object.fromEntries(
     Object.entries(session.speakers ?? {})
       .filter(([k, v]) => /^[A-H]$/.test(k) && v?.name && v.confirmed !== false)
@@ -170,7 +129,7 @@ export function compactMeeting(session, id, ui = "zh") {
       str(session.title, 200) ||
       (!outdatedMinutes(session) && minutes?.title) ||
       checkpoints[0]?.title ||
-      screens[0]?.title ||
+      screens.find(hasScreenSummary)?.title ||
       firstFinal?.zh?.slice(0, 40) ||
       firstFinal?.en.slice(0, 60) ||
       answers[0]?.question.slice(0, 60) ||
@@ -250,19 +209,22 @@ function writeWhole(file, content) {
 export function archivedMinutesSource(m) {
   const entries = [
     ...m.utterances.filter(finalSpeech).map(u => ({ at: u.at, kind: "speech", who: u.speaker, spk: attributedSpeaker(u), text: u.en })),
-    ...m.screens.map(s => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...(s.points ?? []), s.ocr].filter(Boolean).join("\n") })),
+    ...m.screens.filter(hasScreenSummary).map(s => ({ at: s.at, kind: "screen", n: s.n, text: [s.title, s.summary, ...(s.points ?? []), s.ocr].filter(Boolean).join("\n") })),
   ].sort((a,b) => a.at - b.at);
-  return { entries, notes: archiveNotes(m), answers: m.answers.filter(a => !a.sourceRevised && !a.incomplete), participants: Object.entries(m.speakers)
+  return { entries, notes: archiveNotes(m), answers: minutesAnswers(m.answers), participants: Object.entries(m.speakers)
     .filter(([,p]) => p?.name && p.confirmed !== false).map(([id,p]) => ({ id, name:p.name })), template: m.minutesTemplate || m.scene };
 }
 
 export const archivedMinutesSignature = source => createHash("sha256").update(JSON.stringify(source)).digest("hex");
 
 function verifyMinutes(meeting) {
-  if (meeting.minutes && meeting.minutesSource &&
-      archivedMinutesSignature(archivedMinutesSource(meeting)) !== meeting.minutesSource)
-    meeting.minutesOutdated = true;
-  else delete meeting.minutesOutdated;
+  delete meeting.minutesOutdated;
+  if (meeting.minutes && meeting.minutesSource) {
+    const source = archivedMinutesSource(meeting);
+    if (archivedMinutesSignature(source) !== meeting.minutesSource && (!meeting.answers.length ||
+        archivedMinutesSignature(legacyMinutesSignatureInput(source, meeting.answers)) !== meeting.minutesSource))
+      meeting.minutesOutdated = true;
+  }
   return meeting;
 }
 
@@ -358,11 +320,9 @@ export function archiveMeeting(session, id, {
   if (previous) {
     meeting.utterances = withEarlierRows(previous.utterances, meeting.utterances, rowKey.utterances, mergeSavedSpeech)
       .sort((a,b) => a.at - b.at);
-    meeting.screens = withEarlierRows(previous.screens, meeting.screens, rowKey.screens).map((s) => ({ ...s })).sort((a,b) => a.n - b.n);
+    meeting.screens = withEarlierRows(previous.screens, meeting.screens, rowKey.screens, mergeArchivedScreen).map((s) => ({ ...s })).sort((a,b) => a.n - b.n);
     meeting.checkpoints = withEarlierRows(previous.checkpoints, meeting.checkpoints, rowKey.checkpoints).sort((a,b) => a.from - b.from);
-    meeting.answers = withEarlierRows(previous.answers, meeting.answers, rowKey.answers,
-      (old, next) => next.incomplete && !old.incomplete && typeof old.raw === "string" && old.raw.startsWith(next.raw) ? old : next
-    ).sort((a,b) => b.at - a.at);
+    meeting.answers = withEarlierRows(previous.answers, meeting.answers, rowKey.answers, mergeArchivedAnswer).sort((a,b) => b.at - a.at);
     const returns = withEarlierRows(previous.returns ?? [], meeting.returns ?? [], s => JSON.stringify([s.at,s.n]));
     if (returns.length) meeting.returns = returns.sort((a,b) => a.at - b.at);
     for (const [voice, speaker] of Object.entries(previous.speakers)) {
@@ -722,7 +682,7 @@ export function passages(m) {
       ...(spk ? { spk } : {}), ...(name ? { name } : {}),
       text: u.en, translation: u.translatedWithNext ? undefined : u.zh });
   }
-  for (const s of m.screens)
+  for (const s of m.screens.filter(hasScreenSummary))
     out.push({
       kind: "screen",
       at: s.at,
@@ -825,7 +785,8 @@ export function includeCurrentMeeting(saved, live, ui = "zh") {
   const current = compactMeeting(numberArchivedScreens(live, prior?.screens), id, ui);
   if (prior) {
     for (const [field, key] of Object.entries(rowKey))
-      current[field] = withEarlierRows(prior[field] ?? [], current[field], key, field === "utterances" ? mergeSavedSpeech : undefined);
+      current[field] = withEarlierRows(prior[field] ?? [], current[field], key, field === "utterances" ? mergeSavedSpeech :
+        field === "screens" ? mergeArchivedScreen : field === "answers" ? mergeArchivedAnswer : undefined);
     if (!current.minutes && prior.minutes) {
       current.minutes = prior.minutes;
       current.minutesCoveredTo = prior.minutesCoveredTo;

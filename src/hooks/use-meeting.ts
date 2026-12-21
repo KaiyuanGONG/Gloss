@@ -28,6 +28,7 @@ import {
   showAnswers,
   watchGlossStore,
   type AnswerMode,
+  type ScreenCard,
   type CaptureSource,
   type Crop,
   type Minutes,
@@ -60,7 +61,10 @@ import { LiveTranscriptSegmenter } from "@/lib/live-transcript.mjs";
 import { buildMemory, participants } from "@/lib/meeting-memory";
 import { saveMeetingAudio, saveMeetingToHistory, waitForMeeting } from "@/lib/history";
 import { screenMemoryText } from "@/lib/screen-format.mjs";
-import { questionScreen } from "@/lib/question-screen.mjs";
+import { questionScreen, referencesProblem, referencesVisual } from "@/lib/question-screen.mjs";
+import { classifyAnswerIntent, decideAnswerPolicy } from "@/lib/answer-policy.mjs";
+import { splitAnswer } from "@/lib/answer-format.mjs";
+import { useScreenPrefs } from "@/lib/screen-prefs";
 import { captionContext, formatPreceding } from "@/lib/caption-context.mjs";
 import { recentStableLanguages, shouldDropForeignScriptClip } from "@/lib/speech-script-guard.mjs";
 import { ScreenController } from "@/lib/screen-controller";
@@ -73,8 +77,8 @@ import {
 } from "@/lib/voiceprint.mjs";
 import { MeetingSpeakers, SEGMENT_SEPARATION } from "@/lib/meeting-speakers.mjs";
 import { isElectron, isWebOnly } from "@/lib/platform";
-import { slideForQuestion } from "@/lib/presentation";
-import { pickSttEngine } from "@/lib/providers.mjs";
+import { slideForQuestion, stepSlide } from "@/lib/presentation";
+import { isLoopbackUrl, namedVision, pickSttEngine } from "@/lib/providers.mjs";
 import { speechBus } from "@/lib/speech/bus.mjs";
 import {
   createSpeechEngine,
@@ -218,10 +222,89 @@ export type AskInput = {
   /** Screen the question is about; the current one when omitted. */
   screenId?: string;
   excludeScreen?: boolean;
+  explicitSolve?: boolean;
+  retryId?: string;
   continueId?: string;
   /** Search the web for this question first. */
   web?: boolean;
 };
+
+type LiveMeeting = ReturnType<typeof useGlossStore.getState>;
+type AnswerIntent = "grounded" | "mixed" | "solve";
+type CompanionAction =
+  | { type: "snap_solve" }
+  | { type: "ask"; mode: "reply" | "explain"; question: string; answerId?: string }
+  | { type: "stop_answer"; answerId: string }
+  | { type: "slide_step"; delta: -1 | 1 };
+type CompanionBatch = {
+  active: boolean;
+  needsSnapshot?: boolean;
+  actions: { actionId: string; sessionEpoch: string; action: CompanionAction }[];
+};
+
+function companionSnapshot(store: LiveMeeting) {
+  const card = store.answers[0];
+  const layers = splitAnswer(card?.raw ?? "");
+  const cue = slideForQuestion(store);
+  return {
+    sessionEpoch: store.meetingId, uiLang: tr("zh", "en"),
+    captions: store.utterances.slice(-40).map(row => ({
+      speaker: row.spk && store.speakers[row.spk]?.confirmed !== false
+        ? store.speakers[row.spk]?.name || row.spk : row.speaker,
+      en: row.en, zh: row.zh,
+    })),
+    answer: card ? {
+      id: card.id, reply: layers.reply || layers.notes, detail: layers.detail || (layers.reply && layers.notes),
+      followups: layers.followups,
+      status: card.status === "ready" ? "done" : card.status === "cancelled" ? "stopped"
+        : card.status === "pending" && card.raw ? "streaming" : card.status,
+    } : null,
+    currentCue: cue ? {
+      title: cue.title, text: cue.points.map(point => point.text).join("\n"),
+      index: cue.n - 1, total: cue.total,
+    } : null,
+  };
+}
+
+// Select by capture time even while the upload is in flight. A provisional
+// match reserves only the ID. It never grants permission to read the asset.
+function screenForQuestion(store: LiveMeeting, controller: ScreenController, question: string,
+  at?: number, screenId?: string) {
+  if (!store.screens.length) return;
+  // Interviewers may refer to a visible problem just by asking for an approach.
+  const implicit = !screenId && !referencesVisual(question) && !referencesProblem(question) &&
+    classifyAnswerIntent({ question, scene: store.config?.scene, hasActiveScreen: true }).problemOrVisualRef;
+  const input = { question: implicit ? "current screen" : question, at, screenId, allowPendingAsset: true };
+  const stored = questionScreen(store.screens, input);
+  if (stored) return stored;
+  const candidates = store.screens.map(card => {
+    if (card.status !== "pending" || card.stored) return card;
+    const state = controller.getAssetState(card.id);
+    return state === "capturing" || state === "storing" ? { ...card, stored: true } : card;
+  });
+  const selected = questionScreen(candidates, input);
+  return selected && store.screens.find(card => card.id === selected.id);
+}
+
+function answerVision(config: AiConfig | null, deep: boolean) {
+  const target = config?.resolved?.[deep ? "deep" : "answer"];
+  const provider = config?.providers?.find(item => item.id === target?.provider);
+  return {
+    modelSupportsVision: !!(provider && target && (provider.defaults.vision === target.model ||
+      (!provider.inviteExpiresAt && namedVision(target.model, provider.kind)))),
+    localVisionAllowed: provider?.kind === "local" && isLoopbackUrl(provider.baseUrl),
+  };
+}
+
+function questionMemory(store: LiveMeeting, automatic: boolean | undefined, picked: ScreenCard | undefined,
+  solve: boolean, at: number) {
+  const speech = questionSpeech(store.utterances, automatic);
+  if (!solve) return buildMemory(speech, picked ? store.screens.filter(s => s.at <= picked.at) : []);
+  // The chosen screen has its own prompt slot. Retrieval still sees the
+  // question and recent words, without unrelated slides or old checkpoints.
+  return buildMemory(speech.filter(row => row.at >= at - 90_000 && row.at <= at).slice(-8), [])
+    .map(entry => ({ ...entry, text: entry.text.slice(-600) }));
+}
 
 export function useMeeting() {
   const wantListen = useRef(false),
@@ -588,6 +671,23 @@ export function useMeeting() {
     }
   }), [stopAnswer]);
 
+  // Stopping a share cancels summaries and removes their pending cards before
+  // save() runs. Keep the references, without retaining draft OCR or thumbnails.
+  useEffect(() => useGlossStore.subscribe((s, prev) => {
+    if (s.meetingId !== prev.meetingId || s.screenState !== "off" || s.screens.length >= prev.screens.length) return;
+    const referenced = new Set(s.answers.filter(a => a.status === "ready" || a.status === "pending").map(a => a.screenId));
+    const remaining = new Set(s.screens.map(card => card.id));
+    const removed = prev.screens.filter(card => card.status === "pending" && card.stored &&
+      !("summaryPending" in card && card.summaryPending) &&
+      referenced.has(card.id) && !remaining.has(card.id) && screen.getAssetState(card.id) === "released");
+    if (!removed.length) return;
+    const references = removed.map(({ id, n, at, source }) => ({
+      id, n, at, source, status: "pending" as const, stored: true, summaryPending: true,
+      raw: "", title: "", summary: "", points: [],
+    }));
+    useGlossStore.setState({ screens: [...s.screens, ...references].sort((a, b) => a.at - b.at) });
+  }), [screen]);
+
   /** Any question: heard in the meeting or typed, to answer or to explain. */
   const ask = useCallback(
     (input: AskInput): string | undefined => {
@@ -598,8 +698,44 @@ export function useMeeting() {
       if (!question || saving.current) return;
       const prior = input.continueId ? store.answers.find(a => a.id === input.continueId) : undefined;
       if (input.continueId && (!prior?.truncated || prior.sourceRevised || answers.current.has(prior.id))) return;
+      const retry = input.retryId ? store.answers.find(a => a.id === input.retryId) : undefined;
+      if (input.retryId && !retry) return;
+      const original = prior ?? retry;
       const search = availableSearch(store.config);
-      const web = !prior && !!search && (input.web ?? (!input.automatic && search.kind === "trial"));
+      const at = utterance?.heardAt ?? utterance?.at;
+      const screenId = original ? original.screenId : input.screenId;
+      const excludeScreen = !!input.excludeScreen || (!!original && !screenId);
+      const candidate = excludeScreen ? undefined : screenForQuestion(store, screen, question, at, screenId);
+      const deep = input.deep ?? original?.deep ?? false;
+      const vision = answerVision(store.config, deep);
+      const explicitSolve = input.explicitSolve === true;
+      // Until provider settings have hydrated, a text question must not
+      // request an image or enable trial search by default.
+      const policy = store.config?.resolved ? decideAnswerPolicy({
+        question, scene: store.config?.scene, mode: input.mode, deep, automatic: input.automatic,
+        explicitSolve, excludeScreen, candidateScreen: candidate,
+        explicitAttach: original ? original.imageRequested === true && input.attach !== false : input.attach,
+        screenOn: !!candidate && (store.screenState === "on" || store.source === "demo" ||
+          (!input.automatic && (!!screenId || candidate.source === "paste"))),
+        choosingCrop: store.cropOpen, manualScreenCapture: !!candidate && !!input.automatic && useScreenPrefs.getState().manual,
+        screenMode: store.config?.screenMode, privacy: store.config?.privacy, ...vision,
+        webRequested: !prior && search ? input.web : false,
+        trialDefaultWeb: !input.automatic && search?.kind === "trial",
+      }) : { intent: "grounded" as const, bindScreenId: null, attachImage: false, useWebSearch: false };
+      const intent: AnswerIntent = original?.intent ?? policy.intent;
+      const web = policy.useWebSearch;
+      const picked = candidate && (policy.bindScreenId === candidate.id || (!input.automatic && screenId && !store.cropOpen))
+        ? candidate : undefined;
+      const attachImage = !!picked && policy.attachImage;
+      const shown = picked?.status === "ready" ? describedScreen(store.screens, picked) : picked;
+      if (!attachImage && !input.automatic && (explicitSolve || (picked && (input.attach || deep)))) {
+        if (!vision.modelSupportsVision)
+          toast.message(tr("所选问答模型无法看图。请选择支持图片的模型，或使用画面摘要。",
+            "The selected model cannot read images. Choose a vision model or use the screen summary."));
+        else if (explicitSolve && shown?.status !== "ready")
+          toast.message(tr("暂时无法使用截图，请在画面摘要完成后重试。", "The screenshot is unavailable. Retry when the summary is ready."));
+      }
+      if (explicitSolve && !prior && !attachImage && shown?.status !== "ready") return;
       if (
         input.utteranceId &&
         store.answers.some(
@@ -613,21 +749,12 @@ export function useMeeting() {
         else if (input.automatic) return;
         else stopAnswer(answers.current.keys().next().value!);
       }
-      const picked = questionScreen(store.screens, {
-        question, screenId: prior?.screenId ?? input.screenId,
-        excludeScreen: prior ? !prior.screenId : input.excludeScreen,
-        at: utterance?.heardAt ?? utterance?.at,
-      });
-      const shown =
-        picked && picked.status === "ready"
-          ? describedScreen(store.screens, picked)
-          : undefined;
       const id = prior?.id ?? store.startAnswer({
         question,
         utteranceId: input.utteranceId,
         ...(utterance ? { sourceKey: sourceKey(utterance, store.speakers), sourceSegments: utterance.segmentIds } : {}),
         mode: input.mode,
-        deep: input.deep,
+        deep, intent, imageRequested: attachImage,
         typed: input.asker === "typed",
         screenId: picked?.id,
         screenN: picked?.n || undefined,
@@ -640,7 +767,8 @@ export function useMeeting() {
       if (input.automatic) automaticAnswers.current.add(id);
       if (input.utteranceId)
         store.updateUtterance(input.utteranceId, { answered: true });
-      const previousText = prior?.raw ? prior.raw.trimEnd() + "\n\n" : "";
+      const previousText = prior?.raw ?? "";
+      let requestedWeb = false;
       let raw = previousText;
       // Some mobile connections neither close nor deliver an SSE error. Free
       // the slot even when the transport ignores abort. A continuation can
@@ -665,80 +793,200 @@ export function useMeeting() {
         idle = setTimeout(() => {
           fail(tr("回答超时，请重试。", "Answer timed out. Please try again."));
           controller.abort();
-        }, input.deep ? 120_000 : 60_000);
+        }, deep ? 120_000 : 60_000);
       };
       controller.signal.addEventListener("abort", release, { once: true });
       watch();
-      void streamRequest(
-        "/api/ask",
-        {
-          question,
-          supportsContinuation: true,
-          ...(prior && { continuation: { text: prior.raw, web: prior.web, sources: prior.sources, retrievalMode: prior.retrievalMode } }),
-          mode: input.mode,
-          deep: !!input.deep,
-          asker: input.asker,
-          automatic: !!input.automatic,
-          allowBuiltin: store.source === "demo" || store.sample,
-          memory: buildMemory(questionSpeech(store.utterances, input.automatic), picked ? store.screens.filter(s => s.at <= picked.at) : []),
-          notes: liveNotes(store),
-          participants: participants(store.speakers),
-          brief: store.brief?.status === "ready" ? store.brief.text : undefined,
-          meetingId: store.meetingId,
-          screen: shown
-            ? { id: shown.id, n: picked?.n, text: screenMemoryText(shown) }
-            : undefined,
-          attachImage: !!shown && (prior ? prior.imageAttached === true : input.attach ?? !input.automatic),
-          web,
-          // Presenting: the slide on screen, so answers tie into it.
-          slide: slideForQuestion(store),
-        },
-        (p: StreamPacket) => {
-          if (!active()) return;
-          if (p.type === "reset") {
-            raw = previousText;
-            store.updateAnswer(id, { raw });
-          }
-          if (p.type === "sources")
-            store.updateAnswer(id, {
-              sources: p.sources,
-              retrievalMode: p.retrievalMode,
-            });
-          if (p.type === "notice") store.updateAnswer(id, { notice: p.notice });
-          if (p.type === "web")
-            store.updateAnswer(id, { web: { query: p.query ?? "", service: p.service ?? "", results: p.results ?? [] } });
-          if (p.type === "delta") {
-            if (p.delta) watch();
-            raw += p.delta || "";
-            store.updateAnswer(id, {
-              raw,
-              firstTokenMs: p.firstTokenMs,
-              model: p.model,
-            });
-          }
-          if (p.type === "done") {
-            release();
-            store.updateAnswer(id, {
-              status: "ready",
-              truncated: p.truncated === true,
-              totalMs: p.totalMs,
-              firstTokenMs: p.firstTokenMs,
-              usage: p.usage,
-              imageAttached: p.imageAttached,
-            });
-          }
-        },
-        controller.signal,
-      )
+      const request = async () => {
+        let sendImage = attachImage;
+        if (shown?.status === "pending" && sendImage) {
+          const state = screen.getAssetState(shown.id);
+          sendImage = state === "capturing" || state === "storing"
+            ? await screen.waitForStored(shown.id, controller.signal)
+            : state === "stored" || (!state && shown.stored === true);
+        }
+        const current = useGlossStore.getState();
+        if (!active() || current.meetingId !== store.meetingId) return;
+        if (sendImage) {
+          const role = deep ? "deep" : "answer";
+          const target = current.config?.resolved[role];
+          const currentVision = answerVision(current.config, deep);
+          if (!currentVision.modelSupportsVision || target?.ref !== store.config?.resolved[role]?.ref ||
+              current.config?.screenMode === "local" || (current.config?.privacy && !currentVision.localVisionAllowed))
+            sendImage = false;
+        }
+        const latest = shown && current.screens.find(card => card.id === shown.id);
+        const summary = latest?.status === "ready" ? screenMemoryText(latest) : "";
+        if (explicitSolve && !prior && !sendImage && !summary)
+          throw new Error(tr("截图未保存，请重新抓屏。", "The screenshot was not saved. Capture it again."));
+        const solve = intent === "solve" && !prior;
+        requestedWeb = web && !current.config?.privacy;
+        await streamRequest(
+          "/api/ask",
+          {
+            question, intent,
+            supportsContinuation: true,
+            ...(prior && { continuation: { text: prior.raw, web: prior.web, sources: prior.sources, retrievalMode: prior.retrievalMode } }),
+            mode: input.mode,
+            deep,
+            asker: input.asker,
+            automatic: !!input.automatic,
+            allowBuiltin: store.source === "demo" || store.sample,
+            memory: questionMemory(store, input.automatic, picked, solve, utterance?.at ?? Date.now()),
+            notes: solve ? [] : liveNotes(store),
+            participants: participants(store.speakers),
+            brief: !solve && store.brief?.status === "ready" ? store.brief.text : undefined,
+            meetingId: store.meetingId,
+            screen: shown
+              ? { id: shown.id, n: picked?.n, text: summary }
+              : undefined,
+            attachImage: sendImage,
+            web: requestedWeb,
+            // Presenting: the slide on screen, so answers tie into it.
+            slide: slideForQuestion(store),
+          },
+          (p: StreamPacket) => {
+            if (!active()) return;
+            if (p.type === "reset") {
+              raw = previousText;
+              store.updateAnswer(id, { raw });
+            }
+            if (p.type === "sources")
+              store.updateAnswer(id, {
+                sources: p.sources,
+                retrievalMode: p.retrievalMode,
+              });
+            if (p.type === "notice") store.updateAnswer(id, { notice: p.notice });
+            if (p.type === "web")
+              store.updateAnswer(id, { web: { query: p.query ?? "", service: p.service ?? "", results: p.results ?? [] } });
+            if (p.type === "delta") {
+              if (p.delta) watch();
+              raw += p.delta ?? "";
+              store.updateAnswer(id, {
+                raw,
+                firstTokenMs: p.firstTokenMs,
+                model: p.model,
+              });
+            }
+            if (p.type === "done") {
+              release();
+              store.updateAnswer(id, {
+                status: "ready",
+                truncated: p.truncated === true,
+                totalMs: p.totalMs,
+                firstTokenMs: p.firstTokenMs,
+                usage: p.usage,
+                imageAttached: p.imageAttached,
+              });
+            }
+          },
+          controller.signal,
+        );
+      };
+      void request()
         .catch((error) => fail(errorText(error)))
         .finally(() => {
           release();
-          if (web && search?.kind === "trial") void refreshInvitationSearch(store.config).catch(() => {});
+          if (requestedWeb && search?.kind === "trial" && !useGlossStore.getState().config?.privacy)
+            void refreshInvitationSearch(store.config).catch(() => {});
         });
       return id;
     },
-    [stopAnswer],
+    [stopAnswer, screen],
   );
+
+  const lastSnap = useRef(-Infinity);
+  const snapping = useRef(false);
+  const snapSolve = useCallback(async () => {
+    const now = performance.now();
+    if (snapping.current || now - lastSnap.current < 600 || saving.current) return;
+    lastSnap.current = now;
+    const store = useGlossStore.getState();
+    if (store.screenState !== "on" || !screen.watching) {
+      toast.message(tr("请先共享屏幕后再使用抓屏解题。", "Share a screen or window first to solve from screen."));
+      return;
+    }
+    if (store.cropOpen) {
+      toast.message(tr("请先确认共享区域。", "Confirm the shared area first."));
+      return;
+    }
+    snapping.current = true;
+    try {
+      const snap = await screen.snapForAsk({ forceFresh: true });
+      if (store.meetingId !== useGlossStore.getState().meetingId || saving.current) return;
+      if (!snap) {
+        toast.message(tr("未能抓取当前画面，请检查共享状态。", "Could not capture the screen. Check screen sharing."));
+        return;
+      }
+      const { card, stored } = snap;
+      ask({
+        question: tr("请针对当前屏幕上的题目或问题，先用自然口语讲清解题思路，再给出完整代码或步骤。",
+          "Walk through the approach for the problem on screen in natural spoken words, then give the complete code or steps."),
+        mode: "reply", asker: "typed", screenId: card.id, attach: stored, explicitSolve: true, web: false,
+      });
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      snapping.current = false;
+    }
+  }, [screen, ask]);
+
+  useEffect(() => {
+    if (isWebOnly) return;
+    const host = "/api/companion/host";
+    const hostId = crypto.randomUUID();
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    let active = false;
+    let previous: LiveMeeting | undefined;
+    // One request at a time. Coalesce streaming tokens and poll with only the
+    // meeting ID while the displayed content is unchanged.
+    const sync = async () => {
+      try {
+        if (!active) active = (await api<{ active: boolean }>(host + "/active", { signal })).active;
+        if (!active || signal.aborted) return;
+        const store = useGlossStore.getState();
+        if (!store.loaded || !store.config || !store.meetingId) return;
+        const dirty = !previous || previous.meetingId !== store.meetingId ||
+          previous.answers !== store.answers || previous.utterances !== store.utterances ||
+          previous.speakers !== store.speakers || previous.presentation !== store.presentation ||
+          previous.config !== store.config;
+        const batch = await api<CompanionBatch>(host + (dirty ? "/snapshot" : "/actions"), {
+          method: "POST", signal,
+          body: JSON.stringify({
+            hostId, sharing: screen.watching, listening: store.listening,
+            ...(dirty ? companionSnapshot(store) : { sessionEpoch: store.meetingId }),
+          }),
+        });
+        active = batch.active;
+        previous = active && !batch.needsSnapshot ? store : undefined;
+        for (const { action, sessionEpoch } of batch.actions) {
+          const current = useGlossStore.getState();
+          if (signal.aborted || saving.current || current.meetingId !== sessionEpoch) continue;
+          if ("answerId" in action && action.answerId && action.answerId !== current.answers[0]?.id) continue;
+          switch (action.type) {
+            case "snap_solve": void snapSolve(); break;
+            case "stop_answer":
+              if (current.answers[0]?.status === "pending") stopAnswer(action.answerId);
+              break;
+            case "slide_step": stepSlide(action.delta); break;
+            case "ask": ask({ question: action.question, mode: action.mode, asker: "typed" }); break;
+          }
+        }
+      } catch {
+        active = false;
+        previous = undefined;
+      } finally {
+        if (!signal.aborted) timer = setTimeout(sync, active ? 150 : 2000);
+      }
+    };
+    void sync();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [ask, screen, snapSolve, stopAnswer]);
 
   // Someone turned to the user: flash, then a recap of the last 45 seconds
   // and a reply. Returns whether it did (the reply replaces the auto answer).
@@ -778,7 +1026,7 @@ export function useMeeting() {
   );
   /** Reply to a question heard in the meeting (auto answer or a row's button). */
   const runAnswer = useCallback(
-    (question: string, utteranceId?: string, automatic = false) => {
+    (question: string, utteranceId?: string, automatic = false, boundScreenId?: string | null) => {
       const row = utteranceId
         ? useGlossStore.getState().utterances.find((u) => u.id === utteranceId)
         : undefined;
@@ -788,6 +1036,8 @@ export function useMeeting() {
         utteranceId,
         asker: row?.speaker === "me" ? "me" : "them",
         automatic,
+        screenId: boundScreenId ?? undefined,
+        excludeScreen: boundScreenId === null,
       });
     },
     [ask],
@@ -795,8 +1045,11 @@ export function useMeeting() {
 
   const autoAnswer = useCallback(
     (id: string, question: string) => {
-      const { qaMode, meetingId } = useGlossStore.getState();
+      const store = useGlossStore.getState();
+      const { qaMode, meetingId } = store;
       if (!qaMode) return;
+      const utterance = store.utterances.find(row => row.id === id);
+      const boundScreenId = utterance && screenForQuestion(store, screen, question, utterance.heardAt ?? utterance.at)?.id;
       clearTimeout(autoTimers.current.get(id));
       autoTimers.current.set(
         id,
@@ -809,11 +1062,11 @@ export function useMeeting() {
           if (!row || row.speaker === "me" || row.answered || !isUtteranceDownstreamReady(row)) return;
           if (!row.isQuestion && !finishesPriorQuestion(current.utterances[index - 1], row)) return;
           if (current.answers.some(a => a.utteranceId === id && (a.status === "pending" || a.raw.trim()))) return;
-          runAnswer(row.en, id, true);
+          runAnswer(row.en, id, true, boundScreenId ?? null);
         }, openQuestionFragment(question) ? 4000 : 100),
       );
     },
-    [runAnswer],
+    [runAnswer, screen],
   );
   const ingestFinal = useCallback(
     (input: string, origin?: Origin, voice?: string, cloudTranslation?: string, heardAt?: number, spokenAt?: number, speakerUncertain?: boolean) => {
@@ -2523,6 +2776,7 @@ export function useMeeting() {
       translateAnyway,
       runAnswer,
       ask,
+      snapSolve,
       startScreen,
       stopScreen,
       captureScreen,
@@ -2574,6 +2828,7 @@ export function useMeeting() {
       translateAnyway,
       runAnswer,
       ask,
+      snapSolve,
       startScreen,
       stopScreen,
       captureScreen,
