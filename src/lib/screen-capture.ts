@@ -6,14 +6,23 @@ import type { Crop } from "./store";
 // changing (see ChangeTracker).
 const SAMPLE_MS = 750;
 
-// Compare the authorized crop at native resolution, before lossy JPEG encoding.
-// Even a one-pixel difference can be a changed operator in a question.
-function samePixels(a: ImageData, b: ImageData) {
-  if (a.width !== b.width || a.height !== b.height) return false;
-  const left = new Uint32Array(a.data.buffer, a.data.byteOffset, a.data.length / 4);
-  const right = new Uint32Array(b.data.buffer, b.data.byteOffset, b.data.length / 4);
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
-  return true;
+// Compare the authorized crop at native resolution via two independent 32-bit
+// digests across every pixel so even a one-pixel operator change differs,
+// without keeping a 16 MB full-screen ImageData pinned in memory after encode.
+type PixelDigest = { width: number; height: number; h1: number; h2: number };
+function digestPixels(img: ImageData): PixelDigest {
+  const words = new Uint32Array(img.data.buffer, img.data.byteOffset, img.data.length / 4);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < words.length; i++) {
+    const v = words[i];
+    h1 = Math.imul(h1 ^ v, 0x01000193);
+    h2 = Math.imul(h2 ^ ((v >>> 16) | (v << 16)), 0x85ebca6b);
+  }
+  return { width: img.width, height: img.height, h1: h1 >>> 0, h2: h2 >>> 0 };
+}
+function sameDigest(a: PixelDigest, b: PixelDigest) {
+  return a.width === b.width && a.height === b.height && a.h1 === b.h1 && a.h2 === b.h2;
 }
 
 type FrameProcessor = new (init: { track: MediaStreamTrack }) => {
@@ -39,7 +48,7 @@ export class ScreenWatcher {
   /** Full-size copy of the candidate screen, taken while it was new. */
   private snapshot: ImageBitmap | null = null;
   private revision = 0;
-  private latest: { pixels: ImageData; encoding: Promise<Shot>; shot?: Shot } | null = null;
+  private latest: { digest: PixelDigest; encoding: Promise<Shot>; shot?: Shot } | null = null;
   private current: () => boolean;
   private automatic: () => boolean;
   private sensitivity: Sensitivity;
@@ -288,8 +297,9 @@ export class ScreenWatcher {
     const revision = this.revision;
     // The automatic watcher and explicit captures share one in-flight encode.
     // Keep only the most recent crop, releasing it on stop or a crop change.
-    if (!this.latest || !samePixels(pixels, this.latest.pixels)) {
-      this.latest = { pixels, encoding: this.encode(pixels, scrolled) };
+    const digest = digestPixels(pixels);
+    if (!this.latest || !sameDigest(digest, this.latest.digest)) {
+      this.latest = { digest, encoding: this.encode(pixels, scrolled) };
     }
     const frame = this.latest;
     try {

@@ -113,13 +113,17 @@ test("codeToCopy gives the code alone, or the whole text when nothing is fenced"
 });
 
 test("Code is copied from the untouched answer even if the layer text lost its indices on the way", () => {
-  const { codeToCopy } = load().card;
+  const { codeToCopy, readAnswer } = load({ format: baseline }).card;
   const raw = "---REPLY---\nUse dp.\n---DETAIL---\n```python\n" + code + "\n```";
-  // What a citation filter does to code: a[0] + dp[1][2] becomes a + dp.
-  const damaged = baseline.stripCitations("```python\n" + code + "\n```");
+  // Even if a naive filter turned `a[0] + dp[1][2]` into `a + dp`, copy uses `raw`.
+  const damaged = ("```python\n" + code + "\n```").replace(/\s?\[\d+\]/g, "");
   assert.doesNotMatch(damaged, /a\[0\]/);
   assert.equal(codeToCopy(damaged, raw), code);
   assert.equal(codeToCopy("```python\n" + code + "\n```", raw), code);
+  // Real `splitAnswer` sets `chineseText: notes || detail`; `readAnswer` must not duplicate `detail` into `chineseText`.
+  const parts = readAnswer(raw);
+  assert.equal(parts.chineseText, "");
+  assert.match(parts.detail, /return a\[0\] \+ dp\[1\]\[2\]/);
 });
 
 test("readAnswer never passes the code layer or the follow-ups through the citation filter", () => {
@@ -137,9 +141,20 @@ test("readAnswer never passes the code layer or the follow-ups through the citat
 });
 
 test("readAnswer on today's answer format finds a reply and notes, and no further layers", () => {
-  const { readAnswer } = load({ format: baseline }).card;
+  const legacyTwoField = {
+    ...baseline,
+    splitAnswer: (raw) => {
+      const { chineseText, englishReply } = baseline.splitAnswer(raw);
+      return { chineseText, englishReply };
+    },
+  };
+  const { readAnswer } = load({ format: legacyTwoField }).card;
   assert.deepEqual(readAnswer("---REPLY---\nTuesday works [2].\n---NOTES---\n- 周二"), {
     chineseText: "- 周二", englishReply: "Tuesday works.", detail: "", followups: [], format: undefined,
+  });
+  // With the real v2 parser merged, format is 'reply' and layers remain empty.
+  assert.deepEqual(load({ format: baseline }).card.readAnswer("---REPLY---\nTuesday works [2].\n---NOTES---\n- 周二"), {
+    chineseText: "- 周二", englishReply: "Tuesday works.", detail: "", followups: [], format: "reply",
   });
 });
 

@@ -3,8 +3,9 @@
 // registers the keys) and the settings screen (which shows and edits them).
 //
 // Every default sits on Ctrl+Alt+Shift so it stays out of the way of the
-// meeting app and the editor in front. Paging uses [ and ] because
-// Ctrl+Alt+Shift+Up / Down already move between changes in JetBrains IDEs.
+// meeting app and the editor in front. Paging uses PageUp and PageDown so it
+// works on European AZERTY keyboards (where [ and ] require AltGr) and avoids
+// Ctrl+Alt+Shift+Up / Down, which move between changes in JetBrains IDEs.
 
 /** @typedef {"floating" | "assist" | "assistSnap" | "capture" | "listen" | "clickthrough" | "cycleLayer" | "scrollUp" | "scrollDown" | "hide"} ShortcutAction */
 /** @typedef {"win32" | "linux" | "darwin" | (string & {})} ShortcutPlatform */
@@ -22,8 +23,8 @@ export const DEFAULT_GLOBAL_SHORTCUTS = Object.freeze({
   listen: "CommandOrControl+Alt+Shift+L",
   clickthrough: "CommandOrControl+Alt+Shift+T",
   cycleLayer: "CommandOrControl+Alt+Shift+D",
-  scrollUp: "CommandOrControl+Alt+Shift+[",
-  scrollDown: "CommandOrControl+Alt+Shift+]",
+  scrollUp: "CommandOrControl+Alt+Shift+PageUp",
+  scrollDown: "CommandOrControl+Alt+Shift+PageDown",
 });
 /** macOS only: its windows cannot be kept out of a screen share. */
 export const DARWIN_HIDE_SHORTCUT = "CommandOrControl+Alt+Shift+B";

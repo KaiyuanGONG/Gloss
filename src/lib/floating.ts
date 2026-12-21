@@ -250,12 +250,15 @@ export function showFloatingAnswer(id?: string, layer?: FloatingLayer) {
 
 /** reply → code and steps → captions → reply; an answer without code skips the middle one. */
 export function cycleFloatingLayer() {
-  const { activeAnswerId, activeLayer } = useFloating.getState();
+  const { activeAnswerId, activeLayer, readingPaused } = useFloating.getState();
   const card = floatingAnswer(useGlossStore.getState().answers, activeAnswerId);
   // Nothing to step through yet: the choice waits for the first answer.
   if (!card) return;
   const next = nextFloatingLayer(activeLayer, true, answerHasDetail(card));
-  useFloating.setState({ activeLayer: next, ...(next === "captions" ? releaseHeld() : {}) });
+  useFloating.setState({
+    activeLayer: next,
+    ...(next === "captions" || (!readingPaused && next === "reply") ? releaseHeld() : {}),
+  });
 }
 
 /** One press of a paging shortcut moves the text by this share of what is visible. */
@@ -321,7 +324,13 @@ useGlossStore.subscribe((state, previous) => {
       readingPaused: false,
       ...(activeLayer === "detail" ? { activeLayer: "reply" as const } : {}),
     });
-  } else if (readingPaused && !activeAnswerId && before && scrollerShows === "answer" && activeLayer !== "captions") {
+  } else if (
+    (readingPaused || (activeLayer === "detail" && before && answerHasDetail(before))) &&
+    !activeAnswerId &&
+    before &&
+    scrollerShows === "answer" &&
+    activeLayer !== "captions"
+  ) {
     heldForReader = before.id;
     useFloating.setState({ activeAnswerId: before.id });
   }

@@ -247,10 +247,12 @@ export type AnswerCard = Timing & {
   deep?: boolean;
   /** Typed into the question box rather than heard in the meeting. */
   typed?: boolean;
-  /** Screen the question was about, and whether its screenshot was sent. */
+  /** Screen the question was about, and whether its screenshot was requested / sent. */
+  intent?: "grounded" | "solve" | "mixed";
   screenId?: string;
   screenN?: number;
   screenLabel?: string;
+  imageRequested?: boolean;
   imageAttached?: boolean;
   notice?: string;
   /** Retry a question with the same search choice and funding source. */
@@ -268,6 +270,8 @@ export type ScreenCard = Timing & {
   at: number;
   /** When its description finished; memory is ordered by this. */
   readyAt?: number;
+  /** True once the JPEG bytes are saved and readable by `/api/ask`, before summary finishes. */
+  stored?: boolean;
   status: "pending" | "ready" | "error" | "skipped";
   raw: string;
   title: string;

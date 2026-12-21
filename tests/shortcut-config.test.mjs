@@ -22,8 +22,8 @@ test("Defaults cover the nine desktop actions on the Ctrl+Alt+Shift layer", () =
     listen: base + "L",
     clickthrough: base + "T",
     cycleLayer: base + "D",
-    scrollUp: base + "[",
-    scrollDown: base + "]",
+    scrollUp: base + "PageUp",
+    scrollDown: base + "PageDown",
   });
   assert.deepEqual(GLOBAL_SHORTCUT_ACTIONS, Object.keys(DEFAULT_GLOBAL_SHORTCUTS));
   assert.throws(() => { DEFAULT_GLOBAL_SHORTCUTS.floating = "F1"; }, TypeError);
@@ -171,7 +171,7 @@ test("acceleratorMap lists only the active shortcuts, keyed for registration", (
   const { bindings } = resolveGlobalShortcuts({ capture: "" });
   const map = acceleratorMap(bindings);
   assert.equal(map[base + "G"], "floating");
-  assert.equal(map[base + "["], "scrollUp");
+  assert.equal(map[base + "PageUp"], "scrollUp");
   assert.equal(Object.values(map).includes("capture"), false);
   assert.equal(Object.keys(map).length, GLOBAL_SHORTCUT_ACTIONS.length - 1);
 });

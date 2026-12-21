@@ -70,18 +70,26 @@ type Parsed = ReturnType<typeof splitAnswer> & { detail?: string; followups?: st
  */
 export function readAnswer(raw: string, { citations = false, explain = false } = {}): AnswerParts {
   const clean = citations ? raw : stripCitations(raw);
-  if (explain) return { chineseText: clean, englishReply: "", detail: "", followups: [], format: undefined };
-  const shown = splitAnswer(clean) as Parsed;
-  const exact = clean === raw ? shown : (splitAnswer(raw) as Parsed);
+  if (explain && !raw.trimStart().startsWith("---REPLY---")) {
+    return { chineseText: clean, englishReply: "", detail: "", followups: [], format: undefined };
+  }
+  const shown = splitAnswer(clean) as Parsed & { notes?: string };
+  const exact = clean === raw ? shown : (splitAnswer(raw) as Parsed & { notes?: string });
+  const detail = typeof exact.detail === "string" && exact.detail.trim() ? exact.detail : "";
   const followups: string[] = [];
   for (const item of Array.isArray(exact.followups) ? exact.followups : []) {
     const question = typeof item === "string" ? item.trim() : "";
     if (question && !followups.includes(question) && followups.length < 3) followups.push(question);
   }
+  // `splitAnswer` aliases `chineseText` to `notes || detail` for older 2-field
+  // callers. Never duplicate `detail` above `<AnswerDetail />` when `notes` is empty.
+  const chineseText = typeof shown.notes === "string"
+    ? shown.notes
+    : detail && shown.chineseText === shown.detail ? "" : shown.chineseText;
   return {
-    chineseText: shown.chineseText,
+    chineseText,
     englishReply: shown.englishReply,
-    detail: typeof exact.detail === "string" && exact.detail.trim() ? exact.detail : "",
+    detail,
     followups,
     format: typeof exact.format === "string" ? exact.format : undefined,
   };
@@ -140,11 +148,16 @@ export function fencedCode(markdown: string): string[] {
  * it arrived, so nothing done to the text on its way here (a citation filter
  * turns `a[0] + dp[1][2]` into `a + dp`) can reach the copy.
  */
+const legacyNaiveStrip = (s: string) => s.replace(/\s?\[\d+(?:\s?[,，、]\s?\d+)*\]/g, "");
 export function codeToCopy(detail: string, raw: string = detail): string {
   const blocks = fencedCode(detail);
   if (!blocks.length) return detail.trim();
-  const originals = new Map(fencedCode(raw).map((block) => [stripCitations(block), block]));
-  return blocks.map((block) => originals.get(stripCitations(block)) ?? block).join("\n\n");
+  const originals = new Map<string, string>();
+  for (const block of fencedCode(raw)) {
+    originals.set(stripCitations(block), block);
+    originals.set(legacyNaiveStrip(block), block);
+  }
+  return blocks.map((block) => originals.get(stripCitations(block)) ?? originals.get(legacyNaiveStrip(block)) ?? block).join("\n\n");
 }
 
 /** The clipboard of the window the control is in: the floating window is a document of its own. */

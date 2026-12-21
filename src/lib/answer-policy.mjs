@@ -19,7 +19,7 @@ const commitments = /报价|折扣|合同|承诺|\b(?:pricing|price quote|discou
 const recap = /(?:刚才|会上|之前).{0,14}(?:说了|提到|讨论|决定|约定|达成)|\b(?:did we (?:say|agree|decide|discuss)|was (?:agreed|decided|discussed)|avons-nous (?:décidé|convenu|discuté))/iu;
 const solutionTask = /手撕|编程题|动态规划|系统设计|(?:如何|怎么|怎样|请|现场)(?:去)?(?:设计|实现|优化|求解)|设计一个|推导|推演|排查|超时|调试|\b(?:system design|design (?:a|an|the)|implement|debug|optimi[sz]e|derive|solve|times? out|timing out|dynamic programming|concevoir|implémenter|déboguer|optimiser|résoudre|démontrer|dériver)\b/iu;
 const chartReasoning = /(?:分析|解读|解释).{0,8}(?:图表|曲线|柱状图)|\b(?:explain|interpret|analyse|analyze|expliquer|interpréter|analyser) (?:this|the|ce|cette) (?:graph|chart|diagram|graphique|courbe|schéma)\b/iu;
-const approach = /(?:说说你的思路|你的解法|what['’]s your approach|quelle est votre approche)\s*[?？。.]*$/iu;
+const approach = /(?:(?:说说|讲讲|谈谈|告诉我(?:一下)?).{0,8}(?:思路|解法|想法)(?:是(?:什么|啥|怎样))?|(?:你的|解题)(?:思路|解法|想法)(?:是(?:什么|啥|怎样))?|怎么想的|\b(?:what['’]s your approach|how would you approach (?:this|it)|walk me through your (?:thoughts|thinking|approach)|quelle est (?:votre|ton) approche))\s*[?？。.!！~]*$/iu;
 
 /**
  * Classify the words of the question, without timers, model calls or state.

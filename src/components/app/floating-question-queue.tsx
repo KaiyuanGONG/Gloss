@@ -90,6 +90,23 @@ export function FloatingQuestionState({ children }: { children: ReactNode }) {
 }
 
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+
+/** True while the floating question queue is actively rendering a reply card for `answerId`. */
+export function useQuestionCardShown(answerId?: string): boolean {
+  const queue = useContext(Context);
+  if (!answerId || !queue) return false;
+  return queue.visible.some((q) => !q.revised && q.answer?.id === answerId);
+}
+
+/** Strips the opening sentence already shown in `FloatingQuestionQueue` so compact mode never repeats it. */
+export function withoutQueuedLeadSentence(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  const first = sentences.segment(trimmed).containing(0)?.segment;
+  if (!first) return "";
+  return trimmed.slice(first.length).trimStart();
+}
+
 export function FloatingQuestionQueue() {
   const { tr: t } = useTr();
   const { answerNow } = useActions();

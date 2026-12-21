@@ -3,11 +3,13 @@ import test from "node:test";
 import { evaluatePrivacyRequest, isAllowedInPrivacyMode } from "../electron/privacy-guard.mjs";
 import { isLocalUrl, isLoopbackUrl, resolveRoles } from "../src/lib/providers.mjs";
 
-test("provider and Electron network policies accept only literal HTTP(S) loopback", () => {
+test("provider policy accepts only literal HTTP(S) loopback while Electron also permits literal loopback WS(S)", () => {
   const yes = ["http://localhost", "HTTPS://LOCALHOST:443/v1", "http://127.0.0.1:11434/v1",
     "https://[::1]:8080/a?b=c", "http://localhost#here"];
+  const wsLoopback = ["ws://localhost", "wss://[::1]", "ws://127.0.0.1:3210/ws"];
   const no = [null, undefined, {}, "", "localhost", "//localhost", "https://", "ftp://localhost",
-    "ws://localhost", "wss://[::1]", "http://127.evil.com", "http://localhost.evil", "https://localhost.",
+    "ws://192.168.0.1:3210/ws", "ws://127.1:3210/ws", "wss://127.evil.com/ws",
+    "http://127.evil.com", "http://localhost.evil", "https://localhost.",
     "https://127.0.0.1.nip.io", "http://127.0.0.1@evil.com", "http://user@localhost", "https://[::]",
     "http://[::ffff:127.0.0.1]", "https://[fe80::1]", "http://[0:0:0:0:0:0:0:1]", "https://127.0.0.2",
     "http://0.0.0.0", "http://127.1", "http://0x7f000001", "http://2130706433", "http://0177.0.0.1",
@@ -20,6 +22,11 @@ test("provider and Electron network policies accept only literal HTTP(S) loopbac
       assert.equal(evaluatePrivacyRequest(url, true).cancel, !expected, String(url));
       assert.equal(evaluatePrivacyRequest(url, false).cancel, false);
     }
+  }
+  for (const url of wsLoopback) {
+    assert.equal(isLoopbackUrl(url), false, String(url));
+    assert.equal(isAllowedInPrivacyMode(url), true, String(url));
+    assert.equal(evaluatePrivacyRequest(url, true).cancel, false, String(url));
   }
 });
 

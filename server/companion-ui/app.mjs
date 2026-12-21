@@ -266,12 +266,19 @@ async function connect() {
     try { await readStream(current); } catch { /* Interrupted stream. */ }
     if (!sessionToken || current !== connection) return;
     current.abort();
+    // Mobile OSes suspend sockets while the screen is locked or the tab is in
+    // the background. Hold the bearer token and wait for `visibilitychange`
+    // instead of burning retries in the background and kicking the user out.
+    if (document.hidden) {
+      showStatus("retry");
+      return;
+    }
     if (["live", "waiting"].includes(root.dataset.state)) attempt = 0;
     clearMeeting();
-    if (attempt >= 3) return end();
+    if (attempt >= 4) return end();
     showStatus("retry");
     await delay(600 * 2 ** attempt);
-    if (current !== connection) return;
+    if (current !== connection || document.hidden) return;
   }
 }
 

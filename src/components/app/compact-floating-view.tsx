@@ -4,7 +4,7 @@ import { AnswerDetailBody, CopyCodeButton, readAnswer } from "./answer-card";
 import { AnswerMarkdown } from "./answer-markdown";
 import { useThumb } from "./screen-panel";
 import { TermText } from "./term-text";
-import { FloatingQuestionQueue } from "./floating-question-queue";
+import { FloatingQuestionQueue, useQuestionCardShown, withoutQueuedLeadSentence } from "./floating-question-queue";
 import { SlideCueCard } from "./slide-cues";
 import { useAppearance } from "@/lib/appearance";
 import {
@@ -115,6 +115,9 @@ export function FloatingLayerBadge() {
   });
   if (!hasAnswer) return null;
   const layer = shownFloatingLayer(chosen, hasAnswer, hasDetail);
+  // Keep the 36px header clean during ordinary spoken conversations: show the
+  // layer pill only when there is a code/steps layer or captions-only is active.
+  if (!hasDetail && layer === "reply") return null;
   const name = t(...FLOATING_LAYER_LABELS[layer]);
   const label = t(`悬浮窗内容：${name}。点击切换`, `Floating content: ${name}. Click to switch`);
   return (
@@ -143,9 +146,14 @@ function CompactAnswerLayer({ locked }: { locked: boolean }) {
   const chosen = useFloating((s) => s.activeLayer);
   const scroller = useRef<HTMLDivElement>(null);
   const card = floatingAnswer(answers, activeAnswerId);
+  const queuedAbove = typeof useQuestionCardShown === "function" ? useQuestionCardShown(card?.id) : false;
   const parts = card ? readAnswer(card.raw, { citations: card.sources.length > 0, explain: card.mode === "explain" }) : undefined;
   const layer = shownFloatingLayer(chosen, !!card, !!parts?.detail);
-  const text = !parts || layer === "captions" ? "" : layer === "detail" ? parts.detail : parts.englishReply || parts.chineseText;
+  const rawReply = parts ? (parts.englishReply || parts.chineseText) : "";
+  const replyText = queuedAbove && typeof withoutQueuedLeadSentence === "function"
+    ? withoutQueuedLeadSentence(rawReply)
+    : rawReply;
+  const text = !parts || layer === "captions" ? "" : layer === "detail" ? parts.detail : replyText;
   // With a height set by hand the whole body scrolls (registered by the view).
   useLayoutEffect(() => {
     if (!locked) registerFloatingScroller(scroller.current);

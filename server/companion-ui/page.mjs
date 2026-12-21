@@ -36,16 +36,16 @@ export function renderCompanionPage() {
       <p id="screen" hidden></p>
       <section id="answer">
         <div class="row">
-          <h1><b>1</b><span data-en="What to say">可以这样说</span></h1>
+          <h1><span data-en="You could say">可以这样说</span></h1>
           <button type="button" id="stop" data-en="Stop" hidden>停止生成</button>
         </div>
         <p id="reply" dir="auto"></p>
         <details id="steps">
-          <summary><b>2</b><span data-en="Code and steps">代码与步骤</span></summary>
+          <summary><span data-en="Code & steps">代码与步骤</span></summary>
           <pre id="detail" dir="auto"></pre>
         </details>
         <section id="next">
-          <h2><b>3</b><span data-en="Likely follow-ups">预测追问</span></h2>
+          <h2><span data-en="Likely follow-ups">可能的追问</span></h2>
           <div id="followups"></div>
         </section>
       </section>

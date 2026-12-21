@@ -136,7 +136,7 @@ test("The reply layer shows all of what to say, without the private notes, above
   assert.doesNotMatch(html, /private outline|---|\[1\]/);
   assert.ok(html.indexOf("data-queue") < html.indexOf("data-compact-layer"));
   assert.ok(html.indexOf("data-compact-layer") < html.indexOf("data-compact-caption"));
-  assert.deepEqual(badge(html), ["reply", "Approach"]);
+  assert.equal(badge(html), undefined);
   // Nothing here reuses the attributes the question cards are found by.
   assert.doesNotMatch(html, /data-compact-reply|data-compact-question|data-floating-question/);
 });
@@ -188,11 +188,18 @@ test("An answer without code shows its reply when the code layer was chosen", ()
   set({ activeLayer: "detail" });
   const html = render();
   assert.equal(layer(html), "reply");
-  assert.deepEqual(badge(html), ["reply", "Approach"]);
+  assert.equal(badge(html), undefined);
 });
 
 test("On today's answer format the reply layer works and there is no code layer", () => {
-  const { render, answer, set } = load({ format: baseline });
+  const legacyTwoField = {
+    ...baseline,
+    splitAnswer: (raw) => {
+      const { chineseText, englishReply } = baseline.splitAnswer(raw);
+      return { chineseText, englishReply };
+    },
+  };
+  const { render, answer, set } = load({ format: legacyTwoField });
   answer({ id: "a1", raw: solved });
   set({ activeLayer: "detail" });
   const html = render();
@@ -205,7 +212,7 @@ test("Before the first words of an answer arrive, the layer adds nothing to the 
   answer({ id: "a1", raw: "", status: "pending" });
   const html = render();
   assert.equal(layer(html), undefined);
-  assert.deepEqual(badge(html), ["reply", "Approach"]);
+  assert.equal(badge(html), undefined);
 });
 
 test("The badge steps through the layers on click, in both interface languages", () => {

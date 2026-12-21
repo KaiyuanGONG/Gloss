@@ -571,6 +571,7 @@ export class ScreenController {
           if (!current()) return;
           if (p.type === "stored") {
             this.setAsset(card.id, "stored");
+            update({ stored: true });
             this.releaseUpload(controller);
           }
           if (p.type === "ocr")

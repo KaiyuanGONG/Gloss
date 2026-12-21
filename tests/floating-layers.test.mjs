@@ -117,7 +117,14 @@ test("Cycling skips the code layer for an answer without one, and for explanatio
 });
 
 test("On today's answer format, before answers carry code and steps, cycling is reply ↔ captions", () => {
-  const { floating, state, ask } = load(baseline);
+  const legacyTwoField = {
+    ...baseline,
+    splitAnswer: (raw) => {
+      const { chineseText, englishReply } = baseline.splitAnswer(raw);
+      return { chineseText, englishReply };
+    },
+  };
+  const { floating, state, ask } = load(legacyTwoField);
   ask({ id: "a1", raw: withDetail });
   assert.equal(floating.answerHasDetail({ raw: withDetail, mode: "reply" }), false);
   floating.cycleFloatingLayer();
@@ -346,4 +353,15 @@ test("Layer names for the badge come in both interface languages", () => {
     detail: ["代码", "Code"],
     captions: ["字幕", "Captions"],
   });
+});
+
+test("Reading on the code layer holds that answer against overheard speech even without scrolling", () => {
+  const { floating, state, ask } = load();
+  ask({ id: "a1", raw: "---REPLY---\nUse DP.\n---DETAIL---\n```py\nreturn dp[0]\n```" });
+  floating.registerFloatingScroller(scroller());
+  floating.cycleFloatingLayer();
+  assert.equal(state().activeLayer, "detail");
+  assert.equal(state().readingPaused, false);
+  ask({ id: "a2", raw: plain, utteranceId: "u2" });
+  assert.equal(state().activeAnswerId, "a1");
 });
