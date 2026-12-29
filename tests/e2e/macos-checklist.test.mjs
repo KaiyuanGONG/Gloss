@@ -8,8 +8,8 @@ const browser = await launchBrowser();
 test.after(cleanup);
 const snapshots = process.env.GLOSS_MAC_QA_SHOTS;
 const start = pathToFileURL(path.join(root, "mac-checklist.html")).href;
-const intel = "Gloss 1.2.5-r8 | CPU=x64 | macOS=13.7.8 | Rosetta=0 | Sherpa=ok | Canvas=ok | Mic=signal | System=idle";
-const apple = "Gloss 1.2.5-r8 | CPU=arm64 | macOS=15.2 | Rosetta=0 | Sherpa=ok | Canvas=failed | Mic=quiet | System=signal";
+const intel = "Gloss 2.0.0-r8 | CPU=x64 | macOS=13.7.8 | Rosetta=0 | Sherpa=ok | Canvas=ok | Mic=signal | System=idle";
+const apple = "Gloss 2.0.0-r8 | CPU=arm64 | macOS=15.2 | Rosetta=0 | Sherpa=ok | Canvas=failed | Mic=quiet | System=signal";
 
 async function setup(t, locale, width) {
   const page = await browser.newPage({ locale, viewport: { width, height: 860 } });

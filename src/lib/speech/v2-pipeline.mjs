@@ -1245,3 +1245,15 @@ export function createV2SpeechPipeline(options) {
     getRawSegments: () => [...rawSegments.values()],
   };
 }
+
+// A worklet flush can deliver one more speech-end event. An interrupted sibling
+// must stop accepting frames before the worklet is flushed. A user pause still
+// drains the final utterance. Check again if the route changed during the flush.
+export async function finishSpeechCapture(pipeline, stopCapture, interrupted) {
+  const cancelled = interrupted();
+  const earlyStop = cancelled ? pipeline.stop("error").catch(() => {}) : null;
+  await stopCapture().catch(() => {});
+  const aborted = cancelled || interrupted();
+  await (earlyStop ?? pipeline.stop(aborted ? "error" : "user").catch(() => {}));
+  return !aborted;
+}

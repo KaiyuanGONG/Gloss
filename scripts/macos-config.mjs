@@ -35,12 +35,7 @@ export default {
   directories: { output: preview.out },
   // Keep the desktop's redeem-invite.mjs and invite-status.mjs. Gateway
   // modules have server-only dependencies and do not belong in the app.
-  files: [
-    ...shared.files.map(entry => entry.from === "dist-app" ? { ...entry, from: frontend } : entry),
-    "!server/invite-mainland.mjs", "!server/invite-realtime.mjs",
-    "!server/invite-route-health.mjs", "!server/invite-upstream-errors.mjs",
-    "!server/invite-deep-answer.mjs",
-  ],
+  files: shared.files.map(entry => entry.from === "dist-app" ? { ...entry, from: frontend } : entry),
   extraResources: shared.extraResources.map(entry => ({
     ...entry,
     from: entry.to === "asr-preview" ? models : entry.from.replace(/^dist-app\//, frontend + "/"),

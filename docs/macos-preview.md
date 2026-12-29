@@ -1,14 +1,14 @@
-# Gloss Preview 1.2.5 R8 · Intel 与 Apple Silicon / Mac device tests
+# Gloss Preview 2.0.0 R8 · Intel 与 Apple Silicon / Mac device tests
 
-这次内测基于 Gloss 2.0 分支（包版本 `1.2.5 R8`），包含三层解题回答、瞬时抓屏解题、悬浮窗分层阅读与局域网手机副屏。通用包由 macOS 原生选择架构。实机启动、系统授权、音频、原生组件加载与会议软件共享仍要分别在 Intel 与 Apple Silicon Mac 上确认。
+这次内测基于 Gloss 2.0 分支（包版本 `2.0.0 R8`），包含三层解题回答、瞬时抓屏解题、悬浮窗分层阅读与局域网手机副屏。通用包由 macOS 原生选择架构。实机启动、系统授权、音频、原生组件加载与会议软件共享仍要分别在 Intel 与 Apple Silicon Mac 上确认。
 
-This private preview is built from the Gloss 2.0 branch (package version `1.2.5 R8`), including three-layer problem solving, instant screen capture, layered floating HUD and the LAN phone companion. Both CPUs use the same source and macOS selects the native slice of the universal app. Verify launch, permissions, capture, native libraries and screen sharing on each kind of Mac.
+This private preview is built from the Gloss 2.0 branch (package version `2.0.0 R8`), including three-layer problem solving, instant screen capture, layered floating HUD and the LAN phone companion. Both CPUs use the same source and macOS selects the native slice of the universal app. Verify launch, permissions, capture, native libraries and screen sharing on each kind of Mac.
 
 ## 发给测试者 / For testers
 
-**只发 `SEND/Gloss-Preview-1.2.5-r8-universal.zip`。** 文件过大时，从 `Alternatives` 里选一个。Intel 用 `x64`，M 系列用 `arm64`。保留原始 ZIP，避免经其他系统解压重压丢失链接和可执行权限。不要同时打开多个副本。
+**只发 `SEND/Gloss-Preview-2.0.0-r8-universal.zip`。** 文件过大时，从 `Alternatives` 里选一个。Intel 用 `x64`，M 系列用 `arm64`。保留原始 ZIP，避免经其他系统解压重压丢失链接和可执行权限。不要同时打开多个副本。
 
-**Send just `SEND/Gloss-Preview-1.2.5-r8-universal.zip`.** For a smaller transfer choose one alternative, `x64` for Intel or `arm64` for Apple Silicon. Keep the original ZIP intact to preserve links and permissions. Run only one copy at a time.
+**Send just `SEND/Gloss-Preview-2.0.0-r8-universal.zip`.** For a smaller transfer choose one alternative, `x64` for Intel or `arm64` for Apple Silicon. Keep the original ZIP intact to preserve links and permissions. Run only one copy at a time.
 
 1. 在访达双击解压。用 Safari 打开同目录的 **1-Start-Here.html**，右上角可切换中文或 English。把 **Gloss Preview.app** 拖到「应用程序」，从那里打开。保留已有副本，勿直接覆盖。无需终端、Node.js、密钥或开发者账号。
    Unzip in Finder. Open **1-Start-Here.html** in Safari and select 中文 or English. Drag **Gloss Preview.app** to Applications and open it there. Preserve any previous copy separately. The quick check needs no Terminal, Node.js, keys or developer account.

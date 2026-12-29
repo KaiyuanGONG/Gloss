@@ -1,4 +1,4 @@
-import { site } from "./config.js?v=4";
+import { site } from "./config.js?v=5";
 import { startDemo } from "./demo.js?v=2";
 import { initScenes } from "./scenes.js?v=2";
 import { initFx } from "./fx.js?v=2";

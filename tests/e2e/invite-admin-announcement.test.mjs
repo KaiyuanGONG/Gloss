@@ -158,7 +158,7 @@ test("A manual extension paragraph uses the entered days and never substitutes t
   await page.locator("#notice-days").fill("21");
   await page.locator("#notice-insert").click();
   await page.locator("#template-preview", { hasText: "21 天" }).waitFor({ state: "attached" });
-  assert.match(await body.inputValue(), /v1\.2\.5.*21 天.*Enjoy!/s);
+  assert.match(await body.inputValue(), /v2\.0\.0.*21 天.*Enjoy!/s);
   await checkWidth(page);
   assert.equal(fixture.outbox.length, 0);
   assert.deepEqual(errors, []);

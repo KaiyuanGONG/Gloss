@@ -185,10 +185,10 @@ test("Adding OpenRouter and then saving the settings keeps the deep model it set
     await flow.locator('[data-action="next"]').click();
     await flow.locator('[data-action="save-service"]').click();
     await dialog.locator('[data-service="openrouter"]').waitFor();
-    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::anthropic/claude-sonnet-5.5", "set when the service was added");
+    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::openai/gpt-6.2-sol", "set when the service was added");
     await dialog.getByRole("button", { name: "保存", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
-    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::anthropic/claude-sonnet-5.5", "still there after Save");
+    assert.equal((await gloss.api("/api/config")).roles.deep, "openrouter::openai/gpt-6.2-sol", "still there after Save");
   } finally {
     await app.close();
     await gloss.stop();

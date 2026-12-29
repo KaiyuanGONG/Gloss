@@ -230,6 +230,14 @@ test("Mobile captions, focus, reading position and revision-aware answers", {
     await shot(page,"390-revised");
     await page.setViewportSize({width:390,height:410});
     await sheet.locator("textarea").focus();
+    // On mobile the keyboard resize and the transcript ResizeObserver may
+    // land in different frames. Require the current row to catch up promptly,
+    // then verify that the keyboard and answer sheet did not cover it.
+    await page.waitForFunction(() => {
+      const panel = window.mobile.scroller();
+      return innerHeight === 410 && document.activeElement?.tagName === "TEXTAREA" &&
+        panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 1;
+    }, undefined, {timeout: 1000});
     const box = await geometry();
     assert.ok(box.fits && box.visible && box.height >= 48, JSON.stringify(box));
     await shot(page, "390-typing");

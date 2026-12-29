@@ -171,6 +171,26 @@ test("invited chat reports provider access and billing separately from an invali
   }
 });
 
+test("a quota event inside a 200 invitation stream stays terminal and private", async () => {
+  const { chatStream } = await import("../server/openrouter.mjs");
+  const provider = { id: "gloss-invite", baseUrl: "https://gateway.example/v1", key: "test", inviteExpiresAt: "2099-01-01" };
+  let calls = 0;
+  upstream = async () => {
+    calls++;
+    return new Response('data: {"error":{"code":"INVITE_QUOTA_EXHAUSTED","message":"private detail"}}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } });
+  };
+  await assert.rejects(() => chatStream({ provider, model: "test", user: "Hello" }), failure => {
+    assert.equal(failure.kind, "config");
+    const { body } = describeError(failure);
+    assert.equal(body.code, "INVITE_QUOTA_EXHAUSTED");
+    assert.match(body.error, /试用额度已用完/);
+    assert.doesNotMatch(JSON.stringify(body), /private detail/);
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
 test("Only a brief, confirmed OpenRouter budget wait is retried in speech and chat", async () => {
   const busy = (seconds) => Response.json({
     error: { metadata: { limit_source: "openrouter_in_flight_budget" } },

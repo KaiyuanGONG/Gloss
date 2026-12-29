@@ -1,5 +1,6 @@
 import { v2SpeechRoutes } from "../lib/speech/v2-pipeline.mjs";
 import { inviteSpeech } from "../lib/invite-speech.mjs";
+import { refreshInviteDeep } from "../lib/invite-models.mjs";
 import { sanitizeKeywords, toRealtimeUrl } from "../lib/speech/transcription-hints.mjs";
 import { supportsOpenAiSpeech } from "../lib/providers.mjs";
 import { sttModelFor } from "../lib/languages.mjs";
@@ -305,14 +306,15 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
     usageChecks.set(id, check);
     // The operator may have extended the same lease after the cached deadline.
     // Never let a late status response modify a replacement invitation.
-    const updateExpiry = async (expiry: unknown) => db.update(["settings", "secrets"], async tx => {
+    const updateExpiry = async (expiry: unknown, grant?: Record<string, unknown>) => db.update(["settings", "secrets"], async tx => {
       const current = await settings(tx);
       const provider = current.providers.find(p => p.id === id && p.baseUrl === gateway && p.inviteExpiresAt);
       if (!provider || usageChecks.get(id) !== check || provider.inviteExpiresAt !== visible.inviteExpiresAt ||
         current.privacy || cancel.aborted || signal?.aborted ||
         await tx.get<string>("secrets", secretKey(id)) !== key) return false;
       const time = Date.parse(str(expiry));
-      if (Number.isFinite(time) && time !== Date.parse(provider.inviteExpiresAt!)) {
+      const changed = time > Date.now() && refreshInviteDeep(current, provider, grant);
+      if (Number.isFinite(time) && (changed || time !== Date.parse(provider.inviteExpiresAt!))) {
         provider.inviteExpiresAt = new Date(time).toISOString();
         await save(tx, current);
         catalogCache = undefined;
@@ -324,7 +326,7 @@ export function createProviders(db: WebStorage, options: ProviderOptions) {
       const data = await responseData(response, lang);
       const remaining = usageCounts(data.remaining);
       const web = str(data.webSearchProvider);
-      if (!await updateExpiry(data.expiresAt)) return null;
+      if (!await updateExpiry(data.expiresAt, data)) return null;
       invites.set(id, { key, remaining, enabled: data.webSearch === true, searchProvider: isSearch(web) ? web : null });
       return remaining ?? null;
     } catch (error) {

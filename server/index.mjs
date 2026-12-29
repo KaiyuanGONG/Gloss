@@ -5,6 +5,7 @@ import { createApp } from "./app.mjs";
 import { root } from "./config.mjs";
 import { modelCatalog } from "./llm.mjs";
 import { redact } from "./errors.mjs";
+import { localPort } from "./local-port.mjs";
 
 const app = createApp();
 if (process.argv.includes("--dev")) {
@@ -25,7 +26,9 @@ if (process.argv.includes("--dev")) {
     res.sendFile("index.html", { root: path.join(root, "dist") }),
   );
 }
-const port = Number(process.env.PORT || 3210);
+// The launcher has already picked the exact origin it will open and poll.
+const selected = process.argv.find(arg => /^--port=\d+$/.test(arg));
+const port = selected ? Number(selected.slice(7)) : await localPort(Number(process.env.PORT || 3210));
 app.listen(port, "127.0.0.1", (error) => {
   if (error) {
     console.error(redact(`Gloss could not start on 127.0.0.1:${port}: ${error.message}`));

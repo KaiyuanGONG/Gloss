@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { localPort } from "../server/local-port.mjs";
 
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 12)) {
@@ -20,7 +21,8 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const rawLock = readFileSync("package-lock.json", "utf8");
 const lockHash = hash(rawLock);
 if (!process.argv.includes("--ensure-dependencies")) {
-  console.log(`${port} ${lockHash}`);
+  const selected = process.argv.includes("--launch") ? await localPort(port) : port;
+  console.log(`${selected} ${lockHash}`);
   process.exit(0);
 }
 

@@ -19,14 +19,14 @@ export function templateDefaults(kind, language) {
     throw inviteError(400, "模板类型或语言无效。 / Invalid template or language.");
   const en = language === "en";
   if (kind === "announcement") return en ? {
-    subject: "Gloss v1.2.5 is here. Thank you for your feedback!",
+    subject: "Gloss v2.0.0 is here",
     intro: "",
-    body: "Hi everyone,\n\nGloss v1.2.5 is now available! We’ve improved live captions and fixed an issue that could stop the transcript from scrolling as you spoke.\n\nWe’re sorry for the trouble the previous version caused. Thank you for your patience and for telling us what went wrong.\n\nPlease give the update a try and reply to this email with any feedback.\n\nEnjoy!",
+    body: "Hi everyone,\n\nGloss v2.0.0 is now available. You can ask about a shared screen and switch between the explanation, code and captions in the floating window. On Windows you can also customize global shortcuts and use a phone on the same network as a second screen.\n\nWe’ve improved meeting minutes and stopped repeated requests when a trial runs out. Thank you for your feedback. Please reply if you have any questions.\n\nEnjoy!",
     button: "Open Gloss", footer: "The Gloss team",
   } : {
-    subject: "Gloss v1.2.5 已上线，感谢大家的反馈！",
+    subject: "Gloss v2.0.0 已上线",
     intro: "",
-    body: "各位用户大家好，Gloss 已升级至 v1.2.5！\n\n这次更新改进了实时字幕，修复了字幕有时会停在旧位置、跟不上讲话进度的问题。\n\n很抱歉上一版给大家带来了不便。感谢大家的耐心和包容，也谢谢每一位向我们反馈问题的用户。\n\n欢迎大家更新体验，有任何问题或建议，都可以直接回复这封邮件。\n\nEnjoy!",
+    body: "大家好，Gloss 已升级至 v2.0.0！\n\n现在可以根据共享画面提问，在悬浮窗里切换思路、代码和字幕。Windows 桌面版还可以自定义全局快捷键，把同一局域网内的手机用作副屏。\n\n这次也改进了会议纪要，修复了试用额度用完后仍反复请求的问题。感谢大家的反馈，有任何问题都可以直接回复这封邮件。\n\nEnjoy!",
     button: "打开 Gloss", footer: "Gloss 团队",
   };
   if (inviteKinds.includes(kind)) return en ? {

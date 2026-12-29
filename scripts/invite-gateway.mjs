@@ -84,6 +84,7 @@ function run() {
         models: configuredModels(env, "GLOSS_INVITE_"),
         directModels: directEnabled ? configuredModels(env, "GLOSS_INVITE_DIRECT_") : undefined,
         directDeepChoices: (env.GLOSS_INVITE_DIRECT_DEEP_CHOICES ?? "").split(";").map((item) => item.trim()).filter(Boolean),
+        retiredDirectDeep: (env.GLOSS_INVITE_DIRECT_RETIRED_DEEP ?? "").split(";").map((item) => item.trim()).filter(Boolean),
         geminiIpv4InviteIds,
         geminiIpv4Fetch: geminiIpv4Agent && ((url, init) => fetch(url, { ...init, dispatcher: geminiIpv4Agent })),
         mainlandEnabled: env.GLOSS_INVITE_MAINLAND === "1",

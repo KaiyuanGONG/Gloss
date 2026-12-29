@@ -63,7 +63,7 @@ async function fetchStatus(record, provider, onExpiry) {
       const grant = await response.json();
       if (records.get(provider.id) !== record) return null;
       const expiry = Date.parse(grant.expiresAt);
-      if (Number.isFinite(expiry)) onExpiry?.(new Date(expiry).toISOString());
+      if (Number.isFinite(expiry)) onExpiry?.(new Date(expiry).toISOString(), grant);
       record.grant = searchGrant(grant);
       record.remaining = usageCounts(grant.remaining);
       return record.remaining;

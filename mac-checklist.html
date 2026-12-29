@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Gloss Preview · 1.2.5 R8 · Mac</title>
+<title>Gloss Preview · 2.0.0 R8 · Mac</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:light;--text:#142734;--sub:#526676;--line:#dce4e7;--green:#006451;--blue:#125cbf}
@@ -61,7 +61,7 @@ footer{text-align:center;margin:20px 0;color:var(--sub);font-size:13px}
 </head>
 <body>
 <main>
-<header><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Gloss"><title>Gloss</title><rect width="32" height="32" rx="7.2" fill="#1C1C1E"/><g transform="translate(2.9 4.6) scale(0.82)"><path d="M3 3.5 L4.2 11.2 Q9.25 4.8 16 11.2" fill="none" stroke="#0A84FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M29 3.5 L27.8 11.2 Q22.75 4.8 16 11.2" fill="none" stroke="#FF9F0A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.21 14.98 A4.6 4.6 0 1 0 13.85 18.5" fill="none" stroke="#0A84FF" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><line x1="10.45" y1="18.5" x2="13.85" y2="18.5" fill="none" stroke="#0A84FF" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="22.75" cy="18.5" r="5.85" fill="#FF9F0A"/><path d="M14.2 21.7 L17.8 21.7 L16 25.1 Z" fill="#F2F2F4" stroke="#F2F2F4" stroke-width="1.2" stroke-linejoin="round"/></g></svg>Gloss <small>Preview · 1.2.5 R8</small></div><div class="languages" role="group" aria-label="中文 / English"><button lang="zh-CN" id="zh" aria-pressed="true">中文</button><button lang="en" id="en" aria-pressed="false">English</button></div></header>
+<header><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Gloss"><title>Gloss</title><rect width="32" height="32" rx="7.2" fill="#1C1C1E"/><g transform="translate(2.9 4.6) scale(0.82)"><path d="M3 3.5 L4.2 11.2 Q9.25 4.8 16 11.2" fill="none" stroke="#0A84FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M29 3.5 L27.8 11.2 Q22.75 4.8 16 11.2" fill="none" stroke="#FF9F0A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.21 14.98 A4.6 4.6 0 1 0 13.85 18.5" fill="none" stroke="#0A84FF" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><line x1="10.45" y1="18.5" x2="13.85" y2="18.5" fill="none" stroke="#0A84FF" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="22.75" cy="18.5" r="5.85" fill="#FF9F0A"/><path d="M14.2 21.7 L17.8 21.7 L16 25.1 Z" fill="#F2F2F4" stroke="#F2F2F4" stroke-width="1.2" stroke-linejoin="round"/></g></svg>Gloss <small>Preview · 2.0.0 R8</small></div><div class="languages" role="group" aria-label="中文 / English"><button lang="zh-CN" id="zh" aria-pressed="true">中文</button><button lang="en" id="en" aria-pressed="false">English</button></div></header>
 <section class="hero">
 <small>INTEL　+　APPLE SILICON　 /　 macOS 13+</small>
 <h1 data-en="Test Gloss on your Mac">在 Mac 上试用 Gloss</h1>
@@ -97,7 +97,7 @@ footer{text-align:center;margin:20px 0;color:var(--sub);font-size:13px}
 <section id="quick">
 <h2 data-en="3　Collect your results">3　整理反馈</h2>
 <p data-en="Select Copy check results in Gloss, then paste here with ⌘V. Only the expected device and test fields are accepted. You can also fill in the details by hand.">点应用里的「复制自检结果」，再用 ⌘V 粘贴到这里。只接受规定格式的设备和测试状态。打不开应用时可手动填写。</p>
-<label><span data-en="App check result">应用自检结果</span><input id="diagnostic" autocomplete="off" spellcheck="false" maxlength="256" placeholder="Gloss 1.2.5-r8 | CPU=…"></label>
+<label><span data-en="App check result">应用自检结果</span><input id="diagnostic" autocomplete="off" spellcheck="false" maxlength="256" placeholder="Gloss 2.0.0-r8 | CPU=…"></label>
 <p id="parsed" role="status" class="muted"></p>
 <div class="fields">
 <label><span data-en="Chip">芯片</span><input id="chip" placeholder="Intel / Apple Silicon" maxlength="30" autocomplete="off"></label>
@@ -130,7 +130,7 @@ footer{text-align:center;margin:20px 0;color:var(--sub);font-size:13px}
 <textarea id="report" readonly aria-label="Report" spellcheck="false"></textarea>
 <div class="tools"><button id="copy" class="primary" data-en="Copy report">复制反馈</button><span id="message" role="status"></span></div>
 </section>
-<footer>Gloss Preview · 1.2.5 R8 · Intel + Apple Silicon</footer>
+<footer>Gloss Preview · 2.0.0 R8 · Intel + Apple Silicon</footer>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -195,7 +195,7 @@ function update(){
   $('counter').textContent=n+' / '+checks.length+'　'+totals;
   $('progress').value=n;
   $('progress').max=checks.length;
-  const lines=['Gloss Preview 1.2.5 R8 · Mac',
+  const lines=['Gloss Preview 2.0.0 R8 · Mac',
     ['chip','os','client'].map(id=>$(id).value.trim()||'—').join(' / '),totals];
   if(diagnostic) lines.push(diagnostic);
   statuses.forEach((s,i)=>{
@@ -222,7 +222,7 @@ async function copy(id,out){
   }
 }
 let diagnostic='';
-const signature=/^Gloss 1\.2\.5-r8 \| CPU=(x64|arm64|unknown) \| macOS=(\d{1,2}\.\d{1,2}(?:\.\d{1,3})?|unknown) \| Rosetta=([01]) \| Sherpa=(ok|failed|unknown) \| Canvas=(ok|failed|unknown) \| Mic=(idle|signal|quiet|denied|missing|ended|cancelled|error) \| System=(idle|signal|quiet|denied|missing|ended|cancelled|error)$/;
+const signature=/^Gloss 2\.0\.0-r8 \| CPU=(x64|arm64|unknown) \| macOS=(\d{1,2}\.\d{1,2}(?:\.\d{1,3})?|unknown) \| Rosetta=([01]) \| Sherpa=(ok|failed|unknown) \| Canvas=(ok|failed|unknown) \| Mic=(idle|signal|quiet|denied|missing|ended|cancelled|error) \| System=(idle|signal|quiet|denied|missing|ended|cancelled|error)$/;
 function describeCheck(){
   const raw=$('diagnostic').value.trim(), data=signature.exec(raw);
   if(!data) {

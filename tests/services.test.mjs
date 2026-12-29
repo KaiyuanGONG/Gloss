@@ -329,7 +329,7 @@ test("Privacy mode still refuses every service that is not local", async () => {
   await put("/api/config", { privacy: false });
 });
 
-test("A new OpenRouter service that answers keeps the benchmarked model for deep answers", async () => {
+test("A new OpenRouter service that answers selects Sol for deep answers", async () => {
   for (const id of ["openrouter", "anthropic", "custom", "siliconflow"]) await del(`/api/providers/${id}`);
   await put("/api/config", { roles: {} });
   const added = await post("/api/providers", {
@@ -340,7 +340,7 @@ test("A new OpenRouter service that answers keeps the benchmarked model for deep
     key: "sk-or-v1-new00000000000000",
     defaults: { chat: "google/gemini-3.5-flash-lite", vision: "google/gemini-3.1-flash-lite", stt: "nvidia/parakeet-tdt-0.6b-v3" },
   });
-  assert.equal(added.body.roles.deep, "openrouter::anthropic/claude-sonnet-5.5");
+  assert.equal(added.body.roles.deep, "openrouter::openai/gpt-6.2-sol");
   assert.equal(added.body.resolved.translate.model, "google/gemini-2.5-flash-lite");
   assert.equal(existsSync(file("settings.v1.json")), true);
 });

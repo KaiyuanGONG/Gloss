@@ -17,6 +17,7 @@ import {
   systemPreferences,
 } from "electron";
 import { acceleratorMap, resolveGlobalShortcuts } from "../src/lib/shortcut-config.mjs";
+import { desktopPorts, runningLocalPort } from "../server/local-port.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -293,21 +294,13 @@ ipcMain.on("floating-layout", (event, layout, requestedHeight) => {
   );
 });
 
-async function isGloss(url) {
-  try {
-    const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(800) });
-    return (await res.json()).app === "gloss-local";
-  } catch {
-    return false;
-  }
-}
-
 /** Reuses a Gloss server that is already running, or starts one in-process. */
 async function startServer() {
   // Keep the Mac preview's origin stable for IndexedDB without ever attaching
   // its privileged bridge to another Gloss server (or to an older release).
   const preferred = macPreview ? 3221 : Number(process.env.PORT || 3210);
-  if (!macPreview && await isGloss(`http://127.0.0.1:${preferred}`)) return `http://127.0.0.1:${preferred}`;
+  const running = macPreview ? null : await runningLocalPort(preferred);
+  if (running) return `http://127.0.0.1:${running}`;
   // Imported only now, after GLOSS_DATA_DIR is set.
   const [{ createApp }, { default: express }, { modelCatalog }] = await Promise.all([
     import("../server/app.mjs"),
@@ -317,7 +310,7 @@ async function startServer() {
   const server = createApp();
   server.use(express.static(path.join(root, "dist")));
   server.get("/{*path}", (_, res) => res.sendFile(path.join(root, "dist", "index.html")));
-  const ports = macSmoke ? [0] : macPreview ? [preferred, 0] : [preferred, 3219, 0];
+  const ports = macSmoke ? [0] : macPreview ? [preferred, 0] : desktopPorts(preferred);
   for (const port of ports) {
     try {
       const listening = await new Promise((resolve, reject) => {

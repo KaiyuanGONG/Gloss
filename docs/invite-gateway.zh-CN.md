@@ -193,14 +193,19 @@ curl -i -X OPTIONS 'https://try.meetgloss.com/v1/invites/redeem' \
 ```sh
 GLOSS_INVITE_DIRECT_STT_MODEL="openai::gpt-transcribe,openrouter::qwen/qwen3-asr-0.6b"
 GLOSS_INVITE_DIRECT_CHAT_MODEL="gemini::gemini-3.5-flash-lite,openrouter::google/gemini-3.5-flash-lite"
-GLOSS_INVITE_DIRECT_DEEP_MODEL="anthropic::claude-sonnet-5-5,openrouter::anthropic/claude-sonnet-5.5"
+GLOSS_INVITE_DIRECT_DEEP_MODEL="openai::gpt-6.2-sol,openrouter::openai/gpt-6.2-sol"
+GLOSS_INVITE_DIRECT_DEEP_CHOICES="openai::gpt-5.4-mini;openai::gpt-6.3-astra"
+# 可选。仅当旧的直连邀请需要停用以下深度模型时设置
+GLOSS_INVITE_DIRECT_RETIRED_DEEP="anthropic::claude-sonnet-5-5;anthropic::claude-haiku-5-5"
 ```
 
 ```sh
 ssh vps /opt/gloss-invite/bin/gloss-invite-admin issue-direct
 ```
 
-直连优先的邀请可另设 `GLOSS_INVITE_DIRECT_TRANSLATE_MODEL` 和 `GLOSS_INVITE_DIRECT_VISION_MODEL`。`GLOSS_INVITE_DIRECT_DEEP_CHOICES` 可用分号分隔，补充允许用户选用的直连文本模型（如 `openai::<模型>`）。会后纪要仍使用签发时的默认纪要模型。`X-Gloss-Upstream` 和 `X-Gloss-Model` 标识成功请求实际使用的接入方和模型。
+直连优先的邀请可另设 `GLOSS_INVITE_DIRECT_TRANSLATE_MODEL` 和 `GLOSS_INVITE_DIRECT_VISION_MODEL`。`GLOSS_INVITE_DIRECT_DEEP_CHOICES` 用分号分隔，补充可选的直连文本模型。会后纪要使用该邀请的默认深度模型，单独选择问答模型不会改变纪要模型。成功响应的 `X-Gloss-Upstream` 和 `X-Gloss-Model` 标识实际接入方和模型。
+
+仅修改默认模型通常只影响新签发的邀请。需要迁移旧邀请时，在 `GLOSS_INVITE_DIRECT_RETIRED_DEEP` 中列出停用的首选接入方和模型。只有默认深度模型命中名单的直连邀请会改用新的默认模型。旧客户端仍可提交该邀请原先允许的旧模型名，网关会在校验用途后路由到新模型。此配置不改写邀请快照、有效期或计数，也不会更改中国大陆路线。重启服务后检查模型列表和实际响应头。移除停用名单并还原原配置即可恢复旧模型，前提是旧服务仍可用。
 
 直连优先的翻译模型与回答模型不同时，翻译链末尾追加回答链中尚未尝试的接入方与模型组合。客户端继续发送邀请指定的翻译模型。
 

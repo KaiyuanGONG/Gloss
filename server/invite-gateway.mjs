@@ -15,7 +15,7 @@ import { createCircuitBreaker, isCircuitFailure, retryOpenRouterInFlight } from 
 import { attachInviteRealtime } from "./invite-realtime.mjs";
 import { createInviteSpeechCredit } from "./invite-speech-credit.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget } from "../src/lib/openrouter-budget.mjs";
-import { OPENROUTER_MODELS, geminiNoThinkingEffort } from "../src/lib/providers.mjs";
+import { OPENROUTER_MODELS, geminiNoThinkingEffort, isGpt6, openAIReasoning } from "../src/lib/providers.mjs";
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { SEARCH_NAMES, searchWith } from "./search-services.mjs";
 import { classifyUpstream, recentGateRejections, recentUpstreamErrors } from "./invite-upstream-errors.mjs";
@@ -181,7 +181,9 @@ function catalog(models, transcription, profile, deepChoices) {
         output_modalities: [transcription ? "transcription" : "text"],
       },
       supported_parameters: parameters,
-      ...(hybrid ? { reasoning: { mandatory: false, supported_efforts: mainlandEfforts } } : {}),
+      ...(hybrid ? { reasoning: isGpt6(id)
+        ? { mandatory: true, supported_efforts: ["low", "medium", "high"] }
+        : { mandatory: false, supported_efforts: mainlandEfforts } } : {}),
     };
   });
 }
@@ -228,7 +230,7 @@ function chatPayload(body, models, allowedModels, profile, purpose) {
     ...(typeof body.temperature === "number" && body.temperature >= 0 && body.temperature <= 2 ? { temperature: body.temperature } : {}),
     ...(body.response_format?.type === "json_object" ? { response_format: { type: "json_object" } } : {}),
     reasoning: meetingReasoning(body, profile),
-    ...(profile === "direct" && (purpose === "deep" || purpose === "minutes") ? directDeepSettings(body) : {}),
+    ...(profile === "direct" && (purpose === "deep" || purpose === "minutes") ? directDeepSettings(body, purpose) : {}),
     provider: { sort: "latency" }, usage: { include: true } };
 }
 
@@ -306,9 +308,8 @@ async function* anthropicStreamToOpenAI(body, model, observe) {
 }
 
 function openAICompatChatBody(target, payload) {
-  const openaiReasoning = target.provider === "openai" && /^(?:o[134](?:$|[-.])|gpt-5(?:$|[-.]))/i.test(target.model);
-  const gpt5 = target.provider === "openai" && /^gpt-5(?:$|[-.])/i.test(target.model);
-  const gpt5Dot1Plus = target.provider === "openai" && /^gpt-5\.[1-9]/i.test(target.model);
+  const effort = payload.reasoning?.effort;
+  const openaiReasoning = target.provider === "openai" && openAIReasoning(target.model, effort);
   const geminiThinking = target.provider === "gemini" && /gemini-(?:2\.5|3)/i.test(target.model);
   const body = {
     model: target.model,
@@ -318,9 +319,13 @@ function openAICompatChatBody(target, payload) {
     ...(payload.response_format ? { response_format: payload.response_format } : {}),
   };
   if (openaiReasoning) {
-    body.max_completion_tokens = payload.max_tokens;
-    if (payload.reasoning?.effort) body.reasoning_effort = payload.reasoning.effort;
-    else if (gpt5 && payload.reasoning?.enabled === false) body.reasoning_effort = gpt5Dot1Plus ? "none" : "minimal";
+    // directDeepSettings already padded explicit efforts. Only a mandatory
+    // thinking model handling a no-thinking request needs an allowance here.
+    const mandatory = isGpt6(target.model);
+    body.max_completion_tokens = mandatory && !effort
+      ? Math.min(8192, payload.max_tokens + openaiReasoning.extraTokens) : payload.max_tokens;
+    if (openaiReasoning.level && (mandatory || effort || payload.reasoning?.enabled === false))
+      body.reasoning_effort = openaiReasoning.level;
   } else {
     body.max_tokens = payload.max_tokens;
     if (typeof payload.temperature === "number") body.temperature = payload.temperature;
@@ -427,13 +432,23 @@ function meetingPurpose(body, routing, locked) {
   bad("This model is not offered for this meeting task.");
 }
 
+// Preserve the original signed-up roles and limits. Only model IDs actually
+// offered to this grant can act as aliases for an operator-retired deep model.
+function currentDeepRequest(body, routing) {
+  if (!routing.retiredDeep?.has(body?.model)) return body;
+  const purpose = body.gloss_purpose;
+  if (purpose !== undefined && purpose !== "deep" && !(purpose === "minutes" && body.model === routing.previousDefault))
+    return body;
+  return { ...body, model: routing.publicModels.deep };
+}
+
 // Reserve a conservative amount per mainland search. DeepSeek's standalone
 // Search API lists $0.75 per 1,000 successful queries.
 const SEARCH_COST_MICROS = 10_000;
 const DEEPSEEK_SEARCH_COST_MICROS = 1_000;
 
 export function createInviteGateway({
-  store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [],
+  store, upstreamKey, upstreams, models = defaultInviteModels, directModels, directDeepChoices = [], retiredDirectDeep = [],
   mainlandEnabled = false, upstreamFetch = fetch, windowsExe, windowsZip, webappUrl, showGitHub, douyinUrl, xiaohongshuUrl, contactEmail,
   geminiIpv4Fetch, geminiIpv4InviteIds = [],
   admin, applications, search, mainlandSearch, logUpstreamError, webOrigins = process.env.GLOSS_INVITE_WEB_ORIGINS ?? "",
@@ -469,9 +484,26 @@ export function createInviteGateway({
   const quoteMainland = mainlandEnabled ? createMainlandQuote(pool.openrouter, upstreamFetch) : undefined;
   const routes = { default: defaultRouting, direct: directRouting, mainland: mainlandRouting };
   const templates = { default: models, direct: directModels, mainland: mainlandInviteModels };
+  const retired = new Set(retiredDirectDeep);
+  const firstTarget = spec => typeof spec === "string" ? spec.split(",")[0].trim() : undefined;
+  if (retired.size && (!directModels?.deep || retired.has(firstTarget(directModels.deep)) ||
+      [...retired].some(spec => !/^(?:anthropic|openai|gemini|openrouter)::[\w./~-]+$/.test(spec)) ||
+      directDeepChoices.some(spec => retired.has(firstTarget(spec)))))
+    throw new Error("Retired deep targets require a distinct replacement and cannot be offered as direct choices.");
   const routingFor = ({ profile, policy }) => {
     if (!Object.hasOwn(routes, profile) || !routes[profile]) throw inviteError(503, "The invitation profile is unavailable.");
-    return policy?.models ? buildRouting(policy.models, pool, policy.deepChoices) : routes[profile];
+    if (!policy?.models) return routes[profile];
+    const previous = firstTarget(policy.models.deep);
+    if (profile !== "direct" || !retired.has(previous)) return buildRouting(policy.models, pool, policy.deepChoices);
+    // The operator can rotate a discontinued provider without rewriting
+    // invitation snapshots or requiring that provider's credentials at boot.
+    const choices = policy.deepChoices ?? [];
+    const keep = choices.filter(spec => !retired.has(firstTarget(spec)));
+    const routing = buildRouting({ ...policy.models, deep: directModels.deep }, pool, [...keep, ...directDeepChoices]);
+    const retiredDeep = new Set([previous, ...choices.map(firstTarget)]
+      .filter(spec => retired.has(spec)).map(spec => spec.split("::")[1])
+      .filter(id => !routing.chatChains.has(id)));
+    return { ...routing, retiredDeep, previousDefault: previous.split("::")[1] };
   };
   const deepOptions = directModels ? [...new Set([...Object.values(directModels), ...directDeepChoices])].filter((spec) => {
     if (spec === directModels.stt) return false;
@@ -646,7 +678,13 @@ export function createInviteGateway({
         if (body.languages.length === 1) body.language = body.languages[0];
         delete body.languages;
       }
-      if (ROUTER_REQUIRED_REASONING.has(target.model)) {
+      if (isGpt6(target.model)) {
+        if (!body.reasoning?.effort) {
+          body.reasoning = { effort: "low", exclude: true };
+          body.max_tokens = Math.min(8192, body.max_tokens + 2048);
+        }
+        delete body.temperature;
+      } else if (ROUTER_REQUIRED_REASONING.has(target.model)) {
         if (body.reasoning?.enabled === false) body.reasoning = { effort: "low", exclude: true };
         delete body.temperature;
       }
@@ -740,9 +778,10 @@ export function createInviteGateway({
       const routing = res.locals.routing;
       const { publicModels, sttChain, chatChains } = routing;
       const speech = route === "audio/transcriptions";
-      const purpose = speech ? "stt" : meetingPurpose(req.body, routing, Boolean(res.locals.invitation.policy?.models));
+      const request = speech ? req.body : currentDeepRequest(req.body, routing);
+      const purpose = speech ? "stt" : meetingPurpose(request, routing, Boolean(res.locals.invitation.policy?.models));
       res.locals.diagnosticRoute = purpose ?? "chat";
-      const payload = makePayload(req.body, publicModels, chatChains, res.locals.invitation.profile, purpose);
+      const payload = makePayload(request, publicModels, chatChains, res.locals.invitation.profile, purpose);
       let chain = speech ? sttChain : chatChains.get(payload.model);
       const token = res.locals.inviteToken;
       const useGeminiIpv4 = geminiIpv4OnOfficial && (!ipv4Invites.size || ipv4Invites.has(res.locals.invitation.id));

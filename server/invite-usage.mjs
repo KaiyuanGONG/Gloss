@@ -1,8 +1,10 @@
-// Standard USD rates from the providers' model pages (2026-12-02).
+// Standard USD rates from the providers' model pages (GPT-6 checked 2026-12-29).
 // Providers can apply free usage, account discounts and different rates.
 export const chatRates = new Map([
   ["gemini::gemini-3.5-flash-lite", { input: 0.30, cached: 0.03, output: 2.50 }],
   ["openai::gpt-5.4-mini", { input: 0.75, cached: 0.075, output: 4.50 }],
+  ["openai::gpt-6.2-sol", { input: 2, cached: 0.10, output: 10 }],
+  ["openai::gpt-6.3-astra", { input: 8, cached: 0.40, output: 40 }],
   ["openai::gpt-5.4-mini-2026-03-17", { input: 0.75, cached: 0.075, output: 4.50 }],
   ["anthropic::claude-sonnet-5-5", { input: 2, cached: 0.10, output: 10 }],
   ["anthropic::claude-haiku-5-5", { input: 0.10, cached: 0.01, output: 0.50 }],
@@ -18,6 +20,8 @@ const openRouterChatRates = new Map([
   ["google/gemini-3.1-flash-lite", { input: 0.25, cached: 0.025, output: 1.50 }],
   ["google/gemini-2.5-flash-lite", { input: 0.10, cached: 0.01, output: 0.40 }],
   ["openai/gpt-5.4-mini", { input: 0.75, cached: 0.075, output: 4.50 }],
+  ["openai/gpt-6.2-sol", { input: 2, cached: 0.10, output: 10 }],
+  ["openai/gpt-6.3-astra", { input: 8, cached: 0.40, output: 40 }],
   ["anthropic/claude-sonnet-5.5", { input: 2, cached: 0.10, output: 10 }],
   ["anthropic/claude-haiku-5.5", { input: 0.10, cached: 0.01, output: 0.50 }],
   ["qwen/qwen3.6-flash", { input: 0.325, cached: 0.0325, output: 1.95 }],

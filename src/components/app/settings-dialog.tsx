@@ -83,7 +83,7 @@ const RECOMMENDED_MODELS: Record<Role, readonly string[]> = {
   translate: ["gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite", "google/gemini-2.5-flash-lite"],
   answer: ["gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite", "claude-haiku-5-5", "gpt-5.4-mini", "google/gemini-2.5-flash-lite"],
   screen: ["gemini-3.5-flash-lite", "google/gemini-3.1-flash-lite", "gpt-5.4-mini"],
-  deep: ["claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"],
+  deep: ["gpt-6.2-sol", "openai/gpt-6.2-sol", "gpt-6.3-astra", "openai/gpt-6.3-astra", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"],
   notes: ["gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite"],
   embed: ["text-embedding-3-small", "openai/text-embedding-3-small"],
 };
@@ -95,7 +95,7 @@ const HF_MIRROR = "https://hf-mirror.com";
 // The online version runs in this page alone: no Gloss process on the computer, no folders, no system text recognition.
 const isWebOnly = import.meta.env.VITE_WEB_ONLY === "1";
 declare const __APP_VERSION__: string | undefined;
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.2.0";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "2.0.0";
 // A sentence to try the interpreter voice with, in the language it reads.
 const VOICE_SAMPLE: Record<string, string> = {
   zh: "如果价格合适，我们可以先签两百个席位。",

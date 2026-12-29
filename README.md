@@ -29,8 +29,14 @@
 ## Choose your setup in 30 seconds
 
 1. **Try it free.** [Apply for a trial](https://meetgloss.com/#trial) with a ready-to-use model allowance. One invitation covers the Web App (PWA) and Windows Desktop App for **7 days from first activation**. Previewing the app and downloading the installer leave all seven days intact.
-2. **Bring your own API Key.** [Open the Web App (PWA)](https://app.meetgloss.com) or download the [Windows installer (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss.Setup.1.2.5.exe) or [portable build (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss-1.2.5-portable.exe) (also linked on the [invitation page](https://try.meetgloss.com)). Add your key under **Settings → AI services**.
+2. **Bring your own API Key.** [Open the Web App (PWA)](https://app.meetgloss.com) or download the [Windows installer (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/download/v2.0.0/Gloss.Setup.2.0.0.exe) or [portable build (.exe)](https://github.com/KaiyuanGONG/Gloss/releases/download/v2.0.0/Gloss-2.0.0-portable.exe) (also linked on the [invitation page](https://try.meetgloss.com)). Add your key under **Settings → AI services**.
 3. **Run it on your computer.** [Start from source](#quick-start) or set up [free offline use with Whisper and a local model](docs/guide.md#privacy-mode).
+
+## What’s new in 2.0.0
+
+Ask about a shared screen, then switch between the approach, code and captions in the floating window. On Windows, customize the global shortcuts or pair a phone on your local network as a second screen. Pairing requires approval on the computer.
+
+Direct invitations now use GPT-6.2 Sol for deep answers and meeting minutes on the hosted gateway. If you have your own OpenAI API Key, choose the deep model in **Settings → AI services**. Existing personal model choices stay in place when you upgrade.
 
 ## Why Gloss
 
@@ -157,7 +163,9 @@ bash scripts/start.sh
 .\Start-Gloss.cmd
 ```
 
-The launcher installs dependencies, builds Gloss and opens `http://127.0.0.1:3210` (desktop Chrome or Edge 116+ recommended). On first launch, follow setup to add an API Key or paste an invitation link; for offline use, configure Whisper and Ollama or LM Studio under **Settings → Privacy**.
+The launcher installs dependencies, builds Gloss and opens the address it prints. The default is `http://127.0.0.1:3210`. If Windows has reserved that port or another app is using it, Gloss tries `23210`, `33210` and `43210` in order. A custom `PORT` stays fixed. Use desktop Chrome or Edge 116+.
+
+On first launch, follow setup to add an API Key or paste an invitation link. For offline use, configure Whisper and Ollama or LM Studio under **Settings → Privacy**.
 
 Stop the server with `bash scripts/stop.sh` on macOS / Linux or `.\Stop-Gloss.cmd` on Windows.
 

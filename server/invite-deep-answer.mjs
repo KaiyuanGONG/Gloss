@@ -1,13 +1,16 @@
 const headroom = { none: 0, low: 1024, medium: 3072, high: 6144 };
 
 /** Split visible output from thinking for authenticated direct-invite deep answers. */
-export function directDeepSettings(body) {
+export function directDeepSettings(body, purpose = "deep") {
   const requested = body.gloss_effort ?? body.reasoning?.effort;
   const effort = Object.hasOwn(headroom, requested) ? requested : body.reasoning?.enabled === false ? "none" : "medium";
   const explicit = Number.isSafeInteger(body.gloss_output_tokens) && body.gloss_output_tokens > 0;
   // Older clients may already have added headroom when requesting an effort.
+  // The old PWA sent a 4000-token minutes budget with no thinking allowance.
+  // Older Node clients could instead send a budget that already exceeded 4096.
+  const padded = requested && !body.gloss_effort && (purpose !== "minutes" || body.max_tokens > 4096);
   const budget = explicit ? Math.min(body.gloss_output_tokens, 4096) + headroom[effort]
-    : requested && !body.gloss_effort ? body.max_tokens : body.max_tokens + headroom[effort];
+    : padded ? body.max_tokens : body.max_tokens + headroom[effort];
   return {
     max_tokens: Math.min(budget, 8192),
     reasoning: effort === "none" ? { enabled: false } : { effort, exclude: true },

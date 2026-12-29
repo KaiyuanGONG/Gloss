@@ -67,6 +67,17 @@ test("Without catalog data the benchmarked defaults still apply", () => {
   );
 });
 
+test("OpenRouter Sol always reserves reasoning space, even before catalog refresh", () => {
+  for (const info of [undefined, { params: ["temperature"], reasoning: null }]) {
+    assert.deepEqual(requestOptions("openai/gpt-6.2-sol", info, 400), {
+      max_tokens: 2448, reasoning: { effort: "low", exclude: true },
+    });
+    assert.deepEqual(requestOptions("openai/gpt-6.2-sol", info, 400, "medium"), {
+      max_tokens: 4496, reasoning: { effort: "medium", exclude: true },
+    });
+  }
+});
+
 test("Deep answers ask for the nearest supported effort, with room to think", () => {
   const claude = {
     params: ["reasoning", "temperature"],

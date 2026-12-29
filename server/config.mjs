@@ -30,6 +30,7 @@ import {
 import { isV1Secrets, isV1Settings, migrateV1 } from "./migrate.mjs";
 import { SEARCH_NAMES } from "./search-services.mjs";
 import { inviteSearchView, readInviteStatus, updateInviteRemaining } from "./invite-status.mjs";
+import { refreshInviteDeep } from "../src/lib/invite-models.mjs";
 
 export const root = fileURLToPath(new URL("../", import.meta.url));
 if (existsSync(path.join(root, ".env")))
@@ -518,12 +519,15 @@ export function sameSearchRoute(a, b) {
   return a.kind === b.kind && a.inviteId === b.inviteId && a.baseUrl === b.baseUrl && a.key === b.key && a.privacy === b.privacy;
 }
 export async function verifyInviteStatus(invite, key, force = false) {
-  return readInviteStatus(invite, key, { force, onExpiry(expiresAt) {
+  return readInviteStatus(invite, key, { force, onExpiry(expiresAt, grant) {
     const raw = settings({ raw: true });
     const found = raw.providers.find(p => p.id === invite.id && p.inviteExpiresAt && p.baseUrl === invite.baseUrl);
     if (!found || raw.privacy || found.inviteExpiresAt !== invite.inviteExpiresAt ||
-        providerKey(found.id, found) !== key || found.inviteExpiresAt === expiresAt) return;
-    saveProviders(raw.providers.map(p => p === found ? { ...p, inviteExpiresAt: expiresAt } : p));
+        providerKey(found.id, found) !== key) return;
+    const changed = Date.parse(expiresAt) > Date.now() && refreshInviteDeep(raw, found, grant);
+    if (!changed && found.inviteExpiresAt === expiresAt) return;
+    found.inviteExpiresAt = expiresAt;
+    saveProviders(raw.providers, changed ? { inviteDeepModel: raw.inviteDeepModel } : {});
   } });
 }
 export async function refreshSearchStatus(expected) {

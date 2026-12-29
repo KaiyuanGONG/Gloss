@@ -37,7 +37,7 @@ test("Both default announcements preview without claiming a grant or exposing ex
   for (const language of ["zh", "en"]) {
     const fields = templateDefaults(kind, language);
     const { subject, text } = renderMail({ language, kind, fields });
-    assert.match(subject, /v1\.2\.5/);
+    assert.match(subject, /v2\.0\.0/);
     assert.match(text, /Enjoy!/);
     assert.doesNotMatch(text, /延期|延长|已发放|extended|bonus|80%|\{\{|glinv_/i);
   }

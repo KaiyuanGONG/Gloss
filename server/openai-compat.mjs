@@ -3,7 +3,7 @@
 // takes the service it goes to ({ name, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
 import { appendSpeechLanguages } from "./transcription-languages.mjs";
-import { geminiNoThinkingEffort, isLocalUrl, namedChat, namedEmbed, namedStt, namedVision } from "../src/lib/providers.mjs";
+import { geminiNoThinkingEffort, isGpt6, isLocalUrl, namedChat, namedEmbed, namedStt, namedVision, openAIReasoning } from "../src/lib/providers.mjs";
 import { fail } from "./errors.mjs";
 import { withRetryAfter, waitForRetry } from "./provider-queue.mjs";
 import { parsePacket, transcriptionResult } from "./openrouter.mjs";
@@ -54,15 +54,11 @@ export async function compatModels(provider, signal) {
       vision: namedChat(id) && namedVision(id, provider.kind),
       stt: namedStt(id),
       embed: namedEmbed(id),
-      reasoning: "none",
+      reasoning: isGpt6(id) ? "mandatory" : "none",
     }));
 }
 
 const EFFORT_HEADROOM = { low: 2048, medium: 4096, high: 8192 };
-const isOpenAIReasoningModel = (model) =>
-  /^(?:[^/]+\/)?(?:o[134](?:$|[-.])|gpt-5(?:$|[-.]))/i.test(model);
-const isGpt5Model = (model) => /^(?:[^/]+\/)?gpt-5(?:$|[-.])/i.test(model);
-const isGpt5Dot1Plus = (model) => /^(?:[^/]+\/)?gpt-5\.[1-9]/i.test(model);
 const isGeminiThinkingCompat = (url, model) =>
   /generativelanguage\.googleapis\.com/i.test(url) && /gemini-(?:2\.5|3)/i.test(model);
 
@@ -87,8 +83,7 @@ export async function compatChatStream({
   ready(provider);
   const url = base(provider);
   const started = performance.now();
-  const openaiReasoning = isOpenAIReasoningModel(model);
-  const gpt5 = isGpt5Model(model);
+  const openaiReasoning = openAIReasoning(model, effort);
   const geminiThinking = !openaiReasoning && isGeminiThinkingCompat(url, model);
   const content = parts
     ? parts.map((p) =>
@@ -110,12 +105,8 @@ export async function compatChatStream({
       ...(extra.response_format ? { response_format: extra.response_format } : {}),
     };
     if (openaiReasoning) {
-      const defaultGpt5Effort = isGpt5Dot1Plus(model) ? "none" : "minimal";
-      const effectiveEffort =
-        reasoningMode === "omit" ? undefined : effort !== "none" ? effort : gpt5 ? defaultGpt5Effort : undefined;
-      const headroom = effort !== "none" ? (EFFORT_HEADROOM[effort] ?? 4096) : gpt5 ? 0 : 1024;
-      body.max_completion_tokens = maxTokens + headroom;
-      if (effectiveEffort) body.reasoning_effort = effectiveEffort;
+      body.max_completion_tokens = maxTokens + openaiReasoning.extraTokens;
+      if (reasoningMode !== "omit" && openaiReasoning.level) body.reasoning_effort = openaiReasoning.level;
     } else if (geminiThinking) {
       const defaultGeminiEffort = effort === "none" ? geminiNoThinkingEffort(model) : effort;
       const effectiveEffort =

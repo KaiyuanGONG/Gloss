@@ -2,7 +2,8 @@
 // capabilities, reasoning settings per model, JSON audio transcription.
 // Every call takes the service it goes to ({ id, baseUrl, key }).
 import { readSSE } from "../src/lib/stream-events.mjs";
-import { inviteModelFailure } from "../src/lib/invite-model-errors.mjs";
+import { gpt6RouterOptions } from "../src/lib/providers.mjs";
+import { inviteModelFailure, inviteQuotaMessage } from "../src/lib/invite-model-errors.mjs";
 import { createInviteFetch, rateLimitMessage, retrySeconds } from "../src/lib/invite-rate-limit.mjs";
 import { OPENROUTER_IN_FLIGHT_BUDGET, isOpenRouterInFlightBudget, openrouterBudgetMessage } from "../src/lib/openrouter-budget.mjs";
 import { fail } from "./errors.mjs";
@@ -62,15 +63,8 @@ export function apiError(status, detail, metadata) {
 }
 
 function modelError(provider, status, upstream) {
-  const trialLimits = {
-    INVITE_QUOTA_EXHAUSTED: "这份邀请的试用额度已用完。",
-    INVITE_SPEECH_QUOTA_EXHAUSTED: "这份邀请的听写额度已用完。",
-    INVITE_ANSWER_QUOTA_EXHAUSTED: "这份邀请的普通问答额度已用完。",
-    INVITE_DEEP_QUOTA_EXHAUSTED: "这份邀请的深度问答额度已用完。",
-    INVITE_SEARCH_QUOTA_EXHAUSTED: "这份邀请的联网查询额度已用完。",
-  };
-  if (provider.inviteExpiresAt && Object.hasOwn(trialLimits, upstream?.code))
-    return fail("config", trialLimits[upstream.code], { status, code: upstream.code });
+  const quota = provider.inviteExpiresAt && inviteQuotaMessage(upstream?.code);
+  if (quota) return fail("config", quota, { status, code: upstream.code });
   if (provider.inviteExpiresAt && status === 402 && upstream?.code === OPENROUTER_IN_FLIGHT_BUDGET)
     return fail("provider", openrouterBudgetMessage(upstream.retryAfterSeconds), { status });
   if (provider.inviteExpiresAt && [401, 402, 403].includes(status)) {
@@ -127,6 +121,8 @@ export function closestEffort(effort, supported) {
 // other efforts pick the nearest one the model supports, with room for the
 // thinking in max_tokens. Without catalog data, keep the benchmarked defaults.
 export function requestOptions(model, info, maxTokens, effort = "none") {
+  const required = gpt6RouterOptions(model, maxTokens, effort);
+  if (required) return required;
   if (!info) {
     if (effort !== "none")
       return {
@@ -227,7 +223,7 @@ export async function chatStream({
       ],
       ...extra,
       ...(provider.inviteExpiresAt && purpose ? { gloss_purpose: purpose } : {}),
-      ...(provider.inviteExpiresAt && purpose === "deep" ? { gloss_effort: effort, gloss_output_tokens: maxTokens } : {}),
+      ...(provider.inviteExpiresAt && (purpose === "deep" || purpose === "minutes") ? { gloss_effort: effort, gloss_output_tokens: maxTokens } : {}),
     }),
   });
   if (!response.ok) {
@@ -247,6 +243,13 @@ export async function chatStream({
       break;
     }
     const packet = parsePacket(line);
+    if (provider.inviteExpiresAt && (packet.error || packet.type === "error")) {
+      const code = packet.error?.code ?? packet.code;
+      if (inviteQuotaMessage(code)) throw modelError(provider, 429, { code });
+      if (code === "INVITE_UPSTREAM_BILLING" || code === "INVITE_UPSTREAM_ACCESS")
+        throw modelError(provider, code === "INVITE_UPSTREAM_BILLING" ? 402 : 403, { code });
+      throw fail("provider", "模型数据流中断。", /^INVITE_[A-Z_]{1,65}$/.test(code) ? { code } : {});
+    }
     if (packet.error) {
       const streamError = new Error(packet.error.message || "模型数据流中断。");
       if (packet.error.code) streamError.code = packet.error.code;

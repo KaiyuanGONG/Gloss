@@ -24,11 +24,11 @@ export const ROLES = ["stt", "translate", "answer", "deep", "screen", "notes", "
 /** Roles that always have a value; the others follow `answer` or are optional. */
 export const REQUIRED_ROLES = ["stt", "translate", "answer", "screen"];
 
-/** Models Gloss was benchmarked with on OpenRouter, one per job. */
+/** Defaults for a newly configured OpenRouter service, one per job. */
 export const OPENROUTER_MODELS = {
   translate: "google/gemini-2.5-flash-lite",
   answer: "google/gemini-3.5-flash-lite",
-  deep: "anthropic/claude-sonnet-5.5",
+  deep: "openai/gpt-6.2-sol",
   screen: "google/gemini-3.1-flash-lite",
   /** Glossary, running summaries and other background notes. */
   notes: "google/gemini-3.5-flash-lite",
@@ -237,7 +237,7 @@ export function isLocalUrl(url) {
 }
 
 // What a model can do, told from its name when the service does not say.
-const VISION = /gpt-4o|gpt-4\.1|gpt-5|claude|gemini|vl|vision|pixtral|llava|minicpm-v|qwen.*vl|internvl|glm-4v/i;
+const VISION = /gpt-4o|gpt-4\.1|gpt-[56]|claude|gemini|vl|vision|pixtral|llava|minicpm-v|qwen.*vl|internvl|glm-4v/i;
 const LOCAL_VISION = /llava|vision|-vl|vl:|qwen2\.5vl|qwen3-vl|gemma3|minicpm-v|moondream|bakllava|pixtral|mistral-small3\.[12]|llama3\.2-vision|granite3\.2-vision/i;
 const STT_HINT = /whisper|transcribe|asr|sensevoice|parakeet|speech/i;
 const EMBED_HINT = /embed|bge-|\bbge\b|\be5-|gte-|m3e/i;
@@ -247,6 +247,26 @@ export const namedStt = (model) => STT_HINT.test(model);
 export const namedEmbed = (model) => EMBED_HINT.test(model) && !/rerank/i.test(model);
 /** A model that takes a conversation: not a speech, embedding, reranking or image model. */
 export const namedChat = (model) => !namedStt(model) && !namedEmbed(model) && !NOT_CHAT.test(model);
+
+// Keep direct Chat Completions requests consistent in Node, the PWA and
+// the invitation gateway. GPT-6.2 Sol and Astra cannot disable reasoning.
+export const isGpt6 = (model) => /^(?:[^/]+\/)?gpt-6(?:$|[-.])/i.test(model);
+export function gpt6RouterOptions(model, maxTokens, effort) {
+  if (!isGpt6(model)) return null;
+  const { level, extraTokens } = openAIReasoning(model, effort);
+  return { max_tokens: maxTokens + extraTokens, reasoning: { effort: level, exclude: true } };
+}
+export function openAIReasoning(model, effort = "none") {
+  const id = model.replace(/^[^/]+\//, "");
+  const gpt6 = isGpt6(id);
+  const gpt5 = /^gpt-5(?:$|[-.])(?!chat)/i.test(id);
+  if (!gpt6 && !gpt5 && !/^o[134](?:[-.]|$)/i.test(id)) return null;
+  const level = effort !== "none" ? effort : gpt6 ? "low"
+    : gpt5 ? (/^gpt-5\.[1-9]/i.test(id) ? "none" : "minimal") : undefined;
+  const extraTokens = level === "high" ? 8192 : level === "medium" ? 4096
+    : level === "low" ? 2048 : level === undefined ? 1024 : 0;
+  return { level, extraTokens };
+}
 /** Lowest non-thinking reasoning_effort supported by a direct Gemini model. */
 export const geminiNoThinkingEffort = (model) =>
   /(?:^|\/)gemini-3(?:[.-]|$)/i.test(String(model ?? "").trim()) ? "minimal" : "none";

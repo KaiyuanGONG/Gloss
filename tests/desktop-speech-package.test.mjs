@@ -20,6 +20,9 @@ test("Desktop includes the server's shared speech modules, including nested engi
     .filter(file => file.endsWith(".mjs")).map(file => path.join(speech, file));
   assert.ok(modules.length > 0);
   assert.deepEqual(["server/app.mjs", "server/config.mjs", ...modules].filter(file => !includes(file)), []);
-  assert.equal(includes("server/invite-gateway.mjs"), false);
+  for (const name of ["gateway", "mainland", "realtime", "route-health", "upstream-errors", "deep-answer"])
+    assert.equal(includes(`server/invite-${name}.mjs`), false, name);
+  for (const name of ["server/invite-status.mjs", "server/local-port.mjs", "src/lib/invite-models.mjs"])
+    assert.equal(includes(name), true, name);
   assert.equal(includes("src/lib/speech/contracts.ts"), false);
 });

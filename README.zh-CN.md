@@ -29,8 +29,14 @@
 ## 30 秒选好上手方式
 
 1. **先免费试试。** [申请 7 天免费体验](https://meetgloss.com/#trial)。模型额度已备好，无需写代码或申请 API Key。在线网页版（PWA）和 Windows 桌面版共用邀请额度，**从首次激活起计 7 天**。预览和下载安装包都不计时。
-2. **已有 API Key。** [打开在线网页版（PWA）](https://app.meetgloss.com)，或直接下载 [Windows 安装版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss.Setup.1.2.5.exe) / [免安装便携版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/download/v1.2.5/Gloss-1.2.5-portable.exe)（也可前往[邀请页](https://try.meetgloss.com)）。到 **设置 → AI 服务** 添加自己的 API Key。
+2. **已有 API Key。** [打开在线网页版（PWA）](https://app.meetgloss.com)，或直接下载 [Windows 安装版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/download/v2.0.0/Gloss.Setup.2.0.0.exe) / [免安装便携版（.exe）](https://github.com/KaiyuanGONG/Gloss/releases/download/v2.0.0/Gloss-2.0.0-portable.exe)（也可前往[邀请页](https://try.meetgloss.com)）。到 **设置 → AI 服务** 添加自己的 API Key。
 3. **想在本机跑。** [从源码启动](#快速开始)，或者配好 Whisper 和本机模型，[免费离线使用](docs/guide.zh-CN.md#本地隐私模式)。
+
+## 2.0.0 新功能
+
+共享画面后，可以就屏幕内容提问，在悬浮窗里切换思路、代码和字幕。Windows 桌面版支持自定义全局快捷键。还可以把同一局域网内的手机用作副屏，扫码后要在电脑上批准连接。
+
+Gloss 托管网关的直连邀请默认使用 GPT-6.2 Sol 生成深度回答和会议纪要。使用自己的 OpenAI API Key 时，可在 **设置 → AI 服务** 选择深度模型。升级会保留你原先自选的模型。
 
 ## 为什么是 Gloss
 
@@ -157,7 +163,9 @@ bash scripts/start.sh
 .\Start-Gloss.cmd
 ```
 
-启动脚本会自动安装依赖、完成构建，并打开 `http://127.0.0.1:3210`（推荐使用桌面版 Chrome 或 Edge 116+）。首次启动按引导填写 API Key 或粘贴邀请链接；需要完全离线时，在 **设置 → 隐私** 配置 Whisper 与 Ollama / LM Studio。
+启动脚本会自动安装依赖、完成构建并打开终端里显示的地址，默认为 `http://127.0.0.1:3210`。如果 Windows 保留了这个端口，或其他应用正在使用它，Gloss 会依次尝试 `23210`、`33210` 和 `43210`。手动设置的其他 `PORT` 保持不变。推荐使用桌面版 Chrome 或 Edge 116+。
+
+首次启动按引导填写 API Key 或粘贴邀请链接。需要完全离线时，在 **设置 → 隐私** 配置 Whisper 与 Ollama 或 LM Studio。
 
 停止服务：macOS / Linux 运行 `bash scripts/stop.sh`，Windows 运行 `.\Stop-Gloss.cmd`。
 

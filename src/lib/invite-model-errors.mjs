@@ -1,3 +1,17 @@
+// A quota refusal can arrive either as the HTTP error or after a stream
+// has started. Match only machine codes and never repeat provider text.
+const quotas = new Map([
+  ["INVITE_QUOTA_EXHAUSTED", ["这份邀请的试用额度已用完。", "This invitation's trial quota has been used up."]],
+  ["INVITE_SPEECH_QUOTA_EXHAUSTED", ["这份邀请的听写额度已用完。", "This invitation's transcription quota has been used up."]],
+  ["INVITE_ANSWER_QUOTA_EXHAUSTED", ["这份邀请的普通问答额度已用完。", "This invitation's answer quota has been used up."]],
+  ["INVITE_DEEP_QUOTA_EXHAUSTED", ["这份邀请的深度问答额度已用完。", "This invitation's deep-answer quota has been used up."]],
+  ["INVITE_SEARCH_QUOTA_EXHAUSTED", ["这份邀请的联网查询额度已用完。", "This invitation's web search quota has been used up."]],
+]);
+
+export function inviteQuotaMessage(code, lang = "zh") {
+  return quotas.get(code)?.[lang === "en" ? 1 : 0];
+}
+
 // Older Gloss gateways used a fixed public message for upstream failures.
 // Match only that literal or a documented code, never provider-supplied prose.
 export function inviteModelFailure(status, error) {

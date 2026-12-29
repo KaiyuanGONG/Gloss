@@ -52,7 +52,7 @@ import { activeInvite } from "@/lib/data-routes.mjs";
 import { ChunkedEngine, int16ToFloat32 } from "@/lib/speech/chunked-engine.mjs";
 import { isDownstreamReady } from "@/lib/speech/defaults.mjs";
 import { OpenAiLiveEngine, OPENAI_LIVE_ENGINE_ID } from "@/lib/speech/engines/openai-live.mjs";
-import { createV2SpeechPipeline, resolveV2SpeechPlan, V2_ENGINE_RATES_PER_MIN } from "@/lib/speech/v2-pipeline.mjs";
+import { createV2SpeechPipeline, finishSpeechCapture, resolveV2SpeechPlan, V2_ENGINE_RATES_PER_MIN } from "@/lib/speech/v2-pipeline.mjs";
 import type { EngineConfig, EngineCredentials, SpeechEngineFactory, SpeechEngine } from "@/lib/speech/contracts.ts";
 import { attachRecording, collectRecording, discardRecording, pauseRecording, pruneRecordings } from "@/lib/meeting-recorder";
 import { adaptiveCapture, captureStrategy, SpeechDraft, splitConfirmedQuestions, trimSeamRepeat } from "@/lib/audio-segmenter.mjs";
@@ -312,7 +312,7 @@ export function useMeeting() {
   const wantListen = useRef(false),
     epoch = useRef(0),
     startAttempt = useRef(0),
-    pausedAttempt = useRef(0);
+    pausedAttempt = useRef(-1);
   const recognition = useRef<SpeechRecognition | null>(null);
   const stopSpeech = useRef<((abort?: boolean) => Promise<void>) | null>(null);
   const speechTimer = useRef<ReturnType<typeof setInterval> | undefined>(
@@ -1288,8 +1288,10 @@ export function useMeeting() {
     const wasListening = store.listening;
     wantListen.current = false;
     clearInterval(speechTimer.current);
+    const interrupted = pausedAttempt.current === startAttempt.current;
     const attempt = ++startAttempt.current;
-    const browserEnd = stopSpeech.current?.();
+    if (interrupted) audioRequests.current.forEach(controller => controller.abort());
+    const browserEnd = stopSpeech.current?.(interrupted);
     const channels = Array.from(stopAudio.current, (finish) => finish());
     // The recording pauses with the meeting: the paused stretch is not in it.
     pauseRecording();
@@ -1314,7 +1316,7 @@ export function useMeeting() {
     const drained = Promise.all([browserEnd, ...channels])
       .then(results => {
         if (id === useGlossStore.getState().meetingId && !isV2SpeechPipeline(useGlossStore.getState().config)) refineVoices();
-        return !results.includes(false);
+        return !interrupted && !results.includes(false);
       })
       .catch((error) => {
         if (id === useGlossStore.getState().meetingId) store.setError(appError(error));
@@ -1469,7 +1471,7 @@ export function useMeeting() {
       const finish = () => {
         clearTimeout(endTimer);
         rec.onend = rec.onresult = rec.onerror = null;
-        segmenter.flush();
+        if (pausedAttempt.current !== attempt) segmenter.flush();
         if (recognition.current === rec) {
           recognition.current = null;
           stopSpeech.current = null;
@@ -2076,13 +2078,12 @@ export function useMeeting() {
 
       const finish = sharePendingDrain(async () => {
         closing = true;
-        await stopCapture().catch(() => {});
-        const aborted = pausedAttempt.current === attempt || epoch.current !== currentEpoch ||
-          speechRouteKey(useGlossStore.getState().config) !== routeKey;
-        await pipeline.stop(aborted ? "error" : "user").catch(() => {});
+        const complete = await finishSpeechCapture(pipeline, stopCapture, () =>
+          pausedAttempt.current === attempt || epoch.current !== currentEpoch ||
+          speechRouteKey(useGlossStore.getState().config) !== routeKey);
         v2Pipelines.current.delete(pipeline);
         stopAudio.current.delete(finish);
-        return !aborted;
+        return complete;
       });
 
       if (closing || attempt !== startAttempt.current || epoch.current !== currentEpoch) {
@@ -2166,7 +2167,7 @@ export function useMeeting() {
         });
       };
       const pumpAudio = () => {
-        if (epoch.current !== currentEpoch) return;
+        if (epoch.current !== currentEpoch || pausedAttempt.current === attempt) return;
         while (active < 2 && pending.length) {
           const job = pending.shift()!,
             controller = new AbortController();
@@ -2204,7 +2205,7 @@ export function useMeeting() {
             .finally(() => {
               active--;
               audioRequests.current.delete(controller);
-              if (epoch.current !== currentEpoch) {
+              if (epoch.current !== currentEpoch || pausedAttempt.current === attempt) {
                 pending.length = 0;
                 if (!active) onIdle?.();
                 return;
@@ -2257,7 +2258,7 @@ export function useMeeting() {
       // The user's own microphone (next to computer audio) is one voice.
       const tellVoices = origin?.speaker !== "me";
       const stopCapture = await captureAudio(stream, (wav, info) => {
-        if (epoch.current !== currentEpoch) return;
+        if (epoch.current !== currentEpoch || pausedAttempt.current === attempt) return;
         const rate = wav.byteLength > 44 ? new DataView(wav).getUint32(24, true) : 0;
         const wavSec = rate ? (wav.byteLength - 44) / (2 * rate) : undefined;
         if (info.draft) {

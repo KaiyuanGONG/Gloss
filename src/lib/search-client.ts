@@ -22,7 +22,9 @@ export async function refreshInvitationSearch(config: AiConfig | null) {
       next.inviteService !== current.inviteService || next.search?.kind !== "trial") return;
   const active = current.providers.find(p => p.id === current.inviteService);
   const refreshed = next.providers.find(p => p.id === next.inviteService);
-  if (active && refreshed && (active.inviteExpiresAt !== refreshed.inviteExpiresAt || active.usable !== refreshed.usable)) {
+  if (active && refreshed && (active.inviteExpiresAt !== refreshed.inviteExpiresAt || active.usable !== refreshed.usable ||
+      active.defaults.deep !== refreshed.defaults.deep || current.inviteDeepModel !== next.inviteDeepModel ||
+      JSON.stringify(active.invite?.deepChoices) !== JSON.stringify(refreshed.invite?.deepChoices))) {
     useGlossStore.setState({ config: next, aiAvailable: next.available });
     return;
   }

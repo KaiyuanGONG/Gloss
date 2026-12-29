@@ -291,7 +291,7 @@ export async function transcribeAudio(audioBase64, ref, signal, language, hint, 
 }
 
 const VISION_NAMES =
-  /gemini|claude|gpt-4\.1|gpt-4o|gpt-5|qwen.*vl|llama-4|grok-4|pixtral|mistral-(small|medium|large)/i;
+  /gemini|claude|gpt-4\.1|gpt-4o|gpt-[56]|qwen.*vl|llama-4|grok-4|pixtral|mistral-(small|medium|large)/i;
 /** Whether a screenshot can be sent to this model. */
 export function supportsVision(ref) {
   const parsed = parseRef(ref);

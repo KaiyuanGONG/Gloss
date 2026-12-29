@@ -162,7 +162,7 @@ Manage active terms right below **Languages and translation** in the **Glossary 
 - **The question box** (press / to focus, Enter to send):
   - **Help me reply:** points and a reply, for "they asked me this; what do I say?"
   - **Help me follow:** an explanation in your language of what is being discussed, the key points of the screen, terms and numbers. In **Lecture** mode the box opens on this.
-  - **Deep:** uses the deep-thinking model (Claude Sonnet 5.5 at medium effort by default): slower, more thorough.
+  - **Deep** uses the model selected for deep answers. Hosted direct invitations default to GPT-6.2 Sol with GPT-6.3 Astra available as an alternative. Meeting minutes use the invitation’s default deep model. With your own OpenAI API Key, choose your model in **Settings → AI services**. An active invitation takes precedence until you switch back to your own services.
   - **Web** controls search for the current question. With an eligible invitation, manual questions have Web on by default. Turn it off before sending to skip the search for that question. With your own services, turn it on when needed. The search provider receives a short query, and the answer model receives the results with the question. Source markers such as [W1] link to pages below the answer. Automatic replies do not trigger searches. If search fails, the answer explains which material it used. Privacy mode hides the switch.
   - The screen menu defaults to **Auto**. “What does the blue line on the left show?” uses the screen at the time of the question. “When is delivery due?” uses the conversation. You can also attach a particular screenshot, attach only its text, or choose **Use speech only**. Select **Ask about this** on an earlier screen to refer to it. Recorded screens remain available when you stop sharing.
   - Quick questions follow the [session mode](#session-modes): three are shown, three more are under **More**. They are about the session so far, so they wait until it has started; a typed question is answered at any time.
@@ -214,6 +214,12 @@ Choose **Floating window** in the toolbar or press **P**. Both Compact and Full 
 
 Select **Full** to return to the scrolling captions, latest answer, notes and question box. Windows remembers the selected layout. In the Compact view, drag any window edge to resize freely without an 80% screen cap: dragging height locks the height and scrolls captions inside the window, while **Auto height** (**Reset auto height**) in the header returns to content-fit sizing; both Full and Compact sizes persist across restarts. Both views support opacity and click-through. Press **Ctrl+Alt+Shift+T** to restore interaction when moving or resizing. Chrome and Edge use Picture-in-Picture, which may appear in a full-screen share. Screen-share exclusion for the main window and floating window is exclusive to the Windows Desktop App.
 
+### Ask about a screen and use a phone as a companion
+
+Share a window you have permission to share. Use **Solve from screen** to ask about the current image. Where the answer includes code, you can switch between the approach, code and captions in the floating window.
+
+On Windows or in the Open-Source Local Build, connect both devices to the same trusted network. Open **Companion**, select the network interface and start it. Scan the QR code. If the phone warns about the certificate, compare the SHA-256 fingerprint with the one on the computer before proceeding. Approve only the device you recognize. It can view current captions, answers and cues, step through slides and request a screen answer. Stop the companion to close the connection. Privacy mode blocks it by default. The Web App (PWA) cannot host a companion.
+
 ### Privacy mode
 
 Download Whisper and any optional OCR, voice or translation packs before turning on privacy mode. While it is on, Gloss uses cached models and blocks missing downloads. In **Settings → Privacy**, select **Load from cache** to check Whisper before the meeting.
@@ -255,16 +261,19 @@ The Windows Desktop App shares the five-mode interface and adds system integrati
 - **Excluded from screen share** (Windows 10 version 2004 and later). The main window and floating window stay out of your screen share. When Gloss reads the screen, it skips its own interface.
 - Gloss's own picker for choosing a screen or window. When computer audio is needed, it **captures all sound the computer plays**, even when you pick a single window.
 - A frameless, always-on-top floating window. Transcription and screen reading are not throttled when the window is in the background.
-- **Global shortcuts** (they work inside the meeting app and avoid the keys Teams and Zoom use):
+- **Global shortcuts** can be changed in Settings. If another app owns a key, choose a different combination. Click-through requires a working shortcut to restore mouse interaction.
   - Ctrl+Alt+Shift+G: show / hide the floating window
   - Ctrl+Alt+Shift+H: quick help, with the answer in the floating window
+  - Ctrl+Alt+Shift+A asks about the current screen
+  - Ctrl+Alt+Shift+D cycles through the approach, code and captions
+  - Ctrl+Alt+Shift+PageUp or PageDown scrolls the floating window
   - Ctrl+Alt+Shift+S: read the screen now
   - Ctrl+Alt+Shift+L: start / pause
   - Ctrl+Alt+Shift+T: floating window click-through on / off
 - When you are addressed, the taskbar button flashes, and the floating window opens without taking focus if it was closed. The floating window has adjustable opacity and click-through.
 - The desktop app uses your listening service or local Whisper for the microphone. Privacy mode uses local Whisper.
 - Windows' native OCR runs on your computer. Use [privacy mode](#privacy-mode) with Ollama or LM Studio for offline model calls.
-- If the Open-Source Local Build's Node server is already running, the Windows Desktop App connects to it and shares its `data/`. Otherwise it starts its own server in the background and keeps data in `%APPDATA%\Gloss\data`. Enter API Keys under **Settings → AI services**.
+- Start the Open-Source Local Build first to share its server and `data/` with the Windows Desktop App. On Windows the default port is 3210. If it is reserved or occupied, check the address printed at startup (23210, 33210 or 43210). Otherwise the app starts its own server and keeps separate settings in its user profile. Enter API Keys under **Settings → AI services**.
 
 To package it yourself, run `npm run app:dist`; the installer and the portable version are written to `release/`. They are not code-signed, so on first run Windows may show "Windows protected your PC": click "More info → Run anyway". During development, `npm run app` opens it directly.
 
@@ -331,7 +340,7 @@ The defaults below are those of an OpenRouter service. Any other service uses th
 2. Paste your API Key and press **Check**. Gloss reads only the model list, so this check costs nothing. It shows the number of models and what the service can do. If there's a problem, it reports an invalid API Key, an unreachable service or a missing model list. For a service with no model list, enter the model IDs manually. You can change the prefilled address under **Advanced**. Gloss uses the address as written, with or without `/v1`.
 3. Choose its default models: a text model (required), and a vision, speech and embedding model where the service has them (suggested from its list). The text model is filled in when the service lists only one, or one Gloss recognizes by name (deepseek-chat, gpt-4.1-mini, glm-4-flash…); otherwise it is left for you.
 
-In the English interface a service from the list is saved under its English name. Adding OpenRouter as the service that answers also sets a separate model for deep answers (Claude Sonnet 5.5). When adding a service, Gloss sends only the API Key you entered for that service.
+In the English interface a service from the list is saved under its English name. Adding OpenRouter as the service that answers also sets a separate model for deep answers (GPT-6.2 Sol). When adding a service, Gloss sends only the API Key you entered for that service.
 
 API Keys are stored on your computer. You can connect several services of the same kind at once.
 
@@ -389,7 +398,7 @@ A nested array in `expect` means "any one of these counts".
 
 ```bash
 npm ci
-npm run dev        # development server at http://127.0.0.1:3210
+npm run dev        # open the loopback address printed at startup
 npm run build
 npm start          # serve the built app
 npm run typecheck

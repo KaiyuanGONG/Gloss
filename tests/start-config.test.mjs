@@ -6,8 +6,45 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { desktopPorts, localPort, runningLocalPort } from "../server/local-port.mjs";
 
 const script = fileURLToPath(new URL("../scripts/start-config.mjs", import.meta.url));
+
+test("Windows Desktop keeps a stable private origin beyond both excluded default ports", () => {
+  assert.deepEqual(desktopPorts(3210, "win32"), [3210, 3219, 23219, 33219, 43219, 0]);
+  assert.deepEqual(desktopPorts(0, "win32"), [0]);
+  assert.deepEqual(desktopPorts(3410, "win32"), [3410, 3219, 0]);
+  assert.deepEqual(desktopPorts(3210, "linux"), [3210, 3219, 0]);
+});
+
+test("Windows skips excluded ranges, reuses Gloss, and never opens an unrelated service", async () => {
+  const tried = [];
+  const options = {
+    platform: "win32",
+    probe: async port => {
+      tried.push(port);
+      return port === 3210 ? "EACCES" : "EADDRINUSE";
+    },
+    isGloss: async port => port === 33210,
+  };
+  assert.equal(await localPort(3210, options), 33210);
+  assert.deepEqual(tried, [3210, 23210, 33210]);
+  assert.equal(await runningLocalPort(3210, options), 33210);
+  assert.equal(await runningLocalPort(3210, { ...options, probe: async () => null }), null);
+  assert.equal(await runningLocalPort(3210, { ...options, isGloss: async () => false }), null);
+  assert.equal(await runningLocalPort(0, { ...options, isGloss: async () => true }), null);
+  assert.equal(await localPort(3210, { ...options, probe: async () => null }), 3210);
+  assert.equal(await localPort(3210, { ...options, probe: async p => p === 3210 ? "EACCES" : null }), 23210);
+  await assert.rejects(localPort(3210, { ...options, isGloss: async () => false }), /PORT in .env/);
+});
+
+test("port selection respects custom ports, non-Windows launchers and unexpected failures", async () => {
+  const probe = async () => { throw new Error("unexpected bind failure"); };
+  assert.equal(await localPort(3211, { platform: "win32", probe }), 3211);
+  assert.equal(await localPort(3210, { platform: "linux", probe }), 3210);
+  assert.equal(await localPort(3210, { platform: "darwin", probe }), 3210);
+  await assert.rejects(localPort(3210, { platform: "win32", probe }), /unexpected bind failure/);
+});
 
 test("the launcher reads the server's port and identifies a changed dependency lockfile", (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), "gloss-start-config-"));

@@ -4,7 +4,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import { TranscriptAssembler } from "../src/lib/speech/assembler.mjs";
 import { ChunkedEngine } from "../src/lib/speech/chunked-engine.mjs";
 import { OpenAiLiveEngine } from "../src/lib/speech/engines/openai-live.mjs";
-import { createV2SpeechPipeline } from "../src/lib/speech/v2-pipeline.mjs";
+import { createV2SpeechPipeline, finishSpeechCapture } from "../src/lib/speech/v2-pipeline.mjs";
 
 const frame = (channel, at) => ({ channel, at, samples: new Int16Array(320).fill(at + 1), sampleRate: 16_000 });
 const final = (segmentId, text, source, rev, start = 0) => ({
@@ -45,6 +45,34 @@ test("Worker delay, simultaneous channels and resume preserve each first sample,
       ids.add(row.id);
       segments.add(row.segmentIds[0]);
     }
+  }
+});
+
+test("quota interruption closes both channels before their worklets can upload tails, normal pause drains both", async () => {
+  for (const interrupted of [true, false]) {
+    const uploads = [];
+    const atFlush = [];
+    const channels = await Promise.all(["system", "mic"].map(async channel => {
+      const pipeline = createV2SpeechPipeline({
+        meetingId: "paired", channel, config: { sttPlan: "chunked" },
+        createEngine: (id, { governor }) => new ChunkedEngine({
+          id, governor, caps: { kind: "chunked" },
+          transcribe: async () => { uploads.push(channel); return { text: "Last sentence." }; },
+        }),
+      });
+      await pipeline.start();
+      pipeline.pushGateEvent({ type: "speech-start", channel, at: 0 });
+      for (let at = 0; at < 1000; at += 20) pipeline.pushFrame(frame(channel, at));
+      const stopCapture = async () => {
+        atFlush.push(pipeline.captureSignal.aborted);
+        pipeline.pushGateEvent({ type: "speech-end", channel, at: 1000, reason: "flush" });
+        await tick();
+      };
+      return () => finishSpeechCapture(pipeline, stopCapture, () => interrupted);
+    }));
+    assert.deepEqual(await Promise.all(channels.map(finish => finish())), [!interrupted, !interrupted]);
+    assert.deepEqual(atFlush, [interrupted, interrupted]);
+    assert.deepEqual(uploads.sort(), interrupted ? [] : ["mic", "system"]);
   }
 });
 

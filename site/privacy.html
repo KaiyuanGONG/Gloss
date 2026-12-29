@@ -21,7 +21,7 @@
   <meta property="og:locale" content="zh_CN">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/styles.css?v=5">
-  <script type="module" src="/main.js?v=5"></script>
+  <script type="module" src="/main.js?v=6"></script>
 </head>
 <body>
   <a class="skip" href="#main"><span lang="zh-CN">跳到正文</span><span lang="en">Skip to content</span></a>
@@ -94,6 +94,13 @@
 
       <p lang="zh-CN">支持联网的试用路线会默认在新的手动问答中启用联网查询。你可以为该问题关闭联网。启用时，试用网关可向当前路线的搜索服务发送简短查询词。普通和直连路线默认使用 Tavily，中国大陆路线默认使用 DeepSeek。</p>
       <p lang="en">New manual questions on trial routes that support web search start with search enabled. You can turn it off for the question. When enabled, the trial gateway may send a short query to that route’s search provider. Standard and Direct routes default to Tavily. The mainland China route defaults to DeepSeek.</p>
+
+      <p lang="zh-CN">Gloss 托管网关的直连邀请默认由 OpenAI 的 GPT-6.2 Sol 处理深度回答和会议纪要。其他任务和中国大陆路线使用各自配置的服务。请在「设置 → 数据去向」核对你正在使用的服务。</p>
+      <p lang="en">For direct invitations on the hosted gateway, OpenAI’s GPT-6.2 Sol handles deep answers and meeting minutes by default. Other tasks and the mainland China route use their configured providers. Check Settings → Where data goes for your current route.</p>
+
+      <h2><span lang="zh-CN">手机副屏</span><span lang="en">Companion on your local network</span></h2>
+      <p lang="zh-CN">仅在你开启副屏并批准设备后，电脑才会通过局域网向该设备发送当场字幕、回答与提词。设备可发出翻页和抓屏解题等操作。抓屏解题会使用当前选择的识别和问答服务。隐私模式下副屏默认关闭。关闭副屏即可停止共享。</p>
+      <p lang="en">If you start Companion and approve a device, your computer shares live captions, answers and cues with it over your local network. The device can change slides and request a screen answer, which uses your selected screen and answer services. Companion is off by default in privacy mode. Stop Companion to end sharing.</p>
 
       <h2><span lang="zh-CN">浏览器里的会议记录与自有 API Key</span><span lang="en">Meeting records and your own API Key</span></h2>
       <p lang="zh-CN">在线网页版（PWA）的会议库保存在当前浏览器，可回放或导出 Markdown。会议录音默认不保存：开会时只在当前浏览器里临时保留，结束时勾选才存进会议库，不会上传。用自己的 API Key 时，模型请求直接发给你选的服务商，由对方按其条款处理。</p>

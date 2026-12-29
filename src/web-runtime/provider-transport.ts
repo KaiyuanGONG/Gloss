@@ -2,7 +2,8 @@ import { appendSpeechLanguages, languageHints } from "../../server/transcription
 import { claudeThinking } from "../../server/invite-deep-answer.mjs";
 import { readSSE } from "../lib/stream-events.mjs";
 import { createInviteFetch, rateLimitMessage, retrySeconds } from "../lib/invite-rate-limit.mjs";
-import { geminiNoThinkingEffort, namedChat, namedEmbed, namedStt, namedVision } from "../lib/providers.mjs";
+import { inviteQuotaMessage } from "../lib/invite-model-errors.mjs";
+import { geminiNoThinkingEffort, gpt6RouterOptions, isGpt6, namedChat, namedEmbed, namedStt, namedVision, openAIReasoning } from "../lib/providers.mjs";
 import type { AiConfig, Effort, ModelOption, Usage } from "../lib/ai.ts";
 import { configError, fields, localize, ProviderError, str, type SavedProvider } from "./provider-settings.ts";
 
@@ -107,17 +108,8 @@ export function outbound(fetcher: typeof fetch): Send {
       if (code === "INVITE_UPSTREAM_ACCESS")
         throw new ProviderError(localize(lang, "邀请网关的模型服务无法使用，请联系邀请方。",
           "The invitation gateway could not access its model service. Please contact the inviter."), "provider", response.status, code);
-      const trialQuotaMessages: Record<string, [string, string]> = {
-        INVITE_QUOTA_EXHAUSTED: ["这份邀请的试用额度已用完。", "This invitation's trial quota has been used up."],
-        INVITE_SPEECH_QUOTA_EXHAUSTED: ["这份邀请的听写额度已用完。", "This invitation's transcription quota has been used up."],
-        INVITE_ANSWER_QUOTA_EXHAUSTED: ["这份邀请的普通问答额度已用完。", "This invitation's answer quota has been used up."],
-        INVITE_DEEP_QUOTA_EXHAUSTED: ["这份邀请的深度问答额度已用完。", "This invitation's deep-answer quota has been used up."],
-        INVITE_SEARCH_QUOTA_EXHAUSTED: ["这份邀请的联网查询额度已用完。", "This invitation's web search quota has been used up."],
-      };
-      if (Object.hasOwn(trialQuotaMessages, code)) {
-        const [zh, en] = trialQuotaMessages[code];
-        throw new ProviderError(localize(lang, zh, en), "config", response.status, code);
-      }
+      const quota = inviteQuotaMessage(code, lang);
+      if (quota) throw new ProviderError(quota, "config", response.status, code);
       const message = authCode(response.status) ? localize(lang, "服务拒绝访问，请检查凭证或邀请是否到期。", "The service denied access. Check the key or whether your invitation expired.")
         : response.status === 429 ? rateLimitMessage(code === "INVITE_RATE_LIMITED", retrySeconds(response, info), lang)
         : localize(lang, `服务请求失败（${response.status}）。`, `The service request failed (${response.status}).`);
@@ -186,7 +178,7 @@ function modelRecord(item: unknown, target: Target, modality?: "transcription"):
   const stt = modality === "transcription" || (!isAnthropic(target) && !Array.isArray(outputs) && namedStt(id));
   const embed = !isAnthropic(target) && namedEmbed(id);
   const chat = !stt && !embed && (Array.isArray(outputs) ? outputs.includes("text") : isAnthropic(target) || namedChat(id));
-  const reasoning = (Array.isArray(parameters) && parameters.includes("reasoning"))
+  const reasoning = isGpt6(id) ? "mandatory" : (Array.isArray(parameters) && parameters.includes("reasoning"))
     || fields(fields(fields(capabilities.thinking).types).adaptive).supported ? "optional" : "none";
   const pricing = fields(raw.pricing);
   return [{ id, name: str(raw.display_name || raw.name) || id, chat, vision, stt, embed, reasoning,
@@ -248,14 +240,14 @@ const isGemini = (target: Target, model: string) => target.provider.kind === "op
 
 function openAIBody(target: Target, model: string, messages: ChatMessage[], opts: ChatOptions, maxTokens: number, purpose?: string) {
   const effort = opts.effort ?? "none";
-  const gpt5 = /^gpt-5(?:$|[-.])(?!chat)/i.test(model);
-  const openAI = target.provider.kind === "openai" && (gpt5 || /^o[134](?:[-.]|$)/i.test(model));
+  const router = isRouter(target) && !isGateway(target) && gpt6RouterOptions(model, maxTokens, effort);
+  if (router) return { model, stream: true, messages, ...router, usage: { include: true } };
+  const openAI = target.provider.kind === "openai" && openAIReasoning(model, effort);
   const gemini = isGemini(target, model);
   const geminiEffort = gemini ? (effort === "none" ? geminiNoThinkingEffort(model) : effort) : effort;
   const reasoning = openAI ? {
-    max_completion_tokens: maxTokens + THINKING_TOKENS[effort] + (!gpt5 && effort === "none" ? 1024 : 0),
-    ...(effort !== "none" ? { reasoning_effort: effort }
-      : gpt5 ? { reasoning_effort: /^gpt-5\.[1-9]/i.test(model) ? "none" : "minimal" } : {}),
+    max_completion_tokens: maxTokens + openAI.extraTokens,
+    ...(openAI.level ? { reasoning_effort: openAI.level } : {}),
   } : {
     max_tokens: maxTokens + (gemini ? THINKING_TOKENS[effort] : 0),
     ...(!gemini || effort === "none" ? { temperature: opts.temperature ?? 0 } : {}),
@@ -265,7 +257,7 @@ function openAIBody(target: Target, model: string, messages: ChatMessage[], opts
     model, stream: true, messages, ...reasoning,
     ...(isRouter(target) ? { reasoning: effort === "none" ? { enabled: false } : { effort, exclude: true } } : {}),
     ...(isRouter(target) && !isGateway(target) ? { usage: { include: true } } : {}),
-    ...(isGateway(target) ? { gloss_purpose: purpose, ...(purpose === "deep" ? { gloss_effort: effort, gloss_output_tokens: maxTokens } : {}) } : {}),
+    ...(isGateway(target) ? { gloss_purpose: purpose, ...(purpose === "deep" || purpose === "minutes" ? { gloss_effort: effort, gloss_output_tokens: maxTokens } : {}) } : {}),
   };
 }
 
@@ -334,8 +326,13 @@ export async function* chatStream(send: Send, target: Target, model: string, mes
       let packet: Record<string, unknown>;
       try { packet = fields(JSON.parse(data)); }
       catch { throw new ProviderError(localize(opts.lang, "模型返回了无效的流数据。", "The model returned invalid stream data."), "provider", 502); }
-      if (packet.error || packet.type === "error")
-        throw new ProviderError(localize(opts.lang, "模型在生成过程中失败，请重试。", "The model failed while generating. Please try again."), "provider", 502);
+      if (packet.error || packet.type === "error") {
+        const code = isGateway(target) ? str(fields(packet.error).code ?? packet.code) : "";
+        const quota = inviteQuotaMessage(code, opts.lang);
+        if (quota) throw new ProviderError(quota, "config", 429, code);
+        throw new ProviderError(localize(opts.lang, "模型在生成过程中失败，请重试。", "The model failed while generating. Please try again."),
+          "provider", 502, /^INVITE_[A-Z_]{1,65}$/.test(code) ? code : undefined);
+      }
       const choice = fields(Array.isArray(packet.choices) ? packet.choices[0] : undefined);
       const delta = fields(packet.delta ?? choice.delta);
       const reason = str(delta.stop_reason ?? choice.finish_reason);

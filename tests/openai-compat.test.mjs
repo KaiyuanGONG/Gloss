@@ -252,6 +252,20 @@ test("The model list says what each model looks able to do; a rejected key and a
   await assert.rejects(compatModels(service), (error) => error.status === 404);
 });
 
+test("GPT-6 Sol and Astra reserve thinking space even at the fastest setting", async t => {
+  const calls = mockFetch(t, () => sse(["Answer"]));
+  for (const [model, effort, level, extra] of [
+    ["gpt-6.2-sol", "none", "low", 2048], ["gpt-6.2-sol", "medium", "medium", 4096],
+    ["gpt-6.3-astra", "high", "high", 8192],
+  ]) {
+    await compatChatStream({ provider: service, model, system: "s", user: "u", maxTokens: 200, effort });
+    const request = calls.at(-1).body;
+    assert.equal(request.reasoning_effort, level);
+    assert.equal(request.max_completion_tokens, 200 + extra);
+    assert.ok(!("temperature" in request || "max_tokens" in request));
+  }
+});
+
 test("OpenAI GPT-5 and o3/o4 reasoning models use max_completion_tokens, omit temperature, and set reasoning_effort", async (t) => {
   const calls = mockFetch(t, () => sse(["Answer"]));
   const openai = { id: "openai", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", key: "sk-openai-test" };

@@ -86,6 +86,8 @@ test("browser invitation retries a lost redemption with the same lease and uses 
     assert.equal(endpoint, "/chat/completions");
     assert.equal(body.gloss_purpose, "minutes");
     assert.equal(body.model, "minutes");
+    assert.equal(body.gloss_output_tokens, 4000);
+    assert.equal(body.gloss_effort, "low");
     return sse({ choices: [{ delta: { content: "Trial minutes" }, finish_reason: "stop" }] });
   };
   const first = createProviders(db, { gateway, fetch });
@@ -102,8 +104,90 @@ test("browser invitation retries a lost redemption with the same lease and uses 
   assert.deepEqual(usage, grant.remaining);
   assert.equal((await runtime.search("test")).results[0].title, "Test");
   assert.equal((await runtime.transcribe(new Blob(["RIFF"]), { languages: ["en", "fr"] })).text, "A voice");
-  assert.deepEqual(await Array.fromAsync(runtime.chat("deep", [{ role: "user", content: "Test" }], { purpose: "minutes" })), ["Trial minutes"]);
+  assert.deepEqual(await Array.fromAsync(runtime.chat("deep", [{ role: "user", content: "Test" }], { purpose: "minutes", maxTokens: 4000, effort: "low" })), ["Trial minutes"]);
   await assert.rejects(() => route(runtime, "/api/invites/redeem", "POST", { invitation: "https://other.invalid/v1#invite=" + code }), { kind: "config" });
+});
+
+test("browser maps terminal invite quota events in successful HTTP streams without relaying private upstream messages", async () => {
+  let calls = 0;
+  const runtime = createProviders(createMemoryStorage(), { gateway, fetch: async url => {
+    if (url.endsWith("/invites/redeem")) return Response.json({
+      expiresAt: "2099-01-01T00:00:00Z", defaults: { chat: "text", vision: "vision", stt: "speech" },
+    });
+    calls++;
+    return sse({ error: { code: "INVITE_QUOTA_EXHAUSTED", message: "private detail" } });
+  } });
+  const response = await route(runtime, "/api/invites/redeem", "POST", { invitation: "glinv_" + "b".repeat(32) });
+  assert.ok(response.ok);
+  for (const lang of ["zh", "en"]) {
+    await assert.rejects(() => Array.fromAsync(runtime.chat("translate", [{ role: "user", content: "Test" }], { lang })), {
+      kind: "config", code: "INVITE_QUOTA_EXHAUSTED",
+      message: lang === "zh" ? "这份邀请的试用额度已用完。" : "This invitation's trial quota has been used up.",
+    });
+  }
+  assert.equal(calls, 2);
+});
+
+test("browser direct GPT-6 Sol requests carry reasoning effort, completion budget and no sampling values", async () => {
+  const calls = [];
+  const runtime = createProviders(createMemoryStorage(), { gateway, fetch: async (_url, init) => {
+    calls.push(JSON.parse(init.body));
+    return sse({ choices: [{ delta: { content: "OK" }, finish_reason: "stop" }] });
+  } });
+  await route(runtime, "/api/providers", "POST", {
+    kind: "openai", preset: "openai", baseUrl: "https://api.openai.com/v1",
+    name: "OpenAI", key: "browser-fixture", defaults: { chat: "gpt-6.2-sol" },
+  });
+  for (const effort of ["none", "medium"]) {
+    await Array.fromAsync(runtime.chat("deep", [{ role: "user", content: "Test" }], { maxTokens: 400, effort }));
+  }
+  assert.deepEqual(calls.map(body => [body.reasoning_effort, body.max_completion_tokens]), [["low", 2448], ["medium", 4496]]);
+  assert.ok(calls.every(body => !("temperature" in body || "max_tokens" in body)));
+});
+
+test("a new OpenRouter account uses Sol for deep answers and preserves mandatory reasoning in the browser", async () => {
+  const calls = [];
+  const runtime = createProviders(createMemoryStorage(), { gateway, fetch: async (_url, init) => {
+    calls.push(JSON.parse(init.body));
+    return sse({ choices: [{ delta: { content: "OK" }, finish_reason: "stop" }] });
+  } });
+  await route(runtime, "/api/providers", "POST", {
+    kind: "openrouter", preset: "openrouter", baseUrl: "https://openrouter.ai/api/v1",
+    name: "OpenRouter", key: "browser-fixture", defaults: { chat: "google/gemini-3.5-flash-lite" },
+  });
+  for (const effort of ["none", "medium"])
+    await Array.fromAsync(runtime.chat("deep", [{ role: "user", content: "Test" }], { maxTokens: 400, effort }));
+  assert.deepEqual(calls.map(body => [body.model, body.reasoning.effort, body.max_tokens]), [
+    ["openai/gpt-6.2-sol", "low", 2448], ["openai/gpt-6.2-sol", "medium", 4496],
+  ]);
+  assert.ok(calls.every(body => !("temperature" in body || "max_completion_tokens" in body)));
+});
+
+test("an existing browser lease learns a rotated direct deep model with no expiry change", async () => {
+  const old = {
+    profile: "direct", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    defaults: { chat: "chat", vision: "vision", stt: "speech", deep: "old" },
+    sources: { deep: "Anthropic" }, deepChoices: [{ model: "old", source: "Anthropic" }],
+  };
+  const rotated = {
+    ...old, defaults: { ...old.defaults, deep: "gpt-6.2-sol" }, sources: { deep: "OpenAI" },
+    deepChoices: [{ model: "gpt-6.2-sol", source: "OpenAI" }, { model: "gpt-6.3-astra", source: "OpenAI" }],
+  };
+  const db = createMemoryStorage();
+  const fetch = async url => Response.json(url.endsWith("/redeem") ? old : rotated);
+  const runtime = createProviders(db, { gateway, fetch });
+  const lease = await (await route(runtime, "/api/invites/redeem", "POST", { invitation: "glinv_" + "c".repeat(32) })).json();
+  await route(runtime, "/api/config", "PUT", { inviteDeepModel: "old" });
+  const refresh = () => route(runtime, "/api/invites/usage?service=" + lease.created);
+  await refresh();
+  const after = await createProviders(db, { gateway, fetch }).config();
+  assert.equal(after.resolved.deep.model, "gpt-6.2-sol");
+  assert.equal(after.providers[0].invite.sources.deep, "OpenAI");
+  assert.equal(after.inviteDeepModel, "");
+  assert.equal(after.resolved.answer.model, "chat");
+  await route(runtime, "/api/config", "PUT", { inviteDeepModel: "gpt-6.3-astra" });
+  await refresh();
+  assert.equal((await runtime.config()).resolved.deep.model, "gpt-6.3-astra");
 });
 
 test("browser BYOK uses Anthropic headers and image streaming, reports CORS failures and respects privacy changes", async () => {
