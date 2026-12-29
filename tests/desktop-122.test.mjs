@@ -30,7 +30,7 @@ async function desktop(registration) {
       setWindowOpenHandler: noop,
       send: (name, ...args) => ipcRenderer.emit(name, {}, ...args),
     });
-    loadURL() { main = this; ready.resolve(); }
+    loadURL(url) { main = this; ready.resolve(url); }
     isDestroyed() { return false; }
     setContentProtection() {}
     setAlwaysOnTop() {}
@@ -58,17 +58,21 @@ async function desktop(registration) {
   const env = {
     process: { platform: "win32", env: { GLOSS_HIDE_WINDOWS: "1" } },
     URL, AbortSignal, exports: {},
-    fetch: async () => ({ json: async () => ({ app: "gloss-local" }) }),
+    fetch: async () => ({ json: async () => ({}) }),
     require(name) {
       if (name === "electron") return electron;
       if (name === "node:fs") return { readFileSync: () => "{}" };
+      // Imported modules run outside this VM. Keep the port probe and server
+      // startup isolated even when the host has no running Gloss process.
+      if (name === "../server/local-port.mjs") return { runningLocalPort: async () => 23210 };
+      if (name === "../server/app.mjs") throw new Error("Shortcut tests must never start a server");
       if (name === "./privacy-guard.mjs") return { installPrivacyRequestGuard: noop, createPrivacyModeReader: noop };
       return createRequire(mainUrl)(name);
     },
   };
   boot.runInNewContext({ ...env });
   preload.runInNewContext({ ...env });
-  await ready.promise;
+  assert.equal(await ready.promise, "http://127.0.0.1:23210");
   const child = new BrowserWindow();
   main.webContents.emit("did-create-window", child);
   const restore = menu[0].submenu.find(item => item.label === "Restore floating window interaction");
