@@ -12,7 +12,7 @@ test.after(cleanup);
 // Real layout, revision tracker and V2 store. Only the audio / ask actions are
 // synthetic, so no recognition endpoint or saved meeting is needed.
 const harness = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
-<div id="root" class="flex h-dvh flex-col bg-bg text-fg"></div><script type="module">
+<div id="root" style="height:100dvh" class="flex flex-col bg-bg text-fg"></div><script type="module">
   import "/src/styles.css";
   import { createElement as h } from "react";
   import { createRoot } from "react-dom/client";
