@@ -317,13 +317,13 @@ Appearance (theme, interface language, caption size, column widths) and the inte
 
 ## Models
 
-The defaults below are those of an OpenRouter service. Any other service uses the models you chose when adding it: one text model for translation, answers and notes, and optionally a vision, a speech and an embedding model.
+These defaults apply when you add OpenRouter. Upgrading preserves your existing model choices. Any other service uses the models you chose when adding it: one text model for translation, answers and notes, and optionally a vision, a speech and an embedding model.
 
 | Use | Default model (OpenRouter) |
 |---|---|
 | Translation | `google/gemini-2.5-flash-lite` |
 | Answers (automatic and normal questions) | `google/gemini-3.5-flash-lite`, fastest effort |
-| Deep thinking (**Deep** in the question box) | `anthropic/claude-sonnet-5.5`, medium effort |
+| Deep thinking (**Deep** in the question box) | `openai/gpt-6.2-sol`, medium effort |
 | Screen reading (screenshots or recognized text) | `google/gemini-3.1-flash-lite` |
 | Notes (glossary, running notes) | `google/gemini-3.5-flash-lite` |
 | Minutes, briefs | The deep-thinking model at low effort |

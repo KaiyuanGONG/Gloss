@@ -1,26 +1,26 @@
 # Gloss 模型选择与延迟
 
-配置核对日期为 2026-12-02。试用者可以打开邀请链接，也可以在试用页输入短码。 [Gloss 试用入口](https://try.meetgloss.com/v1)
+下表列出 Gloss 2.0.0 的模型配置。后文的耗时数据来自 2026 年 12 月初的实测。试用者可以打开邀请链接，也可以在试用页输入短码。 [Gloss 试用入口](https://try.meetgloss.com/v1)
 
 ## 邀请码用哪一套
 
-管理员签发时选择「7 天试用 · 直连优先」或「7 天试用 · 大陆」。模型和额度随邀请码签发。邀请网页版、Windows 和自行部署的完整 WebApp 可以兑换同一张码，共用首次激活起算的 7 天和剩余额度。
+管理员签发时选择「7 天试用 · 直连优先」或「7 天试用 · 大陆」。在线网页版（PWA）、Windows 桌面版和开源本机版可兑换同一张码，共用首次激活起算的 7 天和剩余额度。
 
 | 用途 | 直连优先 | 直连备用（OpenRouter） | 大陆试用（OpenRouter） |
 |---|---|---|---|
 | 听写 | `gpt-transcribe`（OpenAI） | `qwen/qwen3-asr-0.6b` | `qwen/qwen3-asr-0.6b` |
 | 翻译、普通问答、读屏、会中摘要 | `gemini-3.5-flash-lite`（Google） | `google/gemini-3.5-flash-lite` | `qwen/qwen3.6-flash` |
-| 深度回答、会后纪要 | `claude-sonnet-5-5`（Anthropic） | `anthropic/claude-sonnet-5.5` | `qwen/qwen3.6-plus` |
+| 深度回答、会后纪要 | `gpt-6.2-sol`（OpenAI） | `openai/gpt-6.2-sol` | `qwen/qwen3.6-plus` |
 
 大陆试用的文字请求固定走 OpenRouter 的 Alibaba Cloud Int.，听写由 OpenRouter 选择托管端点。两种邀请都可以在完整版用本机关键词检索资料。 [听写端点](https://openrouter.ai/qwen/qwen3-asr-0.6b/providers) · [Alibaba Cloud Int.](https://openrouter.ai/provider/alibaba)
 
-直连优先邀请在完整版可为深答选用签发时开放的模型。目前有 Claude Sonnet 5.5、Claude Haiku 5.5、Gemini 3.5 Flash-Lite 和 GPT-5.4 mini。会后纪要用表中的默认模型。管理页的新码默认有 120 分钟听写、60 次普通问答、10 次深度问答和 6,000 个总模型请求。 [签发和额度说明](invite-gateway.zh-CN.md)
+直连邀请的深度回答默认使用 GPT-6.2 Sol，也可在设置里选择 GPT-6.3 Astra、GPT-5.4 mini 或 Gemini 3.5 Flash-Lite，以邀请显示的选项为准。原先默认使用 Claude 的托管直连邀请会自动切换，原有额度和到期时间保持不变。会后纪要使用默认深度模型，不扣深度回答次数，仍计入总请求和预算。[签发和额度说明](invite-gateway.zh-CN.md)
 
-发新域名版链接时，先从管理页取短码，在试用页粘贴，再点「复制邀请链接」。Windows 和自行部署的完整 WebApp 在「设置 → AI 服务 → 使用邀请码」粘贴完整链接。当前公开入口提供快速试用和 Windows 下载，完整 WebApp 的公开地址待开放。 [试用入口](https://try.meetgloss.com/v1)
+在[试用入口](https://try.meetgloss.com/v1)输入短码，可以复制邀请链接。打开[在线网页版（PWA）](https://app.meetgloss.com/)或 Windows 桌面版，在「设置 → AI 服务」使用邀请链接。
 
 ## 自备 API 的默认与推荐
 
-Windows 和完整 WebApp 可在「设置 → AI 服务 → 添加服务」接入 OpenRouter、OpenAI、Anthropic、Google Gemini 或 OpenAI 兼容服务。填自己的 Key，点「检测」加载目录，再到「用途」给各项绑定模型并保存。已有邀请码时，可在「模型服务」切到「自己配置服务」。模型列表取决于服务商目录和该用途的能力，服务未提供目录时可以填写模型 ID。
+Windows 桌面版、在线网页版（PWA）和开源本机版 可在「设置 → AI 服务 → 添加服务」接入 OpenRouter、OpenAI、Anthropic、Google Gemini 或 OpenAI 兼容服务。填自己的 API Key，点「检测」加载目录，再到「用途」给各项绑定模型并保存。已有邀请码时，可在「模型服务」切到「自己配置服务」。模型列表取决于服务商目录和该用途的能力，服务未提供目录时可以填写模型 ID。
 
 | 用途 | 内置 OpenRouter 预设 | 直连推荐（自备 Key） | 国内推荐（自备 OpenRouter Key） |
 |---|---|---|---|
@@ -28,7 +28,7 @@ Windows 和完整 WebApp 可在「设置 → AI 服务 → 添加服务」接入
 | 翻译 | `google/gemini-2.5-flash-lite` | `gemini-3.5-flash-lite`（Google） | `qwen/qwen3.6-flash` |
 | 实时回答 | `google/gemini-3.5-flash-lite` | `gemini-3.5-flash-lite`（Google）、`claude-haiku-5-5`（Anthropic）、`gpt-5.4-mini`（OpenAI） | `qwen/qwen3.6-flash` |
 | 读屏 | `google/gemini-3.1-flash-lite` | `gemini-3.5-flash-lite`（Google）、`gpt-5.4-mini`（OpenAI） | `qwen/qwen3.6-flash` |
-| 深度回答、会后纪要 | `anthropic/claude-sonnet-5.5` | `claude-sonnet-5-5`（Anthropic） | `qwen/qwen3.6-plus` |
+| 深度回答、会后纪要 | `openai/gpt-6.2-sol` | `gpt-6.2-sol` 或 `gpt-6.3-astra`（OpenAI） | `qwen/qwen3.6-plus` |
 | 会中摘要 | 跟随实时回答 | `gemini-3.5-flash-lite`（Google） | `qwen/qwen3.6-flash` |
 | 向量索引 | `openai/text-embedding-3-small` | `text-embedding-3-small`（OpenAI） | — |
 
@@ -37,6 +37,8 @@ Windows 和完整 WebApp 可在「设置 → AI 服务 → 添加服务」接入
 在中国大陆用自己的 Key，也可以直接添加硅基流动、DeepSeek、阿里云百炼或火山方舟等已有预设。听写可配硅基流动，其他用途在各自目录里按能力选择。下面的单项表尚未测这些国内直连服务，也没有法语、德语、西班牙语、日语、韩语的单独耗时。
 
 ## 单项实测
+
+下列数据记录测试当时实际调用的模型。GPT-6.2 Sol 和 GPT-6.3 Astra 后续通过了接入验证，尚未在同一条件下测试延迟。
 
 2026-12-01，从同一台 VPS 发出请求。听写用 3 段英语和 2 段中文合成录音，中文短句重复一次。文本用含人数、待审批和两位负责人的虚构会议记录，视觉用同一页预算图表，向量用固定的 4 条文本和 1 条查询。
 

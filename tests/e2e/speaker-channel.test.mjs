@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { cleanup, fakeProvider, launchBrowser, openApp, speechWav, startGloss } from "./helpers.mjs";
 
-const browser = await launchBrowser(speechWav());
+const speech = speechWav();
+const browser = await launchBrowser(speech);
 test.after(cleanup);
 
 test("V2 translates one shared utterance once, keeps a healthy input running, and pauses when both fail", {
@@ -19,10 +21,17 @@ test("V2 translates one shared utterance once, keeps a healthy input running, an
   const { page } = app;
   const common = "The quarterly meeting starts next Monday.";
   provider.transcribe = n => ({ json: { text: n <= 2 ? common : `We have another update on item ${n}.` } });
-  await page.evaluate(() => {
-    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    // Both captures must begin on the same speech. Otherwise one detector
-    // can hear a previous phrase during startup while the other is loading.
+  await page.evaluate(async wav => {
+    // The looping fake microphone may already be halfway through a phrase.
+    // Play the fixture from sample zero after both worklets receive silence,
+    // so the first two STT requests always refer to overlapping audio.
+    const audio = new AudioContext({ sampleRate: 48_000 });
+    const source = audio.createBufferSource();
+    source.buffer = await audio.decodeAudioData(Uint8Array.from(atob(wav), c => c.charCodeAt(0)).buffer);
+    source.loop = true;
+    const output = audio.createMediaStreamDestination();
+    source.connect(output);
+    window.startSpeech = () => source.start();
     window.readyInputs = new Set();
     window.AudioWorkletNode = class extends window.AudioWorkletNode {
       constructor(context, ...args) {
@@ -36,18 +45,16 @@ test("V2 translates one shared utterance once, keeps a healthy input running, an
       const canvas = document.createElement("canvas");
       canvas.getContext("2d").fillRect(0, 0, 24, 24);
       const display = canvas.captureStream(1);
-      const source = await open({ audio: true });
-      window.sharedSound = source.getAudioTracks()[0];
-      window.sharedSound.enabled = false;
+      await audio.resume();
+      window.sharedSound = output.stream.getAudioTracks()[0];
       display.addTrack(window.sharedSound);
       return display;
     };
     navigator.mediaDevices.getUserMedia = async () => {
       window.userMic = window.sharedSound.clone();
-      window.userMic.enabled = false;
       return new MediaStream([window.userMic]);
     };
-  });
+  }, readFileSync(speech).toString("base64"));
   await page.getByRole("radio", { name: "线上会议" }).click();
   await page.getByRole("switch", { name: "也收我的麦克风" }).check();
   const header = page.locator("header");
@@ -55,7 +62,7 @@ test("V2 translates one shared utterance once, keeps a healthy input running, an
   const pause = header.getByRole("button", { name: "暂停聆听" });
   await start.click();
   await page.waitForFunction(() => window.readyInputs.size === 2, null, { timeout: 12_000 });
-  await page.evaluate(() => { window.userMic.enabled = window.sharedSound.enabled = true; });
+  await page.evaluate(() => window.startSpeech());
   const rows = page.locator("[data-utterance]");
   await rows.filter({ hasText: common }).first().waitFor({ timeout: 15_000 });
   await rows.filter({ hasText: "another update" }).first().waitFor({ timeout: 15_000 });
