@@ -66,6 +66,29 @@ test("the launcher reads the server's port and identifies a changed dependency l
   assert.notEqual(initial.stdout.trim().split(" ")[1], updated.stdout.trim().split(" ")[1]);
 });
 
+test("a source archive without Git builds utilities from the app and never from meeting data", async t => {
+  const { build } = await import("vite");
+  const { default: tailwind } = await import("@tailwindcss/vite");
+  const root = mkdtempSync(path.join(tmpdir(), "gloss-source-css-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["src", "data", "release"]) mkdirSync(path.join(root, dir));
+  // Keep the real source directives, resolving Tailwind without installing
+  // dependencies in the temporary project. Animation rules are unrelated.
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+    .replace('"tailwindcss"', '"./tailwind.css"').replace('@import "tw-animate-css";', "");
+  writeFileSync(path.join(root, "src/styles.css"), css);
+  writeFileSync(path.join(root, "src/tailwind.css"), readFileSync(new URL(import.meta.resolve("tailwindcss/index.css"))));
+  writeFileSync(path.join(root, "index.html"), '<link rel="stylesheet" href="/src/styles.css"><div class="h-[76977px]"></div>');
+  writeFileSync(path.join(root, "src/App.tsx"), '<div className="w-[62983px]" />');
+  writeFileSync(path.join(root, "data/notes.md"), "w-[87309px]");
+  writeFileSync(path.join(root, "release/old.js"), 'const old = "w-[61723px]";');
+  const result = await build({ root, configFile: false, logLevel: "silent", plugins: [tailwind()], build: { write: false } });
+  const sheet = result.output.find(asset => asset.fileName.endsWith(".css")).source;
+  assert.match(sheet, /76977px/);
+  assert.match(sheet, /62983px/);
+  assert.doesNotMatch(sheet, /87309px|61723px/);
+});
+
 test("the launcher reuses its build until a source, public asset, imported fixture or output changes", t => {
   const cwd = mkdtempSync(path.join(tmpdir(), "gloss-start-build-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

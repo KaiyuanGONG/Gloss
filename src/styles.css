@@ -1,5 +1,10 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
+
+/* Source ZIPs have no Git root. Only scan the app, even after a meeting
+ * has been saved or a desktop build has populated the release folder. */
+@source "./";
+@source "../index.html";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
